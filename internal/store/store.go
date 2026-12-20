@@ -1,0 +1,274 @@
+// Package store keeps sessions and questions in SQLite.
+package store
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"claudio/internal/model"
+
+	_ "modernc.org/sqlite"
+)
+
+// ErrAlreadyAnswered is returned by Answer when the question already has an answer.
+var ErrAlreadyAnswered = errors.New("question already answered")
+
+// ErrNotFound is returned when a question id does not exist.
+var ErrNotFound = errors.New("question not found")
+
+// Store wraps the SQLite database. Now is replaceable in tests.
+type Store struct {
+	db  *sql.DB
+	Now func() time.Time
+}
+
+const schema = `
+CREATE TABLE IF NOT EXISTS sessions (
+	id TEXT PRIMARY KEY,
+	machine TEXT NOT NULL,
+	cwd TEXT NOT NULL,
+	last_heartbeat INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS questions (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	session_id TEXT NOT NULL,
+	machine TEXT NOT NULL,
+	cwd TEXT NOT NULL,
+	question TEXT NOT NULL,
+	header TEXT NOT NULL,
+	options_json TEXT NOT NULL,
+	multi_select INTEGER NOT NULL,
+	summary TEXT NOT NULL,
+	attention TEXT NOT NULL,
+	status TEXT NOT NULL,
+	answer_json TEXT,
+	created_at INTEGER NOT NULL,
+	answered_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS questions_status ON questions(status);
+CREATE INDEX IF NOT EXISTS questions_reattach ON questions(machine, cwd, question);
+`
+
+// Open opens (and creates) the database at path.
+func Open(path string) (*Store, error) {
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1) // one writer; SQLite serializes anyway
+	if _, err := db.Exec(schema); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("schema: %w", err)
+	}
+	return &Store{db: db, Now: time.Now}, nil
+}
+
+// Close closes the database.
+func (s *Store) Close() error { return s.db.Close() }
+
+// Heartbeat records that a session is alive, creating it if needed.
+func (s *Store) Heartbeat(sess model.Session) error {
+	_, err := s.db.Exec(`INSERT INTO sessions(id, machine, cwd, last_heartbeat) VALUES(?,?,?,?)
+		ON CONFLICT(id) DO UPDATE SET last_heartbeat=excluded.last_heartbeat`,
+		sess.ID, sess.Machine, sess.Cwd, s.Now().UnixMilli())
+	return err
+}
+
+// Ask stores the questions of one ask_question call and returns one card per question.
+// A question identical to an open one, or to one answered within ReattachWindow, from the
+// same machine and cwd is reattached: its card is reused and moved to this session.
+// created lists the cards that are new.
+func (s *Store) Ask(req model.AskRequest) (all []model.Question, created []model.Question, err error) {
+	if err := s.Heartbeat(req.Session); err != nil {
+		return nil, nil, err
+	}
+	now := s.Now()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, nil, err
+	}
+	defer tx.Rollback()
+	var ids []int64
+	var newIDs []int64
+	for _, q := range req.Questions {
+		var id int64
+		err := tx.QueryRow(`SELECT id FROM questions
+			WHERE machine=? AND cwd=? AND question=?
+			AND (status='open' OR answered_at >= ?)
+			ORDER BY id DESC LIMIT 1`,
+			req.Session.Machine, req.Session.Cwd, q.Question, now.Add(-model.ReattachWindow).UnixMilli()).Scan(&id)
+		switch {
+		case err == nil:
+			if _, err := tx.Exec(`UPDATE questions SET session_id=? WHERE id=?`, req.Session.ID, id); err != nil {
+				return nil, nil, err
+			}
+		case errors.Is(err, sql.ErrNoRows):
+			opts, _ := json.Marshal(nonNil(q.Options))
+			res, err := tx.Exec(`INSERT INTO questions(session_id, machine, cwd, question, header, options_json,
+				multi_select, summary, attention, status, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+				req.Session.ID, req.Session.Machine, req.Session.Cwd, q.Question, q.Header, string(opts),
+				q.MultiSelect, req.Summary, attentionOrSilent(req.Attention), model.StatusOpen, now.UnixMilli())
+			if err != nil {
+				return nil, nil, err
+			}
+			id, _ = res.LastInsertId()
+			newIDs = append(newIDs, id)
+		default:
+			return nil, nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, nil, err
+	}
+	all, err = s.Get(ids)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, q := range all {
+		if slices.Contains(newIDs, q.ID) {
+			created = append(created, q)
+		}
+	}
+	return all, created, nil
+}
+
+// Answer records an answer. It returns ErrAlreadyAnswered (and the stored question) when
+// another answer got there first.
+func (s *Store) Answer(id int64, a model.Answer) (model.Question, error) {
+	qs, err := s.Get([]int64{id})
+	if err != nil {
+		return model.Question{}, err
+	}
+	if len(qs) == 0 {
+		return model.Question{}, ErrNotFound
+	}
+	if err := validate(qs[0], a); err != nil {
+		return model.Question{}, err
+	}
+	body, _ := json.Marshal(a)
+	res, err := s.db.Exec(`UPDATE questions SET status='answered', answer_json=?, answered_at=?
+		WHERE id=? AND status='open'`, string(body), s.Now().UnixMilli(), id)
+	if err != nil {
+		return model.Question{}, err
+	}
+	n, _ := res.RowsAffected()
+	qs, err = s.Get([]int64{id})
+	if err != nil {
+		return model.Question{}, err
+	}
+	if n == 0 {
+		return qs[0], ErrAlreadyAnswered
+	}
+	return qs[0], nil
+}
+
+// Get returns the questions with these ids, in the order given. Unknown ids are skipped.
+func (s *Store) Get(ids []int64) ([]model.Question, error) {
+	out := make([]model.Question, 0, len(ids))
+	for _, id := range ids {
+		qs, err := s.query(`WHERE q.id=?`, id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, qs...)
+	}
+	return out, nil
+}
+
+// List returns open questions oldest first, or answered ones newest first (at most limit).
+func (s *Store) List(status string, limit int) ([]model.Question, error) {
+	if status == model.StatusAnswered {
+		return s.query(`WHERE q.status='answered' ORDER BY q.answered_at DESC LIMIT ?`, limit)
+	}
+	return s.query(`WHERE q.status='open' ORDER BY q.id ASC LIMIT ?`, limit)
+}
+
+// ForSession returns the open questions, and those answered within ReattachWindow,
+// asked from this machine and cwd, oldest first.
+func (s *Store) ForSession(machine, cwd string) ([]model.Question, error) {
+	return s.query(`WHERE q.machine=? AND q.cwd=? AND (q.status='open' OR q.answered_at >= ?) ORDER BY q.id ASC`,
+		machine, cwd, s.Now().Add(-model.ReattachWindow).UnixMilli())
+}
+
+func (s *Store) query(where string, args ...any) ([]model.Question, error) {
+	rows, err := s.db.Query(`SELECT q.id, q.session_id, q.machine, q.cwd, q.question, q.header, q.options_json,
+		q.multi_select, q.summary, q.attention, q.status, q.answer_json, q.created_at, q.answered_at,
+		COALESCE(se.last_heartbeat, 0)
+		FROM questions q LEFT JOIN sessions se ON se.id = q.session_id `+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.Question
+	staleBefore := s.Now().Add(-model.StaleAfter).UnixMilli()
+	for rows.Next() {
+		var q model.Question
+		var opts string
+		var answer sql.NullString
+		var created int64
+		var answered sql.NullInt64
+		var heartbeat int64
+		if err := rows.Scan(&q.ID, &q.SessionID, &q.Machine, &q.Cwd, &q.Question, &q.Header, &opts,
+			&q.MultiSelect, &q.Summary, &q.Attention, &q.Status, &answer, &created, &answered, &heartbeat); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(opts), &q.Options); err != nil {
+			return nil, err
+		}
+		if answer.Valid {
+			q.Answer = &model.Answer{}
+			if err := json.Unmarshal([]byte(answer.String), q.Answer); err != nil {
+				return nil, err
+			}
+		}
+		q.Project = filepath.Base(q.Cwd)
+		q.CreatedAt = time.UnixMilli(created)
+		if answered.Valid {
+			t := time.UnixMilli(answered.Int64)
+			q.AnsweredAt = &t
+		}
+		q.Stale = q.Status == model.StatusOpen && heartbeat < staleBefore
+		out = append(out, q)
+	}
+	return out, rows.Err()
+}
+
+func validate(q model.Question, a model.Answer) error {
+	if a.Source != "app" && a.Source != "terminal" {
+		return fmt.Errorf("source must be app or terminal, got %q", a.Source)
+	}
+	if len(a.Selected) == 0 && strings.TrimSpace(a.Text) == "" {
+		return errors.New("choose an option or write an answer")
+	}
+	if len(a.Selected) > 1 && !q.MultiSelect {
+		return errors.New("this question takes one option")
+	}
+	for _, label := range a.Selected {
+		if !slices.ContainsFunc(q.Options, func(o model.Option) bool { return o.Label == label }) {
+			return fmt.Errorf("unknown option %q", label)
+		}
+	}
+	return nil
+}
+
+func attentionOrSilent(a string) string {
+	switch a {
+	case "badge", "buzz":
+		return a
+	}
+	return "silent"
+}
+
+func nonNil(o []model.Option) []model.Option {
+	if o == nil {
+		return []model.Option{}
+	}
+	return o
+}

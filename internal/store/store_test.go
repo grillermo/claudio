@@ -1,0 +1,141 @@
+package store
+
+import (
+	"errors"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"claudio/internal/model"
+)
+
+func newStore(t *testing.T) (*Store, *time.Time) {
+	t.Helper()
+	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	s.Now = func() time.Time { return now }
+	return s, &now
+}
+
+func ask(sessionID, question string) model.AskRequest {
+	return model.AskRequest{
+		Session:   model.Session{ID: sessionID, Machine: "pc", Cwd: "/home/u/c/claudio"},
+		Summary:   "choosing a color",
+		Questions: []model.QuestionInput{{Question: question, Header: "Color", Options: []model.Option{{Label: "Red"}, {Label: "Blue"}}}},
+	}
+}
+
+func TestAskCreatesOpenCard(t *testing.T) {
+	s, _ := newStore(t)
+	all, created, err := s.Ask(ask("s1", "Which color?"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 1 || len(created) != 1 {
+		t.Fatalf("got %d cards, %d created; want 1, 1", len(all), len(created))
+	}
+	q := all[0]
+	if q.Status != model.StatusOpen || q.Project != "claudio" || q.Attention != "silent" || len(q.Options) != 2 {
+		t.Fatalf("unexpected card: %+v", q)
+	}
+}
+
+func TestAskReattachesOpenQuestionToNewSession(t *testing.T) {
+	s, _ := newStore(t)
+	first, _, _ := s.Ask(ask("s1", "Which color?"))
+	again, created, err := s.Ask(ask("s2", "Which color?"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(created) != 0 || again[0].ID != first[0].ID || again[0].SessionID != "s2" {
+		t.Fatalf("want reattach to card %d in s2, got %+v (created %d)", first[0].ID, again[0], len(created))
+	}
+}
+
+func TestAskReattachesRecentAnswerButNotOldOne(t *testing.T) {
+	s, now := newStore(t)
+	first, _, _ := s.Ask(ask("s1", "Which color?"))
+	if _, err := s.Answer(first[0].ID, model.Answer{Selected: []string{"Blue"}, Source: "app"}); err != nil {
+		t.Fatal(err)
+	}
+	again, _, _ := s.Ask(ask("s2", "Which color?"))
+	if again[0].ID != first[0].ID || again[0].Answer == nil {
+		t.Fatalf("want the answered card back, got %+v", again[0])
+	}
+	*now = now.Add(model.ReattachWindow + time.Minute)
+	later, created, _ := s.Ask(ask("s3", "Which color?"))
+	if len(created) != 1 || later[0].ID == first[0].ID {
+		t.Fatalf("want a new card after the window, got %+v", later[0])
+	}
+}
+
+func TestFirstAnswerWins(t *testing.T) {
+	s, _ := newStore(t)
+	all, _, _ := s.Ask(ask("s1", "Which color?"))
+	id := all[0].ID
+	if _, err := s.Answer(id, model.Answer{Selected: []string{"Red"}, Source: "terminal"}); err != nil {
+		t.Fatal(err)
+	}
+	q, err := s.Answer(id, model.Answer{Selected: []string{"Blue"}, Source: "app"})
+	if !errors.Is(err, ErrAlreadyAnswered) {
+		t.Fatalf("want ErrAlreadyAnswered, got %v", err)
+	}
+	if q.Answer.Selected[0] != "Red" || q.Answer.Source != "terminal" {
+		t.Fatalf("stored answer changed: %+v", q.Answer)
+	}
+}
+
+func TestAnswerValidation(t *testing.T) {
+	s, _ := newStore(t)
+	all, _, _ := s.Ask(ask("s1", "Which color?"))
+	id := all[0].ID
+	cases := map[string]model.Answer{
+		"empty":       {Source: "app"},
+		"unknown":     {Selected: []string{"Green"}, Source: "app"},
+		"two for one": {Selected: []string{"Red", "Blue"}, Source: "app"},
+		"bad source":  {Selected: []string{"Red"}, Source: "phone"},
+	}
+	for name, a := range cases {
+		if _, err := s.Answer(id, a); err == nil {
+			t.Errorf("%s: want an error", name)
+		}
+	}
+	if _, err := s.Answer(id, model.Answer{Text: "neither, use green", Note: "", Source: "app"}); err != nil {
+		t.Fatalf("free text should be accepted: %v", err)
+	}
+	if _, err := s.Answer(999, model.Answer{Text: "x", Source: "app"}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("want ErrNotFound, got %v", err)
+	}
+}
+
+func TestStaleAfterMissedHeartbeats(t *testing.T) {
+	s, now := newStore(t)
+	all, _, _ := s.Ask(ask("s1", "Which color?"))
+	*now = now.Add(model.StaleAfter + time.Second)
+	qs, _ := s.Get([]int64{all[0].ID})
+	if !qs[0].Stale {
+		t.Fatal("want stale after missed heartbeats")
+	}
+	s.Heartbeat(model.Session{ID: "s1", Machine: "pc", Cwd: "/home/u/c/claudio"})
+	qs, _ = s.Get([]int64{all[0].ID})
+	if qs[0].Stale {
+		t.Fatal("want fresh after a heartbeat")
+	}
+}
+
+func TestListAndForSession(t *testing.T) {
+	s, _ := newStore(t)
+	a, _, _ := s.Ask(ask("s1", "Q1"))
+	s.Ask(ask("s1", "Q2"))
+	s.Answer(a[0].ID, model.Answer{Text: "done", Source: "app"})
+	open, _ := s.List(model.StatusOpen, 100)
+	answered, _ := s.List(model.StatusAnswered, 100)
+	mine, _ := s.ForSession("pc", "/home/u/c/claudio")
+	if len(open) != 1 || open[0].Question != "Q2" || len(answered) != 1 || len(mine) != 2 {
+		t.Fatalf("open=%d answered=%d mine=%d", len(open), len(answered), len(mine))
+	}
+}
