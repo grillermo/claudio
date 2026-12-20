@@ -22,3 +22,22 @@ Source: Personal Dark Factory design v2 (pasted 2026-12-20).
 14. The skill sets the attention level per prompt; silent by default. — User chose "The skill, per prompt".
 15. The Swift app has no login; the server listens only on Tailscale and the LAN. — User chose "Tailscale is enough".
 16. The claude.ai custom connector (public MCP endpoint, Cloudflare Tunnel, OAuth) is out of scope for now. Nothing is publicly exposed, so claudio.chiq.me is parked. — User: "let's drop the claude.ai MCP work for now".
+
+## Research findings (2026-12-20)
+
+### Getting questions out of sessions
+- **MCP tool route:** `MCP_TOOL_TIMEOUT` caps a call at about 28 hours by default and can be set higher per server. The idle timeout is 30 minutes for stdio servers and 5 minutes for HTTP; `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT=0` turns it off. Progress notifications count as activity for the idle timer. In interactive sessions, a call that runs past 2 minutes moves to the background. Whether an in-flight call is replayed after a reconnect isn't documented, so the server has to hold the state.
+- **Hook route:** a PreToolUse hook on AskUserQuestion *can* supply the answer: it returns `permissionDecision: "allow"` with `updatedInput.answers` (question text → option label). Free text and notes aren't documented. Hooks time out after 600 s by default, with no documented maximum. `defer` works only in `-p` mode. A blocking hook doesn't survive a restart.
+- **Forcing the MCP route:** `--disallowedTools AskUserQuestion` or a deny rule removes the tool. A PreToolUse hook can also deny it with "use ask_question".
+- **Hook input** includes session_id, transcript_path, cwd and tool_use_id.
+
+### Server stack
+- Go 1.27 with `net/http` ServeMux, `coder/websocket` v1.8.17, `modelcontextprotocol/go-sdk` v1.9.1 (streamable HTTP, StreamKeepAlive) and `modernc.org/sqlite` v1.64 in WAL mode.
+- Deploy it the way dev_grillermo_com is deployed: a `./serve` tmux pane, `./activate` via git-sync, an entry in `after-reboot.sh` SERVICES, a Caddy block allowing 192.168.1.0/24 and 100.64.0.0/10, and the database in `backup-sqlite.list`.
+
+### Push and the app
+- The paid team (Q3WS4MWCW3) already has push working in VVTerm (`aps-environment` via xtool/zsign). The new bundle ID needs Push enabled on the portal.
+- PC/zsign builds use the APNs sandbox, and `./deploy` ad hoc builds use production, so the server stores `{token, environment, platform}`.
+- Use `sideshow/apns2` v0.25.0 with one .p8 key; it is quiet but still the standard.
+- **The macOS half can't be built on the PC** (xtool has no macOS target yet). It needs Xcode on immunemac or the macmini.
+- The app refetches the server when it opens, so it doesn't depend on push alone.
