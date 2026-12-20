@@ -53,3 +53,77 @@ Source: Personal Dark Factory design v2 (pasted 2026-12-20).
 - Use `sideshow/apns2` v0.25.0 with one .p8 key; it is quiet but still the standard.
 - **The macOS half can't be built on the PC** (xtool has no macOS target yet). It needs Xcode on immunemac or the macmini.
 - The app refetches the server when it opens, so it doesn't depend on push alone.
+
+### Spike: long-blocking MCP calls (Claude Code 2.1.346, headless, 2026-12-20)
+- A 15-minute blocking call with progress pings every 30 s completed. A 7-minute call with no pings also completed. `progressToken` and `claudecode/toolUseId` arrive in `_meta`.
+- A message typed while a headless call is pending is queued until the call returns. Interactive mode probably moves the call to the background (seen in the binary, not observed, because the tmux login had expired).
+- If the session is killed mid-call, the resumed session gets "Tool call interrupted… outcome unknown" and does **not** call the tool again. The pending answer is lost unless the server keeps it and the session can ask for it again.
+- The hard wall-clock limit is the per-server `timeout` or `MCP_TOOL_TIMEOUT`; progress doesn't extend it. Artifacts are in /tmp/claudio-spike.
+
+## Design
+
+### Components
+1. **claudio-server** (Go, Mac Mini, `127.0.0.1:<port>` behind Caddy, LAN and Tailscale only)
+   - SQLite store.
+   - HTTP API for proxies.
+   - WebSocket for the app.
+   - APNs sender (M2).
+   - Helper dispatcher (M3).
+2. **claudio-proxy** (Go stdio MCP server, installed in user scope on the PC, Mac Mini and MacBook Pro)
+   - Claude Code starts one per session.
+   - Talks HTTP to the server and reconnects on its own.
+   - Sends a heartbeat every 30 s while any of its questions is open.
+3. **Claudio app** (SwiftUI multiplatform)
+   - iOS is built on the PC with xtool and deployed over the air.
+   - macOS is built on immunemac (M4).
+4. **Global Claude Code config** on each machine
+   - `permissions.deny: ["AskUserQuestion"]`.
+   - The proxy registered with `timeout` set to 0 or very large.
+   - `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT=0`.
+   - Skill text edited to call `ask_question`.
+5. **helper runner** (M3): the proxy, or a small daemon on each machine, runs `claude -p --permission-mode dontAsk --allowedTools Read,Grep,Glob,WebSearch,WebFetch --disallowedTools Bash,Edit,Write,NotebookEdit` in the session's cwd.
+
+### MCP tools exposed by claudio-proxy
+- **`ask_question({questions:[{question, header, options:[{label, description}], multiSelect}], summary, attention})`**
+  - Creates one card per question, labelled `<folder> · <machine>`.
+  - Blocks until every card is answered, sending a progress ping every 30 s.
+  - Returns per question: the chosen labels, an optional note, or free text, plus the source (app or terminal).
+  - It is **idempotent**: if an identical question (same machine, cwd and text) is still open, or was answered within the last 24 h, the call reattaches to it instead of creating a new card. A session resumed after a kill just asks again and gets the stored answer at once.
+- **`record_answer({question_id, answer})`**: used when you answer in the terminal.
+  - First answer wins.
+  - If the app answered first, it returns that answer and flags the conflict.
+- **`open_questions()`**: lists this machine and cwd's open or recently answered cards, so a resumed session can find them.
+- The tool text tells Claude to show each question in the terminal with its card id, say "waiting on inbox", and not to continue until it has the answer.
+
+### Data model (SQLite)
+- `sessions(id, machine, cwd, project, last_heartbeat)`
+- `questions(id, session_id, bundle_id, question, header, options_json, multi_select, summary, attention, status[open|answered|stale|archived], answer_json, answer_source, created_at, answered_at)`
+- `messages(id, question_id, author[user|helper], body, created_at)`, used for thread replies (M3)
+- `helper_runs(id, question_id, prompt, status, started_at, finished_at)` (M3)
+- `devices(token, environment[sandbox|production], platform, created_at)` (M2)
+
+A card is `stale` when its session has sent no heartbeat for 2 minutes. It stays answerable and goes back to `open` when the heartbeat returns.
+
+### Flow (M1)
+1. Claude calls `ask_question`.
+2. The proxy POSTs to `/api/questions`, and the server stores the cards.
+3. The server broadcasts the new cards over WebSocket.
+4. The proxy long-polls `GET /api/bundles/<id>/wait` (about 60 s per poll) and loops until the bundle is answered or the call is cancelled.
+5. In the app you pick options, add a note, or write free text, then submit. The app POSTs `/api/questions/<id>/answer`.
+6. The server marks the card answered, broadcasts the change, and wakes the waiters.
+7. Once every card in the bundle is answered, the proxy returns the result to Claude.
+8. The app moves answered cards to the Answered tab (in date order).
+9. The app catches up on connect with `GET /api/questions?status=open`.
+
+### Error handling
+- **Server down:** the proxy retries with backoff forever while the tool call is alive, and Claude sees only progress.
+- **Proxy or session killed:** the cards stay on the server and are marked stale. On resume, an `ask_question` with the same text reattaches.
+- **Both answer surfaces race:** the server compares and sets on status, so the first answer wins.
+- **App offline:** questions stay on the server, and the app catches up on reconnect.
+- **APNs failure (M2):** the server logs it and drops tokens that APNs reports as invalid. The card is still in the inbox.
+
+### Testing
+- **Go:** unit tests for the store (idempotency, first-wins, stale) and httptest for the API and WebSocket.
+- **Proxy:** tests against a fake server, including restart and reconnect.
+- **End to end:** one headless `claude -p --model haiku` session that calls `ask_question`, answered by curl.
+- **App:** SwiftUI previews plus one manual round trip on the phone.
