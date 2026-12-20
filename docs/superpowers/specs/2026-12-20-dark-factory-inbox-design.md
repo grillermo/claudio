@@ -26,6 +26,10 @@ Source: Personal Dark Factory design v2 (pasted 2026-12-20).
 18. A question can be answered from the app or from the terminal where it was asked. The first answer wins and the other side is marked answered. — User chose "Both, first wins".
 19. Every session uses the inbox: the proxy is installed globally and AskUserQuestion is denied everywhere. — User chose "All sessions".
 20. Run an empirical spike on long-blocking MCP calls before the plan. — User chose "Yes, run it now".
+21. Each question in a bundle is its own card and thread. The session unblocks once every question in the bundle is answered. — User chose "One card per question".
+22. When a session dies, its open cards are marked "session gone" through proxy heartbeats, but they stay answerable in case the session is resumed. — User chose "Mark stale, keep".
+23. The macOS half of the app is built with Xcode on immunemac. The iOS half is built on the PC (xtool). — User chose "immunemac".
+24. Helpers start from a free-form prompt. The helper gets the question, the summary and your prompt. — User chose "Free-form prompt".
 
 ## Research findings (2026-12-20)
 
