@@ -6,9 +6,9 @@
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/local/go/bin:$HOME/.local/bin:$PATH"
 cd "$(dirname "$0")" || exit 1
 if command -v go >/dev/null 2>&1; then
-	mkdir -p "$HOME/.local/bin"
-	go build -o "$HOME/.local/bin/claudio-proxy.new" ./cmd/claudio-proxy &&
-		mv "$HOME/.local/bin/claudio-proxy.new" "$HOME/.local/bin/claudio-proxy"
+	mkdir -p "$HOME/.local/bin" &&
+		go build -o "$HOME/.local/bin/claudio-proxy.new" ./cmd/claudio-proxy &&
+		mv "$HOME/.local/bin/claudio-proxy.new" "$HOME/.local/bin/claudio-proxy" || exit 1
 fi
 tmux has-session -t "=claudio" 2>/dev/null || exit 0
 exec ./serve
