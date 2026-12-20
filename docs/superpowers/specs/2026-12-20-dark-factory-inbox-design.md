@@ -151,3 +151,14 @@ A card is `stale` when its session has sent no heartbeat for 2 minutes. It stays
 - A message typed while a headless call is pending is queued until the call returns. Interactive mode probably moves the call to the background (seen in the binary, not observed, because the tmux login had expired).
 - If the session is killed mid-call, the resumed session gets "Tool call interrupted… outcome unknown" and does **not** call the tool again. The pending answer is lost unless the server keeps it and the session can ask for it again.
 - The hard wall-clock limit is the per-server `timeout` or `MCP_TOOL_TIMEOUT`; progress doesn't extend it. Artifacts are in /tmp/claudio-spike.
+
+
+## M1 delivered (2026-12-20)
+
+M1 (Round Trip) is live on `macmini` (`claudio-server` behind Caddy at `http://192.168.1.1:4610` and Tailscale `http://100.113.180.3:4610`), installed on iPhone (`Claudio 0.1.2` via `./deploy`), and registered globally in `~/c/agents-configs` (`claudio` MCP server + `AskUserQuestion` deny).
+
+Deviations from the original spec implemented in M1:
+1. **LAN + Tailscale Caddy doors.** `claudio-server` listens on `127.0.0.1:4610`, exposed by Caddy on both the home LAN (`http://192.168.1.1:4610`) and Tailscale (`http://100.113.180.3:4610`), with no public Cloudflare tunnel route.
+2. **No 7-day timeout.** `ask_question` returns `pending: true` after 20 h (`MaxBlock = 20h`) and instructs Claude to re-call it, reattaching to the same cards under Claude Code's default ~28 h tool timeout.
+3. **"Stale" is computed on read.** The `status` column stores only `open` or `answered`; `stale` is computed when a session has no heartbeat for 2 minutes (`StaleAfter`).
+4. **Tables deferred.** `bundle_id` was dropped (the proxy waits on the IDs its own call returned); `messages`, `helper_runs`, and `devices` wait for M2 and M3.
