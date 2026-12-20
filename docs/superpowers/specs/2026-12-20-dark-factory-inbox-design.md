@@ -1,8 +1,30 @@
-Status: DRAFT
-
 # Dark Factory Inbox: Design
 
-Source: Personal Dark Factory design v2 (pasted 2026-12-20).
+Date: 2026-12-20. Source: Personal Dark Factory design v2.
+
+## Goal
+One inbox for the questions Claude Code sessions ask on the PC, Mac Mini and MacBook Pro. You answer from a SwiftUI app on iPhone (and later Mac), and the asking session unblocks with your answer. Claude never answers for you.
+
+## Scope
+- **In:**
+  - Go server on the Mac Mini.
+  - Per-machine stdio MCP proxy.
+  - SwiftUI app.
+  - Free-text, option, option-plus-note and multi-select answers (M1).
+  - APNs badge and buzz (M2).
+  - Helpers and thread replies (M3).
+  - macOS app (M4).
+- **Out:**
+  - Local voice loop.
+  - claude.ai custom connector, public MCP endpoint, Cloudflare Tunnel and OAuth.
+  - Search over answered cards.
+  - The rest of the dark factory.
+
+## Milestones
+- **M1:** round trip. Server, proxy, global config, edited skills and the iPhone app: ask, answer in the app or the terminal, unblock.
+- **M2:** APNs. Badge and buzz per the question's attention level (silent by default), sandbox and production tokens.
+- **M3:** helpers and thread replies. Free-form prompt, read-only `claude -p` on the asking machine, findings posted as a thread reply, and a "researching" state on the card.
+- **M4:** macOS app, built with Xcode on immunemac.
 
 ## Decisions
 
@@ -34,36 +56,13 @@ Source: Personal Dark Factory design v2 (pasted 2026-12-20).
 26. The per-machine stdio proxy is written in Go, in the same repo as the server. — User chose "Go, same repo".
 27. Answered cards move to an Answered tab in date order, with no search. — User chose "Archive, no search".
 28. Cards are labelled with folder and machine, e.g. "claudio · pc". — User chose "Folder + machine".
-
-## Research findings (2026-12-20)
-
-### Getting questions out of sessions
-- **MCP tool route:** `MCP_TOOL_TIMEOUT` caps a call at about 28 hours by default and can be set higher per server. The idle timeout is 30 minutes for stdio servers and 5 minutes for HTTP; `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT=0` turns it off. Progress notifications count as activity for the idle timer. In interactive sessions, a call that runs past 2 minutes moves to the background. Whether an in-flight call is replayed after a reconnect isn't documented, so the server has to hold the state.
-- **Hook route:** a PreToolUse hook on AskUserQuestion *can* supply the answer: it returns `permissionDecision: "allow"` with `updatedInput.answers` (question text → option label). Free text and notes aren't documented. Hooks time out after 600 s by default, with no documented maximum. `defer` works only in `-p` mode. A blocking hook doesn't survive a restart.
-- **Forcing the MCP route:** `--disallowedTools AskUserQuestion` or a deny rule removes the tool. A PreToolUse hook can also deny it with "use ask_question".
-- **Hook input** includes session_id, transcript_path, cwd and tool_use_id.
-
-### Server stack
-- Go 1.27 with `net/http` ServeMux, `coder/websocket` v1.8.17, `modelcontextprotocol/go-sdk` v1.9.1 (streamable HTTP, StreamKeepAlive) and `modernc.org/sqlite` v1.64 in WAL mode.
-- Deploy it the way dev_grillermo_com is deployed: a `./serve` tmux pane, `./activate` via git-sync, an entry in `after-reboot.sh` SERVICES, a Caddy block allowing 192.168.1.0/24 and 100.64.0.0/10, and the database in `backup-sqlite.list`.
-
-### Push and the app
-- The paid team (Q3WS4MWCW3) already has push working in VVTerm (`aps-environment` via xtool/zsign). The new bundle ID needs Push enabled on the portal.
-- PC/zsign builds use the APNs sandbox, and `./deploy` ad hoc builds use production, so the server stores `{token, environment, platform}`.
-- Use `sideshow/apns2` v0.25.0 with one .p8 key; it is quiet but still the standard.
-- **The macOS half can't be built on the PC** (xtool has no macOS target yet). It needs Xcode on immunemac or the macmini.
-- The app refetches the server when it opens, so it doesn't depend on push alone.
-
-### Spike: long-blocking MCP calls (Claude Code 2.1.346, headless, 2026-12-20)
-- A 15-minute blocking call with progress pings every 30 s completed. A 7-minute call with no pings also completed. `progressToken` and `claudecode/toolUseId` arrive in `_meta`.
-- A message typed while a headless call is pending is queued until the call returns. Interactive mode probably moves the call to the background (seen in the binary, not observed, because the tmux login had expired).
-- If the session is killed mid-call, the resumed session gets "Tool call interrupted… outcome unknown" and does **not** call the tool again. The pending answer is lost unless the server keeps it and the session can ask for it again.
-- The hard wall-clock limit is the per-server `timeout` or `MCP_TOOL_TIMEOUT`; progress doesn't extend it. Artifacts are in /tmp/claudio-spike.
+29. All design sections (components and tools, data model, flow, errors and testing) are approved as written. — User: "all".
+30. Reattach rule: identical question text from the same machine and folder, while open or answered in the last 24 h. The user didn't answer this question, so this default stands unless changed in review. — User approved all sections; the rule was in the design.
 
 ## Design
 
 ### Components
-1. **claudio-server** (Go, Mac Mini, `127.0.0.1:<port>` behind Caddy, LAN and Tailscale only)
+1. **claudio-server** (Go, Mac Mini, `127.0.0.1`, on a free port picked from the Caddyfile in M1, behind Caddy, LAN and Tailscale only)
    - SQLite store.
    - HTTP API for proxies.
    - WebSocket for the app.
@@ -81,7 +80,7 @@ Source: Personal Dark Factory design v2 (pasted 2026-12-20).
    - The proxy registered with `timeout` set to 0 or very large.
    - `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT=0`.
    - Skill text edited to call `ask_question`.
-5. **helper runner** (M3): the proxy, or a small daemon on each machine, runs `claude -p --permission-mode dontAsk --allowedTools Read,Grep,Glob,WebSearch,WebFetch --disallowedTools Bash,Edit,Write,NotebookEdit` in the session's cwd.
+5. **helper runner** (M3): the session's own proxy runs `claude -p --permission-mode dontAsk --allowedTools Read,Grep,Glob,WebSearch,WebFetch --disallowedTools Bash,Edit,Write,NotebookEdit` in the session's cwd. If the session is gone (its card is stale), the helper fails at once with "session gone".
 
 ### MCP tools exposed by claudio-proxy
 - **`ask_question({questions:[{question, header, options:[{label, description}], multiSelect}], summary, attention})`**
@@ -127,3 +126,28 @@ A card is `stale` when its session has sent no heartbeat for 2 minutes. It stays
 - **Proxy:** tests against a fake server, including restart and reconnect.
 - **End to end:** one headless `claude -p --model haiku` session that calls `ask_question`, answered by curl.
 - **App:** SwiftUI previews plus one manual round trip on the phone.
+
+## Research findings (2026-12-20)
+
+### Getting questions out of sessions
+- **MCP tool route:** `MCP_TOOL_TIMEOUT` caps a call at about 28 hours by default and can be set higher per server. The idle timeout is 30 minutes for stdio servers and 5 minutes for HTTP; `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT=0` turns it off. Progress notifications count as activity for the idle timer. In interactive sessions, a call that runs past 2 minutes moves to the background. Whether an in-flight call is replayed after a reconnect isn't documented, so the server has to hold the state.
+- **Hook route:** a PreToolUse hook on AskUserQuestion *can* supply the answer: it returns `permissionDecision: "allow"` with `updatedInput.answers` (question text → option label). Free text and notes aren't documented. Hooks time out after 600 s by default, with no documented maximum. `defer` works only in `-p` mode. A blocking hook doesn't survive a restart.
+- **Forcing the MCP route:** `--disallowedTools AskUserQuestion` or a deny rule removes the tool. A PreToolUse hook can also deny it with "use ask_question".
+- **Hook input** includes session_id, transcript_path, cwd and tool_use_id.
+
+### Server stack
+- Go 1.27 with `net/http` ServeMux, `coder/websocket` v1.8.17, `modelcontextprotocol/go-sdk` v1.9.1 (streamable HTTP, StreamKeepAlive) and `modernc.org/sqlite` v1.64 in WAL mode.
+- Deploy it the way dev_grillermo_com is deployed: a `./serve` tmux pane, `./activate` via git-sync, an entry in `after-reboot.sh` SERVICES, a Caddy block allowing 192.168.1.0/24 and 100.64.0.0/10, and the database in `backup-sqlite.list`.
+
+### Push and the app
+- The paid team (Q3WS4MWCW3) already has push working in VVTerm (`aps-environment` via xtool/zsign). The new bundle ID needs Push enabled on the portal.
+- PC/zsign builds use the APNs sandbox, and `./deploy` ad hoc builds use production, so the server stores `{token, environment, platform}`.
+- Use `sideshow/apns2` v0.25.0 with one .p8 key; it is quiet but still the standard.
+- **The macOS half can't be built on the PC** (xtool has no macOS target yet). It needs Xcode on immunemac or the macmini.
+- The app refetches the server when it opens, so it doesn't depend on push alone.
+
+### Spike: long-blocking MCP calls (Claude Code 2.1.346, headless, 2026-12-20)
+- A 15-minute blocking call with progress pings every 30 s completed. A 7-minute call with no pings also completed. `progressToken` and `claudecode/toolUseId` arrive in `_meta`.
+- A message typed while a headless call is pending is queued until the call returns. Interactive mode probably moves the call to the background (seen in the binary, not observed, because the tmux login had expired).
+- If the session is killed mid-call, the resumed session gets "Tool call interrupted… outcome unknown" and does **not** call the tool again. The pending answer is lost unless the server keeps it and the session can ask for it again.
+- The hard wall-clock limit is the per-server `timeout` or `MCP_TOOL_TIMEOUT`; progress doesn't extend it. Artifacts are in /tmp/claudio-spike.
