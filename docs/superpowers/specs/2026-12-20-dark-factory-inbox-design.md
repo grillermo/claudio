@@ -30,6 +30,10 @@ Source: Personal Dark Factory design v2 (pasted 2026-12-20).
 22. When a session dies, its open cards are marked "session gone" through proxy heartbeats, but they stay answerable in case the session is resumed. — User chose "Mark stale, keep".
 23. The macOS half of the app is built with Xcode on immunemac. The iOS half is built on the PC (xtool). — User chose "immunemac".
 24. Helpers start from a free-form prompt. The helper gets the question, the summary and your prompt. — User chose "Free-form prompt".
+25. Milestones: M1 is the round trip (server, proxy, iPhone app answer loop); M2 is APNs badge and buzz; M3 is helpers and threads; M4 is the macOS app. — User chose the recommended order.
+26. The per-machine stdio proxy is written in Go, in the same repo as the server. — User chose "Go, same repo".
+27. Answered cards move to an Answered tab in date order, with no search. — User chose "Archive, no search".
+28. Cards are labelled with folder and machine, e.g. "claudio · pc". — User chose "Folder + machine".
 
 ## Research findings (2026-12-20)
 
