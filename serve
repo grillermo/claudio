@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# (Re)start claudio-server in tmux session "claudio", in place, and return.
+# Run by ../server/after-reboot.sh at boot and by ./activate after git-sync
+# lands new code, on the Mac mini only. Caddy's LAN door http://192.168.1.1:4610
+# proxies to it (home LAN and the WARP tunnel; no public route).
+# Stop it with: tmux kill-session -t claudio
+set -euo pipefail
+APP_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$APP_DIR"
+# shellcheck disable=SC2034 # read by serve-in-place.sh
+SESSION=claudio
+# shellcheck source=/dev/null
+. "$HOME/c/server/serve-in-place.sh"
+export PATH="/usr/local/go/bin:$PATH"
+serve_require_clean_main
+PORT=4610
+
+echo "==> go build"
+mkdir -p bin data
+go build -o bin/claudio-server ./cmd/claudio-server
+
+serve_pane web "$PORT" "./bin/claudio-server -addr 127.0.0.1:$PORT -db data/claudio.db" /health
+serve_record_deploy
+serve_attach
