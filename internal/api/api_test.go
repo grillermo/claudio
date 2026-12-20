@@ -80,6 +80,7 @@ func TestWaitReturnsWhenAnswered(t *testing.T) {
 	}()
 	time.Sleep(100 * time.Millisecond)
 	resp := post(t, fmt.Sprintf("%s/api/questions/%d/answer", srv.URL, q.ID), model.Answer{Selected: []string{"Blue"}, Source: "app"})
+	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
 		t.Fatalf("answer: %d", resp.StatusCode)
 	}
@@ -112,8 +113,10 @@ func TestSecondAnswerGets409(t *testing.T) {
 	srv := newServer(t)
 	q := askOne(t, srv)
 	url := fmt.Sprintf("%s/api/questions/%d/answer", srv.URL, q.ID)
-	post(t, url, model.Answer{Selected: []string{"Red"}, Source: "terminal"})
+	first := post(t, url, model.Answer{Selected: []string{"Red"}, Source: "terminal"})
+	defer first.Body.Close()
 	resp := post(t, url, model.Answer{Selected: []string{"Blue"}, Source: "app"})
+	defer resp.Body.Close()
 	if resp.StatusCode != 409 {
 		t.Fatalf("want 409, got %d", resp.StatusCode)
 	}
@@ -123,6 +126,7 @@ func TestInvalidAnswerGets422(t *testing.T) {
 	srv := newServer(t)
 	q := askOne(t, srv)
 	resp := post(t, fmt.Sprintf("%s/api/questions/%d/answer", srv.URL, q.ID), model.Answer{Selected: []string{"Green"}, Source: "app"})
+	defer resp.Body.Close()
 	if resp.StatusCode != 422 {
 		t.Fatalf("want 422, got %d", resp.StatusCode)
 	}

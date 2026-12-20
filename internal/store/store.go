@@ -22,6 +22,9 @@ var ErrAlreadyAnswered = errors.New("question already answered")
 // ErrNotFound is returned when a question id does not exist.
 var ErrNotFound = errors.New("question not found")
 
+// ErrInvalidAnswer is returned by Answer when the answer fails validation.
+var ErrInvalidAnswer = errors.New("invalid answer")
+
 // Store wraps the SQLite database. Now is replaceable in tests.
 type Store struct {
 	db  *sql.DB
@@ -242,17 +245,17 @@ func (s *Store) query(where string, args ...any) ([]model.Question, error) {
 
 func validate(q model.Question, a model.Answer) error {
 	if a.Source != "app" && a.Source != "terminal" {
-		return fmt.Errorf("source must be app or terminal, got %q", a.Source)
+		return fmt.Errorf("%w: source must be app or terminal, got %q", ErrInvalidAnswer, a.Source)
 	}
 	if len(a.Selected) == 0 && strings.TrimSpace(a.Text) == "" {
-		return errors.New("choose an option or write an answer")
+		return fmt.Errorf("%w: choose an option or write an answer", ErrInvalidAnswer)
 	}
 	if len(a.Selected) > 1 && !q.MultiSelect {
-		return errors.New("this question takes one option")
+		return fmt.Errorf("%w: this question takes one option", ErrInvalidAnswer)
 	}
 	for _, label := range a.Selected {
 		if !slices.ContainsFunc(q.Options, func(o model.Option) bool { return o.Label == label }) {
-			return fmt.Errorf("unknown option %q", label)
+			return fmt.Errorf("%w: unknown option %q", ErrInvalidAnswer, label)
 		}
 	}
 	return nil

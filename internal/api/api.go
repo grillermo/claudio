@@ -114,8 +114,10 @@ func (s *Server) answer(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, q)
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, 404, err.Error())
-	case err != nil:
+	case errors.Is(err, store.ErrInvalidAnswer):
 		writeErr(w, 422, err.Error())
+	case err != nil:
+		writeErr(w, 500, err.Error())
 	default:
 		s.Hub.Publish(model.Event{Type: "question.updated", Question: &q})
 		writeJSON(w, 200, q)
@@ -174,7 +176,7 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 	defer c.CloseNow()
 	events, cancel := s.Hub.Subscribe()
 	defer cancel()
-	ctx := c.CloseRead(context.Background()) // we never read; this handles control frames and close
+	ctx := c.CloseRead(r.Context()) // we never read; this handles control frames and close
 	ping := time.NewTicker(30 * time.Second)
 	defer ping.Stop()
 	for {
