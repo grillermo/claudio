@@ -90,3 +90,9 @@
 
     Your preferred color is Red.
     ```
+
+## Task 11 Step 5 — Phone round trip (iOS app 0.1.2 over 4G + Tailscale)
+
+- **Server URL:** `http://100.113.180.3:4610` (Caddy Tailscale listener on `macmini` added in `~/c/server` `ee9572c`; ATS fix `51ca824` dropped `NSAllowsLocalNetworking` so `NSAllowsArbitraryLoads` allows Tailscale HTTP).
+- **Multiple-choice card (#5):** PC `clauto` asked `"Which color do you prefer? Red or Blue?"`; answered `Blue` (`source: "app"`) from Claudio 0.1.2 on iPhone → PC session unblocked and printed `Blue`.
+- **Free-text card (#6):** PC `clauto` asked favorite snack with empty options array; answered `"pizza"` (`source: "app"`) from Claudio 0.1.2 on iPhone over 4G + Tailscale → PC session unblocked and printed `pizza`.
