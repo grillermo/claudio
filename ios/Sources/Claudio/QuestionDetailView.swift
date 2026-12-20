@@ -1,0 +1,87 @@
+import SwiftUI
+import ClaudioCore
+
+struct QuestionDetailView: View {
+    @Environment(InboxStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    var question: Question
+    @State private var draft = AnswerDraft()
+    @State private var sending = false
+    @State private var alert: String?
+
+    /// The live copy, so an answer from the terminal shows up while this screen is open.
+    private var current: Question {
+        store.open.first { $0.id == question.id } ?? store.answered.first { $0.id == question.id } ?? question
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Text(current.question).font(.headline)
+                Text(current.label).font(.caption).foregroundStyle(.secondary)
+                if current.stale {
+                    Label("The asking session stopped sending heartbeats. You can still answer; it gets the answer if resumed.", systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(.orange)
+                }
+            }
+            if !current.summary.isEmpty {
+                Section("Context") { Text(current.summary) }
+            }
+            if let a = current.answer {
+                Section("Answer") { Text(AnswerSummary.text(a)) }
+            } else {
+                if !current.options.isEmpty {
+                    Section(current.multiSelect ? "Choose any" : "Choose one") {
+                        ForEach(current.options, id: \.label) { option in
+                            Button {
+                                draft.toggle(option.label, multiSelect: current.multiSelect)
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading) {
+                                        Text(option.label)
+                                        if let d = option.description {
+                                            Text(d).font(.caption).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    Spacer()
+                                    if draft.selected.contains(option.label) {
+                                        Image(systemName: "checkmark").foregroundStyle(.tint)
+                                    }
+                                }
+                            }
+                            .foregroundStyle(.primary)
+                        }
+                    }
+                    Section("Note (optional)") {
+                        TextField("Add a comment to your choice", text: $draft.note, axis: .vertical)
+                    }
+                }
+                Section(current.options.isEmpty ? "Your answer" : "Or answer in your own words") {
+                    TextField("Free text", text: $draft.text, axis: .vertical)
+                }
+                Section {
+                    Button(sending ? "Sending…" : "Send answer") { Task { await send() } }
+                        .disabled(!draft.canSend || sending)
+                }
+            }
+        }
+        .navigationTitle(current.header)
+        .alert(alert ?? "", isPresented: Binding(get: { alert != nil }, set: { if !$0 { alert = nil } })) {
+            Button("OK") { dismiss() }
+        }
+    }
+
+    private func send() async {
+        sending = true
+        defer { sending = false }
+        do {
+            switch try await store.send(draft, for: current) {
+            case .saved: dismiss()
+            case .alreadyAnswered(let q):
+                alert = "Already answered (\(q.answer.map(AnswerSummary.text) ?? "")). Your answer was not sent."
+            }
+        } catch {
+            alert = error.localizedDescription
+        }
+    }
+}

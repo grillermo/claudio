@@ -1,0 +1,90 @@
+import Foundation
+
+/// Mirrors claudio-server's JSON (internal/model/model.go). Keys are snake_case on the wire.
+public struct Option: Codable, Hashable, Sendable {
+    public var label: String
+    public var description: String?
+
+    public init(label: String, description: String? = nil) {
+        self.label = label
+        self.description = description
+    }
+}
+
+public struct Answer: Codable, Hashable, Sendable {
+    public var selected: [String]?
+    public var note: String?
+    public var text: String?
+    public var source: String
+
+    public init(selected: [String]?, note: String?, text: String?, source: String) {
+        self.selected = selected
+        self.note = note
+        self.text = text
+        self.source = source
+    }
+}
+
+public struct Question: Codable, Identifiable, Hashable, Sendable {
+    public var id: Int64
+    public var sessionId: String
+    public var machine: String
+    public var cwd: String
+    public var project: String
+    public var question: String
+    public var header: String
+    public var options: [Option]
+    public var multiSelect: Bool
+    public var summary: String
+    public var attention: String
+    public var status: String
+    public var stale: Bool
+    public var answer: Answer?
+    public var createdAt: Date
+    public var answeredAt: Date?
+
+    public init(id: Int64, sessionId: String, machine: String, cwd: String, project: String, question: String,
+                header: String, options: [Option], multiSelect: Bool, summary: String, attention: String,
+                status: String, stale: Bool, answer: Answer?, createdAt: Date, answeredAt: Date?) {
+        self.id = id; self.sessionId = sessionId; self.machine = machine; self.cwd = cwd; self.project = project
+        self.question = question; self.header = header; self.options = options; self.multiSelect = multiSelect
+        self.summary = summary; self.attention = attention; self.status = status; self.stale = stale
+        self.answer = answer; self.createdAt = createdAt; self.answeredAt = answeredAt
+    }
+
+    public var isOpen: Bool { status == "open" }
+    /// "claudio · pc"
+    public var label: String { "\(project) · \(machine)" }
+}
+
+public struct ServerEvent: Codable, Sendable {
+    public var type: String
+    public var question: Question
+}
+
+public enum JSON {
+    public static let decoder: JSONDecoder = {
+        let d = JSONDecoder()
+        d.keyDecodingStrategy = .convertFromSnakeCase
+        d.dateDecodingStrategy = .custom { decoder in
+            let s = try decoder.singleValueContainer().decode(String.self)
+            if let date = parseDate(s) { return date }
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "bad date \(s)"))
+        }
+        return d
+    }()
+
+    public static let encoder: JSONEncoder = {
+        let e = JSONEncoder()
+        e.keyEncodingStrategy = .convertToSnakeCase
+        return e
+    }()
+
+    /// Go writes RFC 3339 with nanoseconds ("2026-12-20T12:00:00.123456789Z") or without.
+    public static func parseDate(_ s: String) -> Date? {
+        let withFraction = ISO8601DateFormatter()
+        withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = withFraction.date(from: s) { return d }
+        return ISO8601DateFormatter().date(from: s)
+    }
+}
