@@ -8,6 +8,7 @@ struct QuestionDetailView: View {
     @State private var draft = AnswerDraft()
     @State private var sending = false
     @State private var alert: String?
+    @State private var dismissOnAlert = false
 
     /// The live copy, so an answer from the terminal shows up while this screen is open.
     private var current: Question {
@@ -67,7 +68,9 @@ struct QuestionDetailView: View {
         }
         .navigationTitle(current.header)
         .alert(alert ?? "", isPresented: Binding(get: { alert != nil }, set: { if !$0 { alert = nil } })) {
-            Button("OK") { dismiss() }
+            Button("OK") {
+                if dismissOnAlert { dismiss() }
+            }
         }
     }
 
@@ -78,9 +81,11 @@ struct QuestionDetailView: View {
             switch try await store.send(draft, for: current) {
             case .saved: dismiss()
             case .alreadyAnswered(let q):
+                dismissOnAlert = true
                 alert = "Already answered (\(q.answer.map(AnswerSummary.text) ?? "")). Your answer was not sent."
             }
         } catch {
+            dismissOnAlert = false
             alert = error.localizedDescription
         }
     }

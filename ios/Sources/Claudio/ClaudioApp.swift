@@ -2,30 +2,36 @@ import SwiftUI
 import ClaudioCore
 
 public struct ClaudioRootView: View {
-    @AppStorage("serverURL") private var serverURL = "http://192.168.1.1:4610"
-    @State private var store: InboxStore?
+    private static let defaultServerURLString = "http://192.168.1.1:4610"
+    private static let defaultServerURL = URL(string: defaultServerURLString)!
 
-    public init() {}
+    @AppStorage("serverURL") private var serverURL = defaultServerURLString
+    @State private var store: InboxStore
 
-    public var body: some View {
-        Group {
-            if let store {
-                InboxView().environment(store)
-                    .task(id: serverURL) { await store.run() }
-            } else {
-                ProgressView()
-            }
-        }
-        .onAppear { makeStore() }
-        .onChange(of: serverURL) { makeStore() }
+    public init() {
+        let saved = UserDefaults.standard.string(forKey: "serverURL") ?? Self.defaultServerURLString
+        _store = State(initialValue: InboxStore(serverURL: Self.validatedURL(saved) ?? Self.defaultServerURL))
     }
 
-    private func makeStore() {
-        guard let url = URL(string: serverURL) else { return }
-        if let store {
-            store.serverURL = url
-        } else {
-            store = InboxStore(serverURL: url)
+    public var body: some View {
+        InboxView()
+            .environment(store)
+            .task(id: store.serverURL) { await store.run() }
+            .onChange(of: serverURL) { updateStoreURL() }
+    }
+
+    private func updateStoreURL() {
+        guard let url = Self.validatedURL(serverURL) else { return }
+        store.serverURL = url
+    }
+
+    private static func validatedURL(_ raw: String) -> URL? {
+        guard let url = URL(string: raw),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = url.host, !host.isEmpty else {
+            return nil
         }
+        return url
     }
 }

@@ -17,9 +17,14 @@ struct APIClient: Sendable {
     var baseURL: URL
 
     func questions(status: String) async throws -> [Question] {
-        var comps = URLComponents(url: baseURL.appending(path: "api/questions"), resolvingAgainstBaseURL: false)!
+        guard var comps = URLComponents(url: baseURL.appending(path: "api/questions"), resolvingAgainstBaseURL: false) else {
+            throw APIError(message: "invalid server URL")
+        }
         comps.queryItems = [URLQueryItem(name: "status", value: status)]
-        let (data, response) = try await URLSession.shared.data(from: comps.url!)
+        guard let url = comps.url else {
+            throw APIError(message: "invalid server URL")
+        }
+        let (data, response) = try await URLSession.shared.data(from: url)
         try check(response, data)
         return try JSON.decoder.decode([Question].self, from: data)
     }
@@ -39,9 +44,14 @@ struct APIClient: Sendable {
 
     /// Streams server events until the socket closes or fails.
     func events() -> AsyncThrowingStream<ServerEvent, Error> {
-        var comps = URLComponents(url: baseURL.appending(path: "ws"), resolvingAgainstBaseURL: false)!
+        guard var comps = URLComponents(url: baseURL.appending(path: "ws"), resolvingAgainstBaseURL: false) else {
+            return AsyncThrowingStream { $0.finish(throwing: APIError(message: "invalid server URL")) }
+        }
         comps.scheme = comps.scheme == "https" ? "wss" : "ws"
-        let task = URLSession.shared.webSocketTask(with: comps.url!)
+        guard let url = comps.url else {
+            return AsyncThrowingStream { $0.finish(throwing: APIError(message: "invalid server URL")) }
+        }
+        let task = URLSession.shared.webSocketTask(with: url)
         return AsyncThrowingStream { continuation in
             task.resume()
             let reader = Task {
