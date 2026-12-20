@@ -1,0 +1,145 @@
+package proxy
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"claudio/internal/model"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// Options tune the ask_question wait loop.
+type Options struct {
+	// PollEvery is how long each long-poll lasts; a progress ping follows each one.
+	PollEvery time.Duration
+	// MaxBlock is how long one ask_question call may block before it returns
+	// pending=true. It must stay under Claude Code's MCP_TOOL_TIMEOUT (about 28 h by default).
+	MaxBlock time.Duration
+}
+
+// AskInput is the ask_question argument.
+type AskInput struct {
+	Questions []model.QuestionInput `json:"questions" jsonschema:"1 to 4 questions; each becomes its own inbox card"`
+	Summary   string                `json:"summary" jsonschema:"2-4 sentences on the current step only, so the user can answer without the terminal"`
+	Attention string                `json:"attention,omitempty" jsonschema:"silent (default), badge or buzz"`
+}
+
+// AnswerOut is one answered question as Claude sees it.
+type AnswerOut struct {
+	ID       int64    `json:"id"`
+	Question string   `json:"question"`
+	Selected []string `json:"selected,omitempty"`
+	Note     string   `json:"note,omitempty"`
+	Text     string   `json:"text,omitempty"`
+	Source   string   `json:"source"`
+}
+
+// AskOutput is the ask_question result.
+type AskOutput struct {
+	Answers []AnswerOut `json:"answers"`
+	Pending bool        `json:"pending"`
+	Message string      `json:"message,omitempty"`
+}
+
+// RecordInput is the record_answer argument.
+type RecordInput struct {
+	QuestionID int64    `json:"question_id" jsonschema:"the inbox card id shown when the question was asked"`
+	Selected   []string `json:"selected,omitempty" jsonschema:"option labels the user chose"`
+	Note       string   `json:"note,omitempty" jsonschema:"comment added to the chosen option"`
+	Text       string   `json:"text,omitempty" jsonschema:"free-text answer when no option fits"`
+}
+
+// RecordOutput is the record_answer result.
+type RecordOutput struct {
+	Recorded bool      `json:"recorded"`
+	Conflict bool      `json:"conflict"`
+	Answer   AnswerOut `json:"answer"`
+	Message  string    `json:"message,omitempty"`
+}
+
+// OpenOutput is the open_questions result.
+type OpenOutput struct {
+	Questions []model.Question `json:"questions"`
+}
+
+const askDescription = `Ask the user one or more questions through their Claudio inbox (phone and Mac app) and wait for the answers. Use this instead of AskUserQuestion for every question to the user.
+Before calling, print each question with its options in the terminal and say you are waiting on the inbox. The call blocks until the user answers every question, from the app or the terminal. Do not continue the task until it returns.
+If the user types an answer in the terminal while you wait, call record_answer with that card's id.
+Each answer has selected option labels, an optional note, or free text instead of an option; follow it exactly. Never answer for the user.
+If the result has pending=true, call ask_question again with exactly the same questions: it reattaches to the same cards.
+After a restart or resume, if an earlier ask_question has no result, call it again with the same questions: answered cards come back at once.`
+
+// Register adds ask_question, record_answer and open_questions to s.
+func Register(s *mcp.Server, c *Client, opt Options) {
+	mcp.AddTool(s, &mcp.Tool{Name: "ask_question", Description: askDescription}, func(ctx context.Context, req *mcp.CallToolRequest, in AskInput) (*mcp.CallToolResult, AskOutput, error) {
+		out, err := ask(ctx, req, c, opt, in)
+		return nil, out, err
+	})
+	mcp.AddTool(s, &mcp.Tool{Name: "record_answer", Description: "Record an answer the user typed in the terminal for an open inbox card. The first answer wins: if the app answered first, the result has conflict=true and the app's answer, which is the one to follow."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in RecordInput) (*mcp.CallToolResult, RecordOutput, error) {
+			q, conflict, err := c.Answer(ctx, in.QuestionID, model.Answer{Selected: in.Selected, Note: in.Note, Text: in.Text, Source: "terminal"})
+			if err != nil {
+				return nil, RecordOutput{}, err
+			}
+			out := RecordOutput{Recorded: !conflict, Conflict: conflict, Answer: answerOut(q)}
+			if conflict {
+				out.Message = "The user already answered this card in the app; use that answer."
+			}
+			return nil, out, nil
+		})
+	mcp.AddTool(s, &mcp.Tool{Name: "open_questions", Description: "List this project's open inbox cards and those answered in the last 24 hours, for this machine. Use after a resume to find questions you were waiting on."},
+		func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, OpenOutput, error) {
+			qs, err := c.Mine(ctx)
+			if qs == nil {
+				qs = []model.Question{}
+			}
+			return nil, OpenOutput{Questions: qs}, err
+		})
+}
+
+func ask(ctx context.Context, req *mcp.CallToolRequest, c *Client, opt Options, in AskInput) (AskOutput, error) {
+	if len(in.Questions) == 0 {
+		return AskOutput{}, fmt.Errorf("at least one question is required")
+	}
+	qs, err := c.Ask(ctx, in.Summary, in.Attention, in.Questions)
+	if err != nil {
+		return AskOutput{}, err
+	}
+	ids := make([]int64, len(qs))
+	for i, q := range qs {
+		ids[i] = q.ID
+	}
+	token := req.Params.GetProgressToken()
+	deadline := time.Now().Add(opt.MaxBlock)
+	for n := 1; ; n++ {
+		done, answered, err := c.Wait(ctx, ids, opt.PollEvery)
+		if err != nil {
+			return AskOutput{}, err
+		}
+		if done {
+			out := AskOutput{}
+			for _, q := range answered {
+				out.Answers = append(out.Answers, answerOut(q))
+			}
+			return out, nil
+		}
+		if time.Now().After(deadline) {
+			return AskOutput{Pending: true, Message: fmt.Sprintf("Still waiting on inbox cards %v. Call ask_question again with the same questions to keep waiting.", ids)}, nil
+		}
+		if token != nil {
+			req.Session.NotifyProgress(ctx, &mcp.ProgressNotificationParams{
+				ProgressToken: token, Progress: float64(n), Message: fmt.Sprintf("waiting on inbox cards %v", ids),
+			})
+		}
+	}
+}
+
+func answerOut(q model.Question) AnswerOut {
+	out := AnswerOut{ID: q.ID, Question: q.Question}
+	if q.Answer != nil {
+		out.Selected, out.Note, out.Text, out.Source = q.Answer.Selected, q.Answer.Note, q.Answer.Text, q.Answer.Source
+	}
+	return out
+}
