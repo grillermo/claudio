@@ -30,7 +30,6 @@ targets:
         UILaunchScreen: {}
         NSLocalNetworkUsageDescription: Claudio talks to your inbox server on the home network.
         NSAppTransportSecurity:
-          NSAllowsLocalNetworking: true
           NSAllowsArbitraryLoads: true
         ClaudioOTAManifestURL: $(CLAUDIO_OTA_MANIFEST_URL)
     dependencies:
