@@ -1,0 +1,92 @@
+# M1 End-to-End Results with Real Claude Code Sessions
+
+- **Date:** 2026-12-20
+- **Claude Code version:** `2.1.346 (Claude Code)` (`/home/grillermo/.local/share/mise/installs/claude/latest/claude`)
+- **Invocation wrapper:** `clauto --no-tmux` (zsh function wrapping `claude --auto` -> `cswap run hola@grillermo.com -- --dangerously-skip-permissions`; `--no-tmux` used so headless runs keep stdout attached and Step 4 runs inside the explicit `claudio-e2e` tmux session)
+- **Model:** `--model haiku` (Haiku 5.5)
+- **Proxy:** `/tmp/claudio-e2e/claudio-proxy` -> `CLAUDIO_URL=http://192.168.1.1:4610`, `CLAUDIO_MACHINE=pc-e2e`
+
+## Environment / CLI Notes
+
+1. In Claude Code `2.1.346`, `--disallowedTools` is variadic and consumes trailing positional arguments unless `--` is placed before the prompt string.
+2. Because `clauto` routes through `cswap`, session JSONL transcripts are stored under `~/.local/share/claude-swap/sessions/1-hola_grillermo.com/projects/...` rather than `~/.claude/projects/...`.
+3. A preliminary run in `/tmp/claudio-e2e` (without `--no-tmux`) opened card `id=1` (`Which color do you prefer?`) which was answered during cleanup; a subsequent headless run in the same `cwd` with the same question immediately received that cached answer (`Red`), confirming `(machine, cwd, question)` deduplication. Steps 2 and 4 therefore used fresh working directories (`/tmp/claudio-e2e/step2` and `/tmp/claudio-e2e/step4`) so each created a fresh open card.
+
+---
+
+## Step 2: Headless Round Trip (>2-minute wait)
+
+**Result: PASS**
+
+- **Working directory:** `/tmp/claudio-e2e/step2`
+- **Command:**
+  ```bash
+  clauto --no-tmux -p --model haiku \
+    --mcp-config /tmp/claudio-e2e/mcp.json --strict-mcp-config \
+    --allowedTools mcp__claudio__ask_question \
+    --disallowedTools AskUserQuestion \
+    -- "Ask me, with the claudio ask_question tool, which color I prefer (options Red, Blue), with a one-sentence summary. Then print exactly the answer you got."
+  ```
+- **Card created:** `id=2`, `session_id=9911ff06b1358df8`, `status=open`, `created_at=2026-12-20T16:46:58.911-06:00`
+- **Wait duration:** Waited >150s past detection (`~176.6s` from card creation) without timing out; Claude remained blocked in `ask_question` past the 2-minute mark.
+- **Answer posted:** `POST /api/questions/2/answer` at `2026-12-20T16:49:55.549-06:00` with `{"selected":["Blue"],"note":"navy","source":"app"}`
+- **Process exit:** Exited `0` in `3m2s` (~1s after answer was posted).
+- **Output (`run1.txt`):**
+  ```text
+  ```
+  Blue
+  ```
+
+  Note from the answer: navy
+  ```
+
+---
+
+## Step 3: Kill and Resume (Deduplication + Instant Stored Answer)
+
+**Result: PASS**
+
+- **Working directory:** `/tmp/claudio-e2e`
+- **Initial run:** Started headless `clauto --no-tmux -p` asking `"which size I prefer (options S, L)"`.
+- **Card created:** `id=3`, `session_id=a5db110736c44d71`, `question="Which size do you prefer: S or L?"`, `created_at=2026-12-20T16:50:15.677-06:00`.
+- **Kill:** Killed the headless Claude process (verified no `claudio-proxy` running) while card `id=3` was open.
+- **Answer posted while dead:** `POST /api/questions/3/answer` at `2026-12-20T16:50:40.533-06:00` with `{"selected":["L"],"source":"app"}`.
+- **Resumed session ID:** `a5ee80dc-00c0-47fc-8c6d-ab61c0fb81c8` (from `~/.local/share/claude-swap/sessions/1-hola_grillermo.com/projects/-tmp-claudio-e2e/a5ee80dc-00c0-47fc-8c6d-ab61c0fb81c8.jsonl`).
+- **Resume command:**
+  ```bash
+  clauto --no-tmux -p --resume a5ee80dc-00c0-47fc-8c6d-ab61c0fb81c8 \
+    --model haiku --mcp-config mcp.json --strict-mcp-config \
+    --allowedTools mcp__claudio__ask_question -- "Continue."
+  ```
+- **Observed behavior:**
+  - Claude called `ask_question` again, received the stored answer `L` immediately, and exited `0` in <10s.
+  - Output (`run3b.txt`): `L`
+  - `GET /api/questions?status=open` returned `[]` (no duplicate card created).
+  - `GET /api/questions?status=answered` showed card `id=3` updated to `session_id=b32c0ed5346989c2` with the existing answer `{"selected":["L"],"source":"app"}`.
+
+---
+
+## Step 4: Interactive Session and Terminal Answer (>3-minute wait)
+
+**Result: PASS**
+
+- **Working directory:** `/tmp/claudio-e2e/step4` (inside tmux session `claudio-e2e`)
+- **Command in tmux:** `clauto --no-tmux --model haiku --mcp-config /tmp/claudio-e2e/mcp.json --strict-mcp-config`
+- **Prompt sent:** `Ask me, using the claudio ask_question tool (not AskUserQuestion), which color I prefer (options Red, Blue), with a one-sentence summary. Then print the answer you got.`
+- **Card created:** `id=4`, `session_id=1336c0c67cc38b2d`, `question="Which color do you prefer, Red or Blue?"`, `created_at=2026-12-20T16:51:41.853-06:00`.
+- **Wait duration:** Waited 180s after card detection (`~202s` from card creation). At `16:55:04-06:00`, the pane showed `Working · 3m 22s…` (and `1 background task` in the status bar), confirming the pending `ask_question` call outlived both the 2-minute and 3-minute marks.
+- **Terminal input sent:** `I answer in the terminal: Red` + Enter at `16:55:04-06:00`.
+- **Observed behavior:**
+  - Interactive Claude accepted the terminal message while `ask_question` was pending, called `record_answer` on card `id=4` (`Called claudio 3 times`), which resolved card `id=4` on the server at `2026-12-20T16:55:09.272-06:00` with `{"selected":["Red"],"source":"terminal"}`, and unblocked the pending `ask_question` call.
+  - `GET /api/questions?status=open` returned `[]`.
+  - `GET /api/questions?status=answered` showed card `id=4` with `status="answered"`, `answer={"selected":["Red"],"source":"terminal"}`.
+  - Final pane output (`✻ Baked for 3m 33s`):
+    ```text
+    The answer you gave in the terminal, Red, was recorded on inbox card 4, and
+    the pending ask_question call returned:
+
+    {"answers":[{"id":4,"question":"Which color do you prefer, Red or
+    Blue?","selected":["Red"],"source":"terminal"}],"pending":false}
+
+    Your preferred color is Red.
+    ```
