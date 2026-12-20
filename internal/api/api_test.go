@@ -166,3 +166,71 @@ func TestListOpen(t *testing.T) {
 		t.Fatalf("got %+v", qs)
 	}
 }
+
+type fakeNotifier struct {
+	created chan int
+	badges  chan int
+}
+
+func (f *fakeNotifier) NotifyCreated(_ context.Context, created []model.Question, openCount int) {
+	f.created <- openCount
+}
+
+func (f *fakeNotifier) NotifyBadge(_ context.Context, openCount int) {
+	f.badges <- openCount
+}
+
+func TestRegisterAndDeleteDevice(t *testing.T) {
+	srv := newServer(t)
+	resp := post(t, srv.URL+"/api/devices", model.Device{Token: "tok123", Environment: "production", Platform: "ios"})
+	resp.Body.Close()
+	if resp.StatusCode != 204 {
+		t.Fatalf("want 204, got %d", resp.StatusCode)
+	}
+	bad := post(t, srv.URL+"/api/devices", model.Device{Token: "tok123", Environment: "bogus", Platform: "ios"})
+	bad.Body.Close()
+	if bad.StatusCode != 422 {
+		t.Fatalf("want 422, got %d", bad.StatusCode)
+	}
+	req, _ := http.NewRequest("DELETE", srv.URL+"/api/devices/tok123", nil)
+	del, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	del.Body.Close()
+	if del.StatusCode != 204 {
+		t.Fatalf("want 204, got %d", del.StatusCode)
+	}
+}
+
+func TestAskAndAnswerTriggerNotifier(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "notify.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	n := &fakeNotifier{created: make(chan int, 4), badges: make(chan int, 4)}
+	srv := httptest.NewServer((&Server{Store: st, Hub: hub.New(), Notifier: n, MaxWait: 5 * time.Second}).Handler())
+	t.Cleanup(srv.Close)
+
+	q := askOne(t, srv)
+	select {
+	case count := <-n.created:
+		if count != 1 {
+			t.Fatalf("want openCount=1, got %d", count)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Notifier.NotifyCreated not called")
+	}
+
+	resp := post(t, fmt.Sprintf("%s/api/questions/%d/answer", srv.URL, q.ID), model.Answer{Selected: []string{"Red"}, Source: "terminal"})
+	resp.Body.Close()
+	select {
+	case count := <-n.badges:
+		if count != 0 {
+			t.Fatalf("want openCount=0, got %d", count)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Notifier.NotifyBadge not called")
+	}
+}

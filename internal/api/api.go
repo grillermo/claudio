@@ -19,10 +19,17 @@ import (
 	"github.com/coder/websocket/wsjson"
 )
 
+// Notifier sends push notifications asynchronously after state changes.
+type Notifier interface {
+	NotifyCreated(ctx context.Context, created []model.Question, openCount int)
+	NotifyBadge(ctx context.Context, openCount int)
+}
+
 // Server holds the handlers' dependencies.
 type Server struct {
-	Store *store.Store
-	Hub   *hub.Hub
+	Store    *store.Store
+	Hub      *hub.Hub
+	Notifier Notifier
 	// MaxWait caps one long-poll on /api/wait.
 	MaxWait time.Duration
 }
@@ -35,9 +42,35 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/questions", s.ask)
 	mux.HandleFunc("GET /api/questions", s.list)
 	mux.HandleFunc("POST /api/questions/{id}/answer", s.answer)
+	mux.HandleFunc("POST /api/devices", s.registerDevice)
+	mux.HandleFunc("DELETE /api/devices/{token}", s.deleteDevice)
 	mux.HandleFunc("GET /api/wait", s.wait)
 	mux.HandleFunc("GET /ws", s.ws)
 	return mux
+}
+
+func (s *Server) registerDevice(w http.ResponseWriter, r *http.Request) {
+	var d model.Device
+	if !readJSON(w, r, &d) {
+		return
+	}
+	err := s.Store.RegisterDevice(d)
+	switch {
+	case errors.Is(err, store.ErrInvalidDevice):
+		writeErr(w, 422, err.Error())
+	case err != nil:
+		writeErr(w, 500, err.Error())
+	default:
+		w.WriteHeader(204)
+	}
+}
+
+func (s *Server) deleteDevice(w http.ResponseWriter, r *http.Request) {
+	if err := s.Store.DeleteDevice(r.PathValue("token")); err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	w.WriteHeader(204)
 }
 
 func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
@@ -72,6 +105,15 @@ func (s *Server) ask(w http.ResponseWriter, r *http.Request) {
 	}
 	for i := range created {
 		s.Hub.Publish(model.Event{Type: "question.created", Question: &created[i]})
+	}
+	if s.Notifier != nil && len(created) > 0 {
+		if openCount, err := s.Store.OpenCount(); err == nil {
+			go func(cards []model.Question, n int) {
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				s.Notifier.NotifyCreated(ctx, cards, n)
+			}(created, openCount)
+		}
 	}
 	writeJSON(w, 200, all)
 }
@@ -120,6 +162,15 @@ func (s *Server) answer(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 	default:
 		s.Hub.Publish(model.Event{Type: "question.updated", Question: &q})
+		if s.Notifier != nil {
+			if openCount, err := s.Store.OpenCount(); err == nil {
+				go func(n int) {
+					ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+					defer cancel()
+					s.Notifier.NotifyBadge(ctx, n)
+				}(openCount)
+			}
+		}
 		writeJSON(w, 200, q)
 	}
 }
