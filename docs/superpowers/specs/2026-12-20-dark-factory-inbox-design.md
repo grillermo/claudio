@@ -18,3 +18,7 @@ Source: Personal Dark Factory design v2 (pasted 2026-12-20).
 10. The Swift app is one SwiftUI multiplatform target (iOS + native macOS). — User chose "SwiftUI multiplatform".
 11. Helpers run as headless `claude -p` on the machine that owns the session, in its repo, with read-only tools. — User chose "claude -p on asking machine".
 12. The public MCP endpoint lives at claudio.chiq.me. — User-provided hostname.
+13. The card summary is written by the asking session and sent with the question. — User chose "The asking session"; no extra model call.
+14. The skill sets the attention level per prompt; silent by default. — User chose "The skill, per prompt".
+15. The Swift app has no login; the server listens only on Tailscale and the LAN. — User chose "Tailscale is enough".
+16. The claude.ai custom connector (public MCP endpoint, Cloudflare Tunnel, OAuth) is out of scope for now. Nothing is publicly exposed, so claudio.chiq.me is parked. — User: "let's drop the claude.ai MCP work for now".
