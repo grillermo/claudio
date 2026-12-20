@@ -1,0 +1,11 @@
+// Settings that identify whoever builds and signs the app. These defaults keep a
+// fresh clone building; Config/Local.xcconfig (gitignored) overrides them.
+CLAUDIO_BUNDLE_ID = com.grillermo.claudio
+DEVELOPMENT_TEAM =
+PRODUCT_BUNDLE_IDENTIFIER = $(CLAUDIO_BUNDLE_ID)
+
+// ./deploy passes the OTA manifest URL on the xcodebuild command line (an xcconfig
+// reads the // in a URL as a comment). Other builds leave it empty.
+CLAUDIO_OTA_MANIFEST_URL =
+
+#include? "Local.xcconfig"

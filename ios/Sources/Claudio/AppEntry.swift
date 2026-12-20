@@ -1,8 +1,45 @@
 import SwiftUI
+#if canImport(UIKit)
+import ClaudioCore
+import UIKit
+
+final class ClaudioAppDelegate: NSObject, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        application.shortcutItems = AppQuickAction.available(infoDictionary: Bundle.main.infoDictionary).map {
+            UIApplicationShortcutItem(
+                type: $0.rawValue,
+                localizedTitle: "Install Latest",
+                localizedSubtitle: nil,
+                icon: UIApplicationShortcutIcon(systemImageName: "arrow.down.app")
+            )
+        }
+        return true
+    }
+
+    func application(
+        _ application: UIApplication,
+        configurationForConnecting connectingSceneSession: UISceneSession,
+        options: UIScene.ConnectionOptions
+    ) -> UISceneConfiguration {
+        let config = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
+        if connectingSceneSession.role == .windowApplication {
+            config.delegateClass = AppQuickActionSceneDelegate.self
+        }
+        return config
+    }
+}
+#endif
 
 // xtool builds the app from the library product; this is its entry point.
 @main
 struct ClaudioApp: App {
+    #if canImport(UIKit)
+    @UIApplicationDelegateAdaptor(ClaudioAppDelegate.self) private var appDelegate
+    #endif
+
     var body: some Scene {
         WindowGroup { ClaudioRootView() }
     }

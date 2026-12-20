@@ -1,0 +1,55 @@
+# Xcode project for ./deploy (ad hoc builds on a Mac) and, in M4, the macOS app.
+# Generated: run `xcodegen` in ios/ after editing; Claudio.xcodeproj is not tracked.
+# The code lives in the Swift package next to this file (Package.swift), which the
+# PC builds with xtool. The app target only links the package's Claudio library,
+# whose AppEntry.swift holds @main. The target is named ClaudioiOS so its module
+# doesn't clash with the package's Claudio module; the app is still Claudio.app.
+name: Claudio
+options:
+  deploymentTarget:
+    iOS: "18.0"
+packages:
+  ClaudioPackage:
+    path: .
+targets:
+  ClaudioiOS:
+    type: application
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - App
+    configFiles:
+      Debug: Config/Claudio.xcconfig
+      Release: Config/Claudio.xcconfig
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Claudio
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        NSLocalNetworkUsageDescription: Claudio talks to your inbox server on the home network.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+          NSAllowsArbitraryLoads: true
+        ClaudioOTAManifestURL: $(CLAUDIO_OTA_MANIFEST_URL)
+    dependencies:
+      - package: ClaudioPackage
+        product: Claudio
+    settings:
+      base:
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_STYLE: Automatic
+        PRODUCT_NAME: Claudio
+        PRODUCT_MODULE_NAME: ClaudioiOS
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "6.0"
+schemes:
+  Claudio:
+    build:
+      targets:
+        ClaudioiOS: all
+    archive:
+      config: Release
