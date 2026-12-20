@@ -56,7 +56,7 @@ type Service struct {
 
 // NotifyCreated sends pushes for each newly created card according to its attention level.
 func (s *Service) NotifyCreated(ctx context.Context, created []model.Question, openCount int) {
-	if s == nil || s.Sender == nil || len(created) == 0 {
+	if s == nil || s.Sender == nil || s.Store == nil || len(created) == 0 {
 		return
 	}
 	devices, err := s.Store.ListDevices()
@@ -78,7 +78,7 @@ func (s *Service) NotifyCreated(ctx context.Context, created []model.Question, o
 
 // NotifyBadge pushes a quiet badge-count update (e.g. after a card is answered).
 func (s *Service) NotifyBadge(ctx context.Context, openCount int) {
-	if s == nil || s.Sender == nil {
+	if s == nil || s.Sender == nil || s.Store == nil {
 		return
 	}
 	devices, err := s.Store.ListDevices()
@@ -99,6 +99,10 @@ func (s *Service) sendAll(ctx context.Context, devices []model.Device, base *apn
 		resp, err := s.Sender.Push(ctx, d.Environment, &n)
 		if err != nil {
 			log.Printf("apns push (%s %s): %v", d.Environment, shortToken(d.Token), err)
+			continue
+		}
+		if resp == nil {
+			log.Printf("apns push (%s %s): empty response", d.Environment, shortToken(d.Token))
 			continue
 		}
 		if !resp.Sent() {
