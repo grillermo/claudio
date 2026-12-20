@@ -37,7 +37,11 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any, okC
 	if body != nil {
 		payload, _ = json.Marshal(body)
 	}
-	backoff := time.Second
+	maxBackoff := c.MaxBackoff
+	if maxBackoff <= 0 {
+		maxBackoff = 30 * time.Second
+	}
+	backoff := min(time.Second, maxBackoff)
 	for {
 		code, err := c.once(ctx, method, path, payload, out, okCodes)
 		if err == nil || errors.As(err, new(errPermanent)) {
@@ -48,7 +52,7 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any, okC
 			return 0, fmt.Errorf("%w (last error: %v)", ctx.Err(), err)
 		case <-time.After(backoff):
 		}
-		backoff = min(backoff*2, c.MaxBackoff)
+		backoff = min(backoff*2, maxBackoff)
 	}
 }
 
@@ -110,7 +114,7 @@ func (c *Client) Wait(ctx context.Context, ids []int64, timeout time.Duration) (
 		Done      bool             `json:"done"`
 		Questions []model.Question `json:"questions"`
 	}
-	path := fmt.Sprintf("/api/wait?ids=%s&timeout=%d", strings.Join(parts, ","), int(timeout.Seconds()))
+	path := fmt.Sprintf("/api/wait?ids=%s&timeout=%d", strings.Join(parts, ","), max(1, int(timeout.Seconds())))
 	_, err := c.do(ctx, "GET", path, nil, &out)
 	return out.Done, out.Questions, err
 }
