@@ -19,6 +19,7 @@ echo "==> go build"
 mkdir -p bin data
 go build -o bin/claudio-server ./cmd/claudio-server
 
+serve_load_env
 serve_pane web "$PORT" "./bin/claudio-server -addr 127.0.0.1:$PORT -db data/claudio.db" /health
 serve_record_deploy
 serve_attach
