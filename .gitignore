@@ -1,0 +1,11 @@
+/bin/
+/data/
+/ios/.build/
+/ios/xtool/
+/ios/.bsp/
+/ios/.gen/
+/ios/Claudio.xcodeproj/
+/ios/Config/Local.xcconfig
+/ios/.env
+/log/
+.env
