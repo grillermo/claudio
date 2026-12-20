@@ -1,0 +1,28 @@
+import Foundation
+import Testing
+import ClaudioCore
+
+@Suite struct PushPayloadTests {
+    @Test func parsesQuestionIDFromIntAndInt64AndNSNumber() {
+        #expect(PushPayload.questionID(from: ["question_id": 42]) == 42)
+        #expect(PushPayload.questionID(from: ["question_id": Int64(99)]) == 99)
+        #expect(PushPayload.questionID(from: ["question_id": NSNumber(value: 7)]) == 7)
+        #expect(PushPayload.questionID(from: ["question_id": "12"]) == 12)
+        #expect(PushPayload.questionID(from: [:]) == nil)
+        #expect(PushPayload.questionID(from: ["question_id": "nope"]) == nil)
+    }
+
+    @Test func formatsDeviceTokenHexLowercase() {
+        let data = Data([0x0A, 0xBC, 0x00, 0xFF])
+        #expect(PushPayload.hexToken(from: data) == "0abc00ff")
+    }
+
+    @Test func encodesDeviceRegistration() throws {
+        let reg = DeviceRegistration(token: "0abc00ff", environment: "production", platform: "ios")
+        let data = try JSON.encoder.encode(reg)
+        let s = String(decoding: data, as: UTF8.self)
+        #expect(s.contains("\"token\":\"0abc00ff\""))
+        #expect(s.contains("\"environment\":\"production\""))
+        #expect(s.contains("\"platform\":\"ios\""))
+    }
+}
