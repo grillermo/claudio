@@ -75,3 +75,10 @@ const (
 	// ReattachWindow is how long an answered question can be picked up again by an identical ask.
 	ReattachWindow = 24 * time.Hour
 )
+
+// Device is an APNs-registered client device.
+type Device struct {
+	Token       string `json:"token"`
+	Environment string `json:"environment"` // "sandbox" or "production"
+	Platform    string `json:"platform"`    // "ios" or "macos"
+}

@@ -25,6 +25,9 @@ var ErrNotFound = errors.New("question not found")
 // ErrInvalidAnswer is returned by Answer when the answer fails validation.
 var ErrInvalidAnswer = errors.New("invalid answer")
 
+// ErrInvalidDevice is returned by RegisterDevice when the device fails validation.
+var ErrInvalidDevice = errors.New("invalid device")
+
 // Store wraps the SQLite database. Now is replaceable in tests.
 type Store struct {
 	db  *sql.DB
@@ -56,6 +59,13 @@ CREATE TABLE IF NOT EXISTS questions (
 );
 CREATE INDEX IF NOT EXISTS questions_status ON questions(status);
 CREATE INDEX IF NOT EXISTS questions_reattach ON questions(machine, cwd, question);
+CREATE TABLE IF NOT EXISTS devices (
+	token TEXT PRIMARY KEY,
+	environment TEXT NOT NULL,
+	platform TEXT NOT NULL,
+	created_at INTEGER NOT NULL,
+	updated_at INTEGER NOT NULL
+);
 `
 
 // Open opens (and creates) the database at path.
@@ -198,6 +208,57 @@ func (s *Store) List(status string, limit int) ([]model.Question, error) {
 func (s *Store) ForSession(machine, cwd string) ([]model.Question, error) {
 	return s.query(`WHERE q.machine=? AND q.cwd=? AND (q.status='open' OR q.answered_at >= ?) ORDER BY q.id ASC`,
 		machine, cwd, s.Now().Add(-model.ReattachWindow).UnixMilli())
+}
+
+// RegisterDevice upserts a push device token.
+func (s *Store) RegisterDevice(d model.Device) error {
+	d.Token = strings.TrimSpace(d.Token)
+	if d.Token == "" {
+		return fmt.Errorf("%w: token required", ErrInvalidDevice)
+	}
+	if d.Environment != "sandbox" && d.Environment != "production" {
+		return fmt.Errorf("%w: environment must be sandbox or production", ErrInvalidDevice)
+	}
+	if d.Platform != "ios" && d.Platform != "macos" {
+		return fmt.Errorf("%w: platform must be ios or macos", ErrInvalidDevice)
+	}
+	now := s.Now().UnixMilli()
+	_, err := s.db.Exec(`INSERT INTO devices(token, environment, platform, created_at, updated_at)
+		VALUES(?,?,?,?,?)
+		ON CONFLICT(token) DO UPDATE SET environment=excluded.environment, platform=excluded.platform, updated_at=excluded.updated_at`,
+		d.Token, d.Environment, d.Platform, now, now)
+	return err
+}
+
+// ListDevices returns all registered push devices.
+func (s *Store) ListDevices() ([]model.Device, error) {
+	rows, err := s.db.Query(`SELECT token, environment, platform FROM devices ORDER BY updated_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.Device
+	for rows.Next() {
+		var d model.Device
+		if err := rows.Scan(&d.Token, &d.Environment, &d.Platform); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// DeleteDevice removes a push device token (e.g. when APNs reports it invalid).
+func (s *Store) DeleteDevice(token string) error {
+	_, err := s.db.Exec(`DELETE FROM devices WHERE token=?`, token)
+	return err
+}
+
+// OpenCount returns the number of currently open questions.
+func (s *Store) OpenCount() (int, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM questions WHERE status='open'`).Scan(&n)
+	return n, err
 }
 
 func (s *Store) query(where string, args ...any) ([]model.Question, error) {

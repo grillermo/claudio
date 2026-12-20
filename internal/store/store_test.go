@@ -139,3 +139,66 @@ func TestListAndForSession(t *testing.T) {
 		t.Fatalf("open=%d answered=%d mine=%d", len(open), len(answered), len(mine))
 	}
 }
+
+func TestRegisterListAndDeleteDevices(t *testing.T) {
+	s, _ := newStore(t)
+	d := model.Device{Token: "deadbeef01", Environment: "production", Platform: "ios"}
+	if err := s.RegisterDevice(d); err != nil {
+		t.Fatal(err)
+	}
+	// Upsert updates environment without duplicating the token.
+	d.Environment = "sandbox"
+	if err := s.RegisterDevice(d); err != nil {
+		t.Fatal(err)
+	}
+	devs, err := s.ListDevices()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(devs) != 1 || devs[0].Token != "deadbeef01" || devs[0].Environment != "sandbox" || devs[0].Platform != "ios" {
+		t.Fatalf("got %+v", devs)
+	}
+	if err := s.DeleteDevice("deadbeef01"); err != nil {
+		t.Fatal(err)
+	}
+	devs, err = s.ListDevices()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(devs) != 0 {
+		t.Fatalf("want 0 devices after delete, got %+v", devs)
+	}
+}
+
+func TestRegisterDeviceValidation(t *testing.T) {
+	s, _ := newStore(t)
+	bad := []model.Device{
+		{Token: "", Environment: "production", Platform: "ios"},
+		{Token: "abc", Environment: "staging", Platform: "ios"},
+		{Token: "abc", Environment: "production", Platform: "android"},
+	}
+	for _, d := range bad {
+		if err := s.RegisterDevice(d); !errors.Is(err, ErrInvalidDevice) {
+			t.Errorf("device %+v: want ErrInvalidDevice, got %v", d, err)
+		}
+	}
+}
+
+func TestOpenCount(t *testing.T) {
+	s, _ := newStore(t)
+	n, err := s.OpenCount()
+	if err != nil || n != 0 {
+		t.Fatalf("want 0, got %d (%v)", n, err)
+	}
+	q1, _, _ := s.Ask(ask("s1", "Q1"))
+	s.Ask(ask("s1", "Q2"))
+	if n, err = s.OpenCount(); err != nil || n != 2 {
+		t.Fatalf("want 2, got %d (%v)", n, err)
+	}
+	if _, err := s.Answer(q1[0].ID, model.Answer{Selected: []string{"Red"}, Source: "app"}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err = s.OpenCount(); err != nil || n != 1 {
+		t.Fatalf("want 1, got %d (%v)", n, err)
+	}
+}
