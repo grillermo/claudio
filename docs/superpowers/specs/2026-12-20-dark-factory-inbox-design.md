@@ -22,6 +22,10 @@ Source: Personal Dark Factory design v2 (pasted 2026-12-20).
 14. The skill sets the attention level per prompt; silent by default. — User chose "The skill, per prompt".
 15. The Swift app has no login; the server listens only on Tailscale and the LAN. — User chose "Tailscale is enough".
 16. The claude.ai custom connector (public MCP endpoint, Cloudflare Tunnel, OAuth) is out of scope for now. Nothing is publicly exposed, so claudio.chiq.me is parked. — User: "let's drop the claude.ai MCP work for now".
+17. Capture route A: an MCP `ask_question` tool served by a stdio proxy on each machine, which long-polls the Mac Mini with progress pings and reconnects. AskUserQuestion is denied in sessions. — User chose "A: MCP + proxy (Rec.)"; it supports free text and notes and survives restarts.
+18. A question can be answered from the app or from the terminal where it was asked. The first answer wins and the other side is marked answered. — User chose "Both, first wins".
+19. Every session uses the inbox: the proxy is installed globally and AskUserQuestion is denied everywhere. — User chose "All sessions".
+20. Run an empirical spike on long-blocking MCP calls before the plan. — User chose "Yes, run it now".
 
 ## Research findings (2026-12-20)
 
