@@ -14,3 +14,7 @@ Source: Personal Dark Factory design v2 (pasted 2026-12-20).
 6. Push and badges go through APNs directly from the Go server. — User chose "APNs direct".
 7. A session waits forever for its answer, surviving restarts and reconnects. — User chose "Forever"; overnight questions must not be lost.
 8. Answers can be: free text, an option plus a note, several options (multi-select), and thread replies before a final answer. — User selected all four.
+9. Thread replies are between you and helpers; the asking session only sees the final answer. — User chose "A helper only".
+10. The Swift app is one SwiftUI multiplatform target (iOS + native macOS). — User chose "SwiftUI multiplatform".
+11. Helpers run as headless `claude -p` on the machine that owns the session, in its repo, with read-only tools. — User chose "claude -p on asking machine".
+12. The public MCP endpoint lives at claudio.chiq.me. — User-provided hostname.
