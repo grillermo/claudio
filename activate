@@ -1,6 +1,6 @@
 #!/bin/sh
 # Run by git-sync after it lands new commits here, on every machine:
-# 1. Rebuild claudio-proxy and claudio into ~/.local/bin, since every machine runs sessions.
+# 1. Rebuild claudio-proxy, claudio, and claudio-runner into ~/.local/bin.
 # 2. Restart claudio-server, but only where it already runs (the Mac mini).
 # No login shell under git-sync, and tmux lives in Homebrew.
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/local/go/bin:$HOME/.local/bin:$PATH"
@@ -10,7 +10,9 @@ if command -v go >/dev/null 2>&1; then
 		go build -o "$HOME/.local/bin/claudio-proxy.new" ./cmd/claudio-proxy &&
 		mv "$HOME/.local/bin/claudio-proxy.new" "$HOME/.local/bin/claudio-proxy" &&
 		go build -o "$HOME/.local/bin/claudio.new" ./cmd/claudio &&
-		mv "$HOME/.local/bin/claudio.new" "$HOME/.local/bin/claudio" || exit 1
+		mv "$HOME/.local/bin/claudio.new" "$HOME/.local/bin/claudio" &&
+		go build -o "$HOME/.local/bin/claudio-runner.new" ./cmd/claudio-runner &&
+		mv "$HOME/.local/bin/claudio-runner.new" "$HOME/.local/bin/claudio-runner" || exit 1
 fi
 tmux has-session -t "=claudio" 2>/dev/null || exit 0
 exec ./serve
