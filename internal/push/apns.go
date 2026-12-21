@@ -95,6 +95,7 @@ func (s *Service) NotifyBadge(ctx context.Context, openCount int) {
 }
 
 // Task pushes keep under APNs's 4 KB payload limit, whatever a task's title or summary holds.
+// The limits count bytes as JSON encodes them (see truncate), not raw bytes.
 const (
 	maxTaskTitle = 200
 	maxTaskBody  = 1500
@@ -177,16 +178,37 @@ func orDefault(s, def string) string {
 	return s
 }
 
-// truncate cuts s to at most max bytes, on a rune boundary, ending in "…" when it cuts.
+// truncate cuts s so that its JSON encoding takes at most max bytes, on a rune boundary,
+// ending in "…" when it cuts. Counting encoded bytes matters: json.Marshal writes <, >, &
+// and control characters as 6 bytes, and quotes, backslashes and newlines as 2. Invalid
+// UTF-8 is replaced with U+FFFD first. Work is linear in max, not in len(s).
 func truncate(s string, max int) string {
-	if len(s) <= max {
-		return s
+	s = strings.ToValidUTF8(s, "\uFFFD")
+	budget := max - jsonLen('…') // where the cut must stop to leave room for the ellipsis
+	size, cut := 0, 0
+	for i, r := range s {
+		if size <= budget {
+			cut = i
+		}
+		size += jsonLen(r)
+		if size > max {
+			return s[:cut] + "…"
+		}
 	}
-	cut := max - len("…")
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
+	return s
+}
+
+// jsonLen is how many bytes encoding/json uses for r inside a string (control characters
+// other than \n, \r and \t are counted as the 6-byte \u00XX form, which never undercounts).
+func jsonLen(r rune) int {
+	switch {
+	case r == '"' || r == '\\' || r == '\n' || r == '\r' || r == '\t':
+		return 2
+	case r < 0x20 || r == '<' || r == '>' || r == '&' || r == 0x2028 || r == 0x2029:
+		return 6
+	default:
+		return utf8.RuneLen(r)
 	}
-	return s[:cut] + "…"
 }
 
 func (s *Service) sendAll(ctx context.Context, devices []model.Device, base *apns2.Notification) {

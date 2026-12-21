@@ -289,3 +289,39 @@ func TestServiceNotifyTaskTitlesProjectDoneWithProject(t *testing.T) {
 		t.Fatalf("unknown project should fall back to the task title: %+v", second)
 	}
 }
+
+func TestBuildTaskNotificationFitsAPNsLimitWhenEscaped(t *testing.T) {
+	// json.Marshal writes these as 6 bytes (< \u003c, ESC \u001b), 2 (newline) or 3 (\xff as U+FFFD; "a" keeps runs of it from collapsing into one).
+	for _, unit := range []string{"<", "\x1b", "\n", "\xffa", "\"", "&"} {
+		huge := strings.Repeat(unit, 5000)
+		task := model.Task{ID: 1, App: "claudio", Title: huge, Error: "x" + huge + "x"} // "x": orDefault trims surrounding whitespace
+		n := BuildTaskNotification(task, model.TaskEventNeedsReview, "", "topic")
+		if size := len(n.Payload.([]byte)); size > 4096 {
+			t.Fatalf("%q: payload is %d bytes, over 4096", unit, size)
+		}
+		_, alert := taskPayload(t, n)
+		for _, field := range []string{"title", "body"} {
+			got := alert[field].(string)
+			if !utf8.ValidString(got) || !strings.HasSuffix(got, "…") {
+				t.Fatalf("%q: %s should be valid UTF-8 ending in …: %q", unit, field, got[max(0, len(got)-10):])
+			}
+		}
+	}
+}
+
+func TestTruncateKeepsTextThatJustFits(t *testing.T) {
+	plain := strings.Repeat("a", maxTaskBody)
+	if got := truncate(plain, maxTaskBody); got != plain {
+		t.Fatalf("text of exactly %d plain bytes was cut to %d bytes", maxTaskBody, len(got))
+	}
+	if got := truncate(plain+"a", maxTaskBody); !strings.HasSuffix(got, "…") || len(got) > maxTaskBody {
+		t.Fatalf("one byte over should be cut: %d bytes", len(got))
+	}
+	// 250 "<" encode to 1500 bytes: fits exactly; 251 does not.
+	if got := truncate(strings.Repeat("<", 250), maxTaskBody); strings.HasSuffix(got, "…") {
+		t.Fatalf("250 escaped bytes fit exactly but were cut")
+	}
+	if got := truncate(strings.Repeat("<", 251), maxTaskBody); !strings.HasSuffix(got, "…") {
+		t.Fatalf("251 escaped bytes should be cut")
+	}
+}
