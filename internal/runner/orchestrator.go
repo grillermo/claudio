@@ -28,15 +28,37 @@ const orchestratorJSONSchema = `{
   "required": ["summary", "new_tasks", "edges"],
   "properties": {
     "summary": { "type": "string" },
+    "project": {
+      "type": "object",
+      "required": ["title", "spec_path"],
+      "properties": {
+        "title": { "type": "string" },
+        "spec_path": { "type": "string" }
+      }
+    },
     "replace_task_id": { "type": "integer" },
     "new_tasks": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["client_id", "title", "prompt"],
+        "required": ["client_id", "title", "prompt", "kind", "placement"],
         "properties": {
           "client_id": { "type": "string" },
           "title": { "type": "string" },
+          "kind": { "type": "string", "enum": ["task", "plan", "execute", "deploy"] },
+          "plan_path": { "type": "string" },
+          "plan_client_id": { "type": "string" },
+          "placement": {
+            "type": "object",
+            "required": ["mode", "reason"],
+            "properties": {
+              "mode": { "type": "string", "enum": ["independent", "dependency", "follow_up"] },
+              "project_id": { "type": "integer" },
+              "new_project_title": { "type": "string" },
+              "linked_project_id": { "type": "integer" },
+              "reason": { "type": "string" }
+            }
+          },
           "repo": { "type": "string" },
           "seam": { "type": "string" },
           "estimated_context_pct": { "type": "integer" },
@@ -143,11 +165,12 @@ func buildOrchestratorPrompt(repoDir string, graph model.AppGraph, job model.Orc
 }
 
 type orchestratorPayload struct {
-	Summary       string                `json:"summary"`
-	ReplaceTaskID *int64                `json:"replace_task_id,omitempty"`
-	NewTasks      []model.SuggestedTask `json:"new_tasks"`
-	Edges         []model.SuggestedEdge `json:"edges"`
-	Titles        map[string]string     `json:"titles,omitempty"`
+	Summary       string                  `json:"summary"`
+	Project       *model.SuggestedProject `json:"project,omitempty"`
+	ReplaceTaskID *int64                  `json:"replace_task_id,omitempty"`
+	NewTasks      []model.SuggestedTask   `json:"new_tasks"`
+	Edges         []model.SuggestedEdge   `json:"edges"`
+	Titles        map[string]string       `json:"titles,omitempty"`
 }
 
 type claudeEnvelope struct {
@@ -181,6 +204,7 @@ func ParseOrchestratorOutput(stdout string, jobID int64) (model.SuggestionsReque
 	}
 	req := model.SuggestionsRequest{
 		JobID:         jobID,
+		Project:       p.Project,
 		ReplaceTaskID: p.ReplaceTaskID,
 		NewTasks:      p.NewTasks,
 		Edges:         p.Edges,
