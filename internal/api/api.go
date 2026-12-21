@@ -44,10 +44,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/questions/{id}/answer", s.answer)
 	mux.HandleFunc("POST /api/devices", s.registerDevice)
 	mux.HandleFunc("DELETE /api/devices/{token}", s.deleteDevice)
-	mux.HandleFunc("GET /api/projects", s.listApps)
-	mux.HandleFunc("GET /api/projects/{project}/graph", s.appGraph)
-	mux.HandleFunc("POST /api/projects/{project}/orchestrate", s.orchestrateApp)
-	mux.HandleFunc("POST /api/projects/{project}/suggestions", s.applySuggestions)
+	mux.HandleFunc("GET /api/apps", s.listApps)
+	// /api/projects/{app}/... is the old name of these routes, for the claudio-runner and
+	// claudio-proxy processes started before M8.
+	for _, app := range []string{"/api/apps/{app}", "/api/projects/{app}"} {
+		mux.HandleFunc("GET "+app+"/graph", s.appGraph)
+		mux.HandleFunc("POST "+app+"/orchestrate", s.orchestrateApp)
+		mux.HandleFunc("POST "+app+"/suggestions", s.applySuggestions)
+	}
 	mux.HandleFunc("GET /api/tasks", s.listTasks)
 	mux.HandleFunc("POST /api/tasks", s.createTask)
 	mux.HandleFunc("PATCH /api/tasks/{id}", s.updateTask)

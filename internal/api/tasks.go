@@ -19,7 +19,7 @@ func (s *Server) listApps(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) appGraph(w http.ResponseWriter, r *http.Request) {
-	g, err := s.Store.AppGraph(r.PathValue("project"))
+	g, err := s.Store.AppGraph(r.PathValue("app"))
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -145,7 +145,7 @@ func (s *Server) orchestrateApp(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	job, err := s.Store.QueueOrchestrate(r.PathValue("project"), req)
+	job, err := s.Store.QueueOrchestrate(r.PathValue("app"), req)
 	if err != nil {
 		writeErr(w, 422, err.Error())
 		return
@@ -159,7 +159,7 @@ func (s *Server) applySuggestions(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	tasks, deps, err := s.Store.ApplySuggestions(r.PathValue("project"), req)
+	tasks, deps, err := s.Store.ApplySuggestions(r.PathValue("app"), req)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return

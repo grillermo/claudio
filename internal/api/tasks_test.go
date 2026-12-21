@@ -70,7 +70,7 @@ func TestTaskGraphAndCycleRejection(t *testing.T) {
 	}
 	cycResp.Body.Close()
 
-	gResp, err := http.Get(srv.URL + "/api/projects/claudio/graph")
+	gResp, err := http.Get(srv.URL + "/api/apps/claudio/graph")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,9 +109,9 @@ func TestWebSocketStreamsTaskCreated(t *testing.T) {
 func TestListApps(t *testing.T) {
 	srv := newServer(t)
 	post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{App: "alpha", Title: "A1", Prompt: "do a"}).Body.Close()
-	askOne(t, srv) // adds open question in project "claudio"
+	askOne(t, srv) // adds open question in app "claudio"
 
-	resp, err := http.Get(srv.URL + "/api/projects")
+	resp, err := http.Get(srv.URL + "/api/apps")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,15 +123,15 @@ func TestListApps(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&ps); err != nil {
 		t.Fatal(err)
 	}
-	byProj := map[string]model.AppSummary{}
+	byApp := map[string]model.AppSummary{}
 	for _, p := range ps {
-		byProj[p.App] = p
+		byApp[p.App] = p
 	}
-	if byProj["alpha"].Draft != 1 {
-		t.Fatalf("alpha summary: %+v", byProj["alpha"])
+	if byApp["alpha"].Draft != 1 {
+		t.Fatalf("alpha summary: %+v", byApp["alpha"])
 	}
-	if byProj["claudio"].OpenQuestions != 1 {
-		t.Fatalf("claudio summary: %+v", byProj["claudio"])
+	if byApp["claudio"].OpenQuestions != 1 {
+		t.Fatalf("claudio summary: %+v", byApp["claudio"])
 	}
 }
 
@@ -224,7 +224,7 @@ func TestOrchestrateAndSuggestions(t *testing.T) {
 	srv := newServer(t)
 
 	// Orchestrate with empty body
-	emptyOrch := doReq(t, http.MethodPost, srv.URL+"/api/projects/claudio/orchestrate", nil)
+	emptyOrch := doReq(t, http.MethodPost, srv.URL+"/api/apps/claudio/orchestrate", nil)
 	var job1 model.OrchestrateJob
 	json.NewDecoder(emptyOrch.Body).Decode(&job1)
 	emptyOrch.Body.Close()
@@ -233,7 +233,7 @@ func TestOrchestrateAndSuggestions(t *testing.T) {
 	}
 
 	// Orchestrate with body
-	orch := post(t, srv.URL+"/api/projects/claudio/orchestrate",
+	orch := post(t, srv.URL+"/api/apps/claudio/orchestrate",
 		model.OrchestrateRequest{DocumentPath: "docs/plan.md", Summary: "split plan"})
 	var job2 model.OrchestrateJob
 	json.NewDecoder(orch.Body).Decode(&job2)
@@ -243,7 +243,7 @@ func TestOrchestrateAndSuggestions(t *testing.T) {
 	}
 
 	// Apply suggestions
-	sugResp := post(t, srv.URL+"/api/projects/claudio/suggestions", model.SuggestionsRequest{
+	sugResp := post(t, srv.URL+"/api/apps/claudio/suggestions", model.SuggestionsRequest{
 		JobID: job2.ID,
 		NewTasks: []model.SuggestedTask{
 			{ClientID: "a", Title: "Step A", Prompt: "do A"},

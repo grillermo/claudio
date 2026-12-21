@@ -19,7 +19,7 @@ func TestRunnerNextWakesOnApproval(t *testing.T) {
 	r.Body.Close()
 
 	// Clear orchestrator flag via empty suggestions so runner waits for a runnable task.
-	post(t, srv.URL+"/api/projects/claudio/suggestions", model.SuggestionsRequest{}).Body.Close()
+	post(t, srv.URL+"/api/apps/claudio/suggestions", model.SuggestionsRequest{}).Body.Close()
 
 	got := make(chan model.RunnerWork, 1)
 	go func() {
@@ -59,7 +59,7 @@ func TestRunnerNextRespectsCanRunZeroAndMergePriority(t *testing.T) {
 	var task model.Task
 	json.NewDecoder(r.Body).Decode(&task)
 	r.Body.Close()
-	post(t, srv.URL+"/api/projects/claudio/suggestions", model.SuggestionsRequest{}).Body.Close()
+	post(t, srv.URL+"/api/apps/claudio/suggestions", model.SuggestionsRequest{}).Body.Close()
 
 	req, _ := http.NewRequest("PATCH", fmt.Sprintf("%s/api/tasks/%d", srv.URL, task.ID), strings.NewReader(`{"status":"queued"}`))
 	req.Header.Set("Content-Type", "application/json")
@@ -114,7 +114,7 @@ func TestRunnerNextPrioritizesOrchestrateOverRun(t *testing.T) {
 	resp.Body.Close()
 
 	// Queue an orchestrate job while the ready task is waiting.
-	or := post(t, srv.URL+"/api/projects/claudio/orchestrate", model.OrchestrateRequest{Summary: "plan"})
+	or := post(t, srv.URL+"/api/apps/claudio/orchestrate", model.OrchestrateRequest{Summary: "plan"})
 	var job model.OrchestrateJob
 	json.NewDecoder(or.Body).Decode(&job)
 	or.Body.Close()
@@ -135,7 +135,7 @@ func TestRunnerNextPrioritizesOrchestrateOverRun(t *testing.T) {
 	}
 
 	// Clearing the orchestrate job via suggestions lets the ready task be returned as run.
-	post(t, srv.URL+"/api/projects/claudio/suggestions", model.SuggestionsRequest{JobID: job.ID}).Body.Close()
+	post(t, srv.URL+"/api/apps/claudio/suggestions", model.SuggestionsRequest{JobID: job.ID}).Body.Close()
 
 	resp, err = http.Get(srv.URL + "/api/runner/next?timeout=1")
 	if err != nil {
