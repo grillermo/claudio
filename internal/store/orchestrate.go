@@ -2,12 +2,16 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"claudio/internal/model"
 )
+
+// ErrJobNotFailed is returned by RetryOrchestrateJob for a job that has not failed.
+var ErrJobNotFailed = errors.New("orchestrate job has not failed")
 
 // placeTasksSummary is the summary of a job that CreateTask queues. Such a job exists only to
 // place draft tasks, so ClaimOrchestrateJob drops it once no draft of its app waits for the
@@ -108,6 +112,59 @@ func (s *Store) NextOrchestrateJob() (*model.OrchestrateJob, error) {
 	return &jobs[0], nil
 }
 
+// ClaimOrchestrateJob hands the oldest queued job to runner, with a lease of the given length.
+// It returns nil when a job is already running with a live lease (one pass at a time, across
+// every app) or when nothing is queued. A running job whose lease has run out goes back to
+// queued first, so a runner that died mid-pass does not block the queue.
+func (s *Store) ClaimOrchestrateJob(runner string, lease time.Duration) (*model.OrchestrateJob, error) {
+	now := s.Now().UnixMilli()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if err := expireLeases(tx, now); err != nil {
+		return nil, err
+	}
+	var busy bool
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM orchestrate_jobs WHERE status='running')`).Scan(&busy); err != nil {
+		return nil, err
+	}
+	if busy {
+		return nil, nil
+	}
+	if _, err := tx.Exec(`DELETE FROM orchestrate_jobs WHERE id IN (
+		SELECT j.id FROM orchestrate_jobs j WHERE j.status='queued' AND NOT `+hasWork+`)`, placeTasksSummary); err != nil {
+		return nil, err
+	}
+	var id int64
+	err = tx.QueryRow(`SELECT id FROM orchestrate_jobs WHERE status='queued' ORDER BY id ASC LIMIT 1`).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, tx.Commit() // keep the deletes
+	}
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(`UPDATE orchestrate_jobs SET status='running', claimed_by=?, claimed_at=?, lease_until=? WHERE id=?`,
+		runner, now, now+lease.Milliseconds(), id); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	job, err := s.GetOrchestrateJob(id)
+	return &job, err
+}
+
+// expireLeases puts every running job whose lease has run out back in the queue.
+func expireLeases(ex interface {
+	Exec(string, ...any) (sql.Result, error)
+}, now int64) error {
+	_, err := ex.Exec(`UPDATE orchestrate_jobs SET status='queued', claimed_by='', claimed_at=NULL, lease_until=NULL
+		WHERE status='running' AND lease_until <= ?`, now)
+	return err
+}
+
 // FinishOrchestrateJob ends a job: done when errText is empty, failed with errText otherwise.
 // A job that already ended is returned unchanged.
 func (s *Store) FinishOrchestrateJob(id int64, errText string) (model.OrchestrateJob, error) {
@@ -117,6 +174,35 @@ func (s *Store) FinishOrchestrateJob(id int64, errText string) (model.Orchestrat
 	}
 	if _, err := s.db.Exec(`UPDATE orchestrate_jobs SET status=?, error=?, finished_at=?, lease_until=NULL
 		WHERE id=? AND status IN ('queued','running')`, status, errText, s.Now().UnixMilli(), id); err != nil {
+		return model.OrchestrateJob{}, err
+	}
+	return s.GetOrchestrateJob(id)
+}
+
+// RetryOrchestrateJob puts a failed job back in the queue. The failure had marked its app's
+// drafts as done with the orchestrator, with the error; they wait for it again.
+func (s *Store) RetryOrchestrateJob(id int64) (model.OrchestrateJob, error) {
+	job, err := s.GetOrchestrateJob(id)
+	if err != nil {
+		return model.OrchestrateJob{}, err
+	}
+	if job.Status != model.OrchestrateFailed {
+		return job, ErrJobNotFailed
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return model.OrchestrateJob{}, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE orchestrate_jobs SET status='queued', claimed_by='', claimed_at=NULL, lease_until=NULL,
+		error='', finished_at=NULL WHERE id=?`, id); err != nil {
+		return model.OrchestrateJob{}, err
+	}
+	if _, err := tx.Exec(`UPDATE tasks SET orchestrator_needed=1, orchestrator_error=''
+		WHERE app=? AND status='draft' AND orchestrator_error != ''`, job.App); err != nil {
+		return model.OrchestrateJob{}, err
+	}
+	if err := tx.Commit(); err != nil {
 		return model.OrchestrateJob{}, err
 	}
 	return s.GetOrchestrateJob(id)
@@ -135,15 +221,30 @@ func (s *Store) GetOrchestrateJob(id int64) (model.OrchestrateJob, error) {
 }
 
 // ListOrchestrateJobs returns the queue oldest first: every job that is queued, running or
-// failed, and the ones done in the last 24 hours.
+// failed, and the ones done in the last 24 hours. Expired leases are put back in the queue
+// first, so the list shows what a runner would see.
 func (s *Store) ListOrchestrateJobs() ([]model.OrchestrateJob, error) {
 	now := s.Now()
+	if err := expireLeases(s.db, now.UnixMilli()); err != nil {
+		return nil, err
+	}
 	jobs, err := s.queryJobs(`WHERE j.status != 'done' OR j.finished_at >= ? ORDER BY j.id ASC`,
 		now.Add(-24*time.Hour).UnixMilli())
 	if jobs == nil && err == nil {
 		jobs = []model.OrchestrateJob{}
 	}
 	return jobs, err
+}
+
+// AgentLoad counts what runs against max: tasks in running (a task waiting for an answer is
+// running too) and whether an orchestrate job is claimed with a live lease.
+func (s *Store) AgentLoad(max int) (model.AgentLoad, error) {
+	load := model.AgentLoad{Max: max}
+	err := s.db.QueryRow(`SELECT
+		(SELECT COUNT(*) FROM tasks WHERE status='running'),
+		EXISTS(SELECT 1 FROM orchestrate_jobs WHERE status='running' AND lease_until > ?)`,
+		s.Now().UnixMilli()).Scan(&load.Running, &load.Orchestrating)
+	return load, err
 }
 
 func (s *Store) queryJobs(where string, args ...any) ([]model.OrchestrateJob, error) {
