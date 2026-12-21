@@ -247,7 +247,57 @@ func TestApproveProjectQueuesItsDrafts(t *testing.T) {
 	if again, err := s.ApproveProject(p.ID); err != nil || len(again.Tasks) != 0 {
 		t.Fatalf("second approve: %+v, %v", again, err)
 	}
+	if proj, _ := s.GetProject(p.ID); !proj.Approved {
+		t.Fatal("project not marked approved")
+	}
+	if o, _ := s.GetProject(other.ID); o.Approved {
+		t.Fatal("other project approved")
+	}
 	if _, err := s.ApproveProject(999); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown project: %v", err)
+	}
+}
+
+func TestTasksPlacedInAnApprovedProjectStartQueued(t *testing.T) {
+	s, _ := newStore(t)
+	p := newProject(t, s, "claudio", "M9")
+	open := newProject(t, s, "claudio", "Not approved")
+	if _, err := s.ApproveProject(p.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Already placed (a deploy task needs no pass): queued at once, only in the approved project.
+	deploy, err := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "ship", ProjectID: &p.ID, Kind: model.TaskKindDeploy})
+	if err != nil || deploy.Status != model.TaskStatusQueued {
+		t.Fatalf("deploy in approved project: %+v, %v", deploy, err)
+	}
+	other, err := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "ship", ProjectID: &open.ID, Kind: model.TaskKindDeploy})
+	if err != nil || other.Status != model.TaskStatusDraft {
+		t.Fatalf("deploy in other project: %+v, %v", other, err)
+	}
+	// Waiting for the orchestrator: a draft until its pass settles, then queued.
+	waiting, err := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "more", ProjectID: &p.ID})
+	if err != nil || waiting.Status != model.TaskStatusDraft {
+		t.Fatalf("new task: %+v, %v", waiting, err)
+	}
+	elsewhere, err := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "more", ProjectID: &open.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.settleDrafts("claudio", model.OrchestrateJob{}, "", false); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.GetTask(waiting.ID); got.Status != model.TaskStatusQueued || got.OrchestratorNeeded {
+		t.Fatalf("settled in approved project: %+v", got)
+	}
+	if got, _ := s.GetTask(elsewhere.ID); got.Status != model.TaskStatusDraft {
+		t.Fatalf("settled elsewhere: %+v", got)
+	}
+	// A failed pass leaves the draft for the user to look at.
+	failed, _ := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "again", ProjectID: &p.ID})
+	if err := s.settleDrafts("claudio", model.OrchestrateJob{}, "boom", false); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.GetTask(failed.ID); got.Status != model.TaskStatusDraft || got.OrchestratorError != "boom" {
+		t.Fatalf("failed pass: %+v", got)
 	}
 }

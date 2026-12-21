@@ -146,13 +146,16 @@ type Task struct {
 
 // Project is a group of interdependent tasks inside an app, such as one feature.
 type Project struct {
-	ID              int64     `json:"id"`
-	App             string    `json:"app"`
-	Title           string    `json:"title"`
-	SpecPath        string    `json:"spec_path,omitempty"`
-	Status          string    `json:"status"`                      // ProjectStatus*, derived from its tasks
-	LinkedProjectID *int64    `json:"linked_project_id,omitempty"` // the finished project this one follows up
-	CreatedAt       time.Time `json:"created_at"`
+	ID              int64  `json:"id"`
+	App             string `json:"app"`
+	Title           string `json:"title"`
+	SpecPath        string `json:"spec_path,omitempty"`
+	Status          string `json:"status"`                      // ProjectStatus*, derived from its tasks
+	LinkedProjectID *int64 `json:"linked_project_id,omitempty"` // the finished project this one follows up
+	// Approved is set once the user approves the project: tasks added to it later are
+	// approved (queued) as soon as they are placed, instead of waiting as drafts.
+	Approved  bool      `json:"approved"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // Dependency is a directed edge (dep_kind, dep_id) -> task_id.

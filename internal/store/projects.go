@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS projects (
 	spec_path TEXT NOT NULL DEFAULT '',
 	status TEXT NOT NULL DEFAULT 'draft',
 	linked_project_id INTEGER,
+	approved INTEGER NOT NULL DEFAULT 0,
 	created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS projects_app ON projects(app);
@@ -108,7 +109,8 @@ func (s *Store) UpdateProject(id int64, req model.UpdateProjectRequest) (model.P
 }
 
 // ApproveProject approves every draft task of a project at once, as approving each one on
-// the graph would (draft -> queued), and returns the tasks it queued.
+// the graph would (draft -> queued), and returns the tasks it queued. The project stays
+// approved: tasks placed in it later start queued (see insertTask and settleDrafts).
 func (s *Store) ApproveProject(id int64) (model.ApproveProjectResult, error) {
 	var out model.ApproveProjectResult
 	err := s.inTx(func(tx *Store) error {
@@ -117,6 +119,9 @@ func (s *Store) ApproveProject(id int64) (model.ApproveProjectResult, error) {
 		}
 		drafts, err := tx.queryTasks(`WHERE t.project_id=? AND t.status='draft' ORDER BY t.id ASC`, id)
 		if err != nil {
+			return err
+		}
+		if _, err := tx.db.Exec(`UPDATE projects SET approved=1 WHERE id=?`, id); err != nil {
 			return err
 		}
 		queued := model.TaskStatusQueued
@@ -156,6 +161,16 @@ func (s *Store) DeleteProject(id int64) (model.Project, error) {
 		}
 	}
 	return p, tx.Commit()
+}
+
+// projectApproved reports whether the user approved a project.
+func (s *Store) projectApproved(id int64) (bool, error) {
+	var approved bool
+	err := s.db.QueryRow(`SELECT approved FROM projects WHERE id=?`, id).Scan(&approved)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return approved, err
 }
 
 // checkProjectInApp fails unless the project exists and belongs to app.
@@ -199,7 +214,7 @@ func projectStatus(n projectTaskCounts) (status string, ok bool) {
 }
 
 func (s *Store) queryProjects(where string, args ...any) ([]model.Project, error) {
-	rows, err := s.db.Query(`SELECT p.id, p.app, p.title, p.spec_path, p.status, p.linked_project_id, p.created_at,
+	rows, err := s.db.Query(`SELECT p.id, p.app, p.title, p.spec_path, p.status, p.linked_project_id, p.approved, p.created_at,
 		COUNT(t.id),
 		COUNT(CASE WHEN t.status='draft' THEN 1 END),
 		COUNT(CASE WHEN t.kind!='deploy' THEN 1 END),
@@ -217,7 +232,7 @@ func (s *Store) queryProjects(where string, args ...any) ([]model.Project, error
 		var linked sql.NullInt64
 		var created int64
 		var n projectTaskCounts
-		if err := rows.Scan(&p.ID, &p.App, &p.Title, &p.SpecPath, &p.Status, &linked, &created,
+		if err := rows.Scan(&p.ID, &p.App, &p.Title, &p.SpecPath, &p.Status, &linked, &p.Approved, &created,
 			&n.live, &n.draft, &n.work, &n.workDone, &n.deployDone); err != nil {
 			return nil, err
 		}

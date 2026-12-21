@@ -82,6 +82,15 @@ func (s *Store) migrateTasks() error {
 	if err := s.addTaskColumns(); err != nil {
 		return err
 	}
+	pcols, err := s.columns("projects")
+	if err != nil {
+		return err
+	}
+	if !pcols["approved"] {
+		if _, err := s.db.Exec(`ALTER TABLE projects ADD COLUMN approved INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return fmt.Errorf("add projects.approved: %w", err)
+		}
+	}
 	return s.addOrchestrateColumns()
 }
 
@@ -227,9 +236,22 @@ func (s *Store) insertTask(req model.CreateTaskRequest, needsOrchestrator bool) 
 			}
 		}
 	}
+	// A task that is already placed in an approved project is approved with it. One that still
+	// waits for the orchestrator stays a draft until its pass settles (settleDrafts), so it
+	// can't run before its edges are wired.
+	status := model.TaskStatusDraft
+	if req.ProjectID != nil && !needsOrchestrator {
+		approved, err := s.projectApproved(*req.ProjectID)
+		if err != nil {
+			return model.Task{}, err
+		}
+		if approved {
+			status = model.TaskStatusQueued
+		}
+	}
 	now := s.Now().UnixMilli()
 	res, err := s.db.Exec(`INSERT INTO tasks(app, project_id, kind, plan_path, title, prompt, status, orchestrator_needed, created_at)
-		VALUES(?,?,?,?,?,?,?,?,?)`, req.App, req.ProjectID, req.Kind, req.PlanPath, req.Title, req.Prompt, model.TaskStatusDraft, needsOrchestrator, now)
+		VALUES(?,?,?,?,?,?,?,?,?)`, req.App, req.ProjectID, req.Kind, req.PlanPath, req.Title, req.Prompt, status, needsOrchestrator, now)
 	if err != nil {
 		return model.Task{}, err
 	}
@@ -716,17 +738,23 @@ func (s *Store) passJob(id int64) (model.OrchestrateJob, error) {
 // read, so they keep waiting. With keepUnplaced, so do drafts that have no project yet. A job
 // is queued when any draft still waits.
 func (s *Store) settleDrafts(app string, job model.OrchestrateJob, errText string, keepUnplaced bool) error {
-	query := `UPDATE tasks SET orchestrator_needed=0, orchestrator_error=?
-		WHERE app=? AND status='draft' AND orchestrator_needed=1`
-	args := []any{errText, app}
+	where := ` WHERE app=? AND status='draft' AND orchestrator_needed=1`
+	args := []any{app}
 	if job.ClaimedAt != nil {
-		query += ` AND created_at<=?`
+		where += ` AND created_at<=?`
 		args = append(args, job.ClaimedAt.UnixMilli())
 	}
 	if keepUnplaced {
-		query += ` AND project_id IS NOT NULL`
+		where += ` AND project_id IS NOT NULL`
 	}
-	if _, err := s.db.Exec(query, args...); err != nil {
+	if errText == "" {
+		// A pass placed and wired these drafts: those in an approved project are approved with it.
+		if _, err := s.db.Exec(`UPDATE tasks SET status='queued', orchestrator_needed=0, orchestrator_error=''`+where+
+			` AND project_id IN (SELECT id FROM projects WHERE approved=1)`, args...); err != nil {
+			return err
+		}
+	}
+	if _, err := s.db.Exec(`UPDATE tasks SET orchestrator_needed=0, orchestrator_error=?`+where, append([]any{errText}, args...)...); err != nil {
 		return err
 	}
 	var waiting bool
