@@ -118,7 +118,7 @@ func (s *Store) NextOrchestrateJob() (*model.OrchestrateJob, error) {
 // queued first, so a runner that died mid-pass does not block the queue.
 func (s *Store) ClaimOrchestrateJob(runner string, lease time.Duration) (*model.OrchestrateJob, error) {
 	now := s.Now().UnixMilli()
-	tx, err := s.db.Begin()
+	tx, err := s.begin()
 	if err != nil {
 		return nil, err
 	}
@@ -186,7 +186,7 @@ func (s *Store) RetryOrchestrateJob(id int64) (model.OrchestrateJob, error) {
 	if err != nil {
 		return model.OrchestrateJob{}, err
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.begin()
 	if err != nil {
 		return model.OrchestrateJob{}, err
 	}

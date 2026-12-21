@@ -127,7 +127,7 @@ func (s *Store) renameProjectToApp() error {
 	if len(old) == 0 {
 		return nil
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.begin()
 	if err != nil {
 		return err
 	}
@@ -322,9 +322,11 @@ func (s *Store) AddDependency(taskID int64, req model.AddDependencyRequest) (mod
 		return model.Dependency{}, err
 	}
 	id, _ := res.LastInsertId()
-	if id == 0 {
-		_ = s.db.QueryRow(`SELECT id FROM task_dependencies WHERE task_id=? AND dep_kind=? AND dep_id=?`,
-			taskID, req.DepKind, req.DepID).Scan(&id)
+	if n, _ := res.RowsAffected(); n == 0 { // the edge exists; LastInsertId is some earlier row
+		if err := s.db.QueryRow(`SELECT id FROM task_dependencies WHERE task_id=? AND dep_kind=? AND dep_id=?`,
+			taskID, req.DepKind, req.DepID).Scan(&id); err != nil {
+			return model.Dependency{}, err
+		}
 	}
 	return model.Dependency{
 		ID: id, TaskID: taskID, DepKind: req.DepKind, DepID: req.DepID,
@@ -373,7 +375,7 @@ func (s *Store) DeleteTask(id int64) (model.Task, error) {
 	if err != nil {
 		return model.Task{}, err
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.begin()
 	if err != nil {
 		return model.Task{}, err
 	}

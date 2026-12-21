@@ -112,7 +112,7 @@ func (s *Store) DeleteProject(id int64) (model.Project, error) {
 	if err != nil {
 		return model.Project{}, err
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.begin()
 	if err != nil {
 		return model.Project{}, err
 	}
