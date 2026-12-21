@@ -38,6 +38,7 @@ targets:
     settings:
       base:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_ENTITLEMENTS: App/Claudio.entitlements
         CODE_SIGN_STYLE: Automatic
         PRODUCT_NAME: Claudio
         PRODUCT_MODULE_NAME: ClaudioiOS
@@ -45,6 +46,11 @@ targets:
         CURRENT_PROJECT_VERSION: "3"
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "6.0"
+      configs:
+        Debug:
+          APS_ENVIRONMENT: development
+        Release:
+          APS_ENVIRONMENT: production
 schemes:
   Claudio:
     build:

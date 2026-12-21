@@ -16,7 +16,22 @@ final class ClaudioAppDelegate: NSObject, UIApplicationDelegate {
                 icon: UIApplicationShortcutIcon(systemImageName: "arrow.down.app")
             )
         }
+        PushManager.shared.requestPermissionAndRegister()
         return true
+    }
+
+    func application(
+        _ application: UIApplication,
+        didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
+    ) {
+        PushManager.shared.didRegister(deviceToken: deviceToken)
+    }
+
+    func application(
+        _ application: UIApplication,
+        didFailToRegisterForRemoteNotificationsWithError error: Error
+    ) {
+        PushManager.shared.didFailToRegister(error: error)
     }
 
     func application(

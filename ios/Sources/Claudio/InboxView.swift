@@ -2,33 +2,66 @@ import SwiftUI
 import ClaudioCore
 
 struct InboxView: View {
+    private enum AppTab: Hashable {
+        case open, answered, settings
+    }
+
     @Environment(InboxStore.self) private var store
     @Environment(\.scenePhase) private var scenePhase
+    @State private var selectedTab: AppTab = .open
+    @State private var openPath: [Question] = []
 
     var body: some View {
-        TabView {
-            Tab("Open", systemImage: "tray") {
-                NavigationStack {
+        TabView(selection: $selectedTab) {
+            Tab("Open", systemImage: "tray", value: AppTab.open) {
+                NavigationStack(path: $openPath) {
                     QuestionList(questions: store.open, empty: "No open questions")
                         .navigationTitle("Inbox")
                         .toolbar { ConnectionBadge(connected: store.connected) }
                 }
             }
             .badge(store.open.count)
-            Tab("Answered", systemImage: "checkmark.circle") {
+            Tab("Answered", systemImage: "checkmark.circle", value: AppTab.answered) {
                 NavigationStack {
                     QuestionList(questions: store.answered, empty: "Nothing answered yet")
                         .navigationTitle("Answered")
                 }
             }
-            Tab("Settings", systemImage: "gear") {
+            Tab("Settings", systemImage: "gear", value: AppTab.settings) {
                 NavigationStack { SettingsView() }
             }
         }
         .onChange(of: scenePhase) {
-            if scenePhase == .active { Task { try? await store.refresh() } }
+            if scenePhase == .active {
+                Task {
+                    try? await store.refresh()
+                    #if canImport(UIKit)
+                    await PushManager.shared.refreshAuthorizationStatus()
+                    #endif
+                }
+            }
         }
+        #if canImport(UIKit)
+        .task(id: PushManager.shared.pendingQuestionID) {
+            await openPendingQuestion()
+        }
+        #endif
     }
+
+    #if canImport(UIKit)
+    private func openPendingQuestion() async {
+        guard let id = PushManager.shared.pendingQuestionID else { return }
+        if !store.open.contains(where: { $0.id == id }) {
+            try? await store.refresh()
+        }
+        selectedTab = .open
+        if let question = store.open.first(where: { $0.id == id })
+            ?? store.answered.first(where: { $0.id == id }) {
+            openPath = [question]
+        }
+        PushManager.shared.pendingQuestionID = nil
+    }
+    #endif
 }
 
 struct QuestionList: View {

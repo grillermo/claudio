@@ -42,6 +42,15 @@ struct APIClient: Sendable {
         return .saved(try JSON.decoder.decode(Question.self, from: data))
     }
 
+    func registerDevice(_ registration: DeviceRegistration) async throws {
+        var req = URLRequest(url: baseURL.appending(path: "api/devices"))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSON.encoder.encode(registration)
+        let (data, response) = try await URLSession.shared.data(for: req)
+        try check(response, data)
+    }
+
     /// Streams server events until the socket closes or fails.
     func events() -> AsyncThrowingStream<ServerEvent, Error> {
         guard var comps = URLComponents(url: baseURL.appending(path: "ws"), resolvingAgainstBaseURL: false) else {

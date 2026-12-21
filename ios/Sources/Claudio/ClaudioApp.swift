@@ -13,11 +13,24 @@ public struct ClaudioRootView: View {
         _store = State(initialValue: InboxStore(serverURL: Self.validatedURL(saved) ?? Self.defaultServerURL))
     }
 
+    #if canImport(UIKit)
+    private struct DeviceSyncKey: Hashable {
+        var serverURL: URL
+        var token: String?
+    }
+    #endif
+
     public var body: some View {
         InboxView()
             .environment(store)
             .task(id: store.serverURL) { await store.run() }
             .onChange(of: serverURL) { updateStoreURL() }
+            #if canImport(UIKit)
+            .task(id: DeviceSyncKey(serverURL: store.serverURL, token: PushManager.shared.deviceToken)) {
+                guard let token = PushManager.shared.deviceToken else { return }
+                await store.syncDeviceToken(token, environment: PushManager.shared.environment)
+            }
+            #endif
     }
 
     private func updateStoreURL() {
