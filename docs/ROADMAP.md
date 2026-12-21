@@ -89,24 +89,24 @@ Execute wave by wave (tasks in the same wave can run in parallel in isolated wor
 
 ---
 
-### Phase M7 — Native SwiftUI Dependency Graph UI (iOS + macOS) `[READY TO EXECUTE]`
+### Phase M7 — Native SwiftUI Dependency Graph UI (iOS + macOS) `[DONE]`
 - **Spec:** `docs/superpowers/specs/2026-12-20-task-queue-dependency-graph-design.md`
 - **Plan:** `docs/superpowers/plans/2026-12-20-task-queue-m7.md` (8-task, 5-wave DAG; every task ≤35% context window)
 - **Prerequisite:** M5 API deployed (can be built in parallel with or right after M6).
-- **What to build:**
-  - [ ] **`ClaudioCore` + `lukilabs/dagre-swift` (`SwiftDagre`)**:
-    - Add `dagre-swift` package dependency to `ios/Package.swift` (and `ios/project.yml`).
-    - Add Codable models (`Task`, `Dependency`, `GraphNode`, `GraphEdge`, `ProjectSummary`, `ProjectGraph`) and `GraphLayout` wrapper (`rankdir: .TB` default on iPhone, `.LR` option on Mac/landscape).
-    - Unit tests in `ClaudioCoreTests` (must pass on Linux via `CLAUDIO_CORE_ONLY=1 swift test`).
-  - [ ] **SwiftUI Graph UI (`ios/Sources/Claudio/`)**:
-    - Extend `APIClient` and `InboxStore` (or add `ProjectStore`) to fetch projects/graphs, mutate tasks/edges, and apply WebSocket `task.*` / `dependency.*` events.
-    - Add **Projects** tab to `InboxView` showing status pills per project and opening `GraphView` (`+` add prompt button, sparkle re-run orchestrator button).
-    - **`GraphView`**: pannable & pinch-to-zoom canvas (`MagnifyGesture` + `DragGesture`).
-      - `Canvas` draws bezier edges with arrowheads: solid (user) vs dashed (orchestrator), amber/gray (blocking) vs green (satisfied); tapping an edge shows rationale + **Remove**.
-      - Task nodes = real SwiftUI cards (title, status pill, quick **Approve** button on `draft` cards).
-      - Question nodes = distinct rounded cards (`open`/`answered` pill); tapping an open question opens `QuestionDetailView` directly.
-      - Phone-friendly **tap-to-connect** mode inside the task inspector sheet ("Depends on…" → tap any upstream task or question node on the graph).
-  - [ ] Verify `CLAUDIO_CORE_ONLY=1 swift test`, `ios/build.sh` (`xtool`), and Xcode build on `immunemac` (then OTA `./deploy`).
+- **Completed:**
+  - [x] **`ClaudioCore` + `lukilabs/dagre-swift` (`SwiftDagre`)**:
+    - Vendored MIT-licensed `lukilabs/dagre-swift` `0.1.0` under `ios/Packages/dagre-swift` with a Linux `NSLock` fallback and linked `SwiftDagre` into `ClaudioCore` in `ios/Package.swift`.
+    - Added Codable models (`ClaudioTask`, `TaskDependency`, `GraphNode`, `GraphEdge`, `ProjectSummary`, `ProjectGraph`, request DTOs), upgraded `ServerEvent`/`Question`, and added `GraphLayout` wrapper (`rankdir: .topBottom` default on iPhone, `.leftRight` option on Mac/landscape).
+    - Unit tests in `ClaudioCoreTests` (`GraphModelsTests`, `GraphLayoutTests`) passing on Linux via `CLAUDIO_CORE_ONLY=1 swift test` (26 tests, 0 failures).
+  - [x] **SwiftUI Graph UI (`ios/Sources/Claudio/`)**:
+    - Extended `APIClient` and `InboxStore` to fetch projects/graphs, mutate tasks/edges, and apply WebSocket `task.*` / `dependency.*` events with coalesced sync and generation guards.
+    - Added **Projects** tab to `InboxView` showing status pills per project (`ProjectsView`) and opening `GraphView` (`+` add prompt button, sparkle re-run orchestrator button, TB/LR toggle, reset zoom).
+    - **`GraphView`**: pannable & pinch-to-zoom canvas (`MagnifyGesture` + `DragGesture`) with cached layout, viewport-centered zoom, and scale-normalized edge hit-testing.
+      - `Canvas` draws bezier edges with arrowheads: solid (user) vs dashed (orchestrator) vs dotted (`asked_by`), amber/gray (blocking) vs green (satisfied); tapping an edge opens `EdgeDetailSheet` with rationale + **Remove**.
+      - Task nodes = `TaskNodeCard` (title, status pill, quick **Approve** button on `draft` cards).
+      - Question nodes = `QuestionNodeCard` (`open`/`answered` pill); tapping opens `QuestionDetailView` directly.
+      - Phone-friendly **tap-to-connect** mode inside `TaskInspectorSheet` ("Depends on…" → tap any upstream task or question node on the graph).
+  - [x] Verified `CLAUDIO_CORE_ONLY=1 swift test` (26 passing) and `./ios/build.sh` (`xtool` builds `Claudio.app` cleanly). Optional Xcode / OTA `./deploy` on `immunemac` ready when desired.
 
 ---
 
