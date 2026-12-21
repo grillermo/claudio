@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // PrepareWorktree creates `<repoDir>/.worktrees/task-<id>` on branch `claudio/task-<id>`
@@ -46,10 +47,11 @@ func PrepareWorktree(ctx context.Context, repoDir string, taskID int64) (worktre
 	return worktreePath, branch, nil
 }
 
-// MergeAndCleanup verifies the worktree is clean, merges branch into main,
-// and removes the worktree and branch on success. On conflict, it aborts the merge
-// and preserves the worktree and branch for manual review.
-func MergeAndCleanup(ctx context.Context, repoDir, worktreePath, branch string) error {
+// MergeAndCleanup verifies the worktree is clean, runs the app's .claudio/check if it has one
+// (see gateBranch), merges branch into main, and removes the worktree and branch on success.
+// On a conflict or a failing check, main is untouched and the worktree and branch are kept
+// for manual review.
+func MergeAndCleanup(ctx context.Context, repoDir, worktreePath, branch string, checkTimeout time.Duration) error {
 	if worktreePath != "" {
 		status, err := gitCmd(ctx, worktreePath, "status", "--porcelain")
 		if err != nil {
@@ -59,27 +61,51 @@ func MergeAndCleanup(ctx context.Context, repoDir, worktreePath, branch string) 
 			return fmt.Errorf("worktree has uncommitted changes:\n%s", strings.TrimSpace(status))
 		}
 	}
-	mainStatus, err := gitCmd(ctx, repoDir, "status", "--porcelain")
-	if err != nil {
-		return fmt.Errorf("check main status: %v (%s)", err, strings.TrimSpace(mainStatus))
+	if err := checkoutCleanMain(ctx, repoDir); err != nil {
+		return err
 	}
-	if strings.TrimSpace(mainStatus) != "" {
-		return fmt.Errorf("main repo has uncommitted changes:\n%s", strings.TrimSpace(mainStatus))
+	gated, err := gateBranch(ctx, repoDir, worktreePath, branch, checkTimeout)
+	if err != nil {
+		return err
+	}
+	mergeArgs := []string{"merge", "--no-edit"}
+	removeArgs := []string{"worktree", "remove"}
+	if gated {
+		// The check can take minutes, and the main checkout may have changed meanwhile.
+		if err := checkoutCleanMain(ctx, repoDir); err != nil {
+			return err
+		}
+		// The branch now contains main, so keep a merge commit instead of fast-forwarding.
+		mergeArgs = append(mergeArgs, "--no-ff")
+		// The worktree was clean before the check, so whatever is there now is the check's litter.
+		removeArgs = append(removeArgs, "--force")
+	}
+	if out, err := gitCmd(ctx, repoDir, append(mergeArgs, branch)...); err != nil {
+		_, _ = gitCmd(ctx, repoDir, "merge", "--abort")
+		return fmt.Errorf("merge conflict merging %s into main: %s", branch, strings.TrimSpace(out))
+	}
+	if worktreePath != "" {
+		_, _ = gitCmd(ctx, repoDir, append(removeArgs, worktreePath)...)
+	}
+	if branch != "" {
+		_, _ = gitCmd(ctx, repoDir, "branch", "-d", branch)
+	}
+	return nil
+}
+
+// checkoutCleanMain fails if repoDir has uncommitted changes, and switches it to main if needed.
+func checkoutCleanMain(ctx context.Context, repoDir string) error {
+	status, err := gitCmd(ctx, repoDir, "status", "--porcelain")
+	if err != nil {
+		return fmt.Errorf("check main status: %v (%s)", err, strings.TrimSpace(status))
+	}
+	if strings.TrimSpace(status) != "" {
+		return fmt.Errorf("main repo has uncommitted changes:\n%s", strings.TrimSpace(status))
 	}
 	if cur, err := gitCmd(ctx, repoDir, "rev-parse", "--abbrev-ref", "HEAD"); err == nil && strings.TrimSpace(cur) != "main" {
 		if out, err := gitCmd(ctx, repoDir, "checkout", "main"); err != nil {
 			return fmt.Errorf("checkout main: %v (%s)", err, strings.TrimSpace(out))
 		}
-	}
-	if out, err := gitCmd(ctx, repoDir, "merge", "--no-edit", branch); err != nil {
-		_, _ = gitCmd(ctx, repoDir, "merge", "--abort")
-		return fmt.Errorf("merge conflict merging %s into main: %s", branch, strings.TrimSpace(out))
-	}
-	if worktreePath != "" {
-		_, _ = gitCmd(ctx, repoDir, "worktree", "remove", worktreePath)
-	}
-	if branch != "" {
-		_, _ = gitCmd(ctx, repoDir, "branch", "-d", branch)
 	}
 	return nil
 }

@@ -25,6 +25,7 @@ type Runner struct {
 	ClautonBin   string
 	TmuxBin      string
 	PollTimeoutS int
+	CheckTimeout time.Duration // limit for an app's .claudio/check; <= 0 means defaultCheckTimeout
 
 	mu     sync.Mutex
 	active map[int64]string // taskID -> tmux_session
@@ -183,7 +184,7 @@ func (r *Runner) handleRun(ctx context.Context, task model.Task, upTasks []model
 
 func (r *Runner) handleMerge(ctx context.Context, task model.Task) error {
 	repoDir := filepath.Join(r.AppsDir, task.App)
-	err := MergeAndCleanup(ctx, repoDir, task.WorktreePath, task.Branch)
+	err := MergeAndCleanup(ctx, repoDir, task.WorktreePath, task.Branch, r.CheckTimeout)
 	if err != nil {
 		_, merr := r.Client.MarkMerged(ctx, task.ID, model.MergedRequest{OK: false, Error: err.Error()})
 		r.freeSlot(task.ID)
