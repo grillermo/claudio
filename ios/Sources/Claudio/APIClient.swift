@@ -93,6 +93,14 @@ struct APIClient: Sendable {
         try check(response, data)
     }
 
+    /// Approves every draft task of a project.
+    func approveProject(_ id: Int64) async throws {
+        var req = URLRequest(url: APIRoutes.approveProject(baseURL, id: id))
+        req.httpMethod = "POST"
+        let (data, response) = try await URLSession.shared.data(for: req)
+        try check(response, data)
+    }
+
     func orchestrate(app: String) async throws {
         var req = URLRequest(url: APIRoutes.orchestrate(baseURL, app: app))
         req.httpMethod = "POST"

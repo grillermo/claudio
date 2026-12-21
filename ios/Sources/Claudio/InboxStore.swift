@@ -158,6 +158,11 @@ final class InboxStore {
         try? await refreshApp(app)
     }
 
+    func approveProject(_ id: Int64, app: String) async throws {
+        try await client.approveProject(id)
+        try? await refreshApp(app)
+    }
+
     func orchestrate(app: String) async throws {
         try await client.orchestrate(app: app)
     }

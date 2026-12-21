@@ -182,7 +182,9 @@ struct GraphView: View {
                 }
 
                 ForEach(currentLayout.clusters) { cluster in
-                    ProjectClusterHeader(project: cluster.project)
+                    let draftCount = graph.draftTaskIDs(inProject: cluster.project.id).count
+                    let approve = projectApproveHandler(for: cluster.project.id)
+                    ProjectClusterHeader(project: cluster.project, draftCount: draftCount, onApprove: approve)
                         .frame(
                             width: CGFloat(cluster.titleFrame.width),
                             height: CGFloat(cluster.titleFrame.height)
@@ -191,7 +193,8 @@ struct GraphView: View {
                             x: CGFloat(cluster.titleFrame.midX),
                             y: CGFloat(cluster.titleFrame.midY)
                         )
-                        .allowsHitTesting(false)
+                        // Only the Approve button takes taps; the rest of the band is see-through.
+                        .allowsHitTesting(draftCount > 0 && approve != nil)
                 }
 
                 ForEach(currentLayout.nodes) { positionedNode in
@@ -254,6 +257,13 @@ struct GraphView: View {
         guard connectingForTaskID == nil else { return nil }
         return {
             Task { await approveTask(taskID) }
+        }
+    }
+
+    private func projectApproveHandler(for projectID: Int64) -> (@MainActor () -> Void)? {
+        guard connectingForTaskID == nil else { return nil }
+        return {
+            Task { await approveProject(projectID) }
         }
     }
 
@@ -342,6 +352,14 @@ struct GraphView: View {
     private func approveTask(_ taskID: Int64) async {
         do {
             try await store.updateTask(taskID, app: app, status: "queued")
+        } catch {
+            errorAlert = error.localizedDescription
+        }
+    }
+
+    private func approveProject(_ projectID: Int64) async {
+        do {
+            try await store.approveProject(projectID, app: app)
         } catch {
             errorAlert = error.localizedDescription
         }

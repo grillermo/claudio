@@ -25,3 +25,8 @@ import ClaudioCore
     #expect(APIRoutes.orchestrateJobs(base).absoluteString == "http://192.168.1.1:4610/api/orchestrate/jobs")
     #expect(APIRoutes.retryOrchestrateJob(base, id: 42).absoluteString == "http://192.168.1.1:4610/api/orchestrate/jobs/42/retry")
 }
+
+@Test func approveProjectRoute() throws {
+    let base = try #require(URL(string: "http://192.168.1.1:4610"))
+    #expect(APIRoutes.approveProject(base, id: 7).absoluteString == "http://192.168.1.1:4610/api/projects/7/approve")
+}

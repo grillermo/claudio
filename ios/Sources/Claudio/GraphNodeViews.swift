@@ -86,9 +86,12 @@ struct TaskKindBadge: View {
     }
 }
 
-/// The title band of a project cluster on the graph: its title and status.
+/// The title band of a project cluster on the graph: its title and status, and an Approve
+/// button that queues all of the project's draft tasks while it has any.
 struct ProjectClusterHeader: View {
     var project: Project
+    var draftCount: Int = 0
+    var onApprove: (@MainActor () -> Void)? = nil
 
     private var displayTitle: String {
         let trimmed = project.title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -117,6 +120,15 @@ struct ProjectClusterHeader: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
             StatusPill(text: project.status, color: projectStatusColor(project.status))
+            if draftCount > 0, let onApprove {
+                Button("Approve \(draftCount)") {
+                    onApprove()
+                }
+                .font(.caption2.weight(.semibold))
+                .buttonStyle(.borderedProminent)
+                .controlSize(.mini)
+                .accessibilityLabel("Approve all \(draftCount) draft tasks of this project")
+            }
         }
     }
 }

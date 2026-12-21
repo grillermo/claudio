@@ -180,3 +180,20 @@ import ClaudioCore
     #expect(ClaudioTask(id: 1, app: "a", kind: "deploy", prompt: "p").taskKind == .deploy)
     #expect(ClaudioTask(id: 1, app: "a", kind: "review", prompt: "p").taskKind == .task)
 }
+
+@Test func draftTaskIDsListOnlyTheProjectsDrafts() {
+    func task(_ id: Int64, project: Int64?, status: String) -> GraphNode {
+        GraphNode(kind: "task", id: id, task: ClaudioTask(
+            id: id, app: "claudio", projectId: project, title: "t", prompt: "p", status: status,
+            waitingForAnswer: false, orchestratorNeeded: false, createdAt: .now))
+    }
+    let g = AppGraph(app: "claudio", nodes: [
+        task(1, project: 5, status: "draft"),
+        task(2, project: 5, status: "queued"),
+        task(3, project: 6, status: "draft"),
+        task(4, project: nil, status: "draft"),
+        task(5, project: 5, status: "draft"),
+    ])
+    #expect(g.draftTaskIDs(inProject: 5) == [1, 5])
+    #expect(g.draftTaskIDs(inProject: 9).isEmpty)
+}

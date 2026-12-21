@@ -302,3 +302,13 @@ public struct CompleteTaskRequest: Codable, Hashable, Sendable {
         self.summary = summary
     }
 }
+
+extension AppGraph {
+    /// Ids of a project's draft tasks: the ones approving the project queues.
+    public func draftTaskIDs(inProject projectID: Int64) -> [Int64] {
+        nodes.compactMap { node in
+            guard let task = node.task, task.projectId == projectID, task.status == "draft" else { return nil }
+            return task.id
+        }
+    }
+}
