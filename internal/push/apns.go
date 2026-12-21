@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strings"
+	"unicode/utf8"
 
 	"claudio/internal/model"
 	"claudio/internal/store"
@@ -90,6 +92,123 @@ func (s *Service) NotifyBadge(ctx context.Context, openCount int) {
 		return
 	}
 	s.sendAll(ctx, devices, BuildBadgeUpdate(openCount, s.Topic))
+}
+
+// Task pushes keep under APNs's 4 KB payload limit, whatever a task's title or summary holds.
+// The limits count bytes as JSON encodes them (see truncate), not raw bytes.
+const (
+	maxTaskTitle = 200
+	maxTaskBody  = 1500
+)
+
+// NotifyTask sends one alert about a task to every device. event is a model.TaskEvent*;
+// a project_done push is titled with the task's project when it has one.
+func (s *Service) NotifyTask(ctx context.Context, task model.Task, event string) {
+	if s == nil || s.Sender == nil || s.Store == nil {
+		return
+	}
+	projectTitle := ""
+	if event == model.TaskEventProjectDone && task.ProjectID != nil {
+		p, err := s.Store.GetProject(*task.ProjectID)
+		if err != nil {
+			log.Printf("apns task #%d: project %d: %v", task.ID, *task.ProjectID, err)
+		} else {
+			projectTitle = p.Title
+		}
+	}
+	n := BuildTaskNotification(task, event, projectTitle, s.Topic)
+	if n == nil {
+		return
+	}
+	devices, err := s.Store.ListDevices()
+	if err != nil {
+		log.Printf("apns list devices: %v", err)
+		return
+	}
+	s.sendAll(ctx, devices, n)
+}
+
+// BuildTaskNotification builds the alert for a task event, or nil for an unknown event.
+// Besides "aps" the payload has task_id, event and, when the task has a project, project_id:
+// the app opens the project for project_done and the task otherwise.
+func BuildTaskNotification(task model.Task, event, projectTitle, topic string) *apns2.Notification {
+	var title, subtitle, body string
+	switch event {
+	case model.TaskEventNeedsReview:
+		title, subtitle = task.Title, task.App+" · needs review"
+		body = orDefault(task.Error, "The session stopped without completing.")
+	case model.TaskEventMergeFailed:
+		title, subtitle = task.Title, task.App+" · merge failed"
+		body = orDefault(task.Error, "The branch could not be merged.")
+	case model.TaskEventProjectDone:
+		title, subtitle = orDefault(projectTitle, task.Title), task.App+" · deployed"
+		body = orDefault(task.Summary, "Deployed.")
+	default:
+		return nil
+	}
+	payload := map[string]any{
+		"aps": map[string]any{
+			"alert": map[string]string{
+				"title":    truncate(title, maxTaskTitle),
+				"subtitle": subtitle,
+				"body":     truncate(body, maxTaskBody),
+			},
+			"sound":     "default",
+			"thread-id": task.App,
+		},
+		"task_id": task.ID,
+		"event":   event,
+	}
+	if task.ProjectID != nil {
+		payload["project_id"] = *task.ProjectID
+	}
+	b, _ := json.Marshal(payload)
+	return &apns2.Notification{
+		Topic:    topic,
+		PushType: apns2.PushTypeAlert,
+		Priority: apns2.PriorityHigh,
+		Payload:  b,
+	}
+}
+
+func orDefault(s, def string) string {
+	if s = strings.TrimSpace(s); s == "" {
+		return def
+	}
+	return s
+}
+
+// truncate cuts s so that its JSON encoding takes at most max bytes, on a rune boundary,
+// ending in "…" when it cuts. Counting encoded bytes matters: json.Marshal writes <, >, &
+// and control characters as 6 bytes, and quotes, backslashes and newlines as 2. Invalid
+// UTF-8 is replaced with U+FFFD first.
+func truncate(s string, max int) string {
+	s = strings.ToValidUTF8(s, "\uFFFD")
+	budget := max - jsonLen('…') // where the cut must stop to leave room for the ellipsis
+	size, cut := 0, 0
+	for i, r := range s {
+		if size <= budget {
+			cut = i
+		}
+		size += jsonLen(r)
+		if size > max {
+			return s[:cut] + "…"
+		}
+	}
+	return s
+}
+
+// jsonLen is how many bytes encoding/json uses for r inside a string (control characters
+// other than \n, \r and \t are counted as the 6-byte \u00XX form, which never undercounts).
+func jsonLen(r rune) int {
+	switch {
+	case r == '"' || r == '\\' || r == '\n' || r == '\r' || r == '\t':
+		return 2
+	case r < 0x20 || r == '<' || r == '>' || r == '&' || r == 0x2028 || r == 0x2029:
+		return 6
+	default:
+		return utf8.RuneLen(r)
+	}
 }
 
 func (s *Service) sendAll(ctx context.Context, devices []model.Device, base *apns2.Notification) {

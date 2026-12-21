@@ -6,7 +6,9 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"claudio/internal/model"
 	"claudio/internal/store"
@@ -178,5 +180,148 @@ func TestServiceNotifyBadgeSendsQuietBadgeUpdate(t *testing.T) {
 	aps := body["aps"].(map[string]any)
 	if int(aps["badge"].(float64)) != 0 || aps["alert"] != nil {
 		t.Fatalf("unexpected badge update aps: %+v", aps)
+	}
+}
+
+func taskPayload(t *testing.T, n *apns2.Notification) (body, alert map[string]any) {
+	t.Helper()
+	if err := json.Unmarshal(n.Payload.([]byte), &body); err != nil {
+		t.Fatal(err)
+	}
+	return body, body["aps"].(map[string]any)["alert"].(map[string]any)
+}
+
+func TestBuildTaskNotificationByEvent(t *testing.T) {
+	seven := int64(7)
+	task := model.Task{ID: 15, App: "claudio", ProjectID: &seven, Kind: model.TaskKindTask, Title: "Task pushes",
+		Error: "merge conflict in api.go", Summary: "Pushes for tasks. Try: break a merge."}
+	cases := []struct {
+		event, title, subtitle, body string
+	}{
+		{model.TaskEventNeedsReview, "Task pushes", "claudio · needs review", "merge conflict in api.go"},
+		{model.TaskEventMergeFailed, "Task pushes", "claudio · merge failed", "merge conflict in api.go"},
+		{model.TaskEventProjectDone, "M8", "claudio · deployed", "Pushes for tasks. Try: break a merge."},
+	}
+	for _, c := range cases {
+		n := BuildTaskNotification(task, c.event, "M8", "com.grillermo.claudio")
+		if n == nil || n.PushType != apns2.PushTypeAlert || n.Priority != apns2.PriorityHigh || n.Topic != "com.grillermo.claudio" {
+			t.Fatalf("%s: unexpected notification %+v", c.event, n)
+		}
+		body, alert := taskPayload(t, n)
+		if alert["title"] != c.title || alert["subtitle"] != c.subtitle || alert["body"] != c.body {
+			t.Fatalf("%s: alert %+v", c.event, alert)
+		}
+		aps := body["aps"].(map[string]any)
+		if aps["sound"] != "default" || aps["thread-id"] != "claudio" || aps["badge"] != nil {
+			t.Fatalf("%s: aps %+v", c.event, aps)
+		}
+		if body["task_id"] != float64(15) || body["project_id"] != float64(7) || body["event"] != c.event {
+			t.Fatalf("%s: payload %+v", c.event, body)
+		}
+	}
+	if n := BuildTaskNotification(task, "bogus", "", "com.grillermo.claudio"); n != nil {
+		t.Fatalf("unknown event should build nothing, got %+v", n)
+	}
+}
+
+func TestBuildTaskNotificationDefaults(t *testing.T) {
+	task := model.Task{ID: 3, App: "vvterm", Kind: model.TaskKindDeploy, Title: "Deploy"}
+	cases := map[string][2]string{
+		model.TaskEventNeedsReview: {"Deploy", "The session stopped without completing."},
+		model.TaskEventMergeFailed: {"Deploy", "The branch could not be merged."},
+		model.TaskEventProjectDone: {"Deploy", "Deployed."},
+	}
+	for event, want := range cases {
+		body, alert := taskPayload(t, BuildTaskNotification(task, event, "", "topic"))
+		if alert["title"] != want[0] || alert["body"] != want[1] {
+			t.Fatalf("%s: alert %+v", event, alert)
+		}
+		if _, ok := body["project_id"]; ok {
+			t.Fatalf("%s: project_id should be absent without a project: %+v", event, body)
+		}
+	}
+}
+
+func TestBuildTaskNotificationFitsAPNsLimit(t *testing.T) {
+	task := model.Task{ID: 1, App: "claudio", Title: strings.Repeat("t", 500), Summary: strings.Repeat("é", 5000)}
+	n := BuildTaskNotification(task, model.TaskEventProjectDone, "", "topic")
+	if size := len(n.Payload.([]byte)); size > 4096 {
+		t.Fatalf("payload is %d bytes, over 4096", size)
+	}
+	_, alert := taskPayload(t, n)
+	title, body := alert["title"].(string), alert["body"].(string)
+	if len(title) > maxTaskTitle || len(body) > maxTaskBody {
+		t.Fatalf("title %d bytes, body %d bytes", len(title), len(body))
+	}
+	if !utf8.ValidString(body) || !strings.HasSuffix(body, "…") {
+		t.Fatalf("body should be cut on a rune boundary and end in …: %q", body[len(body)-10:])
+	}
+}
+
+func TestServiceNotifyTaskTitlesProjectDoneWithProject(t *testing.T) {
+	st := newTestStore(t)
+	_ = st.RegisterDevice(model.Device{Token: "prod-ok", Environment: "production", Platform: "ios"})
+	p, err := st.CreateProject(model.CreateProjectRequest{App: "claudio", Title: "Task pushes"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := &fakeSender{}
+	svc := &Service{Store: st, Sender: fake, Topic: "com.grillermo.claudio"}
+	missing := int64(999)
+	svc.NotifyTask(context.Background(), model.Task{ID: 4, App: "claudio", ProjectID: &p.ID, Kind: model.TaskKindDeploy,
+		Title: "Deploy", Summary: "New: task pushes."}, model.TaskEventProjectDone)
+	svc.NotifyTask(context.Background(), model.Task{ID: 5, App: "claudio", ProjectID: &missing, Kind: model.TaskKindDeploy,
+		Title: "Deploy other"}, model.TaskEventProjectDone)
+	svc.NotifyTask(context.Background(), model.Task{ID: 6, App: "claudio", Title: "Nothing"}, "bogus")
+
+	if len(fake.sent) != 2 {
+		t.Fatalf("want 2 pushes, got %d", len(fake.sent))
+	}
+	if p := fake.sent[0]; p.env != "production" || p.n.DeviceToken != "prod-ok" {
+		t.Fatalf("unexpected push %+v", p)
+	}
+	_, first := taskPayload(t, fake.sent[0].n)
+	_, second := taskPayload(t, fake.sent[1].n)
+	if first["title"] != "Task pushes" || first["body"] != "New: task pushes." {
+		t.Fatalf("project title expected: %+v", first)
+	}
+	if second["title"] != "Deploy other" {
+		t.Fatalf("unknown project should fall back to the task title: %+v", second)
+	}
+}
+
+func TestBuildTaskNotificationFitsAPNsLimitWhenEscaped(t *testing.T) {
+	// json.Marshal writes these as 6 bytes (< \u003c, ESC \u001b), 2 (newline) or 3 (\xff as U+FFFD; "a" keeps runs of it from collapsing into one).
+	for _, unit := range []string{"<", "\x1b", "\n", "\xffa", "\"", "&"} {
+		huge := strings.Repeat(unit, 5000)
+		task := model.Task{ID: 1, App: "claudio", Title: huge, Error: "x" + huge + "x"} // "x": orDefault trims surrounding whitespace
+		n := BuildTaskNotification(task, model.TaskEventNeedsReview, "", "topic")
+		if size := len(n.Payload.([]byte)); size > 4096 {
+			t.Fatalf("%q: payload is %d bytes, over 4096", unit, size)
+		}
+		_, alert := taskPayload(t, n)
+		for _, field := range []string{"title", "body"} {
+			got := alert[field].(string)
+			if !utf8.ValidString(got) || !strings.HasSuffix(got, "…") {
+				t.Fatalf("%q: %s should be valid UTF-8 ending in …: %q", unit, field, got[max(0, len(got)-10):])
+			}
+		}
+	}
+}
+
+func TestTruncateKeepsTextThatJustFits(t *testing.T) {
+	plain := strings.Repeat("a", maxTaskBody)
+	if got := truncate(plain, maxTaskBody); got != plain {
+		t.Fatalf("text of exactly %d plain bytes was cut to %d bytes", maxTaskBody, len(got))
+	}
+	if got := truncate(plain+"a", maxTaskBody); !strings.HasSuffix(got, "…") || len(got) > maxTaskBody {
+		t.Fatalf("one byte over should be cut: %d bytes", len(got))
+	}
+	// 250 "<" encode to 1500 bytes: fits exactly; 251 does not.
+	if got := truncate(strings.Repeat("<", 250), maxTaskBody); strings.HasSuffix(got, "…") {
+		t.Fatalf("250 escaped bytes fit exactly but were cut")
+	}
+	if got := truncate(strings.Repeat("<", 251), maxTaskBody); !strings.HasSuffix(got, "…") {
+		t.Fatalf("251 escaped bytes should be cut")
 	}
 }

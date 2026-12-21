@@ -18,7 +18,7 @@
 
 | Event | When (status before → after, in the `complete` or `merged` handler) | Alert |
 |---|---|---|
-| `needs_review` | `running` → `needs_review`: the runner flagged a session that is gone or idle (`Reconcile`, and plan 9's reaper) | title: task title; subtitle: `<app> · needs review`; body: `task.Error`, else "The session stopped without completing." |
+| `needs_review` | `queued` or `running` → `needs_review`: the runner could not start the task (worktree or launch failed), or flagged a session that is gone or idle (`Reconcile`, and plan 9's reaper) | title: task title; subtitle: `<app> · needs review`; body: `task.Error`, else "The session stopped without completing." |
 | `merge_failed` | `completing` → `needs_review`: the merge conflicted or the app's check failed | title: task title; subtitle: `<app> · merge failed`; body: `task.Error`, else "The branch could not be merged." |
 | `project_done` | → `done` for a task of kind `deploy`: the deploy task was merged | title: the project's title (task title when it has no project, or the lookup fails); subtitle: `<app> · deployed`; body: the deploy task's summary (what is new, how to try it), else "Deployed." |
 
@@ -49,7 +49,7 @@ Nothing else pushes: not `complete` (`→ completing`), not an ordinary task mer
 ## Decisions
 
 - **One rule, one place.** `taskEvent` in `internal/api/notify.go` is pure and table-tested. Both handlers call `s.notifyTask(before, after)`, so the `complete` handler is wired even though no `complete` transition pushes today: completing is followed within seconds by the merge, whose outcome is the news.
-- **needs_review vs merge_failed** is told apart by the status before the call, because both arrive as `POST /merged {ok:false}`: a `completing` task was merging, a `running` one never finished. The runner and store don't change.
+- **needs_review vs merge_failed** is told apart by the status before the call, because both arrive as `POST /merged {ok:false}`: a `completing` task was merging, a `queued` one could not start and a `running` one never finished. The runner and store don't change.
 - **Project done fires on the deploy task's merge**, not on the project's status. Plan 3's `done` status means "the deploy task can run", not that it ran.
 - **Async, like questions.** The push runs in a goroutine with a 15 s timeout, after the response's state is published, so a slow APNs never delays the runner.
 - **Before is read separately.** `GetTask` then `CompleteTask`/`MarkMerged` is two statements. The runner is the only caller of `merged` for a task, so a change landing between them is not expected; the worst case is a missed or extra push, never a wrong status.

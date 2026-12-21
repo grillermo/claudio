@@ -209,7 +209,11 @@ func (s *Server) completeTask(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	task, err := s.Store.CompleteTask(id, req.Summary)
+	before, err := s.Store.GetTask(id)
+	var task model.Task
+	if err == nil {
+		task, err = s.Store.CompleteTask(id, req.Summary)
+	}
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, 404, err.Error())
@@ -217,6 +221,7 @@ func (s *Server) completeTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 	default:
 		s.Hub.Publish(model.Event{Type: "task.updated", Task: &task})
+		s.notifyTask(before, task)
 		writeJSON(w, 200, task)
 	}
 }
@@ -231,7 +236,11 @@ func (s *Server) markMerged(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	task, err := s.Store.MarkMerged(id, req)
+	before, err := s.Store.GetTask(id)
+	var task model.Task
+	if err == nil {
+		task, err = s.Store.MarkMerged(id, req)
+	}
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, 404, err.Error())
@@ -239,6 +248,7 @@ func (s *Server) markMerged(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 	default:
 		s.Hub.Publish(model.Event{Type: "task.updated", Task: &task})
+		s.notifyTask(before, task)
 		writeJSON(w, 200, task)
 	}
 }
