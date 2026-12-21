@@ -67,6 +67,9 @@ func (s *Store) migrateTasks() error {
 	if _, err := s.db.Exec(taskSchema); err != nil {
 		return fmt.Errorf("task schema: %w", err)
 	}
+	if _, err := s.db.Exec(projectSchema); err != nil {
+		return fmt.Errorf("project schema: %w", err)
+	}
 	cols, err := s.columns("questions")
 	if err != nil {
 		return err
@@ -75,6 +78,32 @@ func (s *Store) migrateTasks() error {
 		if _, err := s.db.Exec(`ALTER TABLE questions ADD COLUMN task_id INTEGER`); err != nil {
 			return fmt.Errorf("add questions.task_id: %w", err)
 		}
+	}
+	return s.addTaskColumns()
+}
+
+// addTaskColumns adds the columns tasks gained with projects. New databases get them here
+// too, so each is defined once.
+func (s *Store) addTaskColumns() error {
+	cols, err := s.columns("tasks")
+	if err != nil {
+		return err
+	}
+	for _, c := range []struct{ name, def string }{
+		{"project_id", "INTEGER"},
+		{"kind", "TEXT NOT NULL DEFAULT 'task'"},
+		{"plan_path", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		if cols[c.name] {
+			continue
+		}
+		if _, err := s.db.Exec(`ALTER TABLE tasks ADD COLUMN ` + c.name + ` ` + c.def); err != nil {
+			return fmt.Errorf("add tasks.%s: %w", c.name, err)
+		}
+	}
+	// Not in taskSchema: that runs before the column exists.
+	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS tasks_project_id ON tasks(project_id)`); err != nil {
+		return fmt.Errorf("index tasks.project_id: %w", err)
 	}
 	return nil
 }
@@ -134,15 +163,28 @@ func (s *Store) CreateTask(req model.CreateTaskRequest) (model.Task, error) {
 	req.App = strings.TrimSpace(req.App)
 	req.Prompt = strings.TrimSpace(req.Prompt)
 	req.Title = strings.TrimSpace(req.Title)
+	req.PlanPath = strings.TrimSpace(req.PlanPath)
 	if req.App == "" || req.Prompt == "" {
 		return model.Task{}, fmt.Errorf("%w: app and prompt required", ErrInvalidTask)
 	}
 	if req.Title == "" {
 		req.Title = defaultTitle(req.Prompt)
 	}
+	switch req.Kind {
+	case "":
+		req.Kind = model.TaskKindTask
+	case model.TaskKindTask, model.TaskKindPlan, model.TaskKindExecute, model.TaskKindDeploy:
+	default:
+		return model.Task{}, fmt.Errorf("%w: kind must be task, plan, execute or deploy, got %q", ErrInvalidTask, req.Kind)
+	}
+	if req.ProjectID != nil {
+		if err := s.checkProjectInApp(*req.ProjectID, req.App); err != nil {
+			return model.Task{}, fmt.Errorf("%w: project_id: %v", ErrInvalidTask, err)
+		}
+	}
 	now := s.Now().UnixMilli()
-	res, err := s.db.Exec(`INSERT INTO tasks(app, title, prompt, status, orchestrator_needed, created_at)
-		VALUES(?,?,?,?,1,?)`, req.App, req.Title, req.Prompt, model.TaskStatusDraft, now)
+	res, err := s.db.Exec(`INSERT INTO tasks(app, project_id, kind, plan_path, title, prompt, status, orchestrator_needed, created_at)
+		VALUES(?,?,?,?,?,?,?,1,?)`, req.App, req.ProjectID, req.Kind, req.PlanPath, req.Title, req.Prompt, model.TaskStatusDraft, now)
 	if err != nil {
 		return model.Task{}, err
 	}
@@ -365,7 +407,7 @@ func (s *Store) DeleteDependency(id int64) (model.Dependency, error) {
 }
 
 func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
-	rows, err := s.db.Query(`SELECT t.id, t.app, t.title, t.prompt, t.status, t.orchestrator_needed,
+	rows, err := s.db.Query(`SELECT t.id, t.app, t.project_id, t.kind, t.plan_path, t.title, t.prompt, t.status, t.orchestrator_needed,
 		t.orchestrator_error, t.runner_machine, t.worktree_path, t.branch, t.tmux_session,
 		t.summary, t.error, t.created_at, t.started_at, t.completed_at,
 		EXISTS(SELECT 1 FROM questions q WHERE q.task_id=t.id AND q.status='open')
@@ -378,12 +420,15 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 	for rows.Next() {
 		var t model.Task
 		var created int64
-		var started, completed sql.NullInt64
+		var projectID, started, completed sql.NullInt64
 		var waiting bool
-		if err := rows.Scan(&t.ID, &t.App, &t.Title, &t.Prompt, &t.Status, &t.OrchestratorNeeded,
+		if err := rows.Scan(&t.ID, &t.App, &projectID, &t.Kind, &t.PlanPath, &t.Title, &t.Prompt, &t.Status, &t.OrchestratorNeeded,
 			&t.OrchestratorError, &t.RunnerMachine, &t.WorktreePath, &t.Branch, &t.TmuxSession,
 			&t.Summary, &t.Error, &created, &started, &completed, &waiting); err != nil {
 			return nil, err
+		}
+		if projectID.Valid {
+			t.ProjectID = &projectID.Int64
 		}
 		t.CreatedAt = time.UnixMilli(created)
 		if started.Valid {
@@ -643,7 +688,7 @@ func (s *Store) ListApps() ([]model.AppSummary, error) {
 	return out, nil
 }
 
-// AppGraph returns all non-cancelled tasks and open/recent (24 h) questions for an app,
+// AppGraph returns the app's projects, all non-cancelled tasks and open/recent (24 h) questions for an app,
 // along with both explicit dependency edges and asking_task -> question links.
 func (s *Store) AppGraph(app string) (model.AppGraph, error) {
 	ts, err := s.queryTasks(`WHERE t.app=? AND t.status != 'cancelled' ORDER BY t.id ASC`, app)
@@ -655,7 +700,11 @@ func (s *Store) AppGraph(app string) (model.AppGraph, error) {
 	if err != nil {
 		return model.AppGraph{}, err
 	}
-	g := model.AppGraph{App: app, Nodes: []model.GraphNode{}, Edges: []model.GraphEdge{}}
+	projects, err := s.ListProjects(app)
+	if err != nil {
+		return model.AppGraph{}, err
+	}
+	g := model.AppGraph{App: app, Projects: projects, Nodes: []model.GraphNode{}, Edges: []model.GraphEdge{}}
 	taskIDs := map[int64]bool{}
 	for i := range ts {
 		taskIDs[ts[i].ID] = true

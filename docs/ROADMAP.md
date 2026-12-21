@@ -113,6 +113,7 @@ Execute wave by wave (tasks in the same wave can run in parallel in isolated wor
 ### Phase M8 — Apps, Projects & Hands-Free Orchestrator Pipeline `[TODO]`
 - **Gap analysis (approved):** `docs/superpowers/specs/2026-12-21-orchestrator-pipeline-gaps.md`
 - [x] **Plan 1, project → app in Go:** `docs/superpowers/plans/2026-12-21-m8-apps-rename-go.md`. The old names (`/api/projects/{app}/…`, JSON `project`, `orchestrate_project`, `-projects-dir`) stay as aliases until the M8 deploy.
+- [x] **Plan 3, projects, task kinds and plan paths:** `docs/superpowers/plans/2026-12-21-m8-projects-schema.md`. The contract section lists the JSON names plans 4–8 use. Suggested placement is accepted but not applied until plan 6.
 - Next: write the implementation plan(s) from its build order: apps vs projects, runner on the PC, single orchestrator call, server-enforced cap with one queued orchestrator, runner-aware skills, final integrate/deploy/notify task.
 
 ---

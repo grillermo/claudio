@@ -419,3 +419,45 @@ func TestDeleteTaskCleansDependenciesAndQuestions(t *testing.T) {
 		t.Fatalf("expected question.task_id cleared, got %+v, %v", gotQs, err)
 	}
 }
+
+func TestCreateTaskKindAndPlanPath(t *testing.T) {
+	s, _ := newStore(t)
+	plain, err := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "go"})
+	if err != nil || plain.Kind != model.TaskKindTask || plain.PlanPath != "" || plain.ProjectID != nil {
+		t.Fatalf("plain task: %+v, %v", plain, err)
+	}
+	for _, kind := range []string{model.TaskKindTask, model.TaskKindPlan, model.TaskKindExecute, model.TaskKindDeploy} {
+		got, err := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "go", Kind: kind, PlanPath: " docs/p.md "})
+		if err != nil || got.Kind != kind || got.PlanPath != "docs/p.md" {
+			t.Fatalf("%s: %+v, %v", kind, got, err)
+		}
+	}
+	if _, err := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "go", Kind: "review"}); !errors.Is(err, ErrInvalidTask) {
+		t.Fatalf("want ErrInvalidTask for an unknown kind, got %v", err)
+	}
+}
+
+func TestAppGraphListsItsProjects(t *testing.T) {
+	s, _ := newStore(t)
+	empty, err := s.AppGraph("claudio")
+	if err != nil || empty.Projects == nil || len(empty.Projects) != 0 {
+		t.Fatalf("want an empty non-nil list, got %#v, %v", empty.Projects, err)
+	}
+	p, err := s.CreateProject(model.CreateProjectRequest{App: "claudio", Title: "M8"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateProject(model.CreateProjectRequest{App: "mema", Title: "Other"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "go", Kind: model.TaskKindPlan, ProjectID: &p.ID}); err != nil {
+		t.Fatal(err)
+	}
+	g, err := s.AppGraph("claudio")
+	if err != nil || len(g.Projects) != 1 || g.Projects[0].ID != p.ID {
+		t.Fatalf("projects: %+v, %v", g.Projects, err)
+	}
+	if len(g.Nodes) != 1 || g.Nodes[0].Task.ProjectID == nil || *g.Nodes[0].Task.ProjectID != p.ID || g.Nodes[0].Task.Kind != model.TaskKindPlan {
+		t.Fatalf("nodes: %+v", g.Nodes)
+	}
+}

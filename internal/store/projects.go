@@ -1,0 +1,205 @@
+package store
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"claudio/internal/model"
+)
+
+// ErrInvalidProject is returned when a project's fields fail validation.
+var ErrInvalidProject = errors.New("invalid project")
+
+// projects.status is what the project shows while it has no live tasks. With tasks, the
+// status is derived from them on every read, so no task change has to update it.
+const projectSchema = `
+CREATE TABLE IF NOT EXISTS projects (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	app TEXT NOT NULL,
+	title TEXT NOT NULL,
+	spec_path TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL DEFAULT 'draft',
+	linked_project_id INTEGER,
+	created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS projects_app ON projects(app);
+`
+
+// CreateProject starts an empty project in an app, optionally as a follow-up to another
+// project of the same app.
+func (s *Store) CreateProject(req model.CreateProjectRequest) (model.Project, error) {
+	req.App = strings.TrimSpace(req.App)
+	req.Title = strings.TrimSpace(req.Title)
+	req.SpecPath = strings.TrimSpace(req.SpecPath)
+	if req.App == "" || req.Title == "" {
+		return model.Project{}, fmt.Errorf("%w: app and title required", ErrInvalidProject)
+	}
+	if req.LinkedProjectID != nil {
+		if err := s.checkProjectInApp(*req.LinkedProjectID, req.App); err != nil {
+			return model.Project{}, fmt.Errorf("%w: linked_project_id: %v", ErrInvalidProject, err)
+		}
+	}
+	res, err := s.db.Exec(`INSERT INTO projects(app, title, spec_path, status, linked_project_id, created_at) VALUES(?,?,?,?,?,?)`,
+		req.App, req.Title, req.SpecPath, model.ProjectStatusDraft, req.LinkedProjectID, s.Now().UnixMilli())
+	if err != nil {
+		return model.Project{}, err
+	}
+	id, _ := res.LastInsertId()
+	return s.GetProject(id)
+}
+
+// GetProject returns one project, or ErrNotFound.
+func (s *Store) GetProject(id int64) (model.Project, error) {
+	ps, err := s.queryProjects(`WHERE p.id=?`, id)
+	if err != nil {
+		return model.Project{}, err
+	}
+	if len(ps) == 0 {
+		return model.Project{}, ErrNotFound
+	}
+	return ps[0], nil
+}
+
+// ListProjects returns an app's projects, oldest first.
+func (s *Store) ListProjects(app string) ([]model.Project, error) {
+	return s.queryProjects(`WHERE p.app=?`, app)
+}
+
+// UpdateProject changes the fields set in req.
+func (s *Store) UpdateProject(id int64, req model.UpdateProjectRequest) (model.Project, error) {
+	if _, err := s.GetProject(id); err != nil {
+		return model.Project{}, err
+	}
+	var sets []string
+	var args []any
+	set := func(column, value string) {
+		sets = append(sets, column+"=?")
+		args = append(args, value)
+	}
+	if req.Title != nil {
+		title := strings.TrimSpace(*req.Title)
+		if title == "" {
+			return model.Project{}, fmt.Errorf("%w: title required", ErrInvalidProject)
+		}
+		set("title", title)
+	}
+	if req.SpecPath != nil {
+		set("spec_path", strings.TrimSpace(*req.SpecPath))
+	}
+	if req.Status != nil {
+		switch *req.Status {
+		case model.ProjectStatusDraft, model.ProjectStatusActive, model.ProjectStatusDone:
+		default:
+			return model.Project{}, fmt.Errorf("%w: status must be draft, active or done, got %q", ErrInvalidProject, *req.Status)
+		}
+		set("status", *req.Status)
+	}
+	if len(sets) > 0 {
+		if _, err := s.db.Exec(`UPDATE projects SET `+strings.Join(sets, ", ")+` WHERE id=?`, append(args, id)...); err != nil {
+			return model.Project{}, err
+		}
+	}
+	return s.GetProject(id)
+}
+
+// DeleteProject removes a project and returns it. Its tasks and follow-up projects stay,
+// no longer pointing at it.
+func (s *Store) DeleteProject(id int64) (model.Project, error) {
+	p, err := s.GetProject(id)
+	if err != nil {
+		return model.Project{}, err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return model.Project{}, err
+	}
+	defer tx.Rollback()
+	for _, q := range []string{
+		`UPDATE tasks SET project_id=NULL WHERE project_id=?`,
+		`UPDATE projects SET linked_project_id=NULL WHERE linked_project_id=?`,
+		`DELETE FROM projects WHERE id=?`,
+	} {
+		if _, err := tx.Exec(q, id); err != nil {
+			return model.Project{}, err
+		}
+	}
+	return p, tx.Commit()
+}
+
+// checkProjectInApp fails unless the project exists and belongs to app.
+func (s *Store) checkProjectInApp(id int64, app string) error {
+	p, err := s.GetProject(id)
+	if errors.Is(err, ErrNotFound) {
+		return fmt.Errorf("no project %d", id)
+	}
+	if err != nil {
+		return err
+	}
+	if p.App != app {
+		return fmt.Errorf("project %d belongs to %s, not %s", id, p.App, app)
+	}
+	return nil
+}
+
+// projectTaskCounts counts a project's live (not cancelled) tasks.
+type projectTaskCounts struct {
+	live, draft int
+	work        int // everything but the final deploy task
+	workDone    int
+	deployDone  int
+}
+
+// projectStatus derives a project's status from its live tasks; ok is false when it has none.
+// Done means its final task can run or has run: all other work is merged. A project without
+// a final task is done when all its tasks are.
+func projectStatus(n projectTaskCounts) (status string, ok bool) {
+	switch {
+	case n.live == 0:
+		return "", false
+	case n.deployDone > 0:
+		return model.ProjectStatusDone, true
+	case n.draft == n.live:
+		return model.ProjectStatusDraft, true
+	case n.workDone == n.work:
+		return model.ProjectStatusDone, true
+	}
+	return model.ProjectStatusActive, true
+}
+
+func (s *Store) queryProjects(where string, args ...any) ([]model.Project, error) {
+	rows, err := s.db.Query(`SELECT p.id, p.app, p.title, p.spec_path, p.status, p.linked_project_id, p.created_at,
+		COUNT(t.id),
+		COUNT(CASE WHEN t.status='draft' THEN 1 END),
+		COUNT(CASE WHEN t.kind!='deploy' THEN 1 END),
+		COUNT(CASE WHEN t.kind!='deploy' AND t.status='done' THEN 1 END),
+		COUNT(CASE WHEN t.kind='deploy' AND t.status='done' THEN 1 END)
+		FROM projects p LEFT JOIN tasks t ON t.project_id=p.id AND t.status!='cancelled'
+		`+where+` GROUP BY p.id ORDER BY p.id ASC`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []model.Project{}
+	for rows.Next() {
+		var p model.Project
+		var linked sql.NullInt64
+		var created int64
+		var n projectTaskCounts
+		if err := rows.Scan(&p.ID, &p.App, &p.Title, &p.SpecPath, &p.Status, &linked, &created,
+			&n.live, &n.draft, &n.work, &n.workDone, &n.deployDone); err != nil {
+			return nil, err
+		}
+		if linked.Valid {
+			p.LinkedProjectID = &linked.Int64
+		}
+		p.CreatedAt = time.UnixMilli(created)
+		if status, ok := projectStatus(n); ok {
+			p.Status = status
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
