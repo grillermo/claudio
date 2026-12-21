@@ -45,18 +45,18 @@ final class InboxStore {
 
     func refresh() async throws {
         appSyncTask?.cancel()
-        let pGen = nextAppsGen()
+        let listGen = nextAppsGen()
         async let o = client.questions(status: "open")
         async let a = client.questions(status: "answered")
-        async let p = client.apps()
-        let (openList, answeredList, appList) = try await (o, a, p)
+        async let fetchedApps = client.apps()
+        let (openList, answeredList, appList) = try await (o, a, fetchedApps)
         open = openList
         answered = answeredList
-        setApps(appList, generation: pGen)
-        if let proj = activeApp {
-            let gGen = nextGraphGen(for: proj)
-            if let g = try? await client.appGraph(app: proj) {
-                setGraph(g, for: proj, generation: gGen)
+        setApps(appList, generation: listGen)
+        if let app = activeApp {
+            let gGen = nextGraphGen(for: app)
+            if let g = try? await client.appGraph(app: app) {
+                setGraph(g, for: app, generation: gGen)
             }
         }
         lastError = nil
@@ -152,33 +152,33 @@ final class InboxStore {
             try? await Task.sleep(for: .milliseconds(100))
             guard let self, !Task.isCancelled else { return }
             let c = self.client
-            let proj = self.activeApp
-            let pGen = self.nextAppsGen()
-            let gGen = proj.map { self.nextGraphGen(for: $0) }
+            let app = self.activeApp
+            let listGen = self.nextAppsGen()
+            let gGen = app.map { self.nextGraphGen(for: $0) }
             async let refreshedApps: [AppSummary]? = try? c.apps()
             async let refreshedGraph: AppGraph? = {
-                guard let proj else { return nil }
-                return try? await c.appGraph(app: proj)
+                guard let app else { return nil }
+                return try? await c.appGraph(app: app)
             }()
             let (list, graph) = await (refreshedApps, refreshedGraph)
             guard !Task.isCancelled else { return }
             if let list {
-                self.setApps(list, generation: pGen)
+                self.setApps(list, generation: listGen)
             }
-            if let proj, let graph, let gGen {
-                self.setGraph(graph, for: proj, generation: gGen)
+            if let app, let graph, let gGen {
+                self.setGraph(graph, for: app, generation: gGen)
             }
         }
     }
 
     private func refreshApp(_ app: String) async throws {
         appSyncTask?.cancel()
-        let pGen = nextAppsGen()
+        let listGen = nextAppsGen()
         let gGen = nextGraphGen(for: app)
-        async let ps = client.apps()
+        async let fetchedApps = client.apps()
         async let g = client.appGraph(app: app)
-        let (list, graph) = try await (ps, g)
-        setApps(list, generation: pGen)
+        let (list, graph) = try await (fetchedApps, g)
+        setApps(list, generation: listGen)
         setGraph(graph, for: app, generation: gGen)
     }
 
