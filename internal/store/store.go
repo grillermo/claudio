@@ -42,8 +42,9 @@ type querier interface {
 	QueryRow(query string, args ...any) *sql.Row
 }
 
-// begin opens a transaction. Inside inTx use inTx, which joins the open one: the database
-// has a single connection, so a second transaction would wait forever.
+// begin opens a transaction. Methods that open their own transaction with begin return an
+// error when called inside inTx; the database has a single connection, so a second
+// transaction could never start.
 func (s *Store) begin() (*sql.Tx, error) {
 	if s.pool == nil {
 		return nil, errors.New("store: already in a transaction")
@@ -52,8 +53,9 @@ func (s *Store) begin() (*sql.Tx, error) {
 }
 
 // inTx runs fn with a Store whose methods all work in one transaction. It commits when fn
-// returns nil and rolls everything back otherwise. Inside another inTx it joins it. fn must
-// use only the Store it is given.
+// returns nil and rolls everything back otherwise. Inside another inTx it joins the open
+// transaction without a savepoint: its error must be returned, or the partial writes it made
+// would be committed by the outer one. fn must use only the Store it is given.
 func (s *Store) inTx(fn func(tx *Store) error) error {
 	if s.pool == nil {
 		return fn(s)

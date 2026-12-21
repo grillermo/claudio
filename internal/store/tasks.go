@@ -323,10 +323,14 @@ func (s *Store) AddDependency(taskID int64, req model.AddDependencyRequest) (mod
 	}
 	id, _ := res.LastInsertId()
 	if n, _ := res.RowsAffected(); n == 0 { // the edge exists; LastInsertId is some earlier row
-		if err := s.db.QueryRow(`SELECT id FROM task_dependencies WHERE task_id=? AND dep_kind=? AND dep_id=?`,
-			taskID, req.DepKind, req.DepID).Scan(&id); err != nil {
+		var created int64
+		dep := model.Dependency{TaskID: taskID, DepKind: req.DepKind, DepID: req.DepID}
+		if err := s.db.QueryRow(`SELECT id, source, reason, created_at FROM task_dependencies WHERE task_id=? AND dep_kind=? AND dep_id=?`,
+			taskID, req.DepKind, req.DepID).Scan(&dep.ID, &dep.Source, &dep.Reason, &created); err != nil {
 			return model.Dependency{}, err
 		}
+		dep.CreatedAt = time.UnixMilli(created)
+		return dep, nil
 	}
 	return model.Dependency{
 		ID: id, TaskID: taskID, DepKind: req.DepKind, DepID: req.DepID,
