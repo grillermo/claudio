@@ -573,11 +573,18 @@ func TestOrchestratorRefusesAMissingAppRepo(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := &Orchestrator{ClautoBin: fake}
-	_, err := o.Run(context.Background(), filepath.Join(bin, "no-such-app"), model.AppGraph{App: "no-such-app"}, model.OrchestrateJob{App: "no-such-app"})
-	if err == nil || !strings.Contains(err.Error(), "is not a directory") {
-		t.Fatalf("Run error = %v, want the missing repo", err)
-	}
-	if _, statErr := os.Stat(filepath.Join(bin, "ran")); statErr == nil {
-		t.Fatal("clauto ran without an app repo")
+	for name, c := range map[string]struct{ dir, want string }{
+		"missing path":    {filepath.Join(bin, "no-such-app"), "cannot be read"},
+		"not a directory": {fake, "is not a directory"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := o.Run(context.Background(), c.dir, model.AppGraph{App: "x"}, model.OrchestrateJob{App: "x"})
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("Run error = %v, want %q", err, c.want)
+			}
+			if _, statErr := os.Stat(filepath.Join(bin, "ran")); statErr == nil {
+				t.Fatal("clauto ran without an app repo")
+			}
+		})
 	}
 }

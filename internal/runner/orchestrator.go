@@ -139,7 +139,11 @@ func (o *Orchestrator) Run(ctx context.Context, repoDir string, graph model.AppG
 	if mdl == "" {
 		mdl = "sonnet"
 	}
-	if info, err := os.Stat(repoDir); err != nil || !info.IsDir() {
+	info, err := os.Stat(repoDir)
+	if err != nil {
+		return model.SuggestionsRequest{}, fmt.Errorf("app repo %q cannot be read: %w", repoDir, err)
+	}
+	if !info.IsDir() {
 		return model.SuggestionsRequest{}, fmt.Errorf("app repo %q is not a directory: the orchestrator reads its code there", repoDir)
 	}
 	now := o.Now
