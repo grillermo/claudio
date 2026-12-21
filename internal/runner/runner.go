@@ -26,6 +26,8 @@ type Runner struct {
 	TmuxBin      string
 	PollTimeoutS int
 	CheckTimeout time.Duration // limit for an app's .claudio/check; <= 0 means defaultCheckTimeout
+	ReapInterval time.Duration // how often Run looks for stuck sessions; <= 0 never does
+	IdleTimeout  time.Duration // idle time after which a session is stuck; <= 0 only flags gone sessions
 
 	mu     sync.Mutex
 	active map[int64]string // taskID -> tmux_session
@@ -90,6 +92,9 @@ func (r *Runner) Run(ctx context.Context) error {
 	r.init()
 	if err := r.Reconcile(ctx); err != nil {
 		log.Printf("reconcile warning: %v", err)
+	}
+	if r.ReapInterval > 0 {
+		go r.reapLoop(ctx)
 	}
 	for {
 		if err := ctx.Err(); err != nil {
