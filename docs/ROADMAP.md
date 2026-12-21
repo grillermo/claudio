@@ -45,27 +45,27 @@
 
 ---
 
-### Phase M5 — Task Queue & Graph Foundation (`claude-menu` CLI, Server Graph API, Proxy Tools, `claudio` CLI) `[READY TO EXECUTE]`
+### Phase M5 — Task Queue & Graph Foundation (`claude-menu` CLI, Server Graph API, Proxy Tools, `claudio` CLI) `[DONE]`
 - **Spec:** `docs/superpowers/specs/2026-12-20-task-queue-dependency-graph-design.md`
 - **Plan:** `docs/superpowers/plans/2026-12-20-task-queue-m5.md` (orchestrator-verified 9-task, 6-wave DAG; every task ≤40% context window)
 
 Execute wave by wave (tasks in the same wave can run in parallel in isolated worktrees):
 
 - **Wave 1 (parallel):**
-  - [ ] **Task 1 (`claude-menu-flags`)** — `~/c/claude-menu`: patch `claude-menu.zsh` (`-p` implies `--no-tmux`, `--detached` skips attach & prints session name, `-e KEY=VAL` forwarded via `env`, `--unattended` parsed anywhere), add `bin/clauto` & `bin/clauton` shims symlinked into `~/.local/bin`, verify `zsh ~/c/claude-menu/tests/flags_test.zsh`.
-  - [ ] **Task 2 (`model-contract`)** — `internal/model/model.go`: add `TaskID` to `Question`/`AskRequest`, expand `Event`, add `Task`, `Dependency`, `GraphNode`, `GraphEdge`, `ProjectSummary`, `ProjectGraph`, `RunnerWork`, and request/response structs.
+  - [x] **Task 1 (`claude-menu-flags`)** — `~/c/claude-menu`: patch `claude-menu.zsh` (`-p` implies `--no-tmux`, `--detached` skips attach & prints session name, `-e KEY=VAL` forwarded via `env`, `--unattended` parsed anywhere), add `bin/clauto` & `bin/clauton` shims symlinked into `~/.local/bin`, verify `zsh ~/c/claude-menu/tests/flags_test.zsh`.
+  - [x] **Task 2 (`model-contract`)** — `internal/model/model.go`: add `TaskID` to `Question`/`AskRequest`, expand `Event`, add `Task`, `Dependency`, `GraphNode`, `GraphEdge`, `ProjectSummary`, `ProjectGraph`, `RunnerWork`, and request/response structs.
 - **Wave 2 (after `model-contract`):**
-  - [ ] **Task 3 (`store-core`)** — `internal/store/store.go`, `internal/store/tasks.go`, `internal/store/tasks_test.go`: `tasks`/`task_dependencies`/`orchestrate_jobs` schema, `questions.task_id` migration, task CRUD, `AddDependency` with DFS `wouldCycle`, `DeleteDependency`.
+  - [x] **Task 3 (`store-core`)** — `internal/store/store.go`, `internal/store/tasks.go`, `internal/store/tasks_test.go`: `tasks`/`task_dependencies`/`orchestrate_jobs` schema, `questions.task_id` migration, task CRUD, `AddDependency` with DFS `wouldCycle`, `DeleteDependency`.
 - **Wave 3 (after `store-core`):**
-  - [ ] **Task 4 (`store-flow`)** — `internal/store/tasks.go`, `internal/store/tasks_test.go`: `NextReadyTask` (all upstream tasks `done` AND all upstream questions `answered`), `NextCompletingTask`, `UpstreamForTask`, atomic `ClaimTask`, `CompleteTask`, `MarkMerged`, `QueueOrchestrate`, `NextOrchestrateJob`, `ApplySuggestions`, `ListProjects`, `ProjectGraph`.
+  - [x] **Task 4 (`store-flow`)** — `internal/store/tasks.go`, `internal/store/tasks_test.go`: `NextReadyTask` (all upstream tasks `done` AND all upstream questions `answered`), `NextCompletingTask`, `UpstreamForTask`, atomic `ClaimTask`, `CompleteTask`, `MarkMerged`, `QueueOrchestrate`, `NextOrchestrateJob`, `ApplySuggestions`, `ListProjects`, `ProjectGraph`.
 - **Wave 4 (after `store-core`, `store-flow`):**
-  - [ ] **Task 5 (`api-tasks`)** — `internal/api/api.go`, `internal/api/tasks.go`, `internal/api/tasks_test.go`: HTTP endpoints for projects, graph, tasks, dependencies (`422` on cycle), orchestrate, suggestions, claim/complete/merged + WebSocket events.
+  - [x] **Task 5 (`api-tasks`)** — `internal/api/api.go`, `internal/api/tasks.go`, `internal/api/tasks_test.go`: HTTP endpoints for projects, graph, tasks, dependencies (`422` on cycle), orchestrate, suggestions, claim/complete/merged + WebSocket events.
 - **Wave 5 (3-way parallel, after `api-tasks` + `model-contract`):**
-  - [ ] **Task 6 (`api-runner`)** — `internal/api/runner.go`, `internal/api/runner_test.go`: long-polled `GET /api/runner/next` (priority: `merge > orchestrate > run`, honors `can_run=0`).
-  - [ ] **Task 7 (`proxy-tools`)** — `internal/proxy/{client,tools,proxy_test}.go`, `cmd/claudio-proxy/main.go`: `CLAUDIO_TASK_ID` env tagging + `complete_task` and `orchestrate_project` MCP tools.
-  - [ ] **Task 8 (`claudio-cli`)** — `cmd/claudio/{main,main_test}.go`, `activate`: `claudio done [--summary "..."] [task-id]` and `claudio add [--title "..."] <project> "<prompt>"`, built atomically by `./activate`.
+  - [x] **Task 6 (`api-runner`)** — `internal/api/runner.go`, `internal/api/runner_test.go`: long-polled `GET /api/runner/next` (priority: `merge > orchestrate > run`, honors `can_run=0`).
+  - [x] **Task 7 (`proxy-tools`)** — `internal/proxy/{client,tools,proxy_test}.go`, `cmd/claudio-proxy/main.go`: `CLAUDIO_TASK_ID` env tagging + `complete_task` and `orchestrate_project` MCP tools.
+  - [x] **Task 8 (`claudio-cli`)** — `cmd/claudio/{main,main_test}.go`, `activate`: `claudio done [--summary "..."] [task-id]` and `claudio add [--title "..."] <project> "<prompt>"`, built atomically by `./activate`.
 - **Wave 6 (after Wave 5 + Task 1):**
-  - [ ] **Task 9 (`final-verify`)** — `go vet ./... && go test -race ./...`, `zsh ~/c/claude-menu/tests/flags_test.zsh`, and post-deploy `curl http://192.168.1.1:4610/api/projects`.
+  - [x] **Task 9 (`final-verify`)** — `go vet ./... && go test -race ./...`, `zsh ~/c/claude-menu/tests/flags_test.zsh`, and post-deploy `curl http://192.168.1.1:4610/api/projects`.
 
 ---
 
