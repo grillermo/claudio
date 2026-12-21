@@ -128,6 +128,9 @@ func checkMigrated(t *testing.T, s *Store) {
 	if err != nil || other.App != "mema" || other.Status != model.TaskStatusDraft {
 		t.Fatalf("task 5: %+v, %v", other, err)
 	}
+	if other.Kind != model.TaskKindTask || other.PlanPath != "" || other.ProjectID != nil {
+		t.Fatalf("task 5 should be a plain task outside any project: %+v", other)
+	}
 	job, err := s.NextOrchestrateJob()
 	if err != nil || job == nil || job.ID != 7 || job.App != "claudio" || job.DocumentPath != "docs/plan.md" {
 		t.Fatalf("job: %+v, %v", job, err)

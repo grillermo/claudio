@@ -419,3 +419,20 @@ func TestDeleteTaskCleansDependenciesAndQuestions(t *testing.T) {
 		t.Fatalf("expected question.task_id cleared, got %+v, %v", gotQs, err)
 	}
 }
+
+func TestCreateTaskKindAndPlanPath(t *testing.T) {
+	s, _ := newStore(t)
+	plain, err := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "go"})
+	if err != nil || plain.Kind != model.TaskKindTask || plain.PlanPath != "" || plain.ProjectID != nil {
+		t.Fatalf("plain task: %+v, %v", plain, err)
+	}
+	for _, kind := range []string{model.TaskKindTask, model.TaskKindPlan, model.TaskKindExecute, model.TaskKindDeploy} {
+		got, err := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "go", Kind: kind, PlanPath: " docs/p.md "})
+		if err != nil || got.Kind != kind || got.PlanPath != "docs/p.md" {
+			t.Fatalf("%s: %+v, %v", kind, got, err)
+		}
+	}
+	if _, err := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "go", Kind: "review"}); !errors.Is(err, ErrInvalidTask) {
+		t.Fatalf("want ErrInvalidTask for an unknown kind, got %v", err)
+	}
+}
