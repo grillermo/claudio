@@ -24,6 +24,15 @@ func taskStatusLabel(_ status: String) -> String {
     status.replacingOccurrences(of: "_", with: " ")
 }
 
+func projectStatusColor(_ status: String) -> Color {
+    switch status {
+    case "draft": return .gray
+    case "active": return .indigo
+    case "done": return .green
+    default: return .secondary
+    }
+}
+
 private var nodeCardBackground: Color {
     #if canImport(UIKit)
     Color(uiColor: .secondarySystemBackground)
@@ -47,6 +56,53 @@ struct StatusPill: View {
             .background(color.opacity(0.16), in: Capsule())
             .lineLimit(1)
             .fixedSize()
+    }
+}
+
+/// An icon for a plan, execute or deploy task. A plain task gets none, so the card's header
+/// row keeps its room for the Approve button.
+struct TaskKindBadge: View {
+    var kind: TaskKind
+
+    private var symbol: String? {
+        switch kind {
+        case .plan: return "doc.text"
+        case .execute: return "hammer"
+        case .deploy: return "shippingbox"
+        case .task: return nil
+        }
+    }
+
+    var body: some View {
+        if let symbol {
+            Image(systemName: symbol)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.purple)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .background(Color.purple.opacity(0.16), in: Capsule())
+                .accessibilityLabel("\(kind.rawValue) task")
+        }
+    }
+}
+
+/// The title band of a project cluster on the graph: its title and status.
+struct ProjectClusterHeader: View {
+    var project: Project
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "square.stack.3d.up")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(project.title.isEmpty ? "Project #\(project.id)" : project.title)
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            StatusPill(text: project.status, color: projectStatusColor(project.status))
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
     }
 }
 
@@ -92,6 +148,8 @@ struct TaskNodeCard: View {
                     .lineLimit(1)
 
                 StatusPill(text: taskStatusLabel(task.displayStatus), color: statusColor)
+
+                TaskKindBadge(kind: task.taskKind)
 
                 if hasError {
                     Image(systemName: "exclamationmark.triangle.fill")

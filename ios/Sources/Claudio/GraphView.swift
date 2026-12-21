@@ -166,6 +166,7 @@ struct GraphView: View {
         return GeometryReader { proxy in
             ZStack(alignment: .topLeading) {
                 Canvas { context, _ in
+                    drawClusters(in: &context, clusters: currentLayout.clusters)
                     drawEdges(in: &context, edges: currentLayout.edges)
                 }
                 .frame(width: contentWidth, height: contentHeight)
@@ -178,6 +179,19 @@ struct GraphView: View {
                     ) {
                         selectedEdge = hit
                     }
+                }
+
+                ForEach(currentLayout.clusters) { cluster in
+                    ProjectClusterHeader(project: cluster.project)
+                        .frame(
+                            width: CGFloat(cluster.titleFrame.width),
+                            height: CGFloat(cluster.titleFrame.height)
+                        )
+                        .position(
+                            x: CGFloat(cluster.titleFrame.midX),
+                            y: CGFloat(cluster.titleFrame.midY)
+                        )
+                        .allowsHitTesting(false)
                 }
 
                 ForEach(currentLayout.nodes) { positionedNode in
@@ -362,6 +376,20 @@ struct GraphView: View {
         lastScale = 1.0
         offset = .zero
         lastOffset = .zero
+    }
+
+    private func drawClusters(in context: inout GraphicsContext, clusters: [ProjectCluster]) {
+        for cluster in clusters {
+            let f = cluster.frame
+            let shape = Path(
+                roundedRect: CGRect(x: f.x, y: f.y, width: f.width, height: f.height),
+                cornerRadius: 16,
+                style: .continuous
+            )
+            let color = projectStatusColor(cluster.project.status)
+            context.fill(shape, with: .color(color.opacity(0.06)))
+            context.stroke(shape, with: .color(color.opacity(0.45)), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+        }
     }
 
     private func drawEdges(in context: inout GraphicsContext, edges: [PositionedEdge]) {
