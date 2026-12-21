@@ -73,6 +73,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/tasks/{id}/complete", s.completeTask)
 	mux.HandleFunc("POST /api/tasks/{id}/merged", s.markMerged)
 	mux.HandleFunc("GET /api/runner/next", s.runnerNext)
+	mux.HandleFunc("GET /api/orchestrate/jobs", s.listOrchestrateJobs)
+	mux.HandleFunc("POST /api/orchestrate/jobs/{id}/retry", s.retryOrchestrateJob)
 	mux.HandleFunc("GET /api/wait", s.wait)
 	mux.HandleFunc("GET /ws", s.ws)
 	return mux

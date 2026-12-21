@@ -150,7 +150,7 @@ func (s *Server) orchestrateApp(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 422, err.Error())
 		return
 	}
-	s.Hub.Publish(model.Event{Type: "orchestrate.queued"})
+	s.Hub.Publish(model.Event{Type: "orchestrate.queued", OrchestrateJob: &job})
 	writeJSON(w, 200, job)
 }
 
@@ -169,6 +169,11 @@ func (s *Server) applySuggestions(w http.ResponseWriter, r *http.Request) {
 	}
 	for i := range deps {
 		s.Hub.Publish(model.Event{Type: "dependency.created", Dependency: &deps[i]})
+	}
+	if req.JobID > 0 {
+		if job, err := s.Store.GetOrchestrateJob(req.JobID); err == nil {
+			s.Hub.Publish(model.Event{Type: "orchestrate.updated", OrchestrateJob: &job})
+		}
 	}
 	writeJSON(w, 200, map[string]any{"tasks": tasks, "dependencies": deps})
 }
