@@ -13,6 +13,7 @@ final class PushManager: NSObject, UNUserNotificationCenterDelegate {
     var authorizationStatus: UNAuthorizationStatus = .notDetermined
     var lastRegistrationError: String?
     var pendingQuestionID: Int64?
+    @ObservationIgnored private var badgeTask: Task<Void, Never>?
 
     var environment: String {
         #if DEBUG
@@ -55,7 +56,9 @@ final class PushManager: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func syncBadge(_ count: Int) {
-        Task {
+        badgeTask?.cancel()
+        badgeTask = Task {
+            guard !Task.isCancelled else { return }
             try? await UNUserNotificationCenter.current().setBadgeCount(count)
         }
     }

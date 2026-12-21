@@ -54,12 +54,15 @@ struct InboxView: View {
         if !store.open.contains(where: { $0.id == id }) {
             try? await store.refresh()
         }
+        guard !Task.isCancelled else { return }
         selectedTab = .open
         if let question = store.open.first(where: { $0.id == id })
             ?? store.answered.first(where: { $0.id == id }) {
             openPath = [question]
         }
-        PushManager.shared.pendingQuestionID = nil
+        if PushManager.shared.pendingQuestionID == id {
+            PushManager.shared.pendingQuestionID = nil
+        }
     }
     #endif
 }

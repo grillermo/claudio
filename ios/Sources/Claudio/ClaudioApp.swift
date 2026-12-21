@@ -17,6 +17,7 @@ public struct ClaudioRootView: View {
     private struct DeviceSyncKey: Hashable {
         var serverURL: URL
         var token: String?
+        var connected: Bool
     }
     #endif
 
@@ -26,8 +27,8 @@ public struct ClaudioRootView: View {
             .task(id: store.serverURL) { await store.run() }
             .onChange(of: serverURL) { updateStoreURL() }
             #if canImport(UIKit)
-            .task(id: DeviceSyncKey(serverURL: store.serverURL, token: PushManager.shared.deviceToken)) {
-                guard let token = PushManager.shared.deviceToken else { return }
+            .task(id: DeviceSyncKey(serverURL: store.serverURL, token: PushManager.shared.deviceToken, connected: store.connected)) {
+                guard store.connected, let token = PushManager.shared.deviceToken else { return }
                 await store.syncDeviceToken(token, environment: PushManager.shared.environment)
             }
             #endif
