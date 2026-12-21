@@ -51,6 +51,60 @@ struct APIClient: Sendable {
         try check(response, data)
     }
 
+    func projects() async throws -> [ProjectSummary] {
+        let (data, response) = try await URLSession.shared.data(from: baseURL.appending(path: "api/projects"))
+        try check(response, data)
+        return try JSON.decoder.decode([ProjectSummary].self, from: data)
+    }
+
+    func projectGraph(project: String) async throws -> ProjectGraph {
+        let (data, response) = try await URLSession.shared.data(
+            from: baseURL.appending(path: "api/projects").appending(component: project).appending(path: "graph")
+        )
+        try check(response, data)
+        return try JSON.decoder.decode(ProjectGraph.self, from: data)
+    }
+
+    func createTask(_ body: CreateTaskRequest) async throws -> ClaudioTask {
+        try await sendJSON(method: "POST", path: "api/tasks", body: body)
+    }
+
+    func updateTask(_ id: Int64, _ body: UpdateTaskRequest) async throws -> ClaudioTask {
+        try await sendJSON(method: "PATCH", path: "api/tasks/\(id)", body: body)
+    }
+
+    func completeTask(_ id: Int64, summary: String? = nil) async throws -> ClaudioTask {
+        try await sendJSON(method: "POST", path: "api/tasks/\(id)/complete", body: CompleteTaskRequest(summary: summary))
+    }
+
+    func addDependency(taskId: Int64, _ body: AddDependencyRequest) async throws -> TaskDependency {
+        try await sendJSON(method: "POST", path: "api/tasks/\(taskId)/dependencies", body: body)
+    }
+
+    func deleteDependency(_ id: Int64) async throws {
+        var req = URLRequest(url: baseURL.appending(path: "api/dependencies/\(id)"))
+        req.httpMethod = "DELETE"
+        let (data, response) = try await URLSession.shared.data(for: req)
+        try check(response, data)
+    }
+
+    func orchestrate(project: String) async throws {
+        var req = URLRequest(url: baseURL.appending(path: "api/projects").appending(component: project).appending(path: "orchestrate"))
+        req.httpMethod = "POST"
+        let (data, response) = try await URLSession.shared.data(for: req)
+        try check(response, data)
+    }
+
+    private func sendJSON<Body: Encodable, Resp: Decodable>(method: String, path: String, body: Body) async throws -> Resp {
+        var req = URLRequest(url: baseURL.appending(path: path))
+        req.httpMethod = method
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSON.encoder.encode(body)
+        let (data, response) = try await URLSession.shared.data(for: req)
+        try check(response, data)
+        return try JSON.decoder.decode(Resp.self, from: data)
+    }
+
     /// Streams server events until the socket closes or fails.
     func events() -> AsyncThrowingStream<ServerEvent, Error> {
         guard var comps = URLComponents(url: baseURL.appending(path: "ws"), resolvingAgainstBaseURL: false) else {
