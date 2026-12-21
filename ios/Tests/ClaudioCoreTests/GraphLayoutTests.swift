@@ -112,3 +112,59 @@ private func sampleGraph() -> ProjectGraph {
     let b = try GraphLayout.compute(for: reversed, direction: .topBottom)
     #expect(a == b)
 }
+
+@Test func hitTestReturnsNilWhenFarAndPicksNearestEdge() throws {
+    let layout = try GraphLayout.compute(for: sampleGraph(), direction: .topBottom)
+
+    let farAway = GraphPoint(x: layout.size.width + 500, y: layout.size.height + 500)
+    #expect(layout.edge(near: farAway, maxDistance: 18) == nil)
+
+    // Pick a point slightly offset from edge 11's midpoint — must select edge 11 over edge 10.
+    let eQuestion = try #require(layout.edges.first { $0.edge.id == 11 })
+    let nearQ = GraphPoint(
+        x: (eQuestion.points[0].x + eQuestion.points[1].x) / 2 + 2,
+        y: (eQuestion.points[0].y + eQuestion.points[1].y) / 2
+    )
+    let hit = layout.edge(near: nearQ, maxDistance: 18)
+    #expect(hit?.edge.id == 11)
+}
+
+@Test func handlesCyclesSelfLoopsAndDeduplicatesEdges() throws {
+    let t1 = ClaudioTask(id: 1, project: "claudio", title: "A", prompt: "A", status: "queued")
+    let t2 = ClaudioTask(id: 2, project: "claudio", title: "B", prompt: "B", status: "queued")
+    let dupEdge = GraphEdge(id: 20, fromKind: "task", fromId: 1, toKind: "task", toId: 2, source: "user", reason: "first")
+    let dupEdgeLatest = GraphEdge(id: 20, fromKind: "task", fromId: 1, toKind: "task", toId: 2, source: "user", reason: "latest")
+    let backEdge = GraphEdge(id: 21, fromKind: "task", fromId: 2, toKind: "task", toId: 1, source: "user", reason: "cycle")
+    let selfLoop = GraphEdge(id: 22, fromKind: "task", fromId: 1, toKind: "task", toId: 1, source: "user", reason: "self")
+
+    let graph = ProjectGraph(
+        project: "claudio",
+        nodes: [
+            GraphNode(kind: "task", id: 1, task: t1),
+            GraphNode(kind: "task", id: 2, task: t2),
+        ],
+        edges: [dupEdge, dupEdgeLatest, backEdge, selfLoop]
+    )
+
+    let layout = try GraphLayout.compute(for: graph, direction: .topBottom)
+    #expect(layout.nodes.count == 2)
+    #expect(layout.edges.count == 3)
+    #expect(Set(layout.edges.map(\.id)).count == 3)
+
+    let kept = try #require(layout.edges.first { $0.edge.id == 20 })
+    #expect(kept.edge.reason == "latest")
+    #expect(layout.edges.allSatisfy { $0.points.count >= 2 })
+
+    // Bounding-box invariant: all node frames and edge polyline points (including self-loop)
+    // must lie within 0...layout.size.width and 0...layout.size.height.
+    for node in layout.nodes {
+        #expect(node.frame.minX >= 0 && node.frame.maxX <= layout.size.width)
+        #expect(node.frame.minY >= 0 && node.frame.maxY <= layout.size.height)
+    }
+    for edge in layout.edges {
+        for pt in edge.points {
+            #expect(pt.x >= 0 && pt.x <= layout.size.width)
+            #expect(pt.y >= 0 && pt.y <= layout.size.height)
+        }
+    }
+}

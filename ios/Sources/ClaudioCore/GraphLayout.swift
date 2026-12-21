@@ -140,9 +140,13 @@ public struct GraphLayout: Hashable, Sendable {
             dagre.setNode(node.nodeKey, label: DagreNodeLabel(width: nodeSize.width, height: nodeSize.height))
         }
 
-        let validEdges = graph.edges
-            .filter { nodeByKey[$0.fromKey] != nil && nodeByKey[$0.toKey] != nil }
-            .sorted { $0.edgeKey < $1.edgeKey }
+        let edgeByKey = Dictionary(
+            graph.edges
+                .filter { nodeByKey[$0.fromKey] != nil && nodeByKey[$0.toKey] != nil }
+                .map { ($0.edgeKey, $0) },
+            uniquingKeysWith: { _, latest in latest }
+        )
+        let validEdges = edgeByKey.values.sorted { $0.edgeKey < $1.edgeKey }
 
         for edge in validEdges {
             try dagre.setEdge(edge.fromKey, edge.toKey, label: DagreEdgeLabel(), name: edge.edgeKey)
@@ -187,6 +191,11 @@ public struct GraphLayout: Hashable, Sendable {
                 points = [from.center, to.center]
             } else {
                 points = dagrePoints
+            }
+
+            for pt in points {
+                maxX = max(maxX, pt.x + margin)
+                maxY = max(maxY, pt.y + margin)
             }
 
             let satisfied = isSatisfied(edge: edge, nodesByKey: nodeByKey)
