@@ -100,6 +100,24 @@ struct APIClient: Sendable {
         try check(response, data)
     }
 
+    func orchestrateJobs() async throws -> OrchestrateQueue {
+        let (data, response) = try await URLSession.shared.data(from: APIRoutes.orchestrateJobs(baseURL))
+        try check(response, data)
+        return try JSON.decoder.decode(OrchestrateQueue.self, from: data)
+    }
+
+    /// Puts a failed job back in the queue. A 409 means the job is no longer failed (someone
+    /// retried it first) and carries the job as it is now, so both answers return the job.
+    func retryOrchestrateJob(_ id: Int64) async throws -> OrchestrateJob {
+        var req = URLRequest(url: APIRoutes.retryOrchestrateJob(baseURL, id: id))
+        req.httpMethod = "POST"
+        let (data, response) = try await URLSession.shared.data(for: req)
+        if (response as? HTTPURLResponse)?.statusCode != 409 {
+            try check(response, data)
+        }
+        return try JSON.decoder.decode(OrchestrateJob.self, from: data)
+    }
+
     private func sendJSON<Body: Encodable, Resp: Decodable>(method: String, path: String, body: Body) async throws -> Resp {
         var req = URLRequest(url: baseURL.appending(path: path))
         req.httpMethod = method

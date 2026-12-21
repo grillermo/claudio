@@ -11,6 +11,11 @@ final class InboxStore {
     var apps: [AppSummary] = []
     var graphs: [String: AppGraph] = [:]
     var activeApp: String?
+    /// The orchestrator queue, loaded by OrchestratorQueueView; nil until its first load.
+    var orchestrateQueue: OrchestrateQueue?
+    var queueError: String?
+    /// True while OrchestratorQueueView is on screen. Events refetch the queue only then.
+    var queueVisible = false
     var connected = false
     var lastError: String?
     var serverURL: URL
@@ -18,6 +23,8 @@ final class InboxStore {
     @ObservationIgnored private var appSyncTask: Task<Void, Never>?
     @ObservationIgnored private var appsGen: UInt64 = 0
     @ObservationIgnored private var graphGen: [String: UInt64] = [:]
+    @ObservationIgnored private var queueSyncTask: Task<Void, Never>?
+    @ObservationIgnored private var queueGen: UInt64 = 0
 
     init(serverURL: URL) {
         self.serverURL = serverURL
@@ -27,7 +34,10 @@ final class InboxStore {
 
     /// Runs until the task is cancelled: fetch everything, follow events, reconnect after 2 s.
     func run() async {
-        defer { appSyncTask?.cancel() }
+        defer {
+            appSyncTask?.cancel()
+            queueSyncTask?.cancel()
+        }
         while !Task.isCancelled {
             do {
                 try await refresh()
@@ -58,6 +68,9 @@ final class InboxStore {
             if let g = try? await client.appGraph(app: app) {
                 setGraph(g, for: app, generation: gGen)
             }
+        }
+        if queueVisible {
+            await loadOrchestrateQueue()
         }
         lastError = nil
         #if canImport(UIKit)
@@ -101,6 +114,10 @@ final class InboxStore {
         if event.task != nil || event.dependency != nil || event.question != nil {
             scheduleAppSync()
         }
+        // orchestrate.* events change the queue; a new task can join a queued job.
+        if queueVisible, event.orchestrateJob != nil || event.task != nil {
+            scheduleQueueSync()
+        }
     }
 
     func loadGraph(app: String) async throws {
@@ -143,6 +160,45 @@ final class InboxStore {
 
     func orchestrate(app: String) async throws {
         try await client.orchestrate(app: app)
+    }
+
+    /// Fetches the orchestrator queue. Errors go to queueError, not lastError: a server without
+    /// the queue routes must not break the rest of the app.
+    func loadOrchestrateQueue() async {
+        let gen = nextQueueGen()
+        do {
+            let queue = try await client.orchestrateJobs()
+            guard gen == queueGen else { return }
+            orchestrateQueue = queue
+            queueError = nil
+        } catch is CancellationError {
+            return
+        } catch let urlError as URLError where urlError.code == .cancelled {
+            return
+        } catch {
+            guard gen == queueGen else { return }
+            queueError = error.localizedDescription
+        }
+    }
+
+    func retryOrchestrateJob(_ id: Int64) async throws {
+        _ = try await client.retryOrchestrateJob(id)
+        await loadOrchestrateQueue()
+    }
+
+    private func scheduleQueueSync() {
+        queueSyncTask?.cancel()
+        queueSyncTask = Task { [weak self] in
+            // Coalesce bursts (a pass that adds many tasks) into one fetch.
+            try? await Task.sleep(for: .milliseconds(100))
+            guard let self, !Task.isCancelled else { return }
+            await self.loadOrchestrateQueue()
+        }
+    }
+
+    private func nextQueueGen() -> UInt64 {
+        queueGen &+= 1
+        return queueGen
     }
 
     private func scheduleAppSync() {
