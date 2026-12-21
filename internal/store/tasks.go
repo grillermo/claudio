@@ -651,6 +651,11 @@ func (s *Store) settleDrafts(app, errText string) error {
 // applyPass does the work of ApplySuggestions. It must run inside inTx.
 func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.SuggestionsResult, error) {
 	p := newPass(s, app)
+	if req.Project != nil {
+		if err := p.startSpecProject(*req.Project); err != nil {
+			return p.res, err
+		}
+	}
 	for _, st := range req.NewTasks {
 		if err := p.addTask(st); err != nil {
 			return p.res, err
@@ -687,6 +692,9 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 		}
 	}
 	if err := s.recordSkippedEdges(req.JobID, p.res.SkippedEdges); err != nil {
+		return p.res, err
+	}
+	if err := p.loadProjects(); err != nil {
 		return p.res, err
 	}
 	if err := s.settleDrafts(app, ""); err != nil {

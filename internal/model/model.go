@@ -358,6 +358,7 @@ type SuggestionsRequest struct {
 // SuggestionsResult is what one orchestrator pass added, and the response of
 // POST /api/apps/{app}/suggestions.
 type SuggestionsResult struct {
+	Projects     []Project     `json:"projects"` // the projects the pass started
 	Tasks        []Task        `json:"tasks"`
 	Dependencies []Dependency  `json:"dependencies"`
 	SkippedEdges []SkippedEdge `json:"skipped_edges"`

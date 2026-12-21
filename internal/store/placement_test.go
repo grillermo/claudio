@@ -412,3 +412,210 @@ func TestTitlesRenameOnlyTasksOfThisApp(t *testing.T) {
 		}
 	}
 }
+
+// placementFixture has one project of each state a placement can meet.
+type placementFixture struct {
+	s                        *Store
+	live, finished, shipping model.Project
+	started, waiting         model.Task // in live: running, and draft
+	merged                   model.Task // in finished
+}
+
+func newPlacementFixture(t *testing.T) placementFixture {
+	t.Helper()
+	s, _ := newStore(t)
+	f := placementFixture{s: s, live: newProject(t, s, "claudio", "Live"),
+		finished: newProject(t, s, "claudio", "M7"), shipping: newProject(t, s, "claudio", "Shipping")}
+	f.started = addTask(t, s, model.CreateTaskRequest{Title: "started", ProjectID: &f.live.ID})
+	f.waiting = addTask(t, s, model.CreateTaskRequest{Title: "waiting", ProjectID: &f.live.ID})
+	setStatus(t, s, f.started.ID, model.TaskStatusRunning)
+	f.merged = addTask(t, s, model.CreateTaskRequest{Title: "merged", ProjectID: &f.finished.ID})
+	setStatus(t, s, f.merged.ID, model.TaskStatusDone)
+	// Work added by hand after the final task started: active, but too late to join.
+	addTask(t, s, model.CreateTaskRequest{Title: "late", ProjectID: &f.shipping.ID})
+	final := addTask(t, s, model.CreateTaskRequest{Title: "ship", ProjectID: &f.shipping.ID, Kind: model.TaskKindDeploy})
+	setStatus(t, s, final.ID, model.TaskStatusRunning)
+	return f
+}
+
+func TestPlacementModes(t *testing.T) {
+	const newTask = "new" // stands for the new task's id in from and to
+	for _, tc := range []struct {
+		name   string
+		place  func(f placementFixture) *model.Placement
+		edge   func(f placementFixture) *model.SuggestedEdge
+		joins  func(f placementFixture) int64 // 0 when it starts a project
+		title  string                         // of the project it starts
+		linked func(f placementFixture) int64 // 0 when that project is not a follow-up
+	}{
+		{name: "independent starts a project",
+			place: func(f placementFixture) *model.Placement {
+				return &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: " M8 ", Reason: "new"}
+			}, title: "M8"},
+		{name: "independent without a title takes the task's",
+			place: func(f placementFixture) *model.Placement {
+				return &model.Placement{Mode: model.PlacementIndependent, Reason: "new"}
+			}, title: "New task"},
+		{name: "dependency joins, and unstarted work waits for it",
+			place: func(f placementFixture) *model.Placement {
+				return &model.Placement{Mode: model.PlacementDependency, ProjectID: &f.live.ID, Reason: "Live needs it"}
+			},
+			edge: func(f placementFixture) *model.SuggestedEdge {
+				return &model.SuggestedEdge{FromKind: "task", FromClientID: newTask, ToID: f.waiting.ID, Reason: "needs it"}
+			},
+			joins: func(f placementFixture) int64 { return f.live.ID }},
+		{name: "dependency on a finished project starts a linked one",
+			place: func(f placementFixture) *model.Placement {
+				return &model.Placement{Mode: model.PlacementDependency, ProjectID: &f.finished.ID, Reason: "finished meanwhile"}
+			}, title: "Follow-up to M7", linked: func(f placementFixture) int64 { return f.finished.ID }},
+		{name: "follow-up joins, and waits for started work",
+			place: func(f placementFixture) *model.Placement {
+				return &model.Placement{Mode: model.PlacementFollowUp, ProjectID: &f.live.ID, Reason: "extends Live"}
+			},
+			edge: func(f placementFixture) *model.SuggestedEdge {
+				return &model.SuggestedEdge{FromKind: "task", FromID: f.started.ID, ToClientID: newTask, Reason: "after it"}
+			},
+			joins: func(f placementFixture) int64 { return f.live.ID }},
+		{name: "follow-up to a finished project starts a linked one",
+			place: func(f placementFixture) *model.Placement {
+				return &model.Placement{Mode: model.PlacementFollowUp, NewProjectTitle: "M7 fixes", LinkedProjectID: &f.finished.ID, Reason: "M7 is done"}
+			},
+			edge: func(f placementFixture) *model.SuggestedEdge {
+				return &model.SuggestedEdge{FromKind: "task", FromID: f.merged.ID, ToClientID: newTask, Reason: "after it"}
+			},
+			title: "M7 fixes", linked: func(f placementFixture) int64 { return f.finished.ID }},
+		{name: "follow-up that names a finished project as project_id",
+			place: func(f placementFixture) *model.Placement {
+				return &model.Placement{Mode: model.PlacementFollowUp, ProjectID: &f.finished.ID, Reason: "finished meanwhile"}
+			}, title: "Follow-up to M7", linked: func(f placementFixture) int64 { return f.finished.ID }},
+		{name: "follow-up linked to a project that is not finished joins it",
+			place: func(f placementFixture) *model.Placement {
+				return &model.Placement{Mode: model.PlacementFollowUp, NewProjectTitle: "More", LinkedProjectID: &f.live.ID, Reason: "stale graph"}
+			}, joins: func(f placementFixture) int64 { return f.live.ID }},
+		{name: "a project whose final task has started counts as finished",
+			place: func(f placementFixture) *model.Placement {
+				return &model.Placement{Mode: model.PlacementFollowUp, ProjectID: &f.shipping.ID, Reason: "too late to join"}
+			}, title: "Follow-up to Shipping", linked: func(f placementFixture) int64 { return f.shipping.ID }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPlacementFixture(t)
+			req := model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+				{ClientID: newTask, Title: "New task", Prompt: "do it", Placement: tc.place(f)},
+			}}
+			if tc.edge != nil {
+				req.Edges = []model.SuggestedEdge{*tc.edge(f)}
+			}
+			before, _ := f.s.ListProjects("claudio")
+			res, err := f.s.ApplySuggestions("claudio", req)
+			if err != nil || len(res.SkippedEdges) != 0 {
+				t.Fatalf("%+v, %v", res, err)
+			}
+			task := res.Tasks[0]
+			if task.ProjectID == nil {
+				t.Fatalf("no project: %+v", task)
+			}
+			if tc.edge != nil {
+				e := req.Edges[0]
+				if e.FromClientID == newTask {
+					e.FromID = task.ID
+				} else {
+					e.ToID = task.ID
+				}
+				if _, ok := waitsOn(t, f.s, e.ToID)[e.FromID]; !ok {
+					t.Errorf("task %d should wait for task %d", e.ToID, e.FromID)
+				}
+			}
+			after, _ := f.s.ListProjects("claudio")
+			if tc.joins != nil {
+				if *task.ProjectID != tc.joins(f) || len(after) != len(before) || len(res.Projects) != 0 {
+					t.Fatalf("want it in project %d and no new project, got %+v, new %+v", tc.joins(f), task, res.Projects)
+				}
+				return
+			}
+			if len(after) != len(before)+1 || len(res.Projects) != 1 || res.Projects[0].ID != *task.ProjectID {
+				t.Fatalf("want one new project holding the task, got %+v, task %+v", res.Projects, task)
+			}
+			p := res.Projects[0]
+			var linked int64
+			if p.LinkedProjectID != nil {
+				linked = *p.LinkedProjectID
+			}
+			var want int64
+			if tc.linked != nil {
+				want = tc.linked(f)
+			}
+			if p.Title != tc.title || linked != want || p.Status != model.ProjectStatusDraft {
+				t.Fatalf("project %+v, want title %q linked to %d", p, tc.title, want)
+			}
+		})
+	}
+}
+
+func TestTasksOfOnePassShareTheProjectsTheyStart(t *testing.T) {
+	s, _ := newStore(t)
+	place := func(title string) *model.Placement {
+		return &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: title, Reason: "new"}
+	}
+	res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
+		Project: &model.SuggestedProject{Title: "M8", SpecPath: "docs/m8.md"},
+		NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Title: "A", Prompt: "a", Placement: place("M8")},
+			{ClientID: "b", Title: "B", Prompt: "b"}, // no placement: the spec's project
+			{ClientID: "c", Title: "C", Prompt: "c", Placement: place("")},
+			{ClientID: "d", Title: "D", Prompt: "d", Placement: place("Other")},
+			{ClientID: "e", Title: "E", Prompt: "e", Placement: place("Other")},
+		},
+	})
+	if err != nil || len(res.Projects) != 2 {
+		t.Fatalf("%+v, %v", res.Projects, err)
+	}
+	spec, other := res.Projects[0], res.Projects[1]
+	if spec.Title != "M8" || spec.SpecPath != "docs/m8.md" || other.Title != "Other" || other.SpecPath != "" {
+		t.Fatalf("projects: %+v", res.Projects)
+	}
+	for i, want := range []int64{spec.ID, spec.ID, spec.ID, other.ID, other.ID} {
+		if got := res.Tasks[i].ProjectID; got == nil || *got != want {
+			t.Errorf("task %s is in project %v, want %d", res.Tasks[i].Title, got, want)
+		}
+	}
+}
+
+func TestBadPlacementsRejectThePass(t *testing.T) {
+	s, _ := newStore(t)
+	theirs := newProject(t, s, "mema", "Theirs")
+	missing := int64(999)
+	for name, pl := range map[string]model.Placement{
+		"unknown mode":          {Mode: "sideways"},
+		"no mode":               {},
+		"dependency on nothing": {Mode: model.PlacementDependency},
+		"follow-up to nothing":  {Mode: model.PlacementFollowUp, NewProjectTitle: "X"},
+		"no such project":       {Mode: model.PlacementFollowUp, ProjectID: &missing},
+		"another app's project": {Mode: model.PlacementDependency, ProjectID: &theirs.ID},
+	} {
+		_, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
+			Project:  &model.SuggestedProject{Title: "Spec"},
+			NewTasks: []model.SuggestedTask{{ClientID: "a", Title: "A", Prompt: "a", Placement: &pl}},
+		})
+		if !errors.Is(err, ErrInvalidTask) {
+			t.Errorf("%s: want ErrInvalidTask, got %v", name, err)
+		}
+	}
+	if ps, _ := s.ListProjects("claudio"); len(ps) != 0 {
+		t.Fatalf("rejected passes left projects behind: %+v", ps)
+	}
+}
+
+func TestASpecThatFollowsUpAFinishedProjectIsLinkedToIt(t *testing.T) {
+	f := newPlacementFixture(t)
+	res, err := f.s.ApplySuggestions("claudio", model.SuggestionsRequest{
+		Project: &model.SuggestedProject{Title: "M8", SpecPath: "docs/m8.md"},
+		NewTasks: []model.SuggestedTask{{ClientID: "a", Title: "A", Prompt: "a",
+			Placement: &model.Placement{Mode: model.PlacementFollowUp, NewProjectTitle: "M8", LinkedProjectID: &f.finished.ID, Reason: "extends M7"}}},
+	})
+	if err != nil || len(res.Projects) != 1 {
+		t.Fatalf("%+v, %v", res.Projects, err)
+	}
+	if p := res.Projects[0]; p.SpecPath != "docs/m8.md" || p.LinkedProjectID == nil || *p.LinkedProjectID != f.finished.ID {
+		t.Fatalf("project: %+v", p)
+	}
+}

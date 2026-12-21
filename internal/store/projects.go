@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -205,23 +206,143 @@ func (s *Store) queryProjects(where string, args ...any) ([]model.Project, error
 	return out, rows.Err()
 }
 
+// finalTask returns a project's final (deploy) task, or nil when it has none that is live.
+func (s *Store) finalTask(projectID int64) (*model.Task, error) {
+	ts, err := s.queryTasks(`WHERE t.project_id=? AND t.kind='deploy' AND t.status!='cancelled' ORDER BY t.id ASC LIMIT 1`, projectID)
+	if err != nil || len(ts) == 0 {
+		return nil, err
+	}
+	return &ts[0], nil
+}
+
+// canStillJoin reports whether a task can be added to a project: it is not done, and its
+// final task has not started, so that task can still be made to wait for the new one.
+func (s *Store) canStillJoin(projectID int64) (bool, error) {
+	proj, err := s.GetProject(projectID)
+	if err != nil || proj.Status == model.ProjectStatusDone {
+		return false, err
+	}
+	final, err := s.finalTask(projectID)
+	if err != nil {
+		return false, err
+	}
+	return final == nil || canStillWait(*final), nil
+}
+
 // pass is one orchestrator pass being applied. Its Store is bound to the pass's transaction.
 type pass struct {
-	s       *Store
-	app     string
-	taskIDs map[string]int64 // client_id of a suggested task -> its id
-	res     model.SuggestionsResult
+	s           *Store
+	app         string
+	taskIDs     map[string]int64 // client_id of a suggested task -> its id
+	started     map[string]int64 // title of a project this pass started -> its id
+	specProject *int64           // the project the request's spec turned into, if it has one
+	res         model.SuggestionsResult
 }
 
 func newPass(s *Store, app string) *pass {
-	return &pass{s: s, app: app, taskIDs: map[string]int64{},
-		res: model.SuggestionsResult{Tasks: []model.Task{}, Dependencies: []model.Dependency{}, SkippedEdges: []model.SkippedEdge{}}}
+	return &pass{s: s, app: app, taskIDs: map[string]int64{}, started: map[string]int64{},
+		res: model.SuggestionsResult{Projects: []model.Project{}, Tasks: []model.Task{}, Dependencies: []model.Dependency{}, SkippedEdges: []model.SkippedEdge{}}}
 }
 
-// addTask creates one suggested task.
+// startSpecProject starts the project that an approved spec turns into.
+func (p *pass) startSpecProject(sp model.SuggestedProject) error {
+	id, err := p.startProject(model.CreateProjectRequest{Title: sp.Title, SpecPath: sp.SpecPath})
+	p.specProject = id
+	return err
+}
+
+// startProject starts a project, or returns the one this pass already started under that title.
+func (p *pass) startProject(req model.CreateProjectRequest) (*int64, error) {
+	req.App = p.app
+	title := strings.TrimSpace(req.Title)
+	if id, ok := p.started[title]; ok {
+		if req.LinkedProjectID != nil { // a spec that follows up a finished project
+			if _, err := p.s.db.Exec(`UPDATE projects SET linked_project_id=? WHERE id=? AND linked_project_id IS NULL`,
+				*req.LinkedProjectID, id); err != nil {
+				return nil, err
+			}
+		}
+		return &id, nil
+	}
+	proj, err := p.s.CreateProject(req)
+	if err != nil {
+		return nil, err
+	}
+	p.started[title] = proj.ID
+	return &proj.ID, nil
+}
+
+// place returns the project a suggested task belongs to, starting it when needed. It is nil
+// for a task without a placement in a pass without a spec: an old runner's suggestions.
+func (p *pass) place(st model.SuggestedTask) (*int64, error) {
+	pl := st.Placement
+	if pl == nil {
+		return p.specProject, nil
+	}
+	title := strings.TrimSpace(pl.NewProjectTitle)
+	switch pl.Mode {
+	case model.PlacementIndependent:
+		if title == "" && p.specProject != nil {
+			return p.specProject, nil
+		}
+		if title == "" {
+			title = strings.TrimSpace(st.Title)
+		}
+		if title == "" {
+			title = defaultTitle(st.Prompt)
+		}
+		return p.startProject(model.CreateProjectRequest{Title: title})
+	case model.PlacementDependency, model.PlacementFollowUp:
+		target := pl.ProjectID
+		if target == nil {
+			target = pl.LinkedProjectID
+		}
+		if target == nil {
+			return nil, fmt.Errorf("%w: a %s placement needs project_id or linked_project_id", ErrInvalidTask, pl.Mode)
+		}
+		if err := p.s.checkProjectInApp(*target, p.app); err != nil {
+			return nil, fmt.Errorf("%w: placement: %v", ErrInvalidTask, err)
+		}
+		open, err := p.s.canStillJoin(*target)
+		if err != nil {
+			return nil, err
+		}
+		if open {
+			return target, nil
+		}
+		if title == "" {
+			old, err := p.s.GetProject(*target)
+			if err != nil {
+				return nil, err
+			}
+			title = "Follow-up to " + old.Title
+		}
+		return p.startProject(model.CreateProjectRequest{Title: title, LinkedProjectID: target})
+	}
+	return nil, fmt.Errorf("%w: placement mode must be independent, dependency or follow_up, got %q", ErrInvalidTask, pl.Mode)
+}
+
+// loadProjects fills in the projects the pass started, as they are now that it is applied.
+func (p *pass) loadProjects() error {
+	ids := slices.Sorted(maps.Values(p.started))
+	for _, id := range ids {
+		proj, err := p.s.GetProject(id)
+		if err != nil {
+			return err
+		}
+		p.res.Projects = append(p.res.Projects, proj)
+	}
+	return nil
+}
+
+// addTask creates one suggested task in its project.
 func (p *pass) addTask(st model.SuggestedTask) error {
+	projectID, err := p.place(st)
+	if err != nil {
+		return fmt.Errorf("new task %q: %w", st.ClientID, err)
+	}
 	t, err := p.s.insertTask(model.CreateTaskRequest{
-		App: p.app, Title: st.Title, Prompt: st.Prompt, Kind: st.Kind, PlanPath: st.PlanPath,
+		App: p.app, ProjectID: projectID, Title: st.Title, Prompt: st.Prompt, Kind: st.Kind, PlanPath: st.PlanPath,
 	}, false)
 	if err != nil {
 		return fmt.Errorf("new task %q: %w", st.ClientID, err)
@@ -280,8 +401,8 @@ func (p *pass) addPlanEdge(st model.SuggestedTask) error {
 	})
 }
 
-// edgeProblem says why a suggested edge must not be added, or "". Cycles and missing
-// questions are left to AddDependency.
+// edgeProblem says why a suggested edge must not be added, or "". It checks missing tasks
+// and questions itself; only cycles are left to AddDependency.
 func (p *pass) edgeProblem(e model.SuggestedEdge) (string, error) {
 	if e.FromKind != model.DepKindTask && e.FromKind != model.DepKindQuestion {
 		return fmt.Sprintf("unknown from_kind %q: it must be task or question", e.FromKind), nil
