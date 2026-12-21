@@ -86,7 +86,7 @@ public struct PositionedEdge: Identifiable, Equatable, Hashable, Sendable {
     }
 }
 
-public struct GraphLayout: Equatable, Sendable {
+public struct GraphLayout: Hashable, Sendable {
     public static let taskNodeSize = GraphSize(width: 210, height: 88)
     public static let questionNodeSize = GraphSize(width: 200, height: 76)
 
