@@ -112,14 +112,20 @@ Execute wave by wave (tasks in the same wave can run in parallel in isolated wor
 
 ---
 
-### Phase M8 — Apps, Projects & Hands-Free Orchestrator Pipeline `[TODO]`
+### Phase M8 — Apps, Projects & Hands-Free Orchestrator Pipeline `[DONE]`
 - **Gap analysis (approved):** `docs/superpowers/specs/2026-12-21-orchestrator-pipeline-gaps.md`
 - [x] **Plan 1, project → app in Go:** `docs/superpowers/plans/2026-12-21-m8-apps-rename-go.md`. The old names (`/api/projects/{app}/…`, JSON `project`, `orchestrate_project`, `-projects-dir`) stay as aliases until the M8 deploy.
 - [x] **Plan 3, projects, task kinds and plan paths:** `docs/superpowers/plans/2026-12-21-m8-projects-schema.md`. The contract section lists the JSON names plans 4–8 use. Suggested placement is accepted but not applied until plan 6.
 - [x] **Plan 7, task notifications:** `docs/superpowers/plans/2026-12-21-m8-task-notifications.md`. APNs pushes for `needs_review` (could not start, or stopped without completing), `merge_failed` and `project_done` (a merged deploy task, with its summary), carrying `task_id`, `event` and `project_id`. `ClaudioCore` reads them with `PushPayload.target(from:)`; the app acts on it in plan 8. ntfy stays with the deploy task.
 - [x] **Plan 5, server cap and orchestrator queue:** `docs/superpowers/plans/2026-12-21-m8-server-cap-orchestrate-queue.md`. `CLAUDIO_MAX_AGENTS` (default 4) caps running tasks plus one leased orchestrator; jobs are `queued`/`running`/`done`/`failed` (`GET /api/orchestrate/jobs`, `POST /api/orchestrate/jobs/{id}/retry`). The runner's half takes effect at the M8 deploy.
 - [x] **Plan 6, task placement:** `docs/superpowers/plans/2026-12-21-m8-task-placement.md`. `ApplySuggestions` runs in one transaction and places each new task in a project; edges into started work are skipped and kept on the job (`skipped_edges`); every project has one `deploy` task that waits for all its other tasks.
-- Next: write the implementation plan(s) from its build order: apps vs projects, runner on the PC, single orchestrator call, server-enforced cap with one queued orchestrator, runner-aware skills, final integrate/deploy/notify task.
+- [x] **Plan 2, project → app in iOS:** the Projects tab is now Apps; `ClaudioCore` builds the `/api/apps` routes (`APIRoutes`) so tests cover them.
+- [x] **Plan 4, orchestrator v2:** one pass turns a spec into plan/execute pairs plus a deploy task, each with a placement; `CheckSuggestions` rejects output that breaks the prompt's rules. The orchestrator runs with `--strict-mcp-config --tools Read,Grep,Glob`.
+- [x] **Plan 8, iOS project clusters and queue view:** each project is drawn as a cluster on the graph (SwiftDagre's compound layout), task cards carry plan/execute/deploy badges, and the Orchestrator Queue screen (Apps tab toolbar) shows agent load, jobs and Retry.
+- [x] **Plan 9, test gate and stuck sessions:** `.claudio/check` gates merges; the reaper flags gone or idle sessions (see section 2).
+- [x] **Plan 10, runner-aware skills and PC runner pane:** `brainstorming` is the only caller of `orchestrate_app`; skills inside a Claudio task only commit and call `complete_task`. `~/c/server/after-reboot.linux.sh` starts `claudio-runner` on the PC at boot.
+- [x] **Deploy (2026-12-21):** server, runner, proxy and CLI on `860dd4b` (macmini server, PC runner); iOS `claudio-ota-v0.2.0`. `CLAUDIO_MAX_AGENTS` left at its default of 4.
+- [ ] **Follow-up: remove the legacy aliases** now that the new runner and proxy are deployed: `/api/projects/{app}/graph|orchestrate|suggestions`, JSON `project` on tasks/questions/jobs/graphs (`internal/model/compat.go`), the `orchestrate_project` MCP tool, `-projects-dir` / `CLAUDIO_PROJECTS_DIR`.
 
 ---
 
