@@ -352,6 +352,12 @@ func TestCheckSuggestionsRejectsBrokenRules(t *testing.T) {
 			model.SuggestedTask{ClientID: "b", Kind: model.TaskKindTask, Placement: placed}),
 			Edges: []model.SuggestedEdge{{FromKind: "task", FromClientID: "a", ToClientID: "b"}}},
 			"edge a -> b has no reason"},
+		{"edge with an empty from_kind", model.SuggestionsRequest{Edges: []model.SuggestedEdge{
+			{FromID: 10, ToID: 12, Reason: "r"}}},
+			`edge #10 -> #12 has unknown from_kind ""`},
+		{"edge with an unknown from_kind", model.SuggestionsRequest{Edges: []model.SuggestedEdge{
+			{FromKind: "epic", FromID: 10, ToID: 12, Reason: "r"}}},
+			`edge #10 -> #12 has unknown from_kind "epic"`},
 		{"edge without reason", model.SuggestionsRequest{Edges: []model.SuggestedEdge{
 			{FromKind: "task", FromID: 10, ToID: 12}}},
 			"edge #10 -> #12 has no reason"},

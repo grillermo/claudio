@@ -295,6 +295,9 @@ func CheckSuggestions(req model.SuggestionsRequest, graph model.AppGraph) error 
 		if strings.TrimSpace(e.Reason) == "" {
 			fail("edge %s -> %s has no reason", edgeEnd(e.FromID, e.FromClientID), edgeEnd(e.ToID, e.ToClientID))
 		}
+		if e.FromKind != model.DepKindTask && e.FromKind != model.DepKindQuestion {
+			fail("edge %s -> %s has unknown from_kind %q", edgeEnd(e.FromID, e.FromClientID), edgeEnd(e.ToID, e.ToClientID), e.FromKind)
+		}
 		for _, id := range []string{e.FromClientID, e.ToClientID} {
 			if _, ok := byClientID[id]; id != "" && !ok {
 				fail("edge %s -> %s: %q is not a new task (the edge would be dropped)", edgeEnd(e.FromID, e.FromClientID), edgeEnd(e.ToID, e.ToClientID), id)
@@ -333,7 +336,7 @@ func checkTask(t model.SuggestedTask, byClientID map[string]model.SuggestedTask,
 		case plan.PlanPath != t.PlanPath:
 			fail("plan_path %q is not its plan task's %q", t.PlanPath, plan.PlanPath)
 		case !slices.ContainsFunc(edges, func(e model.SuggestedEdge) bool {
-			return (e.FromKind == "task" || e.FromKind == "") && e.FromClientID == t.PlanClientID && e.ToClientID == t.ClientID
+			return e.FromKind == model.DepKindTask && e.FromClientID == t.PlanClientID && e.ToClientID == t.ClientID
 		}):
 			fail("no edge from its plan task %q", t.PlanClientID)
 		}
