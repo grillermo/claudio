@@ -25,4 +25,22 @@ import ClaudioCore
         #expect(s.contains("\"environment\":\"production\""))
         #expect(s.contains("\"platform\":\"ios\""))
     }
+
+    @Test func parsesTaskPushFields() {
+        let info: [AnyHashable: Any] = ["task_id": 15, "project_id": NSNumber(value: 7), "event": "merge_failed"]
+        #expect(PushPayload.taskID(from: info) == 15)
+        #expect(PushPayload.projectID(from: info) == 7)
+        #expect(PushPayload.taskEvent(from: info) == .mergeFailed)
+        #expect(PushPayload.taskEvent(from: ["event": "bogus"]) == nil)
+        #expect(PushPayload.taskEvent(from: [:]) == nil)
+    }
+
+    @Test func targetsQuestionTaskOrProject() {
+        #expect(PushPayload.target(from: ["question_id": 42]) == .question(42))
+        #expect(PushPayload.target(from: ["task_id": 15, "project_id": 7, "event": "needs_review"]) == .task(15))
+        #expect(PushPayload.target(from: ["task_id": 15, "project_id": 7, "event": "merge_failed"]) == .task(15))
+        #expect(PushPayload.target(from: ["task_id": 15, "project_id": 7, "event": "project_done"]) == .project(7))
+        #expect(PushPayload.target(from: ["task_id": 15, "event": "project_done"]) == .task(15))
+        #expect(PushPayload.target(from: ["aps": ["badge": 3]]) == nil)
+    }
 }
