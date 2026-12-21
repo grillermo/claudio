@@ -89,10 +89,11 @@ Execute wave by wave (tasks in the same wave can run in parallel in isolated wor
 
 ---
 
-### Phase M7 — Native SwiftUI Dependency Graph UI (iOS + macOS) `[NEEDS PLAN → EXECUTE]`
+### Phase M7 — Native SwiftUI Dependency Graph UI (iOS + macOS) `[READY TO EXECUTE]`
 - **Spec:** `docs/superpowers/specs/2026-12-20-task-queue-dependency-graph-design.md`
+- **Plan:** `docs/superpowers/plans/2026-12-20-task-queue-m7.md` (8-task, 5-wave DAG; every task ≤35% context window)
 - **Prerequisite:** M5 API deployed (can be built in parallel with or right after M6).
-- **What to build (write `docs/superpowers/plans/YYYY-MM-DD-task-queue-m7.md` first via `writing-plans`):**
+- **What to build:**
   - [ ] **`ClaudioCore` + `lukilabs/dagre-swift` (`SwiftDagre`)**:
     - Add `dagre-swift` package dependency to `ios/Package.swift` (and `ios/project.yml`).
     - Add Codable models (`Task`, `Dependency`, `GraphNode`, `GraphEdge`, `ProjectSummary`, `ProjectGraph`) and `GraphLayout` wrapper (`rankdir: .TB` default on iPhone, `.LR` option on Mac/landscape).
