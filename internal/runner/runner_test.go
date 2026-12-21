@@ -136,3 +136,51 @@ echo "claude-demo-task-1"
 		t.Fatalf("merged result.txt missing on main: %v", err)
 	}
 }
+
+func TestFailingCheckFlagsNeedsReviewAndAFixMerges(t *testing.T) {
+	st, ts := newTestAPI(t)
+	repo, wtPath, branch := gatedWorktree(t, "#!/bin/sh\ngrep -q fixed feature.txt || { echo 'FAIL: TestThing'; exit 1; }\n")
+	task, _ := st.CreateTask(model.CreateTaskRequest{App: filepath.Base(repo), Title: "Work", Prompt: "do work"})
+	st.ApplySuggestions(task.App, model.SuggestionsRequest{}) // clears orchestrator_needed
+	q := model.TaskStatusQueued
+	st.UpdateTask(task.ID, model.UpdateTaskRequest{Status: &q})
+	st.ClaimTask(task.ID, model.ClaimRequest{RunnerMachine: "pc", WorktreePath: wtPath, Branch: branch, TmuxSession: "claude-work"})
+
+	binDir := t.TempDir()
+	tmuxLog := filepath.Join(binDir, "log")
+	fakeTmux := filepath.Join(binDir, "tmux")
+	os.WriteFile(fakeTmux, []byte("#!/bin/sh\necho \"$@\" >> '"+tmuxLog+"'\n"), 0755)
+	r := &Runner{
+		Client:       NewClient(ts.URL, ts.Client()),
+		AppsDir:      filepath.Dir(repo),
+		Machine:      "pc",
+		TmuxBin:      fakeTmux,
+		PollTimeoutS: 1,
+		active:       map[int64]string{task.ID: "claude-work"},
+	}
+
+	st.CompleteTask(task.ID, "finished")
+	if err := r.Step(context.Background()); err != nil {
+		t.Fatalf("Step (failing check): %v", err)
+	}
+	got, _ := st.GetTask(task.ID)
+	if got.Status != model.TaskStatusNeedsReview || !strings.Contains(got.Error, "FAIL: TestThing") {
+		t.Fatalf("want needs_review with the check's output, got %s %q", got.Status, got.Error)
+	}
+	if r.ActiveSlots() != 0 {
+		t.Fatalf("want the slot freed, got %d", r.ActiveSlots())
+	}
+	if b, _ := os.ReadFile(tmuxLog); len(b) != 0 {
+		t.Fatalf("the session must stay open for a fix, tmux got %q", b)
+	}
+
+	commitFile(t, wtPath, "feature.txt", "fixed\n")
+	st.CompleteTask(task.ID, "fixed it")
+	if err := r.Step(context.Background()); err != nil {
+		t.Fatalf("Step (fixed): %v", err)
+	}
+	got, _ = st.GetTask(task.ID)
+	if got.Status != model.TaskStatusDone || got.Error != "" {
+		t.Fatalf("want done, got %s %q", got.Status, got.Error)
+	}
+}

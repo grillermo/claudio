@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func initTestRepo(t *testing.T) string {
@@ -48,7 +49,7 @@ func TestPrepareWorktreeAndCleanMerge(t *testing.T) {
 	runGit(t, wtPath, "add", "feature.txt")
 	runGit(t, wtPath, "commit", "-m", "add feature")
 
-	if err := MergeAndCleanup(ctx, repo, wtPath, branch); err != nil {
+	if err := MergeAndCleanup(ctx, repo, wtPath, branch, time.Minute); err != nil {
 		t.Fatalf("MergeAndCleanup: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(repo, "feature.txt")); err != nil {
@@ -67,7 +68,7 @@ func TestMergeRejectsDirtyWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.WriteFile(filepath.Join(wtPath, "uncommitted.txt"), []byte("wip"), 0644)
-	err = MergeAndCleanup(ctx, repo, wtPath, branch)
+	err = MergeAndCleanup(ctx, repo, wtPath, branch, time.Minute)
 	if err == nil || !strings.Contains(err.Error(), "uncommitted") {
 		t.Fatalf("want dirty worktree error, got %v", err)
 	}
@@ -91,7 +92,7 @@ func TestMergeAbortsOnConflictAndPreservesWorktree(t *testing.T) {
 	runGit(t, repo, "add", "README.md")
 	runGit(t, repo, "commit", "-m", "main edit")
 
-	err = MergeAndCleanup(ctx, repo, wtPath, branch)
+	err = MergeAndCleanup(ctx, repo, wtPath, branch, time.Minute)
 	if err == nil || !strings.Contains(err.Error(), "merge conflict") {
 		t.Fatalf("want merge conflict error, got %v", err)
 	}

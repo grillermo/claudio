@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Pre-merge test gate for this app, run by claudio-runner (internal/runner/check.go).
+#
+# When a task calls complete_task, the runner merges main into the task branch and runs this
+# file in the task's worktree. Exit 0 merges the branch into main. Anything else, or running
+# past the runner's -check-timeout, leaves the task in needs_review with the last 4000 bytes
+# of output. Any app can have one: an executable .claudio/check. Without it, tasks merge untested.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+go vet ./...
+go test ./...
+
+# The core Swift tests, where swiftly's toolchain is installed (the PC).
+swiftly_env="$HOME/.local/share/swiftly/env.sh"
+if [ -f "$swiftly_env" ]; then
+  # shellcheck source=/dev/null
+  . "$swiftly_env"
+  cd ios
+  CLAUDIO_CORE_ONLY=1 swift test
+fi

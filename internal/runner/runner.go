@@ -25,6 +25,9 @@ type Runner struct {
 	ClautonBin   string
 	TmuxBin      string
 	PollTimeoutS int
+	CheckTimeout time.Duration // limit for an app's .claudio/check; <= 0 means defaultCheckTimeout
+	ReapInterval time.Duration // how often Run looks for stuck sessions; <= 0 never does
+	IdleTimeout  time.Duration // idle time after which a session is stuck; <= 0 only flags gone sessions
 
 	mu     sync.Mutex
 	active map[int64]string // taskID -> tmux_session
@@ -89,6 +92,9 @@ func (r *Runner) Run(ctx context.Context) error {
 	r.init()
 	if err := r.Reconcile(ctx); err != nil {
 		log.Printf("reconcile warning: %v", err)
+	}
+	if r.ReapInterval > 0 {
+		go r.reapLoop(ctx)
 	}
 	for {
 		if err := ctx.Err(); err != nil {
@@ -183,7 +189,7 @@ func (r *Runner) handleRun(ctx context.Context, task model.Task, upTasks []model
 
 func (r *Runner) handleMerge(ctx context.Context, task model.Task) error {
 	repoDir := filepath.Join(r.AppsDir, task.App)
-	err := MergeAndCleanup(ctx, repoDir, task.WorktreePath, task.Branch)
+	err := MergeAndCleanup(ctx, repoDir, task.WorktreePath, task.Branch, r.CheckTimeout)
 	if err != nil {
 		_, merr := r.Client.MarkMerged(ctx, task.ID, model.MergedRequest{OK: false, Error: err.Error()})
 		r.freeSlot(task.ID)
