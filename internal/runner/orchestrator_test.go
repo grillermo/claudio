@@ -528,3 +528,56 @@ func TestRunPutsTodaysDateInThePrompt(t *testing.T) {
 		t.Fatalf("prompt does not carry the date:\n%s", got)
 	}
 }
+
+func TestOrchestratorRunsInTheAppRepoWithReadOnlyTools(t *testing.T) {
+	bin, repo := t.TempDir(), t.TempDir()
+	fake := filepath.Join(bin, "clauto")
+	// Records its arguments one per line, and its working directory, next to itself.
+	script := `#!/bin/sh
+dir=$(dirname "$0")
+printf '%s\n' "$@" > "$dir/args"
+pwd -P > "$dir/pwd"
+echo '{"structured_output":{"summary":"ok","new_tasks":[],"edges":[]}}'
+`
+	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	o := &Orchestrator{ClautoBin: fake}
+	if _, err := o.Run(context.Background(), repo, model.AppGraph{App: "claudio"}, model.OrchestrateJob{ID: 1, App: "claudio"}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	args, err := os.ReadFile(filepath.Join(bin, "args"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(args), "\n--tools\nRead,Grep,Glob\n") {
+		t.Errorf("clauto args:\n%s\nwant --tools Read,Grep,Glob", args)
+	}
+	pwd, err := os.ReadFile(filepath.Join(bin, "pwd"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDir, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(pwd)); got != wantDir {
+		t.Errorf("clauto ran in %s, want the app repo %s", got, wantDir)
+	}
+}
+
+func TestOrchestratorRefusesAMissingAppRepo(t *testing.T) {
+	bin := t.TempDir()
+	fake := filepath.Join(bin, "clauto")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\ntouch \"$(dirname \"$0\")/ran\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	o := &Orchestrator{ClautoBin: fake}
+	_, err := o.Run(context.Background(), filepath.Join(bin, "no-such-app"), model.AppGraph{App: "no-such-app"}, model.OrchestrateJob{App: "no-such-app"})
+	if err == nil || !strings.Contains(err.Error(), "is not a directory") {
+		t.Fatalf("Run error = %v, want the missing repo", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(bin, "ran")); statErr == nil {
+		t.Fatal("clauto ran without an app repo")
+	}
+}

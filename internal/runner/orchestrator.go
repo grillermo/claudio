@@ -120,6 +120,10 @@ const orchestratorJSONSchema = `{
   }
 }`
 
+// orchestratorTools are the built-in tools the orchestrator gets (claude --tools): enough to read
+// the app's code when it sizes plans and places tasks, and nothing that changes it.
+const orchestratorTools = "Read,Grep,Glob"
+
 type Orchestrator struct {
 	ClautoBin string
 	Model     string
@@ -135,6 +139,9 @@ func (o *Orchestrator) Run(ctx context.Context, repoDir string, graph model.AppG
 	if mdl == "" {
 		mdl = "sonnet"
 	}
+	if info, err := os.Stat(repoDir); err != nil || !info.IsDir() {
+		return model.SuggestionsRequest{}, fmt.Errorf("app repo %q is not a directory: the orchestrator reads its code there", repoDir)
+	}
 	now := o.Now
 	if now == nil {
 		now = time.Now
@@ -148,13 +155,9 @@ func (o *Orchestrator) Run(ctx context.Context, repoDir string, graph model.AppG
 		"--model", mdl,
 		"--output-format", "json",
 		"--json-schema", orchestratorJSONSchema,
-		"--tools", "",
+		"--tools", orchestratorTools,
 	)
-	if repoDir != "" {
-		if _, statErr := os.Stat(repoDir); statErr == nil {
-			cmd.Dir = repoDir
-		}
-	}
+	cmd.Dir = repoDir
 	cmd.Stdin = strings.NewReader(prompt)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
