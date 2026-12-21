@@ -67,9 +67,9 @@ import ClaudioCore
     let json = """
     {"app":"claudio","draft":2,"queued":1,"running":1,"waiting_for_answer":1,"needs_review":0,"open_questions":3}
     """
-    let p = try JSON.decoder.decode(AppSummary.self, from: Data(json.utf8))
-    #expect(p.id == "claudio")
-    #expect(p.draft == 2 && p.openQuestions == 3 && p.waitingForAnswer == 1)
+    let summary = try JSON.decoder.decode(AppSummary.self, from: Data(json.utf8))
+    #expect(summary.id == "claudio")
+    #expect(summary.draft == 2 && summary.openQuestions == 3 && summary.waitingForAnswer == 1)
 }
 
 @Test func taskDisplayStatusAndEdgeHelpers() {

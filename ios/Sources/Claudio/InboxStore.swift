@@ -2,7 +2,7 @@ import Foundation
 import ClaudioCore
 import Observation
 
-/// The app's state: open and answered cards, kept in sync over the WebSocket.
+/// Claudio's state: open and answered cards, kept in sync over the WebSocket.
 /// Everything is refetched on every (re)connect, so a missed event heals itself.
 @MainActor @Observable
 final class InboxStore {
