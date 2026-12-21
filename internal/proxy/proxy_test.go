@@ -255,3 +255,136 @@ func TestClientRetriesUntilServerIsUp(t *testing.T) {
 		t.Fatalf("want success after a retry, got %v", err)
 	}
 }
+
+func createRunningTask(t *testing.T, baseURL, project, title, prompt string) model.Task {
+	t.Helper()
+	b, _ := json.Marshal(model.CreateTaskRequest{Project: project, Title: title, Prompt: prompt})
+	resp, err := http.Post(baseURL+"/api/tasks", "application/json", bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var task model.Task
+	json.NewDecoder(resp.Body).Decode(&task)
+	resp.Body.Close()
+
+	queued := model.TaskStatusQueued
+	pb, _ := json.Marshal(model.UpdateTaskRequest{Status: &queued})
+	req, _ := http.NewRequest(http.MethodPatch, fmt.Sprintf("%s/api/tasks/%d", baseURL, task.ID), bytes.NewReader(pb))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	cb, _ := json.Marshal(model.ClaimRequest{RunnerMachine: "pc", WorktreePath: "/tmp/wt", Branch: "task-branch", TmuxSession: "claudio-task"})
+	resp, err = http.Post(fmt.Sprintf("%s/api/tasks/%d/claim", baseURL, task.ID), "application/json", bytes.NewReader(cb))
+	if err != nil {
+		t.Fatal(err)
+	}
+	json.NewDecoder(resp.Body).Decode(&task)
+	resp.Body.Close()
+	if task.Status != model.TaskStatusRunning {
+		t.Fatalf("expected task to be running, got %+v", task)
+	}
+	return task
+}
+
+func TestCompleteTaskAndOrchestrateProjectTools(t *testing.T) {
+	h := newHarness(t, Options{PollEvery: time.Second, MaxBlock: 500 * time.Millisecond})
+	task := createRunningTask(t, h.srv.URL, "claudio", "T1", "go")
+
+	res, err := h.session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      "orchestrate_project",
+		Arguments: map[string]any{"project": "claudio", "document_path": "docs/plan.md", "summary": "plan ready"},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("orchestrate_project failed: %v, %+v", err, res)
+	}
+	var orchOut OrchestrateOutput
+	ob, _ := json.Marshal(res.StructuredContent)
+	if err := json.Unmarshal(ob, &orchOut); err != nil {
+		t.Fatal(err)
+	}
+	if orchOut.Job.ID == 0 || orchOut.Job.Project != "claudio" || orchOut.Job.DocumentPath != "docs/plan.md" || orchOut.Job.Summary != "plan ready" {
+		t.Fatalf("unexpected orchestrate_project output: %+v", orchOut)
+	}
+
+	// Missing task_id when Client.TaskID is nil should return an error.
+	res, err = h.session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      "complete_task",
+		Arguments: map[string]any{"summary": "no id"},
+	})
+	if err == nil && !res.IsError {
+		t.Fatalf("expected error when task_id and Client.TaskID are both unset, got %+v", res)
+	}
+
+	res, err = h.session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      "complete_task",
+		Arguments: map[string]any{"task_id": task.ID, "summary": "all done"},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("complete_task failed: %v, %+v", err, res)
+	}
+	var compOut CompleteTaskOutput
+	cb, _ := json.Marshal(res.StructuredContent)
+	if err := json.Unmarshal(cb, &compOut); err != nil {
+		t.Fatal(err)
+	}
+	if compOut.Task.ID != task.ID || compOut.Task.Summary != "all done" || compOut.Task.Status != model.TaskStatusCompleting {
+		t.Fatalf("unexpected complete_task output: %+v", compOut)
+	}
+
+	// When task_id is omitted, complete_task should default to Client.TaskID.
+	task2 := createRunningTask(t, h.srv.URL, "claudio", "T2", "go 2")
+
+	tid := task2.ID
+	cWithID := &Client{
+		BaseURL:    h.srv.URL,
+		HTTP:       h.srv.Client(),
+		MaxBackoff: 100 * time.Millisecond,
+		Session:    model.Session{ID: "test-session-2", Machine: "pc", Cwd: "/c/claudio"},
+		TaskID:     &tid,
+	}
+	srv2 := mcp.NewServer(&mcp.Implementation{Name: "claudio", Version: "test"}, nil)
+	Register(srv2, cWithID, Options{PollEvery: time.Second, MaxBlock: 500 * time.Millisecond})
+	ct, st2 := mcp.NewInMemoryTransports()
+	if _, err := srv2.Connect(context.Background(), st2, nil); err != nil {
+		t.Fatal(err)
+	}
+	client2 := mcp.NewClient(&mcp.Implementation{Name: "test-client-2", Version: "test"}, nil)
+	sess2, err := client2.Connect(context.Background(), ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess2.Close()
+
+	res, err = sess2.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      "complete_task",
+		Arguments: map[string]any{"summary": "done via env default"},
+	})
+	if err != nil || res.IsError {
+		t.Fatalf("complete_task with default Client.TaskID failed: %v, %+v", err, res)
+	}
+	compOut = CompleteTaskOutput{}
+	cb, _ = json.Marshal(res.StructuredContent)
+	if err := json.Unmarshal(cb, &compOut); err != nil {
+		t.Fatal(err)
+	}
+	if compOut.Task.ID != task2.ID || compOut.Task.Summary != "done via env default" || compOut.Task.Status != model.TaskStatusCompleting {
+		t.Fatalf("unexpected default complete_task output: %+v", compOut)
+	}
+}
+
+func TestAskPropagatesClientTaskID(t *testing.T) {
+	h := newHarness(t, Options{PollEvery: time.Second, MaxBlock: 500 * time.Millisecond})
+	tid := int64(42)
+	c := &Client{BaseURL: h.srv.URL, HTTP: h.srv.Client(), MaxBackoff: 50 * time.Millisecond,
+		Session: model.Session{ID: "s-task", Machine: "pc", Cwd: "/c/claudio"}, TaskID: &tid}
+	qs, err := c.Ask(context.Background(), "sum", "silent", []model.QuestionInput{
+		{Question: "Linked?", Header: "Link", Options: []model.Option{{Label: "Yes"}, {Label: "No"}}},
+	})
+	if err != nil || len(qs) != 1 || qs[0].TaskID == nil || *qs[0].TaskID != 42 {
+		t.Fatalf("want task_id=42, got %+v, %v", qs, err)
+	}
+}

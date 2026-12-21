@@ -23,6 +23,7 @@ type Client struct {
 	BaseURL string
 	HTTP    *http.Client
 	Session model.Session
+	TaskID  *int64
 	// MaxBackoff caps the delay between retries.
 	MaxBackoff time.Duration
 }
@@ -100,7 +101,7 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 // Ask creates (or reattaches) one card per question.
 func (c *Client) Ask(ctx context.Context, summary, attention string, qs []model.QuestionInput) ([]model.Question, error) {
 	var out []model.Question
-	_, err := c.do(ctx, "POST", "/api/questions", model.AskRequest{Session: c.Session, Summary: summary, Attention: attention, Questions: qs}, &out)
+	_, err := c.do(ctx, "POST", "/api/questions", model.AskRequest{Session: c.Session, TaskID: c.TaskID, Summary: summary, Attention: attention, Questions: qs}, &out)
 	return out, err
 }
 
@@ -131,5 +132,20 @@ func (c *Client) Mine(ctx context.Context) ([]model.Question, error) {
 	var out []model.Question
 	path := "/api/questions?machine=" + url.QueryEscape(c.Session.Machine) + "&cwd=" + url.QueryEscape(c.Session.Cwd)
 	_, err := c.do(ctx, "GET", path, nil, &out)
+	return out, err
+}
+
+// CompleteTask marks a running task as completing with an optional summary.
+func (c *Client) CompleteTask(ctx context.Context, id int64, summary string) (model.Task, error) {
+	var out model.Task
+	_, err := c.do(ctx, "POST", fmt.Sprintf("/api/tasks/%d/complete", id), model.CompleteRequest{Summary: summary}, &out)
+	return out, err
+}
+
+// OrchestrateProject queues an orchestrator job for a project.
+func (c *Client) OrchestrateProject(ctx context.Context, project, documentPath, summary string) (model.OrchestrateJob, error) {
+	var out model.OrchestrateJob
+	path := "/api/projects/" + url.PathEscape(project) + "/orchestrate"
+	_, err := c.do(ctx, "POST", path, model.OrchestrateRequest{DocumentPath: documentPath, Summary: summary}, &out)
 	return out, err
 }

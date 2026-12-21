@@ -64,6 +64,29 @@ type OpenOutput struct {
 	Questions []model.Question `json:"questions"`
 }
 
+// CompleteTaskInput is the complete_task argument.
+type CompleteTaskInput struct {
+	TaskID  int64  `json:"task_id,omitempty" jsonschema:"task id to complete; defaults to CLAUDIO_TASK_ID when omitted"`
+	Summary string `json:"summary,omitempty" jsonschema:"brief summary of what was completed"`
+}
+
+// CompleteTaskOutput is the complete_task result.
+type CompleteTaskOutput struct {
+	Task model.Task `json:"task"`
+}
+
+// OrchestrateInput is the orchestrate_project argument.
+type OrchestrateInput struct {
+	Project      string `json:"project" jsonschema:"project name to orchestrate"`
+	DocumentPath string `json:"document_path,omitempty" jsonschema:"optional path to a plan or design document to split into draft tasks"`
+	Summary      string `json:"summary,omitempty" jsonschema:"optional summary or context for the orchestrator"`
+}
+
+// OrchestrateOutput is the orchestrate_project result.
+type OrchestrateOutput struct {
+	Job model.OrchestrateJob `json:"job"`
+}
+
 const askDescription = `Ask the user one or more questions through their Claudio inbox (phone and Mac app) and wait for the answers. Use this instead of AskUserQuestion for every question to the user.
 Before calling, print each question with its options in the terminal and say you are waiting on the inbox. The call blocks until the user answers every question, from the app or the terminal. Do not continue the task until it returns.
 If the user types an answer in the terminal while you wait, call record_answer with that card's id.
@@ -96,6 +119,32 @@ func Register(s *mcp.Server, c *Client, opt Options) {
 				qs = []model.Question{}
 			}
 			return nil, OpenOutput{Questions: qs}, err
+		})
+	mcp.AddTool(s, &mcp.Tool{Name: "complete_task", Description: "Mark a Claudio task as completing and hand it back to the runner to merge. Defaults to the current CLAUDIO_TASK_ID when task_id is omitted."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in CompleteTaskInput) (*mcp.CallToolResult, CompleteTaskOutput, error) {
+			id := in.TaskID
+			if id == 0 && c.TaskID != nil {
+				id = *c.TaskID
+			}
+			if id <= 0 {
+				return nil, CompleteTaskOutput{}, fmt.Errorf("task_id is required (no CLAUDIO_TASK_ID set)")
+			}
+			task, err := c.CompleteTask(ctx, id, in.Summary)
+			if err != nil {
+				return nil, CompleteTaskOutput{}, err
+			}
+			return nil, CompleteTaskOutput{Task: task}, nil
+		})
+	mcp.AddTool(s, &mcp.Tool{Name: "orchestrate_project", Description: "Queue an orchestrator pass for a Claudio project (optionally pointing at a plan/document path) so claudio-runner generates draft tasks and dependencies."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in OrchestrateInput) (*mcp.CallToolResult, OrchestrateOutput, error) {
+			if in.Project == "" {
+				return nil, OrchestrateOutput{}, fmt.Errorf("project is required")
+			}
+			job, err := c.OrchestrateProject(ctx, in.Project, in.DocumentPath, in.Summary)
+			if err != nil {
+				return nil, OrchestrateOutput{}, err
+			}
+			return nil, OrchestrateOutput{Job: job}, nil
 		})
 }
 

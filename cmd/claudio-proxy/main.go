@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -38,6 +39,11 @@ func main() {
 		HTTP:       &http.Client{Timeout: 90 * time.Second}, // above the server's 60 s long-poll
 		Session:    model.Session{ID: hex.EncodeToString(id), Machine: machine, Cwd: cwd},
 		MaxBackoff: 30 * time.Second,
+	}
+	if raw := strings.TrimSpace(os.Getenv("CLAUDIO_TASK_ID")); raw != "" {
+		if tid, err := strconv.ParseInt(raw, 10, 64); err == nil && tid > 0 {
+			c.TaskID = &tid
+		}
 	}
 	ctx := context.Background()
 	go func() {
