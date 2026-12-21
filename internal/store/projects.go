@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -214,7 +215,7 @@ type pass struct {
 
 func newPass(s *Store, app string) *pass {
 	return &pass{s: s, app: app, taskIDs: map[string]int64{},
-		res: model.SuggestionsResult{Tasks: []model.Task{}, Dependencies: []model.Dependency{}}}
+		res: model.SuggestionsResult{Tasks: []model.Task{}, Dependencies: []model.Dependency{}, SkippedEdges: []model.SkippedEdge{}}}
 }
 
 // addTask creates one suggested task.
@@ -232,31 +233,105 @@ func (p *pass) addTask(st model.SuggestedTask) error {
 	return nil
 }
 
-// addSuggestedEdge resolves the edge's client_ids and adds it, leaving out one that would
-// close a cycle.
+// addSuggestedEdge resolves the edge's client_ids and adds it, or records why it can't.
 func (p *pass) addSuggestedEdge(e model.SuggestedEdge) error {
+	if e.FromKind == "" {
+		e.FromKind = model.DepKindTask
+	}
 	if e.FromClientID != "" {
 		e.FromID = p.taskIDs[e.FromClientID]
 	}
 	if e.ToClientID != "" {
 		e.ToID = p.taskIDs[e.ToClientID]
 	}
-	if e.FromID == 0 || e.ToID == 0 {
+	why, err := p.edgeProblem(e)
+	if err != nil {
+		return err
+	}
+	if why != "" {
+		p.skip(e, why)
 		return nil
 	}
 	return p.addEdge(e, model.DepSourceOrchestrator)
 }
 
+// addPlanEdge makes an execute task wait for the task that writes its plan, if the
+// orchestrator's own edges don't already.
+func (p *pass) addPlanEdge(st model.SuggestedTask) error {
+	if st.PlanClientID == "" {
+		return nil
+	}
+	from, to := p.taskIDs[st.PlanClientID], p.taskIDs[st.ClientID]
+	for _, d := range p.res.Dependencies {
+		if d.DepKind == model.DepKindTask && d.DepID == from && d.TaskID == to {
+			return nil
+		}
+	}
+	return p.addSuggestedEdge(model.SuggestedEdge{
+		FromKind: model.DepKindTask, FromClientID: st.PlanClientID, ToClientID: st.ClientID,
+		Reason: "Executes the plan this task writes",
+	})
+}
+
+// edgeProblem says why a suggested edge must not be added, or "". Cycles and missing
+// questions are left to AddDependency.
+func (p *pass) edgeProblem(e model.SuggestedEdge) (string, error) {
+	if e.FromID == 0 || e.ToID == 0 {
+		return "an end of the edge is not a task of this pass or an existing id", nil
+	}
+	to, err := p.s.GetTask(e.ToID)
+	if errors.Is(err, ErrNotFound) {
+		return fmt.Sprintf("there is no task %d", e.ToID), nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if to.App != p.app {
+		return fmt.Sprintf("task %d belongs to %s", to.ID, to.App), nil
+	}
+	if !canStillWait(to) {
+		return fmt.Sprintf("task %d is %s: only a draft or queued task can be made to wait", to.ID, to.Status), nil
+	}
+	if e.FromKind != model.DepKindTask {
+		return "", nil
+	}
+	from, err := p.s.GetTask(e.FromID)
+	if errors.Is(err, ErrNotFound) {
+		return fmt.Sprintf("there is no task %d", e.FromID), nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if from.Status == model.TaskStatusCancelled {
+		return fmt.Sprintf("task %d is cancelled: nothing can wait for it", from.ID), nil
+	}
+	return "", nil
+}
+
+// canStillWait reports whether a task can be given something new to wait for: it must not
+// have started.
+func canStillWait(t model.Task) bool {
+	return t.Status == model.TaskStatusDraft || t.Status == model.TaskStatusQueued
+}
+
+// addEdge adds an edge whose ids are resolved. One that can't be added is recorded, not an error.
 func (p *pass) addEdge(e model.SuggestedEdge, source string) error {
 	dep, err := p.s.AddDependency(e.ToID, model.AddDependencyRequest{
 		DepKind: e.FromKind, DepID: e.FromID, Source: source, Reason: e.Reason,
 	})
-	if errors.Is(err, ErrCycle) {
+	switch {
+	case errors.Is(err, ErrCycle), errors.Is(err, ErrNotFound), errors.Is(err, ErrInvalidTask):
+		p.skip(e, err.Error())
 		return nil
-	}
-	if err != nil {
+	case err != nil:
 		return err
 	}
-	p.res.Dependencies = append(p.res.Dependencies, dep)
+	if !slices.ContainsFunc(p.res.Dependencies, func(d model.Dependency) bool { return d.ID == dep.ID }) {
+		p.res.Dependencies = append(p.res.Dependencies, dep)
+	}
 	return nil
+}
+
+func (p *pass) skip(e model.SuggestedEdge, why string) {
+	p.res.SkippedEdges = append(p.res.SkippedEdges, model.SkippedEdge{SuggestedEdge: e, Why: why})
 }

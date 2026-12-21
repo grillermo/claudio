@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -24,7 +25,7 @@ const hasWork = `NOT (j.document_path='' AND j.summary=? AND NOT EXISTS (
 	SELECT 1 FROM tasks t WHERE t.app=j.app AND t.status='draft' AND t.orchestrator_needed=1))`
 
 const jobColumns = `j.id, j.app, j.document_path, j.summary, j.status, j.claimed_by, j.claimed_at,
-	j.lease_until, j.error, j.finished_at, j.created_at`
+	j.lease_until, j.error, j.finished_at, j.skipped_edges, j.created_at`
 
 // addOrchestrateColumns gives orchestrate_jobs its status and lease. It runs at every Open and
 // changes nothing the second time.
@@ -40,6 +41,7 @@ func (s *Store) addOrchestrateColumns() error {
 		{"lease_until", "INTEGER"},
 		{"error", "TEXT NOT NULL DEFAULT ''"},
 		{"finished_at", "INTEGER"},
+		{"skipped_edges", "TEXT NOT NULL DEFAULT ''"}, // JSON []model.SkippedEdge
 	} {
 		if cols[c.name] {
 			continue
@@ -216,6 +218,19 @@ func (s *Store) RetryOrchestrateJob(id int64) (model.OrchestrateJob, error) {
 	return s.GetOrchestrateJob(id)
 }
 
+// recordSkippedEdges keeps on the job the edges its pass suggested and the server left out.
+func (s *Store) recordSkippedEdges(id int64, skipped []model.SkippedEdge) error {
+	if id == 0 || len(skipped) == 0 {
+		return nil
+	}
+	b, err := json.Marshal(skipped)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`UPDATE orchestrate_jobs SET skipped_edges=? WHERE id=?`, string(b), id)
+	return err
+}
+
 // GetOrchestrateJob returns one job, or ErrNotFound.
 func (s *Store) GetOrchestrateJob(id int64) (model.OrchestrateJob, error) {
 	jobs, err := s.queryJobs(`WHERE j.id=?`, id)
@@ -265,10 +280,16 @@ func (s *Store) queryJobs(where string, args ...any) ([]model.OrchestrateJob, er
 	for rows.Next() {
 		var j model.OrchestrateJob
 		var claimed, lease, finished sql.NullInt64
+		var skipped string
 		var created int64
 		if err := rows.Scan(&j.ID, &j.App, &j.DocumentPath, &j.Summary, &j.Status, &j.ClaimedBy, &claimed,
-			&lease, &j.Error, &finished, &created); err != nil {
+			&lease, &j.Error, &finished, &skipped, &created); err != nil {
 			return nil, err
+		}
+		if skipped != "" {
+			if err := json.Unmarshal([]byte(skipped), &j.SkippedEdges); err != nil {
+				return nil, fmt.Errorf("orchestrate job %d: skipped_edges: %w", j.ID, err)
+			}
 		}
 		j.ClaimedAt, j.LeaseUntil, j.FinishedAt = millis(claimed), millis(lease), millis(finished)
 		j.CreatedAt = time.UnixMilli(created)

@@ -2,6 +2,8 @@ package store
 
 import (
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 
 	"claudio/internal/model"
@@ -128,10 +130,14 @@ func TestAnyErrorInAPassFailsItsJob(t *testing.T) {
 	s, _ := newStore(t)
 	draft := addTask(t, s, model.CreateTaskRequest{Title: "mine"})
 	job, _ := s.NextOrchestrateJob()
-	// The edge ends at a task that is gone, which is not an invalid suggestion but still an error.
+	// A missing target is now a skipped edge, so break the database instead: this is an error
+	// no suggestion caused.
+	if _, err := s.db.Exec("DROP TABLE task_dependencies"); err != nil {
+		t.Fatal(err)
+	}
 	_, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{JobID: job.ID,
 		NewTasks: []model.SuggestedTask{{ClientID: "a", Title: "A", Prompt: "do a"}},
-		Edges:    []model.SuggestedEdge{{FromKind: model.DepKindTask, FromClientID: "a", ToID: 9999}},
+		Edges:    []model.SuggestedEdge{{FromKind: model.DepKindTask, FromClientID: "a", ToID: draft.ID}},
 	})
 	if err == nil || errors.Is(err, ErrInvalidTask) {
 		t.Fatalf("want a plain error, got %v", err)
@@ -199,6 +205,132 @@ func TestALatePostForAnEndedJobChangesNothing(t *testing.T) {
 			old, _ := s.GetOrchestrateJob(done.ID)
 			if old.Status != model.OrchestrateDone || old.Error != "" {
 				t.Fatalf("ended job changed: %+v", old)
+			}
+		})
+	}
+}
+
+func setStatus(t *testing.T, s *Store, id int64, status string) {
+	t.Helper()
+	if _, err := s.db.Exec(`UPDATE tasks SET status=? WHERE id=?`, status, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// waitsOn returns the tasks that id waits on, with each edge's reason.
+func waitsOn(t *testing.T, s *Store, id int64) map[int64]string {
+	t.Helper()
+	rows, err := s.db.Query(`SELECT dep_id, reason FROM task_dependencies WHERE task_id=? AND dep_kind='task'`, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	out := map[int64]string{}
+	for rows.Next() {
+		var dep int64
+		var reason string
+		if err := rows.Scan(&dep, &reason); err != nil {
+			t.Fatal(err)
+		}
+		out[dep] = reason
+	}
+	return out
+}
+
+func TestEdgesOnlyGoIntoTasksThatHaveNotStarted(t *testing.T) {
+	for status, allowed := range map[string]bool{
+		model.TaskStatusDraft:       true,
+		model.TaskStatusQueued:      true,
+		model.TaskStatusRunning:     false,
+		model.TaskStatusCompleting:  false,
+		model.TaskStatusDone:        false, // merged
+		model.TaskStatusNeedsReview: false,
+		model.TaskStatusCancelled:   false,
+	} {
+		t.Run(status, func(t *testing.T) {
+			s, _ := newStore(t)
+			target := addTask(t, s, model.CreateTaskRequest{})
+			setStatus(t, s, target.ID, status)
+			job, _ := s.QueueOrchestrate("claudio", model.OrchestrateRequest{Summary: "place"})
+			res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
+				JobID:    job.ID,
+				NewTasks: []model.SuggestedTask{{ClientID: "a", Title: "A", Prompt: "do a"}},
+				Edges:    []model.SuggestedEdge{{FromKind: "task", FromClientID: "a", ToID: target.ID, Reason: "needs a"}},
+			})
+			if err != nil || len(res.Tasks) != 1 {
+				t.Fatalf("the pass itself must apply: %+v, %v", res, err)
+			}
+			a := res.Tasks[0].ID
+			if _, ok := waitsOn(t, s, target.ID)[a]; ok != allowed {
+				t.Fatalf("edge added: %v, want %v", ok, allowed)
+			}
+			done, _ := s.GetOrchestrateJob(job.ID)
+			if allowed {
+				if len(res.SkippedEdges) != 0 || len(done.SkippedEdges) != 0 {
+					t.Fatalf("skipped: %+v, on the job %+v", res.SkippedEdges, done.SkippedEdges)
+				}
+				return
+			}
+			if len(res.SkippedEdges) != 1 || len(done.SkippedEdges) != 1 || done.SkippedEdges[0] != res.SkippedEdges[0] {
+				t.Fatalf("skipped: %+v, on the job %+v", res.SkippedEdges, done.SkippedEdges)
+			}
+			got := res.SkippedEdges[0]
+			if got.FromID != a || got.ToID != target.ID || got.Reason != "needs a" || !strings.Contains(got.Why, status) {
+				t.Fatalf("skipped edge: %+v", got)
+			}
+		})
+	}
+}
+
+func TestUnusableEdgesAreSkippedAndRecorded(t *testing.T) {
+	s, _ := newStore(t)
+	x, y := addTask(t, s, model.CreateTaskRequest{}), addTask(t, s, model.CreateTaskRequest{})
+	gone := addTask(t, s, model.CreateTaskRequest{})
+	setStatus(t, s, gone.ID, model.TaskStatusCancelled)
+	other := addTask(t, s, model.CreateTaskRequest{App: "mema"})
+	res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{Edges: []model.SuggestedEdge{
+		{FromKind: "task", FromID: x.ID, ToID: y.ID, Reason: "good"},
+		{FromKind: "task", FromID: y.ID, ToID: x.ID, Reason: "cycle"},
+		{FromKind: "task", FromClientID: "typo", ToID: y.ID, Reason: "unknown client_id"},
+		{FromKind: "task", FromID: 999, ToID: y.ID, Reason: "no such task"},
+		{FromKind: "task", FromID: x.ID, ToID: 999, Reason: "no such target"},
+		{FromKind: "question", FromID: 999, ToID: y.ID, Reason: "no such question"},
+		{FromKind: "task", FromID: gone.ID, ToID: y.ID, Reason: "cancelled upstream"},
+		{FromKind: "task", FromID: x.ID, ToID: other.ID, Reason: "another app"},
+	}})
+	if err != nil || len(res.Dependencies) != 1 || res.Dependencies[0].Reason != "good" {
+		t.Fatalf("added: %+v, %v", res.Dependencies, err)
+	}
+	var skipped []string
+	for _, e := range res.SkippedEdges {
+		if e.Why == "" {
+			t.Errorf("no explanation on %+v", e)
+		}
+		skipped = append(skipped, e.Reason)
+	}
+	want := []string{"cycle", "unknown client_id", "no such task", "no such target", "no such question", "cancelled upstream", "another app"}
+	if !slices.Equal(skipped, want) {
+		t.Fatalf("skipped %q, want %q", skipped, want)
+	}
+}
+
+func TestAnExecuteTaskWaitsForTheTaskThatWritesItsPlan(t *testing.T) {
+	edge := model.SuggestedEdge{FromKind: "task", FromClientID: "plan-1", ToClientID: "exec-1", Reason: "executes the plan"}
+	for name, edges := range map[string][]model.SuggestedEdge{"edge given": {edge}, "edge left out": nil} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := newStore(t)
+			res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
+				NewTasks: []model.SuggestedTask{
+					{ClientID: "exec-1", Title: "Execute", Prompt: "run", Kind: model.TaskKindExecute, PlanPath: "docs/p.md", PlanClientID: "plan-1"},
+					{ClientID: "plan-1", Title: "Write", Prompt: "write", Kind: model.TaskKindPlan, PlanPath: "docs/p.md"},
+				},
+				Edges: edges,
+			})
+			if err != nil || len(res.Tasks) != 2 || len(res.Dependencies) != 1 || len(res.SkippedEdges) != 0 {
+				t.Fatalf("%+v, %v", res, err)
+			}
+			if d := res.Dependencies[0]; d.TaskID != res.Tasks[0].ID || d.DepID != res.Tasks[1].ID || d.Reason == "" {
+				t.Fatalf("want the execute task to wait for the plan task, got %+v", d)
 			}
 		})
 	}

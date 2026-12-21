@@ -596,7 +596,7 @@ func (s *Store) ApplySuggestions(app string, req model.SuggestionsRequest) (mode
 }
 
 func emptyResult() model.SuggestionsResult {
-	return model.SuggestionsResult{Tasks: []model.Task{}, Dependencies: []model.Dependency{}}
+	return model.SuggestionsResult{Tasks: []model.Task{}, Dependencies: []model.Dependency{}, SkippedEdges: []model.SkippedEdge{}}
 }
 
 // jobEnded reports whether the job exists and is done or failed. A zero id (an old runner
@@ -672,6 +672,14 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 		if err := p.addSuggestedEdge(e); err != nil {
 			return p.res, err
 		}
+	}
+	for _, st := range req.NewTasks {
+		if err := p.addPlanEdge(st); err != nil {
+			return p.res, err
+		}
+	}
+	if err := s.recordSkippedEdges(req.JobID, p.res.SkippedEdges); err != nil {
+		return p.res, err
 	}
 	if err := s.settleDrafts(app, ""); err != nil {
 		return p.res, err
