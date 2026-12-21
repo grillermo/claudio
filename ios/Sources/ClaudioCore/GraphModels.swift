@@ -93,7 +93,7 @@ public struct TaskDependency: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
-public struct GraphNode: Codable, Identifiable, Hashable, Sendable {
+public struct GraphNode: Codable, Hashable, Sendable {
     public var kind: String
     public var id: Int64
     public var task: ClaudioTask?
@@ -109,7 +109,7 @@ public struct GraphNode: Codable, Identifiable, Hashable, Sendable {
     public var nodeKey: String { "\(kind):\(id)" }
 }
 
-public struct GraphEdge: Codable, Identifiable, Hashable, Sendable {
+public struct GraphEdge: Codable, Hashable, Sendable {
     public var id: Int64?
     public var fromKind: String
     public var fromId: Int64

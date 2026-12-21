@@ -102,3 +102,15 @@ import ClaudioCore
     #expect(s.contains("\"source\":\"user\""))
     #expect(s.contains("\"reason\":\"answer first\""))
 }
+
+@Test func decodesAskedByEdgeWithOmittedId() throws {
+    let json = """
+    {"from_kind":"task","from_id":10,"to_kind":"question","to_id":4,"source":"asked_by"}
+    """
+    let edge = try JSON.decoder.decode(GraphEdge.self, from: Data(json.utf8))
+    #expect(edge.id == nil)
+    #expect(edge.isAskedBy)
+    #expect(!edge.isOrchestrator)
+    #expect(edge.edgeKey == "task:10->question:4#0")
+    #expect(edge.edgeKey.hasSuffix("#0"))
+}
