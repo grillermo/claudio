@@ -1074,3 +1074,52 @@ func TestADeployTaskNeedsAProject(t *testing.T) {
 		t.Fatalf("want ErrInvalidTask, got %v", err)
 	}
 }
+
+func TestWhatWaitedForAReplacedDeployDraftWaitsForTheNewDeployTask(t *testing.T) {
+	s, _ := newStore(t)
+	p := newProject(t, s, "claudio", "Live")
+	addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID})
+	old := addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID, Kind: model.TaskKindDeploy})
+	outside := addTask(t, s, model.CreateTaskRequest{})
+	if _, err := s.AddDependency(outside.ID, model.AddDependencyRequest{DepKind: model.DepKindTask, DepID: old.ID, Reason: "after it ships"}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
+		ReplaceTaskID: &old.ID,
+		NewTasks: []model.SuggestedTask{{ClientID: "ship", Title: "Ship", Prompt: "ship my way", Kind: model.TaskKindDeploy,
+			Placement: &model.Placement{Mode: model.PlacementDependency, ProjectID: &p.ID, Reason: "same project"}}},
+	})
+	if err != nil || len(res.Tasks) != 1 || len(res.SkippedEdges) != 0 {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	if got := waitsOn(t, s, outside.ID); !maps.Equal(got, map[int64]string{res.Tasks[0].ID: "after it ships"}) {
+		t.Fatalf("the outside task waits on %v", got)
+	}
+}
+
+func TestAReplacedDraftHandsItsEdgesToATaskFoldedIntoTheDeployTask(t *testing.T) {
+	s, _ := newStore(t)
+	p := newProject(t, s, "claudio", "Live")
+	draft := addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID})
+	final := addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID, Kind: model.TaskKindDeploy})
+	before, after := addTask(t, s, model.CreateTaskRequest{}), addTask(t, s, model.CreateTaskRequest{})
+	for _, e := range []struct{ from, to int64 }{{before.ID, draft.ID}, {draft.ID, after.ID}} {
+		if _, err := s.AddDependency(e.to, model.AddDependencyRequest{DepKind: model.DepKindTask, DepID: e.from, Reason: "by hand"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
+		ReplaceTaskID: &draft.ID,
+		NewTasks: []model.SuggestedTask{{ClientID: "ship", Title: "Ship", Prompt: "ship", Kind: model.TaskKindDeploy,
+			Placement: &model.Placement{Mode: model.PlacementDependency, ProjectID: &p.ID, Reason: "same project"}}},
+	})
+	if err != nil || len(res.Tasks) != 0 || len(res.SkippedEdges) != 0 {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	if got := waitsOn(t, s, after.ID); !maps.Equal(got, map[int64]string{final.ID: "by hand"}) {
+		t.Fatalf("after waits on %v", got)
+	}
+	if got := waitsOn(t, s, final.ID)[before.ID]; got != "by hand" {
+		t.Fatalf("the deploy task should wait on the task that the draft waited on, got %q", got)
+	}
+}

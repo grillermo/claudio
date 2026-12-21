@@ -795,6 +795,9 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 	if err := p.wireFinalTasks(); err != nil {
 		return p.res, err
 	}
+	if err := p.moveOrphanedEdges(); err != nil {
+		return p.res, err
+	}
 	if err := s.recordSkippedEdges(req.JobID, p.res.SkippedEdges); err != nil {
 		return p.res, err
 	}

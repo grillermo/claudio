@@ -292,14 +292,15 @@ func (s *Store) canStillJoin(projectID int64) (bool, error) {
 type pass struct {
 	s           *Store
 	app         string
-	taskIDs     map[string]int64 // client_id of a suggested task -> its id
-	started     map[string]int64 // title of a project this pass started -> its id
-	links       map[int64]int64  // project this pass started -> linked_project_id, 0 when none
-	specProject *int64           // the project the request's spec turned into, if it has one
-	replaced    *model.Task      // the draft that the new tasks replace, if any
-	joined      []int64          // projects that got a task, in order
-	rewire      []int64          // projects that lost a replaced draft: re-wired, but given no deploy task
-	reasons     map[int64]string // new task -> why it was placed where it is
+	taskIDs     map[string]int64   // client_id of a suggested task -> its id
+	started     map[string]int64   // title of a project this pass started -> its id
+	links       map[int64]int64    // project this pass started -> linked_project_id, 0 when none
+	specProject *int64             // the project the request's spec turned into, if it has one
+	replaced    *model.Task        // the draft that the new tasks replace, if any
+	orphans     []model.Dependency // edges of tasks that waited for a replaced deploy draft
+	joined      []int64            // projects that got a task, in order
+	rewire      []int64            // projects that lost a replaced draft: re-wired, but given no deploy task
+	reasons     map[int64]string   // new task -> why it was placed where it is
 	res         model.SuggestionsResult
 }
 
@@ -505,10 +506,17 @@ func (p *pass) handOverEdges() error {
 		p.replaced.ID, p.replaced.ID); err != nil {
 		return err
 	}
-	// A deploy task's edges are the project wiring's business, not the user's: wiring re-adds
-	// what the project needs.
+	// A deploy task's own edges are the project wiring's business: wiring re-adds what the
+	// project needs. Whatever else waited for a replaced deploy task is moved to the project's
+	// live deploy task once the pass has wired it.
 	var handed []model.Dependency
-	if p.replaced.Kind != model.TaskKindDeploy {
+	if p.replaced.Kind == model.TaskKindDeploy {
+		for _, d := range edges {
+			if d.DepKind == model.DepKindTask && d.DepID == p.replaced.ID {
+				p.orphans = append(p.orphans, d)
+			}
+		}
+	} else {
 		for _, d := range edges {
 			if d.TaskID != p.replaced.ID {
 				dependent, err := p.s.GetTask(d.TaskID)
@@ -522,20 +530,63 @@ func (p *pass) handOverEdges() error {
 			handed = append(handed, d)
 		}
 	}
+	// The new tasks, and the tasks they were folded into. A new deploy task waits for the
+	// others, and nothing waits for it.
+	var targets []int64
 	for _, t := range p.res.Tasks {
-		if t.Kind == model.TaskKindDeploy { // it waits for the others, and nothing waits for it
-			continue
+		if t.Kind != model.TaskKindDeploy {
+			targets = append(targets, t.ID)
 		}
+	}
+	for _, id := range slices.Sorted(maps.Values(p.taskIDs)) {
+		if !slices.ContainsFunc(p.res.Tasks, func(t model.Task) bool { return t.ID == id }) && !slices.Contains(targets, id) {
+			targets = append(targets, id)
+		}
+	}
+	for _, target := range targets {
 		for _, d := range handed {
 			e := model.SuggestedEdge{FromKind: d.DepKind, FromID: d.DepID, ToID: d.TaskID, Reason: d.Reason}
 			if d.TaskID == p.replaced.ID {
-				e.ToID = t.ID
+				e.ToID = target
 			} else {
-				e.FromID = t.ID
+				e.FromID = target
 			}
 			if err := p.addEdge(e, d.Source); err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+// moveOrphanedEdges makes whatever waited for the replaced deploy draft wait for the
+// project's live deploy task instead. It runs after the project is wired.
+func (p *pass) moveOrphanedEdges() error {
+	for _, d := range p.orphans {
+		e := model.SuggestedEdge{FromKind: model.DepKindTask, ToID: d.TaskID, Reason: d.Reason}
+		if p.replaced.ProjectID != nil {
+			final, err := p.s.finalTask(*p.replaced.ProjectID)
+			if err != nil {
+				return err
+			}
+			if final != nil {
+				e.FromID = final.ID
+			}
+		}
+		if e.FromID == 0 {
+			p.skip(e, "the project has no live deploy task to wait for")
+			continue
+		}
+		why, err := p.edgeProblem(e)
+		if err != nil {
+			return err
+		}
+		if why != "" {
+			p.skip(e, why)
+			continue
+		}
+		if err := p.addEdge(e, d.Source); err != nil {
+			return err
 		}
 	}
 	return nil
