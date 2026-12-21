@@ -484,17 +484,19 @@ func (p *pass) loadReplaced(id int64) error {
 	return nil
 }
 
-// replaceDraft cancels the replaced draft and hands its edges to the new tasks. Left alone,
-// whatever waited for the draft would wait for a cancelled task forever. The pass re-wires the
-// draft's project at its end.
-func (p *pass) replaceDraft() error {
+// cancelReplaced cancels the replaced draft. The pass re-wires the draft's project at its end.
+func (p *pass) cancelReplaced() error {
 	if p.replaced.ProjectID != nil {
 		p.rewire = append(p.rewire, *p.replaced.ProjectID)
 	}
 	cancelled := model.TaskStatusCancelled
-	if _, err := p.s.updateTask(p.replaced.ID, model.UpdateTaskRequest{Status: &cancelled}, false); err != nil {
-		return err
-	}
+	_, err := p.s.updateTask(p.replaced.ID, model.UpdateTaskRequest{Status: &cancelled}, false)
+	return err
+}
+
+// handOverEdges moves the edges of the cancelled replaced draft to the new tasks. Left alone,
+// whatever waited for the draft would wait for a cancelled task forever.
+func (p *pass) handOverEdges() error {
 	edges, err := p.s.edgesOf(p.replaced.ID)
 	if err != nil {
 		return err

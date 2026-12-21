@@ -166,15 +166,21 @@ func (s *Store) CreateTask(req model.CreateTaskRequest) (model.Task, error) {
 	var task model.Task
 	err := s.inTx(func(tx *Store) error {
 		var err error
-		if task, err = tx.insertTask(req, true); err != nil {
+		// A deploy task added to a project is already placed: it needs no orchestrator pass.
+		needsPass := req.Kind != model.TaskKindDeploy || req.ProjectID == nil
+		if task, err = tx.insertTask(req, needsPass); err != nil {
 			return err
 		}
-		if err := tx.queueForApp(task.App); err != nil {
-			return fmt.Errorf("queue orchestrator for task %d: %w", task.ID, err)
+		if needsPass {
+			if err := tx.queueForApp(task.App); err != nil {
+				return fmt.Errorf("queue orchestrator for task %d: %w", task.ID, err)
+			}
 		}
 		if task.ProjectID == nil {
 			return nil
 		}
+		// Edges that would close a cycle are dropped silently: edges added by hand are not
+		// guarded (a known limit).
 		_, _, err = tx.wireFinalTask(*task.ProjectID, nil)
 		return err
 	})
@@ -203,6 +209,9 @@ func (s *Store) insertTask(req model.CreateTaskRequest, needsOrchestrator bool) 
 	case model.TaskKindTask, model.TaskKindPlan, model.TaskKindExecute, model.TaskKindDeploy:
 	default:
 		return model.Task{}, fmt.Errorf("%w: kind must be task, plan, execute or deploy, got %q", ErrInvalidTask, req.Kind)
+	}
+	if req.Kind == model.TaskKindDeploy && req.ProjectID == nil {
+		return model.Task{}, fmt.Errorf("%w: a deploy task belongs to a project", ErrInvalidTask)
 	}
 	if req.ProjectID != nil {
 		if err := s.checkProjectInApp(*req.ProjectID, req.App); err != nil {
@@ -329,7 +338,8 @@ func (s *Store) updateTask(id int64, req model.UpdateTaskRequest, wire bool) (mo
 		return model.Task{}, err
 	}
 	if wire && cur.ProjectID != nil && (status == model.TaskStatusCancelled) != (cur.Status == model.TaskStatusCancelled) {
-		// The project's final task waits for everything that is not cancelled.
+		// The project's final task waits for everything that is not cancelled. Edges that would
+		// close a cycle are dropped silently: edges added by hand are not guarded (a known limit).
 		if _, _, err := s.wireFinalTask(*cur.ProjectID, nil); err != nil {
 			return model.Task{}, err
 		}
@@ -741,13 +751,20 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 			return p.res, err
 		}
 	}
+	// The replaced draft is cancelled first, so that it no longer counts as its project's
+	// deploy task when the new tasks are placed.
+	if p.replaced != nil && len(req.NewTasks) > 0 {
+		if err := p.cancelReplaced(); err != nil {
+			return p.res, err
+		}
+	}
 	for _, st := range req.NewTasks {
 		if err := p.addTask(st); err != nil {
 			return p.res, err
 		}
 	}
-	if p.replaced != nil && len(p.res.Tasks) > 0 {
-		if err := p.replaceDraft(); err != nil {
+	if p.replaced != nil && len(req.NewTasks) > 0 {
+		if err := p.handOverEdges(); err != nil {
 			return p.res, err
 		}
 	}

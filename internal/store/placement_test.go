@@ -809,14 +809,20 @@ func TestTasksAddedOrCancelledByHandKeepTheFinalTaskWired(t *testing.T) {
 	}
 
 	cancelled, draft, queued := model.TaskStatusCancelled, model.TaskStatusDraft, model.TaskStatusQueued
-	s.UpdateTask(second.ID, model.UpdateTaskRequest{Status: &cancelled})
+	update := func(id int64, status *string) {
+		t.Helper()
+		if _, err := s.UpdateTask(id, model.UpdateTaskRequest{Status: status}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	update(second.ID, &cancelled)
 	checkFinalTask(t, s, p.ID, first.ID)
-	s.UpdateTask(second.ID, model.UpdateTaskRequest{Status: &draft})
+	update(second.ID, &draft)
 	checkFinalTask(t, s, p.ID, first.ID, second.ID)
 
 	// A cancelled task no longer holds the final task back.
-	s.UpdateTask(second.ID, model.UpdateTaskRequest{Status: &cancelled})
-	s.UpdateTask(final.ID, model.UpdateTaskRequest{Status: &queued})
+	update(second.ID, &cancelled)
+	update(final.ID, &queued)
 	if ready, _ := s.NextReadyTask(); ready != nil {
 		t.Fatalf("the final task must wait for task %d, got %+v", first.ID, ready)
 	}
@@ -1022,5 +1028,49 @@ func TestPlacingDraftsOneByOneEnds(t *testing.T) {
 	}
 	if ps, _ := s.ListProjects("claudio"); passes != 3 || len(ps) != 3 {
 		t.Fatalf("want 3 passes and 3 projects, got %d and %+v", passes, ps)
+	}
+}
+
+func TestAReplacedDeployDraftIsReplacedByTheOrchestratorsDeployTask(t *testing.T) {
+	s, _ := newStore(t)
+	p := newProject(t, s, "claudio", "Live")
+	first := addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID})
+	old := addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID, Kind: model.TaskKindDeploy, Prompt: "generic"})
+	res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
+		ReplaceTaskID: &old.ID,
+		NewTasks: []model.SuggestedTask{{ClientID: "ship", Title: "Ship", Prompt: "ship it my way", Kind: model.TaskKindDeploy,
+			Placement: &model.Placement{Mode: model.PlacementDependency, ProjectID: &p.ID, Reason: "same project"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Tasks) != 1 || res.Tasks[0].Prompt != "ship it my way" {
+		t.Fatalf("the orchestrator's deploy task should be created: %+v", res.Tasks)
+	}
+	if finals := deployTasks(t, s, p.ID); len(finals) != 1 || finals[0].ID != res.Tasks[0].ID {
+		t.Fatalf("want only the new deploy task live, got %+v", finals)
+	}
+	checkFinalTask(t, s, p.ID, first.ID)
+	if got, _ := s.GetTask(old.ID); got.Status != model.TaskStatusCancelled {
+		t.Fatalf("old deploy task: %+v", got)
+	}
+}
+
+func TestADeployTaskAddedByHandQueuesNoPass(t *testing.T) {
+	s, _ := newStore(t)
+	p := newProject(t, s, "claudio", "Live")
+	task := addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID, Kind: model.TaskKindDeploy})
+	if task.OrchestratorNeeded {
+		t.Fatalf("a deploy task needs no placement: %+v", task)
+	}
+	if next, _ := s.NextOrchestrateJob(); next != nil {
+		t.Fatalf("want no pass, got %+v", next)
+	}
+}
+
+func TestADeployTaskNeedsAProject(t *testing.T) {
+	s, _ := newStore(t)
+	if _, err := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "ship", Kind: model.TaskKindDeploy}); !errors.Is(err, ErrInvalidTask) {
+		t.Fatalf("want ErrInvalidTask, got %v", err)
 	}
 }

@@ -426,8 +426,9 @@ func TestCreateTaskKindAndPlanPath(t *testing.T) {
 	if err != nil || plain.Kind != model.TaskKindTask || plain.PlanPath != "" || plain.ProjectID != nil {
 		t.Fatalf("plain task: %+v, %v", plain, err)
 	}
+	proj := newProject(t, s, "claudio", "Live")
 	for _, kind := range []string{model.TaskKindTask, model.TaskKindPlan, model.TaskKindExecute, model.TaskKindDeploy} {
-		got, err := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "go", Kind: kind, PlanPath: " docs/p.md "})
+		got, err := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "go", Kind: kind, PlanPath: " docs/p.md ", ProjectID: &proj.ID})
 		if err != nil || got.Kind != kind || got.PlanPath != "docs/p.md" {
 			t.Fatalf("%s: %+v, %v", kind, got, err)
 		}
