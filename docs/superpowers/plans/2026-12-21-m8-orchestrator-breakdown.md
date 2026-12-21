@@ -41,3 +41,7 @@ B)
 - /home/grillermo/c/claudio/internal/api/runner.go
 - /home/grillermo/c/claudio/internal/runner/orchestrator.go
 - /home/grillermo/c/claudio/internal/runner/runner.go
+
+## Assumption added by the user (2026-12-21)
+
+Nobody uses the iOS app while M8 is built, so it may break temporarily. Only the old PC claudio-runner (running until the deploy task) and claudio-proxy in open sessions need the legacy `/api/projects/*` routes, the `project` JSON field and `orchestrate_project`. Plans 1, 2 and 3 and the deploy task were updated accordingly: no Swift decoding fallback.
