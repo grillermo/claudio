@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -310,4 +311,296 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 		out = append(out, t)
 	}
 	return out, rows.Err()
+}
+
+// NextReadyTask returns the oldest queued task whose incoming task dependencies are all done
+// and whose incoming question dependencies are all answered.
+func (s *Store) NextReadyTask() (*model.Task, error) {
+	ts, err := s.queryTasks(`WHERE t.status='queued'
+		AND NOT EXISTS (
+			SELECT 1 FROM task_dependencies d
+			JOIN tasks up ON d.dep_kind='task' AND up.id=d.dep_id
+			WHERE d.task_id=t.id AND up.status != 'done'
+		)
+		AND NOT EXISTS (
+			SELECT 1 FROM task_dependencies d
+			JOIN questions q ON d.dep_kind='question' AND q.id=d.dep_id
+			WHERE d.task_id=t.id AND q.status != 'answered'
+		)
+		ORDER BY t.id ASC LIMIT 1`)
+	if err != nil || len(ts) == 0 {
+		return nil, err
+	}
+	return &ts[0], nil
+}
+
+// NextCompletingTask returns the oldest task waiting to be merged by the runner.
+func (s *Store) NextCompletingTask() (*model.Task, error) {
+	ts, err := s.queryTasks(`WHERE t.status='completing' ORDER BY t.id ASC LIMIT 1`)
+	if err != nil || len(ts) == 0 {
+		return nil, err
+	}
+	return &ts[0], nil
+}
+
+// UpstreamForTask returns all upstream tasks and questions feeding taskID.
+func (s *Store) UpstreamForTask(taskID int64) ([]model.Task, []model.Question, error) {
+	tasks, err := s.queryTasks(`WHERE t.id IN (SELECT dep_id FROM task_dependencies WHERE task_id=? AND dep_kind='task') ORDER BY t.id ASC`, taskID)
+	if err != nil {
+		return nil, nil, err
+	}
+	qs, err := s.query(`WHERE q.id IN (SELECT dep_id FROM task_dependencies WHERE task_id=? AND dep_kind='question') ORDER BY q.id ASC`, taskID)
+	return tasks, qs, err
+}
+
+// ClaimTask atomically transitions a queued task to running.
+func (s *Store) ClaimTask(id int64, req model.ClaimRequest) (model.Task, error) {
+	res, err := s.db.Exec(`UPDATE tasks SET status='running', runner_machine=?, worktree_path=?, branch=?, tmux_session=?, started_at=?
+		WHERE id=? AND status='queued'`,
+		req.RunnerMachine, req.WorktreePath, req.Branch, req.TmuxSession, s.Now().UnixMilli(), id)
+	if err != nil {
+		return model.Task{}, err
+	}
+	n, _ := res.RowsAffected()
+	task, err := s.GetTask(id)
+	if err != nil {
+		return model.Task{}, err
+	}
+	if n == 0 {
+		return task, ErrAlreadyClaimed
+	}
+	return task, nil
+}
+
+// CompleteTask marks a running (or needs_review) task as completing with an optional handoff summary.
+func (s *Store) CompleteTask(id int64, summary string) (model.Task, error) {
+	if _, err := s.GetTask(id); err != nil {
+		return model.Task{}, err
+	}
+	_, err := s.db.Exec(`UPDATE tasks SET status='completing', summary=? WHERE id=? AND status IN ('running','needs_review')`,
+		strings.TrimSpace(summary), id)
+	if err != nil {
+		return model.Task{}, err
+	}
+	return s.GetTask(id)
+}
+
+// MarkMerged transitions a completing task to done (ok=true) or needs_review (ok=false).
+func (s *Store) MarkMerged(id int64, req model.MergedRequest) (model.Task, error) {
+	if _, err := s.GetTask(id); err != nil {
+		return model.Task{}, err
+	}
+	if req.OK {
+		_, err := s.db.Exec(`UPDATE tasks SET status='done', error='', completed_at=? WHERE id=?`, s.Now().UnixMilli(), id)
+		if err != nil {
+			return model.Task{}, err
+		}
+	} else {
+		_, err := s.db.Exec(`UPDATE tasks SET status='needs_review', error=? WHERE id=?`, req.Error, id)
+		if err != nil {
+			return model.Task{}, err
+		}
+	}
+	return s.GetTask(id)
+}
+
+// QueueOrchestrate enqueues an explicit orchestrator run (e.g. from writing-plans or brainstorming).
+func (s *Store) QueueOrchestrate(project string, req model.OrchestrateRequest) (model.OrchestrateJob, error) {
+	project = strings.TrimSpace(project)
+	if project == "" {
+		return model.OrchestrateJob{}, fmt.Errorf("%w: project required", ErrInvalidTask)
+	}
+	now := s.Now().UnixMilli()
+	res, err := s.db.Exec(`INSERT INTO orchestrate_jobs(project, document_path, summary, created_at) VALUES(?,?,?,?)`,
+		project, req.DocumentPath, req.Summary, now)
+	if err != nil {
+		return model.OrchestrateJob{}, err
+	}
+	id, _ := res.LastInsertId()
+	return model.OrchestrateJob{
+		ID: id, Project: project, DocumentPath: req.DocumentPath, Summary: req.Summary, CreatedAt: time.UnixMilli(now),
+	}, nil
+}
+
+// NextOrchestrateJob returns the oldest queued orchestrate_job, or synthesizes one for any project
+// with draft tasks that have orchestrator_needed=1.
+func (s *Store) NextOrchestrateJob() (*model.OrchestrateJob, error) {
+	var job model.OrchestrateJob
+	var created int64
+	err := s.db.QueryRow(`SELECT id, project, document_path, summary, created_at FROM orchestrate_jobs ORDER BY id ASC LIMIT 1`).
+		Scan(&job.ID, &job.Project, &job.DocumentPath, &job.Summary, &created)
+	if err == nil {
+		job.CreatedAt = time.UnixMilli(created)
+		return &job, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	var project string
+	err = s.db.QueryRow(`SELECT project FROM tasks WHERE status='draft' AND orchestrator_needed=1 ORDER BY id ASC LIMIT 1`).Scan(&project)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &model.OrchestrateJob{Project: project, CreatedAt: s.Now()}, nil
+}
+
+// ApplySuggestions atomically saves newly decomposed draft tasks, optional title updates,
+// and non-cyclic orchestrator edges, then clears the orchestrator job/flag.
+func (s *Store) ApplySuggestions(project string, req model.SuggestionsRequest) ([]model.Task, []model.Dependency, error) {
+	if req.Error != "" {
+		_, _ = s.db.Exec(`UPDATE tasks SET orchestrator_needed=0, orchestrator_error=? WHERE project=? AND status='draft' AND orchestrator_needed=1`,
+			req.Error, project)
+		if req.JobID > 0 {
+			_, _ = s.db.Exec(`DELETE FROM orchestrate_jobs WHERE id=?`, req.JobID)
+		}
+		return nil, nil, nil
+	}
+	clientMap := map[string]int64{}
+	var createdTasks []model.Task
+	for _, st := range req.NewTasks {
+		t, err := s.CreateTask(model.CreateTaskRequest{Project: project, Title: st.Title, Prompt: st.Prompt})
+		if err != nil {
+			return nil, nil, err
+		}
+		_, _ = s.db.Exec(`UPDATE tasks SET orchestrator_needed=0 WHERE id=?`, t.ID)
+		t.OrchestratorNeeded = false
+		if st.ClientID != "" {
+			clientMap[st.ClientID] = t.ID
+		}
+		createdTasks = append(createdTasks, t)
+	}
+	if req.ReplaceTaskID != nil && len(createdTasks) > 0 {
+		cancelled := model.TaskStatusCancelled
+		_, _ = s.UpdateTask(*req.ReplaceTaskID, model.UpdateTaskRequest{Status: &cancelled})
+	}
+	for id, title := range req.Titles {
+		t := title
+		_, _ = s.UpdateTask(id, model.UpdateTaskRequest{Title: &t})
+	}
+	var createdEdges []model.Dependency
+	for _, e := range req.Edges {
+		fromID := e.FromID
+		if e.FromClientID != "" {
+			fromID = clientMap[e.FromClientID]
+		}
+		toID := e.ToID
+		if e.ToClientID != "" {
+			toID = clientMap[e.ToClientID]
+		}
+		if fromID == 0 || toID == 0 {
+			continue
+		}
+		dep, err := s.AddDependency(toID, model.AddDependencyRequest{
+			DepKind: e.FromKind, DepID: fromID, Source: model.DepSourceOrchestrator, Reason: e.Reason,
+		})
+		if errors.Is(err, ErrCycle) {
+			continue
+		}
+		if err != nil {
+			return createdTasks, createdEdges, err
+		}
+		createdEdges = append(createdEdges, dep)
+	}
+	_, _ = s.db.Exec(`UPDATE tasks SET orchestrator_needed=0, orchestrator_error='' WHERE project=? AND status='draft' AND orchestrator_needed=1`, project)
+	if req.JobID > 0 {
+		_, _ = s.db.Exec(`DELETE FROM orchestrate_jobs WHERE id=?`, req.JobID)
+	}
+	return createdTasks, createdEdges, nil
+}
+
+// ListProjects returns every project that has tasks or questions, with status counts.
+func (s *Store) ListProjects() ([]model.ProjectSummary, error) {
+	byProj := map[string]*model.ProjectSummary{}
+	get := func(p string) *model.ProjectSummary {
+		if ps, ok := byProj[p]; ok {
+			return ps
+		}
+		ps := &model.ProjectSummary{Project: p}
+		byProj[p] = ps
+		return ps
+	}
+	ts, err := s.queryTasks(`WHERE t.status != 'cancelled' ORDER BY t.id ASC`)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range ts {
+		ps := get(t.Project)
+		switch t.Status {
+		case model.TaskStatusDraft:
+			ps.Draft++
+		case model.TaskStatusQueued:
+			ps.Queued++
+		case model.TaskStatusRunning:
+			ps.Running++
+			if t.WaitingForAnswer {
+				ps.WaitingForAnswer++
+			}
+		case model.TaskStatusNeedsReview:
+			ps.NeedsReview++
+		}
+	}
+	qs, err := s.List(model.StatusOpen, 500)
+	if err != nil {
+		return nil, err
+	}
+	for _, q := range qs {
+		get(q.Project).OpenQuestions++
+	}
+	out := make([]model.ProjectSummary, 0, len(byProj))
+	for _, ps := range byProj {
+		out = append(out, *ps)
+	}
+	return out, nil
+}
+
+// ProjectGraph returns all non-cancelled tasks and open/recent (24 h) questions for a project,
+// along with both explicit dependency edges and asking_task -> question links.
+func (s *Store) ProjectGraph(project string) (model.ProjectGraph, error) {
+	ts, err := s.queryTasks(`WHERE t.project=? AND t.status != 'cancelled' ORDER BY t.id ASC`, project)
+	if err != nil {
+		return model.ProjectGraph{}, err
+	}
+	allQs, err := s.query(`WHERE q.status='open' OR q.answered_at >= ? ORDER BY q.id ASC`,
+		s.Now().Add(-model.ReattachWindow).UnixMilli())
+	if err != nil {
+		return model.ProjectGraph{}, err
+	}
+	g := model.ProjectGraph{Project: project, Nodes: []model.GraphNode{}, Edges: []model.GraphEdge{}}
+	taskIDs := map[int64]bool{}
+	for i := range ts {
+		taskIDs[ts[i].ID] = true
+		t := ts[i]
+		g.Nodes = append(g.Nodes, model.GraphNode{Kind: "task", ID: t.ID, Task: &t})
+	}
+	for i := range allQs {
+		if filepath.Base(allQs[i].Cwd) != project {
+			continue
+		}
+		q := allQs[i]
+		g.Nodes = append(g.Nodes, model.GraphNode{Kind: "question", ID: q.ID, Question: &q})
+		if q.TaskID != nil && taskIDs[*q.TaskID] {
+			g.Edges = append(g.Edges, model.GraphEdge{
+				FromKind: "task", FromID: *q.TaskID, ToKind: "question", ToID: q.ID, Source: "asked_by",
+			})
+		}
+	}
+	rows, err := s.db.Query(`SELECT d.id, d.task_id, d.dep_kind, d.dep_id, d.source, d.reason
+		FROM task_dependencies d JOIN tasks t ON t.id=d.task_id
+		WHERE t.project=? AND t.status != 'cancelled' ORDER BY d.id ASC`, project)
+	if err != nil {
+		return model.ProjectGraph{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var e model.GraphEdge
+		e.ToKind = "task"
+		if err := rows.Scan(&e.ID, &e.ToID, &e.FromKind, &e.FromID, &e.Source, &e.Reason); err != nil {
+			return model.ProjectGraph{}, err
+		}
+		g.Edges = append(g.Edges, e)
+	}
+	return g, rows.Err()
 }

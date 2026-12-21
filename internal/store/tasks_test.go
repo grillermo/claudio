@@ -146,3 +146,217 @@ func TestMigrateTasksIdempotent(t *testing.T) {
 	}
 	defer s2.Close()
 }
+
+func TestCreateApproveAndReadyTask(t *testing.T) {
+	s, _ := newStore(t)
+	task, _ := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Title: "Add graph", Prompt: "Build it"})
+	if ready, _ := s.NextReadyTask(); ready != nil {
+		t.Fatalf("draft task must not be ready: %+v", ready)
+	}
+	queued := model.TaskStatusQueued
+	s.UpdateTask(task.ID, model.UpdateTaskRequest{Status: &queued})
+	ready, err := s.NextReadyTask()
+	if err != nil || ready == nil || ready.ID != task.ID {
+		t.Fatalf("want task %d ready, got %+v, %v", task.ID, ready, err)
+	}
+}
+
+func TestMultiQuestionAndTaskBlocking(t *testing.T) {
+	s, _ := newStore(t)
+	t1, _ := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Title: "T1", Prompt: "first"})
+	t2, _ := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Title: "T2", Prompt: "second"})
+	qs, _, err := s.Ask(model.AskRequest{
+		Session: model.Session{ID: "s1", Machine: "pc", Cwd: "/home/u/c/claudio"},
+		Summary: "two decisions",
+		Questions: []model.QuestionInput{
+			{Question: "Q1?", Header: "Q1", Options: []model.Option{{Label: "A"}, {Label: "B"}}},
+			{Question: "Q2?", Header: "Q2", Options: []model.Option{{Label: "X"}, {Label: "Y"}}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.AddDependency(t2.ID, model.AddDependencyRequest{DepKind: model.DepKindTask, DepID: t1.ID})
+	for _, q := range qs {
+		s.AddDependency(t2.ID, model.AddDependencyRequest{DepKind: model.DepKindQuestion, DepID: q.ID})
+	}
+	queued := model.TaskStatusQueued
+	s.UpdateTask(t2.ID, model.UpdateTaskRequest{Status: &queued})
+
+	if ready, _ := s.NextReadyTask(); ready != nil {
+		t.Fatalf("t2 should be blocked, got %+v", ready)
+	}
+	done := model.TaskStatusDone
+	s.UpdateTask(t1.ID, model.UpdateTaskRequest{Status: &done})
+	s.Answer(qs[0].ID, model.Answer{Selected: []string{"A"}, Source: "app"})
+	if ready, _ := s.NextReadyTask(); ready != nil {
+		t.Fatalf("t2 should still be blocked by Q2, got %+v", ready)
+	}
+	s.Answer(qs[1].ID, model.Answer{Selected: []string{"Y"}, Source: "app"})
+	ready, err := s.NextReadyTask()
+	if err != nil || ready == nil || ready.ID != t2.ID {
+		t.Fatalf("want t2 ready after all deps satisfied, got %+v, %v", ready, err)
+	}
+
+	upTasks, upQs, err := s.UpstreamForTask(t2.ID)
+	if err != nil || len(upTasks) != 1 || upTasks[0].ID != t1.ID || len(upQs) != 2 {
+		t.Fatalf("unexpected upstream for t2: tasks=%+v qs=%+v err=%v", upTasks, upQs, err)
+	}
+}
+
+func TestAtomicClaimAndCompletionFlow(t *testing.T) {
+	s, _ := newStore(t)
+	task, _ := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Title: "Run me", Prompt: "go"})
+	queued := model.TaskStatusQueued
+	s.UpdateTask(task.ID, model.UpdateTaskRequest{Status: &queued})
+
+	claimed, err := s.ClaimTask(task.ID, model.ClaimRequest{RunnerMachine: "pc", WorktreePath: "/w", Branch: "claudio/task-1", TmuxSession: "claude-claudio-task-1"})
+	if err != nil || claimed.Status != model.TaskStatusRunning {
+		t.Fatalf("claim failed: %+v, %v", claimed, err)
+	}
+	if _, err := s.ClaimTask(task.ID, model.ClaimRequest{RunnerMachine: "pc"}); !errors.Is(err, ErrAlreadyClaimed) {
+		t.Fatalf("want ErrAlreadyClaimed, got %v", err)
+	}
+	comp, err := s.CompleteTask(task.ID, "finished feature")
+	if err != nil || comp.Status != model.TaskStatusCompleting || comp.Summary != "finished feature" {
+		t.Fatalf("complete failed: %+v, %v", comp, err)
+	}
+	nextComp, err := s.NextCompletingTask()
+	if err != nil || nextComp == nil || nextComp.ID != task.ID {
+		t.Fatalf("want completing task %d, got %+v, %v", task.ID, nextComp, err)
+	}
+	// Merge failure transitions to needs_review with error, then can be completed and merged cleanly.
+	failed, err := s.MarkMerged(task.ID, model.MergedRequest{OK: false, Error: "merge conflict"})
+	if err != nil || failed.Status != model.TaskStatusNeedsReview || failed.Error != "merge conflict" {
+		t.Fatalf("failed merge unexpected: %+v, %v", failed, err)
+	}
+	recomp, err := s.CompleteTask(task.ID, "resolved conflict")
+	if err != nil || recomp.Status != model.TaskStatusCompleting || recomp.Summary != "resolved conflict" {
+		t.Fatalf("re-complete failed: %+v, %v", recomp, err)
+	}
+	merged, err := s.MarkMerged(task.ID, model.MergedRequest{OK: true})
+	if err != nil || merged.Status != model.TaskStatusDone || merged.Error != "" || merged.CompletedAt == nil {
+		t.Fatalf("merge failed: %+v, %v", merged, err)
+	}
+}
+
+func TestProjectGraphLinksAskedQuestionsAndWaitingState(t *testing.T) {
+	s, _ := newStore(t)
+	task, _ := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Title: "Build UI", Prompt: "go"})
+	queued := model.TaskStatusQueued
+	s.UpdateTask(task.ID, model.UpdateTaskRequest{Status: &queued})
+	s.ClaimTask(task.ID, model.ClaimRequest{RunnerMachine: "pc"})
+
+	qs, _, _ := s.Ask(model.AskRequest{
+		Session:   model.Session{ID: "s1", Machine: "pc", Cwd: "/home/u/c/claudio"},
+		TaskID:    &task.ID,
+		Summary:   "need choice",
+		Questions: []model.QuestionInput{{Question: "Light or dark?", Header: "Theme", Options: []model.Option{{Label: "Light"}, {Label: "Dark"}}}},
+	})
+	g, err := s.ProjectGraph("claudio")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(g.Nodes) != 2 || len(g.Edges) != 1 {
+		t.Fatalf("want 2 nodes and 1 asked_by edge, got %d nodes, %d edges", len(g.Nodes), len(g.Edges))
+	}
+	if g.Nodes[0].Task == nil || !g.Nodes[0].Task.WaitingForAnswer {
+		t.Fatalf("want running task waiting_for_answer=true, got %+v", g.Nodes[0].Task)
+	}
+	if g.Edges[0].FromKind != "task" || g.Edges[0].FromID != task.ID || g.Edges[0].ToKind != "question" || g.Edges[0].ToID != qs[0].ID {
+		t.Fatalf("unexpected asked_by edge: %+v", g.Edges[0])
+	}
+}
+
+func TestApplySuggestionsDecomposesPlanAtomically(t *testing.T) {
+	s, _ := newStore(t)
+	job, err := s.QueueOrchestrate("claudio", model.OrchestrateRequest{DocumentPath: "docs/plan.md"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	createdTasks, createdEdges, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
+		JobID: job.ID,
+		NewTasks: []model.SuggestedTask{
+			{ClientID: "backend", Title: "Backend API", Prompt: "Build API"},
+			{ClientID: "frontend", Title: "SwiftUI View", Prompt: "Build View"},
+		},
+		Edges: []model.SuggestedEdge{
+			{FromKind: "task", FromClientID: "backend", ToClientID: "frontend", Reason: "UI calls API"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(createdTasks) != 2 || len(createdEdges) != 1 {
+		t.Fatalf("got %d tasks, %d edges", len(createdTasks), len(createdEdges))
+	}
+	if next, _ := s.NextOrchestrateJob(); next != nil {
+		t.Fatalf("job should be cleared, got %+v", next)
+	}
+}
+
+func TestOrchestrateSynthesisReplaceErrorAndListProjects(t *testing.T) {
+	s, _ := newStore(t)
+
+	// Synthesized orchestrate job from draft task with orchestrator_needed=1.
+	orig, err := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Title: "Big task", Prompt: "split me"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	synth, err := s.NextOrchestrateJob()
+	if err != nil || synth == nil || synth.ID != 0 || synth.Project != "claudio" {
+		t.Fatalf("expected synthesized job for claudio, got %+v, %v", synth, err)
+	}
+
+	// ApplySuggestions with ReplaceTaskID cancels original and creates replacements.
+	created, _, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
+		ReplaceTaskID: &orig.ID,
+		NewTasks:      []model.SuggestedTask{{ClientID: "sub1", Title: "Sub 1", Prompt: "part 1"}},
+	})
+	if err != nil || len(created) != 1 {
+		t.Fatalf("replace failed: %+v, %v", created, err)
+	}
+	origAfter, _ := s.GetTask(orig.ID)
+	if origAfter.Status != model.TaskStatusCancelled {
+		t.Fatalf("expected original task cancelled, got %s", origAfter.Status)
+	}
+	if next, _ := s.NextOrchestrateJob(); next != nil {
+		t.Fatalf("expected no pending orchestrate job after apply, got %+v", next)
+	}
+
+	// ApplySuggestions with Error clears orchestrator_needed and records orchestrator_error.
+	errTask, _ := s.CreateTask(model.CreateTaskRequest{Project: "other", Title: "Draft", Prompt: "p"})
+	errJob, _ := s.QueueOrchestrate("other", model.OrchestrateRequest{Summary: "plan"})
+	if _, _, err := s.ApplySuggestions("other", model.SuggestionsRequest{JobID: errJob.ID, Error: "llm timeout"}); err != nil {
+		t.Fatal(err)
+	}
+	errTaskAfter, _ := s.GetTask(errTask.ID)
+	if errTaskAfter.OrchestratorNeeded || errTaskAfter.OrchestratorError != "llm timeout" {
+		t.Fatalf("unexpected task after error suggestion: %+v", errTaskAfter)
+	}
+
+	// ListProjects summarizes tasks and open questions per project.
+	queued := model.TaskStatusQueued
+	s.UpdateTask(created[0].ID, model.UpdateTaskRequest{Status: &queued})
+	s.ClaimTask(created[0].ID, model.ClaimRequest{RunnerMachine: "pc"})
+	s.Ask(model.AskRequest{
+		Session:   model.Session{ID: "s1", Machine: "pc", Cwd: "/home/u/c/claudio"},
+		TaskID:    &created[0].ID,
+		Questions: []model.QuestionInput{{Question: "Wait?", Header: "W", Options: []model.Option{{Label: "Yes"}, {Label: "No"}}}},
+	})
+
+	projs, err := s.ListProjects()
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]model.ProjectSummary{}
+	for _, p := range projs {
+		byName[p.Project] = p
+	}
+	if got := byName["claudio"]; got.Running != 1 || got.WaitingForAnswer != 1 || got.OpenQuestions != 1 {
+		t.Fatalf("unexpected claudio summary: %+v", got)
+	}
+	if got := byName["other"]; got.Draft != 1 {
+		t.Fatalf("unexpected other summary: %+v", got)
+	}
+}
