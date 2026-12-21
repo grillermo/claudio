@@ -210,6 +210,7 @@ func checkGraph() model.AppGraph {
 			task(12, 1, model.TaskKindTask, model.TaskStatusDraft),
 			task(20, 2, model.TaskKindTask, model.TaskStatusDone),
 			task(21, 2, model.TaskKindDeploy, model.TaskStatusDone),
+			{Kind: "question", ID: 30, Question: &model.Question{ID: 30}},
 		},
 	}
 }
@@ -353,6 +354,39 @@ func TestCheckSuggestionsRejectsBrokenRules(t *testing.T) {
 			model.SuggestedTask{ClientID: "b", Kind: model.TaskKindTask, Placement: placed}),
 			Edges: []model.SuggestedEdge{{FromKind: "task", FromClientID: "a", ToClientID: "b"}}},
 			"edge a -> b has no reason"},
+		{"unknown to_id", model.SuggestionsRequest{Edges: []model.SuggestedEdge{
+			{FromKind: "task", FromID: 10, ToID: 99, Reason: "r"}}},
+			"edge into task 99: it is not a task in this app's graph"},
+		{"unknown task from_id", model.SuggestionsRequest{Edges: []model.SuggestedEdge{
+			{FromKind: "task", FromID: 99, ToID: 12, Reason: "r"}}},
+			"edge from task 99: it is not a task in this app's graph"},
+		{"unknown question from_id", model.SuggestionsRequest{Edges: []model.SuggestedEdge{
+			{FromKind: "question", FromID: 12, ToID: 12, Reason: "r"}}},
+			"edge from question 12: it is not a question in this app's graph"},
+		{"question edge with a client id", model.SuggestionsRequest{NewTasks: withDeploy(
+			model.SuggestedTask{ClientID: "a", Kind: model.TaskKindTask, Placement: placed}),
+			Edges: []model.SuggestedEdge{{FromKind: "question", FromClientID: "a", ToID: 12, Reason: "r"}}},
+			"a question has no client id"},
+		{"missing source", model.SuggestionsRequest{Edges: []model.SuggestedEdge{
+			{FromKind: "task", ToID: 12, Reason: "r"}}},
+			"edge #0 -> #12 has no source"},
+		{"missing target", model.SuggestionsRequest{Edges: []model.SuggestedEdge{
+			{FromKind: "task", FromID: 10, Reason: "r"}}},
+			"edge #10 -> #0 has no target"},
+		{"both ids on one end", model.SuggestionsRequest{NewTasks: withDeploy(
+			model.SuggestedTask{ClientID: "a", Kind: model.TaskKindTask, Placement: placed}),
+			Edges: []model.SuggestedEdge{{FromKind: "task", FromID: 10, FromClientID: "a", ToID: 12, Reason: "r"}}},
+			"has both from_id and from_client_id"},
+		{"replace a running task", model.SuggestionsRequest{ReplaceTaskID: ptr(10), NewTasks: withDeploy()},
+			"replace_task_id 10 is running: only a draft task can be replaced"},
+		{"replace an unknown task", model.SuggestionsRequest{ReplaceTaskID: ptr(99), NewTasks: withDeploy()},
+			"replace_task_id 99 is not a task in this app's graph"},
+		{"edge naming the replaced task", model.SuggestionsRequest{ReplaceTaskID: ptr(12), NewTasks: withDeploy(),
+			Edges: []model.SuggestedEdge{{FromKind: "task", FromID: 12, ToID: 11, Reason: "r"}}},
+			"edge #12 -> #11 names task 12, which replace_task_id cancels"},
+		{"empty client_id", model.SuggestionsRequest{NewTasks: withDeploy(
+			model.SuggestedTask{Kind: model.TaskKindTask, Placement: placed})},
+			"a new task has an empty client_id"},
 		{"edge with an empty from_kind", model.SuggestionsRequest{Edges: []model.SuggestedEdge{
 			{FromID: 10, ToID: 12, Reason: "r"}}},
 			`edge #10 -> #12 has unknown from_kind ""`},
@@ -373,6 +407,14 @@ func TestCheckSuggestionsRejectsBrokenRules(t *testing.T) {
 	}
 }
 
+func TestCheckSuggestionsAcceptsAnEdgeFromAQuestion(t *testing.T) {
+	req := model.SuggestionsRequest{Edges: []model.SuggestedEdge{
+		{FromKind: "question", FromID: 30, ToID: 12, Reason: "12 needs the answer"}}}
+	if err := CheckSuggestions(req, checkGraph()); err != nil {
+		t.Fatalf("CheckSuggestions: %v", err)
+	}
+}
+
 func TestCheckSuggestionsAcceptsAnExecuteTaskWithItsPlanEdge(t *testing.T) {
 	placed := &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "New", Reason: "new"}
 	req := model.SuggestionsRequest{
@@ -389,7 +431,12 @@ func TestCheckSuggestionsAcceptsAnExecuteTaskWithItsPlanEdge(t *testing.T) {
 }
 
 func TestCheckSuggestionsCountsAReplacedDeployTaskOnce(t *testing.T) {
-	g := checkGraph() // project 1's deploy task 11 is queued
+	g := checkGraph()
+	for _, n := range g.Nodes {
+		if n.ID == 11 && n.Kind == "task" {
+			n.Task.Status = model.TaskStatusDraft // only a draft can be replaced
+		}
+	}
 	req := model.SuggestionsRequest{
 		ReplaceTaskID: ptr(11),
 		NewTasks: []model.SuggestedTask{
@@ -501,6 +548,8 @@ func TestOrchestratorSystemPromptStatesTheRules(t *testing.T) {
 		"skip the Execution Handoff",
 		"do not call orchestrate_app or orchestrate_project",
 		"use subagent-driven-development to execute <plan_path>",
+		"replace_task_id may only name a draft task",
+		"from_id and to_id only use ids that appear in the graph",
 	} {
 		if !strings.Contains(orchestratorSystemPrompt, want) {
 			t.Errorf("system prompt is missing %q", want)

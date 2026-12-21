@@ -36,7 +36,7 @@ Give every task in new_tasks a placement with a one-line reason:
 - dependency: it joins an existing project that is draft or active (set project_id), and some of that project's tasks that have not started (draft or queued) now wait on it: add edges from it into them.
 - follow_up: it waits on some of an existing project's tasks: add edges from those tasks into it. If that project is draft or active, join it with project_id. If it is done, start a new project linked to it: set new_project_title and linked_project_id, not project_id.
 Never set project_id to a done project.
-A draft task with no project_id was added by the user and still needs a place. Set replace_task_id to the oldest such task and emit it again in new_tasks with its placement, split into several tasks if it is too big. Any others wait for the next pass. Never name the replaced task in an edge: it is cancelled, so use its replacements.
+A draft task with no project_id was added by the user and still needs a place. Set replace_task_id to the oldest such task (replace_task_id may only name a draft task) and emit it again in new_tasks with its placement, split into several tasks if it is too big. Any others wait for the next pass. Never name the replaced task in an edge: it is cancelled, so use its replacements.
 
 ## Every project ends with one deploy task
 - Each new project gets exactly one task of kind "deploy", titled "Integrate, deploy and notify" and placed like the project's other tasks. Add an edge into it from every task of the project that no other task of the project waits on, so it runs last.
@@ -46,7 +46,7 @@ A draft task with no project_id was added by the user and still needs a place. S
 ## Rules for every task
 1. Protect the context window (this prevails when in doubt): each task, plan writing and plan execution alike, uses at most 50% of an agent's context window. Set estimated_context_pct, and split anything bigger.
 2. Deliver standalone, mergeable value: each task leaves main green (it builds and its tests pass) when merged on its own. When that conflicts with rule 1, keep the task small.
-3. Minimal acyclic edges: add A -> B only when B needs A's merged code, schema, contract, written plan or answered question. Every edge has a one-line reason. Never make a cycle. Give every new task a unique client_id. In edges, from_kind is task or question; name new tasks with from_client_id and to_client_id, and existing tasks and questions with from_id and to_id.
+3. Minimal acyclic edges: add A -> B only when B needs A's merged code, schema, contract, written plan or answered question. Every edge has a one-line reason. Never make a cycle. Give every new task a unique client_id. In edges, from_kind is task or question; name new tasks with from_client_id and to_client_id, and existing tasks and questions with from_id and to_id. Each end of an edge names exactly one thing, and from_id and to_id only use ids that appear in the graph.
 4. Never add an edge into an existing task that has started: an edge's to_id may only name a draft or queued task. Edges out of running or done tasks are fine.
 5. Self-contained prompts: a fresh session reads each prompt and knows nothing else. Name the spec or plan path and the part of it the task covers, the files it owns, the tests to run, and the summary to hand off with complete_task. Every session runs unattended in its own worktree and the runner merges it, so every prompt also says: commit and leave a clean tree; do not merge, and do not run finishing-a-development-branch; do not call orchestrate_app or orchestrate_project. Only the deploy task deploys.
    - A plan task's prompt says: use the writing-plans skill on <these sections> of <spec path>, save the plan to <plan_path>, commit it, do not execute it, skip the Execution Handoff, then call complete_task with a summary of the plan and the names other plans rely on.
@@ -286,8 +286,12 @@ func CheckSuggestions(req model.SuggestionsRequest, graph model.AppGraph) error 
 	fail := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
 
 	tasks := map[int64]model.Task{}
+	questions := map[int64]bool{}
 	liveDeploys := map[int64]int{} // project id -> deploy tasks that are not cancelled
 	for _, n := range graph.Nodes {
+		if n.Question != nil {
+			questions[n.Question.ID] = true
+		}
 		if n.Task == nil {
 			continue
 		}
@@ -302,8 +306,21 @@ func CheckSuggestions(req model.SuggestionsRequest, graph model.AppGraph) error 
 		projects[p.ID] = p
 	}
 
+	if id := req.ReplaceTaskID; id != nil {
+		switch rt, ok := tasks[*id]; {
+		case !ok:
+			fail("replace_task_id %d is not a task in this app's graph", *id)
+		case rt.Status != model.TaskStatusDraft:
+			fail("replace_task_id %d is %s: only a draft task can be replaced", *id, rt.Status)
+		}
+	}
+
 	byClientID := map[string]model.SuggestedTask{}
 	for _, t := range req.NewTasks {
+		if t.ClientID == "" {
+			fail("a new task has an empty client_id")
+			continue
+		}
 		if _, dup := byClientID[t.ClientID]; dup {
 			fail("client_id %q is used by two tasks", t.ClientID)
 		}
@@ -341,25 +358,74 @@ func CheckSuggestions(req model.SuggestionsRequest, graph model.AppGraph) error 
 	}
 
 	for _, e := range req.Edges {
-		if strings.TrimSpace(e.Reason) == "" {
-			fail("edge %s -> %s has no reason", edgeEnd(e.FromID, e.FromClientID), edgeEnd(e.ToID, e.ToClientID))
-		}
-		if e.FromKind != model.DepKindTask && e.FromKind != model.DepKindQuestion {
-			fail("edge %s -> %s has unknown from_kind %q", edgeEnd(e.FromID, e.FromClientID), edgeEnd(e.ToID, e.ToClientID), e.FromKind)
-		}
-		for _, id := range []string{e.FromClientID, e.ToClientID} {
-			if _, ok := byClientID[id]; id != "" && !ok {
-				fail("edge %s -> %s: %q is not a new task (the edge would be dropped)", edgeEnd(e.FromID, e.FromClientID), edgeEnd(e.ToID, e.ToClientID), id)
-			}
-		}
-		if e.ToID == 0 {
-			continue
-		}
-		if to, ok := tasks[e.ToID]; ok && to.Status != model.TaskStatusDraft && to.Status != model.TaskStatusQueued {
-			fail("edge into task %d, which is %s: only draft or queued tasks can gain a dependency", e.ToID, to.Status)
-		}
+		errs = append(errs, checkEdge(e, byClientID, tasks, questions, req.ReplaceTaskID)...)
 	}
 	return errors.Join(errs...)
+}
+
+// checkEdge checks one edge: each end names exactly one thing, a new task by client id or an
+// existing task or question by id, and that thing exists, because ApplySuggestions creates the tasks
+// before it wires the edges and a bad id then fails it half way.
+func checkEdge(e model.SuggestedEdge, byClientID map[string]model.SuggestedTask, tasks map[int64]model.Task, questions map[int64]bool, replaceID *int64) []error {
+	var errs []error
+	name := fmt.Sprintf("edge %s -> %s", edgeEnd(e.FromID, e.FromClientID), edgeEnd(e.ToID, e.ToClientID))
+	fail := func(format string, a ...any) { errs = append(errs, fmt.Errorf(name+" "+format, a...)) }
+	failf := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
+
+	if strings.TrimSpace(e.Reason) == "" {
+		fail("has no reason")
+	}
+	fromKindOK := e.FromKind == model.DepKindTask || e.FromKind == model.DepKindQuestion
+	if !fromKindOK {
+		fail("has unknown from_kind %q", e.FromKind)
+	}
+	for _, id := range []string{e.FromClientID, e.ToClientID} {
+		if _, ok := byClientID[id]; id != "" && !ok {
+			errs = append(errs, fmt.Errorf("%s: %q is not a new task (the edge would be dropped)", name, id))
+		}
+	}
+	switch {
+	case e.FromID == 0 && e.FromClientID == "":
+		fail("has no source: set from_id or from_client_id")
+	case e.FromID != 0 && e.FromClientID != "":
+		fail("has both from_id and from_client_id")
+	}
+	switch {
+	case e.ToID == 0 && e.ToClientID == "":
+		fail("has no target: set to_id or to_client_id")
+	case e.ToID != 0 && e.ToClientID != "":
+		fail("has both to_id and to_client_id")
+	}
+
+	switch e.FromKind {
+	case model.DepKindTask:
+		if _, ok := tasks[e.FromID]; e.FromID != 0 && !ok {
+			failf("edge from task %d: it is not a task in this app's graph", e.FromID)
+		}
+		if replaceID != nil && e.FromID == *replaceID {
+			fail("names task %d, which replace_task_id cancels", e.FromID)
+		}
+	case model.DepKindQuestion:
+		if e.FromClientID != "" {
+			fail("starts at a question, and a question has no client id")
+		}
+		if e.FromID != 0 && !questions[e.FromID] {
+			failf("edge from question %d: it is not a question in this app's graph", e.FromID)
+		}
+	}
+	if e.ToID != 0 {
+		to, ok := tasks[e.ToID]
+		switch {
+		case !ok:
+			failf("edge into task %d: it is not a task in this app's graph", e.ToID)
+		case to.Status != model.TaskStatusDraft && to.Status != model.TaskStatusQueued:
+			failf("edge into task %d, which is %s: only draft or queued tasks can gain a dependency", e.ToID, to.Status)
+		}
+		if replaceID != nil && e.ToID == *replaceID {
+			fail("names task %d, which replace_task_id cancels", e.ToID)
+		}
+	}
+	return errs
 }
 
 // checkTask checks one new task's kind, plan fields and placement.
