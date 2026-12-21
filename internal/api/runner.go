@@ -1,17 +1,45 @@
 package api
 
 import (
+	"cmp"
+	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"claudio/internal/model"
 )
 
-// runnerNext long-polls until there is a merge job, orchestrator job, or ready task.
-// Priority: merge > orchestrate > run (unless ?can_run=0 when all runner slots are full).
+// DefaultMaxAgents is the cap on running agents when Server.MaxAgents is not set.
+const DefaultMaxAgents = 4
+
+// DefaultOrchestrateLease is how long a runner holds a claimed orchestrate job when
+// Server.OrchestrateLease is not set. It must outlast one orchestrator pass: the runner gives
+// a pass 15 minutes before it reports it failed.
+const DefaultOrchestrateLease = 20 * time.Minute
+
+func (s *Server) maxAgents() int {
+	if s.MaxAgents > 0 {
+		return s.MaxAgents
+	}
+	return DefaultMaxAgents
+}
+
+func (s *Server) orchestrateLease() time.Duration {
+	if s.OrchestrateLease > 0 {
+		return s.OrchestrateLease
+	}
+	return DefaultOrchestrateLease
+}
+
+// runnerNext long-polls until there is work for a runner. Priority: merge (never capped),
+// then orchestrate (when no job is claimed and a slot is free), then run (while under the
+// cap). ?can_run=0 still holds back run work, for runners that keep a cap of their own.
+// ?runner= names the runner that claims an orchestrate job.
 func (s *Server) runnerNext(w http.ResponseWriter, r *http.Request) {
 	canRun := r.URL.Query().Get("can_run") != "0"
+	runner := runnerName(r)
 	timeout := s.MaxWait
 	if secs, err := strconv.Atoi(r.URL.Query().Get("timeout")); err == nil && secs > 0 && time.Duration(secs)*time.Second < timeout {
 		timeout = time.Duration(secs) * time.Second
@@ -26,14 +54,22 @@ func (s *Server) runnerNext(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 200, model.RunnerWork{Kind: "merge", Task: t})
 			return
 		}
-		if job, err := s.Store.NextOrchestrateJob(); err != nil {
+		load, err := s.Store.AgentLoad(s.maxAgents())
+		if err != nil {
 			writeErr(w, 500, err.Error())
 			return
-		} else if job != nil {
-			writeJSON(w, 200, model.RunnerWork{Kind: "orchestrate", OrchestrateJob: job})
-			return
 		}
-		if canRun {
+		if load.CanOrchestrate() {
+			if job, err := s.Store.ClaimOrchestrateJob(runner, s.orchestrateLease()); err != nil {
+				writeErr(w, 500, err.Error())
+				return
+			} else if job != nil {
+				s.Hub.Publish(model.Event{Type: "orchestrate.updated", OrchestrateJob: job})
+				writeJSON(w, 200, model.RunnerWork{Kind: "orchestrate", OrchestrateJob: job})
+				return
+			}
+		}
+		if canRun && load.CanRun() {
 			if t, err := s.Store.NextReadyTask(); err != nil {
 				writeErr(w, 500, err.Error())
 				return
@@ -56,4 +92,14 @@ func (s *Server) runnerNext(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+// runnerName is ?runner=, or for a runner from before the server cap, which sends none, its
+// address.
+func runnerName(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	return cmp.Or(strings.TrimSpace(r.URL.Query().Get("runner")), "runner at "+host)
 }

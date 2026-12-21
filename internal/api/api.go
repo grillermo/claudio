@@ -35,6 +35,10 @@ type Server struct {
 	Notifier Notifier
 	// MaxWait caps one long-poll on /api/wait.
 	MaxWait time.Duration
+	// MaxAgents caps running agents: task sessions plus the orchestrator. 0 means DefaultMaxAgents.
+	MaxAgents int
+	// OrchestrateLease is how long a claimed orchestrate job stays claimed. 0 means DefaultOrchestrateLease.
+	OrchestrateLease time.Duration
 }
 
 // Handler returns the routes.
