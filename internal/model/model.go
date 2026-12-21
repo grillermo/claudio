@@ -355,6 +355,13 @@ type SuggestionsRequest struct {
 	Error         string            `json:"error,omitempty"`
 }
 
+// ApproveProjectResult is the response of POST /api/projects/{id}/approve: the project as it
+// is now and the draft tasks that approving it queued.
+type ApproveProjectResult struct {
+	Project Project `json:"project"`
+	Tasks   []Task  `json:"tasks"`
+}
+
 // SuggestionsResult is what one orchestrator pass added, and the response of
 // POST /api/apps/{app}/suggestions.
 type SuggestionsResult struct {

@@ -211,3 +211,43 @@ func TestListProjectsDerivesEachStatusSeparately(t *testing.T) {
 		t.Fatalf("statuses: %+v", got)
 	}
 }
+
+func TestApproveProjectQueuesItsDrafts(t *testing.T) {
+	s, _ := newStore(t)
+	p := newProject(t, s, "claudio", "M9")
+	other := newProject(t, s, "claudio", "Other")
+	mk := func(projectID int64) model.Task {
+		t.Helper()
+		task, err := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "go", ProjectID: &projectID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return task
+	}
+	a, b, done, cancelled, elsewhere := mk(p.ID), mk(p.ID), mk(p.ID), mk(p.ID), mk(other.ID)
+	for id, status := range map[int64]string{done.ID: model.TaskStatusDone, cancelled.ID: model.TaskStatusCancelled} {
+		if _, err := s.UpdateTask(id, model.UpdateTaskRequest{Status: &status}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	res, err := s.ApproveProject(p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Tasks) != 2 || res.Tasks[0].ID != a.ID || res.Tasks[1].ID != b.ID || res.Project.Status != model.ProjectStatusActive {
+		t.Fatalf("approve: %+v", res)
+	}
+	for id, want := range map[int64]string{a.ID: model.TaskStatusQueued, b.ID: model.TaskStatusQueued,
+		done.ID: model.TaskStatusDone, cancelled.ID: model.TaskStatusCancelled, elsewhere.ID: model.TaskStatusDraft} {
+		if got, _ := s.GetTask(id); got.Status != want {
+			t.Errorf("task %d: %s, want %s", id, got.Status, want)
+		}
+	}
+	if again, err := s.ApproveProject(p.ID); err != nil || len(again.Tasks) != 0 {
+		t.Fatalf("second approve: %+v, %v", again, err)
+	}
+	if _, err := s.ApproveProject(999); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown project: %v", err)
+	}
+}

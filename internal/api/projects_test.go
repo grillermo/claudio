@@ -162,3 +162,40 @@ func TestSuggestionsPlaceTasksAndReportSkippedEdges(t *testing.T) {
 		t.Fatalf("queue: %+v", q.Jobs)
 	}
 }
+
+func TestApproveProjectRoute(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "api.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	srv := httptest.NewServer((&Server{Store: st, Hub: hub.New(), MaxWait: 5 * time.Second}).Handler())
+	t.Cleanup(srv.Close)
+
+	p, err := st.CreateProject(model.CreateProjectRequest{App: "claudio", Title: "M9"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if _, err := st.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "go", ProjectID: &p.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resp := post(t, fmt.Sprintf("%s/api/projects/%d/approve", srv.URL, p.ID), struct{}{})
+	var res model.ApproveProjectResult
+	json.NewDecoder(resp.Body).Decode(&res)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || len(res.Tasks) != 3 || res.Project.ID != p.ID {
+		t.Fatalf("approve: %d %+v", resp.StatusCode, res)
+	}
+	for _, task := range res.Tasks {
+		if task.Status != model.TaskStatusQueued {
+			t.Fatalf("task %d is %s", task.ID, task.Status)
+		}
+	}
+	resp = post(t, srv.URL+"/api/projects/999/approve", struct{}{})
+	resp.Body.Close()
+	if resp.StatusCode != 404 {
+		t.Fatalf("unknown project: %d", resp.StatusCode)
+	}
+}

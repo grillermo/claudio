@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"claudio/internal/model"
 	"claudio/internal/store"
 )
 
@@ -15,6 +16,28 @@ func (s *Server) listProjects(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, ps)
+}
+
+// approveProject queues every draft task of a project: approving the project approves its tasks.
+func (s *Server) approveProject(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, 400, "bad id")
+		return
+	}
+	res, err := s.Store.ApproveProject(id)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeErr(w, 404, err.Error())
+		return
+	case err != nil:
+		writeErr(w, 500, err.Error())
+		return
+	}
+	for i := range res.Tasks {
+		s.Hub.Publish(model.Event{Type: "task.updated", Task: &res.Tasks[i]})
+	}
+	writeJSON(w, 200, res)
 }
 
 func (s *Server) getProject(w http.ResponseWriter, r *http.Request) {

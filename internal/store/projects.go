@@ -107,6 +107,33 @@ func (s *Store) UpdateProject(id int64, req model.UpdateProjectRequest) (model.P
 	return s.GetProject(id)
 }
 
+// ApproveProject approves every draft task of a project at once, as approving each one on
+// the graph would (draft -> queued), and returns the tasks it queued.
+func (s *Store) ApproveProject(id int64) (model.ApproveProjectResult, error) {
+	var out model.ApproveProjectResult
+	err := s.inTx(func(tx *Store) error {
+		if _, err := tx.GetProject(id); err != nil {
+			return err
+		}
+		drafts, err := tx.queryTasks(`WHERE t.project_id=? AND t.status='draft' ORDER BY t.id ASC`, id)
+		if err != nil {
+			return err
+		}
+		queued := model.TaskStatusQueued
+		out.Tasks = []model.Task{}
+		for _, d := range drafts {
+			t, err := tx.updateTask(d.ID, model.UpdateTaskRequest{Status: &queued}, true)
+			if err != nil {
+				return err
+			}
+			out.Tasks = append(out.Tasks, t)
+		}
+		out.Project, err = tx.GetProject(id)
+		return err
+	})
+	return out, err
+}
+
 // DeleteProject removes a project and returns it. Its tasks and follow-up projects stay,
 // no longer pointing at it.
 func (s *Store) DeleteProject(id int64) (model.Project, error) {
