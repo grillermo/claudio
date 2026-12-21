@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"claudio/internal/model"
 )
@@ -454,7 +455,7 @@ func TestBuildOrchestratorPromptForAnApprovedSpec(t *testing.T) {
 	}
 	for _, want := range []string{
 		"## Job\nApp: claudio\nToday: 2026-12-21\nTrigger summary: spec approved",
-		"This job attaches an approved spec",
+		"This job attaches an approved spec (below): turn it into plans, then place the oldest draft task that has no project, if there is one.",
 		`"projects": []`,
 		"## Approved Spec (docs/spec.md)\n# Dark mode\nEvery screen gets a dark theme.",
 	} {
@@ -469,7 +470,7 @@ func TestBuildOrchestratorPromptWithoutASpec(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(got, "No spec is attached") || strings.Contains(got, "## Approved Spec") {
+	if !strings.Contains(got, "No spec is attached: place the oldest draft task that has no project, and title untitled drafts.") || strings.Contains(got, "## Approved Spec") {
 		t.Fatalf("prompt without a spec:\n%s", got)
 	}
 }
@@ -478,6 +479,14 @@ func TestBuildOrchestratorPromptWithoutASpec(t *testing.T) {
 func TestOrchestratorSystemPromptStatesTheRules(t *testing.T) {
 	for _, want := range []string{
 		"you have Read, Grep and Glob",
+		"it joins an existing project that is draft or active (set project_id)",
+		"Never set project_id to a done project.",
+		"Add a deploy task to an existing draft or active project only when it has none.",
+		"Never name the replaced task in an edge: it is cancelled, so use its replacements.",
+		"Leave project out when no spec is attached.",
+		"writing the plan uses at most 50% of a session's context window, and so does executing it",
+		"Kinds: use kind task for ordinary work. Use plan only for a task that writes a plan to its plan_path. Use execute only together with the plan task it runs, in this same output; work that carries out a plan already written is kind task, with the plan's path in its prompt.",
+		"Give every new task a unique client_id. In edges, from_kind is task or question; name new tasks with from_client_id and to_client_id, and existing tasks and questions with from_id and to_id.",
 		"Decide how many plans it needs, from 1 to N. One plan is fine when it fits",
 		`plan_path "docs/superpowers/plans/<today>-<feature>-<K>.md"`,
 		`plan_client_id "plan-K", and an edge plan-K -> exec-K`,
@@ -496,5 +505,26 @@ func TestOrchestratorSystemPromptStatesTheRules(t *testing.T) {
 		if !strings.Contains(orchestratorSystemPrompt, want) {
 			t.Errorf("system prompt is missing %q", want)
 		}
+	}
+}
+
+func TestRunPutsTodaysDateInThePrompt(t *testing.T) {
+	tmp := t.TempDir()
+	saved := filepath.Join(tmp, "stdin.txt")
+	fake := filepath.Join(tmp, "clauto")
+	script := "#!/bin/sh\ncat > " + saved + "\necho '{\"structured_output\":{\"summary\":\"ok\",\"new_tasks\":[],\"edges\":[]}}'\n"
+	if err := os.WriteFile(fake, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	o := &Orchestrator{ClautoBin: fake, Now: func() time.Time { return time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC) }}
+	if _, err := o.Run(context.Background(), tmp, model.AppGraph{App: "claudio"}, model.OrchestrateJob{ID: 1, App: "claudio"}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	got, err := os.ReadFile(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), "Today: 2026-12-21") {
+		t.Fatalf("prompt does not carry the date:\n%s", got)
 	}
 }
