@@ -38,10 +38,20 @@ func (r *Runner) Reap(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// A task that errors is logged and skipped, so it cannot block the reaping of the tasks
+	// after it; the first such error is still returned once the pass is done.
+	var firstErr error
+	fail := func(t model.Task, err error) {
+		log.Printf("reaper: task #%d (%s): %v", t.ID, t.Title, err)
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
 	for _, t := range tasks {
 		reason, err := r.stuckReason(ctx, t)
 		if err != nil {
-			return err
+			fail(t, err)
+			continue
 		}
 		if reason == "" {
 			continue
@@ -50,18 +60,20 @@ func (r *Runner) Reap(ctx context.Context) error {
 		// status and lose the merge, so look again right before flagging.
 		running, err := r.stillRunning(ctx, t.ID)
 		if err != nil {
-			return err
+			fail(t, err)
+			continue
 		}
 		if !running {
 			continue
 		}
 		log.Printf("reaper: task #%d (%s) %s -> needs_review", t.ID, t.Title, reason)
 		if _, err := r.Client.MarkMerged(ctx, t.ID, model.MergedRequest{OK: false, Error: reason}); err != nil {
-			return err
+			fail(t, err)
+			continue
 		}
 		r.freeSlot(t.ID)
 	}
-	return nil
+	return firstErr
 }
 
 // stuckReason says why a running task needs review, or returns "" when it looks healthy.

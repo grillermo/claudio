@@ -134,6 +134,33 @@ func TestReapFlagsNothingWhenTmuxCannotBeAsked(t *testing.T) {
 	}
 }
 
+func TestReapGoesOnPastATaskWhoseTmuxQueryFails(t *testing.T) {
+	st, ts := newTestAPI(t)
+	broken := runningTask(t, st, "claude-broken") // created first, so listed before gone
+	gone := runningTask(t, st, "claude-gone")
+	tmux := fakeActivityTmux(t, map[string]string{"claude-broken": "not-a-time"})
+	r := &Runner{
+		Client:      NewClient(ts.URL, ts.Client()),
+		Machine:     "pc",
+		IdleTimeout: time.Hour,
+		TmuxBin:     tmux,
+		active:      map[int64]string{broken.ID: "claude-broken", gone.ID: "claude-gone"},
+	}
+	err := r.Reap(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "claude-broken") {
+		t.Fatalf("want the broken task's tmux error after the pass, got %v", err)
+	}
+	if got, _ := st.GetTask(broken.ID); got.Status != model.TaskStatusRunning {
+		t.Fatalf("tmux could not be asked about the broken task: want running, got %s", got.Status)
+	}
+	if got, _ := st.GetTask(gone.ID); got.Status != model.TaskStatusNeedsReview {
+		t.Fatalf("want the gone task after the broken one flagged needs_review, got %s", got.Status)
+	}
+	if r.ActiveSlots() != 1 {
+		t.Fatalf("want only the gone slot freed (1 left), got %d", r.ActiveSlots())
+	}
+}
+
 func TestReapLeavesATaskThatJustCompleted(t *testing.T) {
 	st, ts := newTestAPI(t)
 	task := runningTask(t, st, "claude-work")
