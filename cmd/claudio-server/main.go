@@ -3,9 +3,12 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"claudio/internal/api"
@@ -43,7 +46,26 @@ func main() {
 	} else {
 		log.Printf("apns disabled (APNS_KEY_PATH / APNS_KEY_ID / APNS_TEAM_ID not set)")
 	}
-	srv := &api.Server{Store: st, Hub: hub.New(), Notifier: notifier, MaxWait: 60 * time.Second}
-	log.Printf("claudio-server listening on %s", *addr)
+	maxAgents, err := maxAgentsFromEnv(os.Getenv)
+	if err != nil {
+		log.Printf("%v; using %d", err, maxAgents)
+	}
+	srv := &api.Server{Store: st, Hub: hub.New(), Notifier: notifier, MaxWait: 60 * time.Second, MaxAgents: maxAgents}
+	log.Printf("claudio-server listening on %s (cap: %d agents, the orchestrator counts as one)", *addr, maxAgents)
 	log.Fatal(http.ListenAndServe(*addr, srv.Handler()))
+}
+
+// maxAgentsFromEnv reads CLAUDIO_MAX_AGENTS, the cap on running agents: task sessions plus
+// the orchestrator. Unset gives api.DefaultMaxAgents. A value that is not a whole number of
+// at least 1 also gives the default, with an error to log, so a typo can't stop the server.
+func maxAgentsFromEnv(getenv func(string) string) (int, error) {
+	v := strings.TrimSpace(getenv("CLAUDIO_MAX_AGENTS"))
+	if v == "" {
+		return api.DefaultMaxAgents, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 {
+		return api.DefaultMaxAgents, fmt.Errorf("CLAUDIO_MAX_AGENTS=%q is not a whole number of at least 1", v)
+	}
+	return n, nil
 }
