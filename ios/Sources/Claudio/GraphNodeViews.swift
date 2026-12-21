@@ -46,6 +46,7 @@ struct StatusPill: View {
             .padding(.vertical, 2)
             .background(color.opacity(0.16), in: Capsule())
             .lineLimit(1)
+            .fixedSize()
     }
 }
 
@@ -53,7 +54,7 @@ struct TaskNodeCard: View {
     var task: ClaudioTask
     var isSelected: Bool = false
     var isConnectTarget: Bool = false
-    var onApprove: (() -> Void)? = nil
+    var onApprove: (@MainActor () -> Void)? = nil
 
     private var statusColor: Color {
         taskStatusColor(task.displayStatus)
@@ -106,7 +107,9 @@ struct TaskNodeCard: View {
                         onApprove()
                     }
                     .buttonStyle(.borderedProminent)
-                    .controlSize(.mini)
+                    .controlSize(.small)
+                    .fixedSize()
+                    .contentShape(Rectangle())
                 }
             }
 
@@ -118,7 +121,7 @@ struct TaskNodeCard: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.vertical, 7)
         .frame(
             width: CGFloat(GraphLayout.taskNodeSize.width),
             height: CGFloat(GraphLayout.taskNodeSize.height),
@@ -126,6 +129,7 @@ struct TaskNodeCard: View {
         )
         .background(nodeCardBackground, in: shape)
         .overlay(shape.strokeBorder(borderColor, lineWidth: borderWidth))
+        .contentShape(shape)
         .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
     }
 }
@@ -198,6 +202,7 @@ struct QuestionNodeCard: View {
         .background(nodeCardBackground, in: shape)
         .background(tintColor.opacity(0.10), in: shape)
         .overlay(shape.strokeBorder(borderColor, lineWidth: borderWidth))
+        .contentShape(shape)
         .shadow(color: .black.opacity(0.06), radius: 2, y: 1)
     }
 }

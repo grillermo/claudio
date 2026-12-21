@@ -21,19 +21,36 @@ private func graphNodeLabel(for node: GraphNode?, kind: String, id: Int64) -> St
     }
 }
 
+private struct ErrorSection: View {
+    var message: String?
+
+    var body: some View {
+        if let message {
+            Section {
+                Label(message, systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .foregroundStyle(.red)
+            }
+        }
+    }
+}
+
 struct TaskInspectorSheet: View {
     @Environment(InboxStore.self) private var store
     @Environment(\.dismiss) private var dismiss
 
     var project: String
     var taskID: Int64
-    var onStartConnect: (Int64) -> Void
+    var onStartConnect: @MainActor (Int64) -> Void
 
     @State private var title = ""
     @State private var prompt = ""
+    @State private var lastSyncedTitle = ""
+    @State private var lastSyncedPrompt = ""
     @State private var completionSummary = ""
     @State private var loadedTaskID: Int64?
     @State private var busy = false
+    @State private var saving = false
     @State private var errorMessage: String?
 
     private var graph: ProjectGraph? {
@@ -76,24 +93,20 @@ struct TaskInspectorSheet: View {
                 }
             }
         }
-        .onAppear { syncFieldsIfNeeded() }
-        .onChange(of: task?.id) { syncFieldsIfNeeded() }
+        .onAppear { syncFields() }
+        .onChange(of: task) { syncFields() }
     }
 
     @ViewBuilder
     private func taskForm(for task: ClaudioTask) -> some View {
         let isEditable = task.status == "draft" || task.status == "queued"
-        let hasChanges = title != task.title || prompt != task.prompt
-        let canSave = hasChanges && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasChanges = trimmedTitle != task.title || trimmedPrompt != task.prompt
+        let canSave = hasChanges && !trimmedPrompt.isEmpty
 
         Form {
-            if let errorMessage {
-                Section {
-                    Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                        .font(.callout)
-                        .foregroundStyle(.red)
-                }
-            }
+            ErrorSection(message: errorMessage)
 
             Section("Status") {
                 LabeledContent("State") {
@@ -112,7 +125,7 @@ struct TaskInspectorSheet: View {
                     TextField("Title", text: $title)
                     TextField("Prompt", text: $prompt, axis: .vertical)
                         .lineLimit(3...10)
-                    Button(busy ? "Saving…" : "Save") {
+                    Button(saving ? "Saving…" : "Save") {
                         Task { await saveEdits(for: task) }
                     }
                     .disabled(busy || !canSave)
@@ -319,22 +332,44 @@ struct TaskInspectorSheet: View {
         }
     }
 
-    private func syncFieldsIfNeeded() {
-        guard let task, loadedTaskID != task.id else { return }
-        title = task.title
-        prompt = task.prompt
-        loadedTaskID = task.id
+    private func syncFields() {
+        guard let task else { return }
+        if loadedTaskID != task.id {
+            title = task.title
+            prompt = task.prompt
+            lastSyncedTitle = task.title
+            lastSyncedPrompt = task.prompt
+            completionSummary = ""
+            errorMessage = nil
+            loadedTaskID = task.id
+            return
+        }
+        // Sync external updates only when the user has not edited locally.
+        if title == lastSyncedTitle && prompt == lastSyncedPrompt {
+            title = task.title
+            prompt = task.prompt
+            lastSyncedTitle = task.title
+            lastSyncedPrompt = task.prompt
+        }
     }
 
     private func saveEdits(for task: ClaudioTask) async {
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedPrompt.isEmpty else { return }
+        saving = true
+        defer { saving = false }
         await runAction {
             try await store.updateTask(
                 task.id,
                 project: project,
                 title: trimmedTitle,
-                prompt: prompt
+                prompt: trimmedPrompt
             )
+            title = trimmedTitle
+            prompt = trimmedPrompt
+            lastSyncedTitle = trimmedTitle
+            lastSyncedPrompt = trimmedPrompt
         }
     }
 
@@ -363,8 +398,9 @@ struct AddTaskSheet: View {
     @State private var errorMessage: String?
 
     init(initialProject: String? = nil) {
-        self.initialProject = initialProject
-        _project = State(initialValue: initialProject ?? "")
+        let trimmed = initialProject?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.initialProject = trimmed.isEmpty ? nil : trimmed
+        _project = State(initialValue: trimmed)
     }
 
     private var canSubmit: Bool {
@@ -375,16 +411,10 @@ struct AddTaskSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                if let errorMessage {
-                    Section {
-                        Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                            .font(.callout)
-                            .foregroundStyle(.red)
-                    }
-                }
+                ErrorSection(message: errorMessage)
 
                 Section("Project") {
-                    if let initialProject, !initialProject.isEmpty {
+                    if let initialProject {
                         LabeledContent("Project", value: initialProject)
                     } else {
                         TextField("Project name", text: $project)
@@ -455,9 +485,13 @@ struct EdgeDetailSheet: View {
     @State private var removing = false
     @State private var errorMessage: String?
 
+    private var liveGraph: ProjectGraph {
+        store.graphs[project] ?? graph
+    }
+
     private var nodesByKey: [String: GraphNode] {
         Dictionary(
-            graph.nodes.map { ($0.nodeKey, $0) },
+            liveGraph.nodes.map { ($0.nodeKey, $0) },
             uniquingKeysWith: { _, latest in latest }
         )
     }
@@ -466,16 +500,14 @@ struct EdgeDetailSheet: View {
         positionedEdge.edge
     }
 
+    private var isSatisfied: Bool {
+        GraphLayout.isSatisfied(edge: edge, nodesByKey: nodesByKey)
+    }
+
     var body: some View {
         NavigationStack {
             Form {
-                if let errorMessage {
-                    Section {
-                        Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                            .font(.callout)
-                            .foregroundStyle(.red)
-                    }
-                }
+                ErrorSection(message: errorMessage)
 
                 Section("Dependency") {
                     LabeledContent(
@@ -488,8 +520,8 @@ struct EdgeDetailSheet: View {
                     )
                     LabeledContent("State") {
                         StatusPill(
-                            text: positionedEdge.satisfied ? "Satisfied" : "Blocking",
-                            color: positionedEdge.satisfied ? .green : .orange
+                            text: isSatisfied ? "Satisfied" : "Blocking",
+                            color: isSatisfied ? .green : .orange
                         )
                     }
                     LabeledContent("Source") {
