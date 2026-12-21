@@ -12,6 +12,7 @@ Queue new prompts/tasks per project, automatically suggest dependencies between 
   - Inbox questions as first-class graph nodes alongside tasks (a task can be blocked by multiple questions and/or tasks, unblocking once all are answered/done).
   - `claudio-runner` daemon on a designated execution machine with a global `-slots N` cap, `clauto -p` dependency orchestrator, git worktree creation, `clauton --detached` launch, upstream context injection, and auto-merge into `main` (flagging `needs_review` on conflict).
   - Completion signaling via `complete_task` MCP tool (`claudio-proxy`), `claudio done` CLI, and an in-app "Mark Done" button.
+  - Batch task enqueueing & orchestrator MCP tools (`enqueue_tasks`, `orchestrate_project`) in `claudio-proxy`, plus updates to `~/c/agents-configs/skills/writing-plans/SKILL.md` and `~/c/agents-configs/skills/brainstorming/SKILL.md` so those skills can break plans/specs into multiple Claudio tasks and invoke the orchestrator directly.
   - Native SwiftUI dependency graph UI (iOS + macOS) in the Claudio app using `lukilabs/dagre-swift` (`SwiftDagre`) + a custom SwiftUI `Canvas` with interactive SwiftUI task/question cards.
 - **Out:**
   - React / browser-based graph UI.
@@ -23,9 +24,10 @@ Queue new prompts/tasks per project, automatically suggest dependencies between 
 - **M5 — `claude-menu` CLI support, Server Graph API, Proxy `complete_task` & `claudio` CLI:**
   - Patch `~/c/claude-menu` (`clauto -p`, `clauton --detached`, `-e KEY=VAL`, `--unattended` order-independence, executable shim or clean invocation).
   - SQLite `tasks` + `task_dependencies` tables + `questions.task_id`, cycle-checked graph/task HTTP API, and WebSocket events in `claudio-server`.
-  - `complete_task` MCP tool in `claudio-proxy` and `claudio done` / `claudio add` CLI binary.
-- **M6 — `claudio-runner` & Orchestrator:**
+  - `complete_task`, `enqueue_tasks`, and `orchestrate_project` MCP tools in `claudio-proxy` and `claudio done` / `claudio add` CLI binary.
+- **M6 — `claudio-runner`, Orchestrator & Superpowers Skill Integration:**
   - Slot-limited runner daemon (`-slots N`), `clauto -p` dependency orchestrator (with `cswap` banner stripping before JSON parsing), git worktree creation in `~/c/<project>/.worktrees/task-<id>`, upstream summary/answer injection, `clauton --detached` launch, and auto-merge into `main` with `needs_review` fallback.
+  - Update `~/c/agents-configs/skills/writing-plans/SKILL.md` and `~/c/agents-configs/skills/brainstorming/SKILL.md` to break plans/specs into multiple tasks via `enqueue_tasks` and trigger the orchestrator.
 - **M7 — Native SwiftUI Graph UI (iOS + macOS):**
   - `SwiftDagre` integrated into `ClaudioCore` (Linux-testable layout).
   - Projects tab, interactive pan/zoom `GraphView` (custom SwiftUI `Canvas` + SwiftUI task/question cards), phone-friendly tap-to-connect, approve/mark-done, and inline question answering via `QuestionDetailView`.
@@ -46,6 +48,7 @@ Queue new prompts/tasks per project, automatically suggest dependencies between 
 12. **SwiftUI graph implementation:** Custom lightweight SwiftUI `Canvas` + SwiftUI card views + `lukilabs/dagre-swift` (`SwiftDagre`) for hierarchical DAG auto-layout. — User: "Option 1: Custom SwiftUI Canvas + SwiftDagre".
 13. **System architecture:** Approach A — `claudio-server` (Mac Mini) is the SQLite + WebSocket source of truth; `claudio-runner` runs on the designated execution machine with `-slots N`, handling orchestrator suggestions, worktrees, `clauton` launches, and auto-merges. — User selected "(Recommended) Approach A".
 14. **`claude-menu` integration:** Patch `~/c/claude-menu` first to support `-p` (headless without tmux), `--detached` (detached tmux + print session name), `-e KEY=VAL` (forwarded to tmux), and order-independent `--unattended`, then call `clauto` / `clauton` from `claudio-runner`. — User selected "Patch claude-menu itself first to support -p / --detached / -e, then call clauto/clauton from claudio-runner".
+15. **Superpowers skill integration:** Expose task enqueueing and orchestrator invocation to `writing-plans` and `brainstorming` via `claudio-proxy` MCP tools, and update both skills in `~/c/agents-configs` so they can break specs/plans into multiple tasks themselves and call the orchestrator. — User: "Make sure the orchestrator can be called from the superpower skill implementation plan writer or the spec plan writer. Those skills should be able to break down their tasks into multiple tasks themselves. So as part of this plan, we need to update those skills".
 
 ## Design
 
@@ -127,6 +130,7 @@ Two new tables in `data/claudio.db`, plus one nullable column on `questions`:
   - `GET /api/projects` — known projects (from `tasks` ∪ `questions`) with status counts.
   - `GET /api/projects/{project}/graph` — unified `{ nodes: [...], edges: [...] }` where nodes are `task` or `question` and edges cover both `task_dependencies` and `asking_task → question` links.
   - `POST /api/tasks` — create `draft` task + queue orchestrator pass.
+  - `POST /api/tasks/batch` — atomically create multiple `draft` tasks with intra-batch and cross-project dependency links (`client_id` references resolved server-side, cycle-checked) and optionally queue an orchestrator pass (`run_orchestrator: true`).
   - `PATCH /api/tasks/{id}` — edit `title`/`prompt`, approve (`draft → queued`), resolve (`needs_review → done`), or cancel (`→ cancelled`).
   - `POST /api/tasks/{id}/dependencies` / `DELETE /api/dependencies/{id}` — add (cycle-checked, `422` on cycle) or delete an edge.
   - `POST /api/projects/{project}/orchestrate` — manually re-run orchestrator.
@@ -136,7 +140,13 @@ Two new tables in `data/claudio.db`, plus one nullable column on `questions`:
   - `POST /api/tasks/{id}/merged` — record `done` or `needs_review` + `error`.
   - `POST /api/projects/{project}/suggestions` — store orchestrator edges & titles.
 - **WebSocket (`/ws`):** reuses M1's socket, adding `task.created`, `task.updated`, `dependency.created`, `dependency.deleted`. Reconnect refetches full state.
-- **MCP (`claudio-proxy`):** reads `CLAUDIO_TASK_ID`, attaches it to `ask_question`, and adds `complete_task({ summary })`.
+- **MCP (`claudio-proxy`):** reads `CLAUDIO_TASK_ID`, attaches it to `ask_question`, and adds three tools:
+  - `complete_task({ summary })` — signals task completion from inside a running tmux session.
+  - `enqueue_tasks({ project, tasks: [{ client_id, title, prompt, depends_on }], run_orchestrator })` — lets skills (`writing-plans`, `brainstorming`) break a spec or plan into multiple `draft` tasks with known dependencies and optionally invoke the orchestrator to wire them against existing project tasks and open questions.
+  - `orchestrate_project({ project })` — triggers the dependency orchestrator for `project` (`POST /api/projects/{project}/orchestrate`) so any skill or session can request fresh dependency suggestions.
+- **Superpowers skills (`~/c/agents-configs`):**
+  - `skills/writing-plans/SKILL.md`: add an execution handoff option to enqueue the plan's tasks into Claudio (`enqueue_tasks` with intra-plan dependencies + `run_orchestrator: true`) so the user can review/approve the resulting DAG on iPhone/Mac and let `claudio-runner` execute them.
+  - `skills/brainstorming/SKILL.md`: when decomposing a spec into milestones/sub-projects (or after spec approval), allow enqueueing them as Claudio `draft` tasks via `enqueue_tasks` + orchestrator.
 - **CLI (`claudio`, built by `./activate`):** `claudio done [--summary "..."] [task-id]` and `claudio add <project> "<prompt>"`.
 
 ### 5. SwiftUI Graph UI (`ios/Sources/ClaudioCore` + `ios/Sources/Claudio`)
