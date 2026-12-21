@@ -354,6 +354,13 @@ type SuggestionsRequest struct {
 	Error         string            `json:"error,omitempty"`
 }
 
+// SuggestionsResult is what one orchestrator pass added, and the response of
+// POST /api/apps/{app}/suggestions.
+type SuggestionsResult struct {
+	Tasks        []Task       `json:"tasks"`
+	Dependencies []Dependency `json:"dependencies"`
+}
+
 // ClaimRequest is the body of POST /api/tasks/{id}/claim.
 type ClaimRequest struct {
 	RunnerMachine string `json:"runner_machine"`

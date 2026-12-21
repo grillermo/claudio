@@ -203,3 +203,60 @@ func (s *Store) queryProjects(where string, args ...any) ([]model.Project, error
 	}
 	return out, rows.Err()
 }
+
+// pass is one orchestrator pass being applied. Its Store is bound to the pass's transaction.
+type pass struct {
+	s       *Store
+	app     string
+	taskIDs map[string]int64 // client_id of a suggested task -> its id
+	res     model.SuggestionsResult
+}
+
+func newPass(s *Store, app string) *pass {
+	return &pass{s: s, app: app, taskIDs: map[string]int64{},
+		res: model.SuggestionsResult{Tasks: []model.Task{}, Dependencies: []model.Dependency{}}}
+}
+
+// addTask creates one suggested task.
+func (p *pass) addTask(st model.SuggestedTask) error {
+	t, err := p.s.insertTask(model.CreateTaskRequest{
+		App: p.app, Title: st.Title, Prompt: st.Prompt, Kind: st.Kind, PlanPath: st.PlanPath,
+	}, false)
+	if err != nil {
+		return fmt.Errorf("new task %q: %w", st.ClientID, err)
+	}
+	if st.ClientID != "" {
+		p.taskIDs[st.ClientID] = t.ID
+	}
+	p.res.Tasks = append(p.res.Tasks, t)
+	return nil
+}
+
+// addSuggestedEdge resolves the edge's client_ids and adds it, leaving out one that would
+// close a cycle.
+func (p *pass) addSuggestedEdge(e model.SuggestedEdge) error {
+	if e.FromClientID != "" {
+		e.FromID = p.taskIDs[e.FromClientID]
+	}
+	if e.ToClientID != "" {
+		e.ToID = p.taskIDs[e.ToClientID]
+	}
+	if e.FromID == 0 || e.ToID == 0 {
+		return nil
+	}
+	return p.addEdge(e, model.DepSourceOrchestrator)
+}
+
+func (p *pass) addEdge(e model.SuggestedEdge, source string) error {
+	dep, err := p.s.AddDependency(e.ToID, model.AddDependencyRequest{
+		DepKind: e.FromKind, DepID: e.FromID, Source: source, Reason: e.Reason,
+	})
+	if errors.Is(err, ErrCycle) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	p.res.Dependencies = append(p.res.Dependencies, dep)
+	return nil
+}

@@ -367,3 +367,14 @@ func TestListTasksEndpoint(t *testing.T) {
 		t.Fatalf("want 1 running task for pc, got %+v", list)
 	}
 }
+
+func TestRejectedSuggestionsAnswer422(t *testing.T) {
+	srv := newServer(t)
+	resp := post(t, srv.URL+"/api/apps/claudio/suggestions", model.SuggestionsRequest{
+		NewTasks: []model.SuggestedTask{{ClientID: "a", Title: "A", Prompt: "do a", Kind: "nonsense"}},
+	})
+	resp.Body.Close()
+	if resp.StatusCode != 422 {
+		t.Fatalf("want 422, got %d", resp.StatusCode)
+	}
+}

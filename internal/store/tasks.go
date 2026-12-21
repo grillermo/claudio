@@ -161,8 +161,28 @@ func (s *Store) columns(table string) (map[string]bool, error) {
 	return cols, rows.Err()
 }
 
-// CreateTask inserts a draft task and flags it for orchestrator review.
+// CreateTask adds a draft task and queues an orchestrator pass to place it.
 func (s *Store) CreateTask(req model.CreateTaskRequest) (model.Task, error) {
+	var task model.Task
+	err := s.inTx(func(tx *Store) error {
+		var err error
+		if task, err = tx.insertTask(req, true); err != nil {
+			return err
+		}
+		if err := tx.queueForApp(task.App); err != nil {
+			return fmt.Errorf("queue orchestrator for task %d: %w", task.ID, err)
+		}
+		return nil
+	})
+	if err != nil {
+		return model.Task{}, err
+	}
+	return task, nil
+}
+
+// insertTask validates and inserts a draft task. needsOrchestrator is false for a task the
+// orchestrator suggested itself: the pass that suggested it also placed it.
+func (s *Store) insertTask(req model.CreateTaskRequest, needsOrchestrator bool) (model.Task, error) {
 	req.App = strings.TrimSpace(req.App)
 	req.Prompt = strings.TrimSpace(req.Prompt)
 	req.Title = strings.TrimSpace(req.Title)
@@ -187,14 +207,11 @@ func (s *Store) CreateTask(req model.CreateTaskRequest) (model.Task, error) {
 	}
 	now := s.Now().UnixMilli()
 	res, err := s.db.Exec(`INSERT INTO tasks(app, project_id, kind, plan_path, title, prompt, status, orchestrator_needed, created_at)
-		VALUES(?,?,?,?,?,?,?,1,?)`, req.App, req.ProjectID, req.Kind, req.PlanPath, req.Title, req.Prompt, model.TaskStatusDraft, now)
+		VALUES(?,?,?,?,?,?,?,?,?)`, req.App, req.ProjectID, req.Kind, req.PlanPath, req.Title, req.Prompt, model.TaskStatusDraft, needsOrchestrator, now)
 	if err != nil {
 		return model.Task{}, err
 	}
 	id, _ := res.LastInsertId()
-	if err := s.queueForApp(req.App); err != nil {
-		return model.Task{}, fmt.Errorf("queue orchestrator for task %d: %w", id, err)
-	}
 	return s.GetTask(id)
 }
 
@@ -548,68 +565,87 @@ func (s *Store) MarkMerged(id int64, req model.MergedRequest) (model.Task, error
 	return s.GetTask(id)
 }
 
-// ApplySuggestions atomically saves newly decomposed draft tasks, optional title updates,
-// and non-cyclic orchestrator edges, then clears the orchestrator job/flag.
-func (s *Store) ApplySuggestions(app string, req model.SuggestionsRequest) ([]model.Task, []model.Dependency, error) {
+// ApplySuggestions applies one orchestrator pass in a single transaction and finishes its
+// job. A pass that reports an error, or whose suggestions are invalid, changes nothing but
+// fails the job; invalid ones also return ErrInvalidTask or ErrInvalidProject.
+func (s *Store) ApplySuggestions(app string, req model.SuggestionsRequest) (model.SuggestionsResult, error) {
 	if req.Error != "" {
-		_, _ = s.db.Exec(`UPDATE tasks SET orchestrator_needed=0, orchestrator_error=? WHERE app=? AND status='draft' AND orchestrator_needed=1`,
-			req.Error, app)
-		if req.JobID > 0 {
-			_, _ = s.FinishOrchestrateJob(req.JobID, req.Error)
-		}
-		return nil, nil, nil
+		return newPass(s, app).res, s.failPass(app, req.JobID, req.Error)
 	}
-	clientMap := map[string]int64{}
-	var createdTasks []model.Task
+	var res model.SuggestionsResult
+	err := s.inTx(func(tx *Store) error {
+		var err error
+		res, err = tx.applyPass(app, req)
+		return err
+	})
+	if errors.Is(err, ErrInvalidTask) || errors.Is(err, ErrInvalidProject) {
+		// The transaction rolled back. Without this the job would run again when its lease expires.
+		err = errors.Join(err, s.failPass(app, req.JobID, err.Error()))
+	}
+	if err != nil {
+		return newPass(s, app).res, err
+	}
+	return res, nil
+}
+
+// failPass records on the job and on the drafts that waited for it why the pass failed.
+func (s *Store) failPass(app string, jobID int64, errText string) error {
+	return s.inTx(func(tx *Store) error {
+		if err := tx.settleDrafts(app, errText); err != nil {
+			return err
+		}
+		return tx.finishPass(jobID, errText)
+	})
+}
+
+// finishPass ends the pass's job. An old runner may send no job_id, and a job may be gone.
+func (s *Store) finishPass(jobID int64, errText string) error {
+	if jobID == 0 {
+		return nil
+	}
+	if _, err := s.FinishOrchestrateJob(jobID, errText); err != nil && !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	return nil
+}
+
+// settleDrafts marks the app's waiting drafts as seen by the orchestrator, with errText when
+// the pass failed.
+func (s *Store) settleDrafts(app, errText string) error {
+	_, err := s.db.Exec(`UPDATE tasks SET orchestrator_needed=0, orchestrator_error=?
+		WHERE app=? AND status='draft' AND orchestrator_needed=1`, errText, app)
+	return err
+}
+
+// applyPass does the work of ApplySuggestions. It must run inside inTx.
+func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.SuggestionsResult, error) {
+	p := newPass(s, app)
 	for _, st := range req.NewTasks {
-		t, err := s.CreateTask(model.CreateTaskRequest{App: app, Title: st.Title, Prompt: st.Prompt})
-		if err != nil {
-			return nil, nil, err
+		if err := p.addTask(st); err != nil {
+			return p.res, err
 		}
-		_, _ = s.db.Exec(`UPDATE tasks SET orchestrator_needed=0 WHERE id=?`, t.ID)
-		t.OrchestratorNeeded = false
-		if st.ClientID != "" {
-			clientMap[st.ClientID] = t.ID
-		}
-		createdTasks = append(createdTasks, t)
 	}
-	if req.ReplaceTaskID != nil && len(createdTasks) > 0 {
+	if req.ReplaceTaskID != nil && len(p.res.Tasks) > 0 {
 		cancelled := model.TaskStatusCancelled
-		_, _ = s.UpdateTask(*req.ReplaceTaskID, model.UpdateTaskRequest{Status: &cancelled})
+		if _, err := s.UpdateTask(*req.ReplaceTaskID, model.UpdateTaskRequest{Status: &cancelled}); err != nil && !errors.Is(err, ErrNotFound) {
+			return p.res, err
+		}
 	}
 	for id, title := range req.Titles {
-		t := title
-		_, _ = s.UpdateTask(id, model.UpdateTaskRequest{Title: &t})
+		title := title
+		if _, err := s.UpdateTask(id, model.UpdateTaskRequest{Title: &title}); err != nil && !errors.Is(err, ErrNotFound) {
+			return p.res, err
+		}
 	}
-	var createdEdges []model.Dependency
 	for _, e := range req.Edges {
-		fromID := e.FromID
-		if e.FromClientID != "" {
-			fromID = clientMap[e.FromClientID]
+		if err := p.addSuggestedEdge(e); err != nil {
+			return p.res, err
 		}
-		toID := e.ToID
-		if e.ToClientID != "" {
-			toID = clientMap[e.ToClientID]
-		}
-		if fromID == 0 || toID == 0 {
-			continue
-		}
-		dep, err := s.AddDependency(toID, model.AddDependencyRequest{
-			DepKind: e.FromKind, DepID: fromID, Source: model.DepSourceOrchestrator, Reason: e.Reason,
-		})
-		if errors.Is(err, ErrCycle) {
-			continue
-		}
-		if err != nil {
-			return createdTasks, createdEdges, err
-		}
-		createdEdges = append(createdEdges, dep)
 	}
-	_, _ = s.db.Exec(`UPDATE tasks SET orchestrator_needed=0, orchestrator_error='' WHERE app=? AND status='draft' AND orchestrator_needed=1`, app)
-	if req.JobID > 0 {
-		_, _ = s.FinishOrchestrateJob(req.JobID, "")
+	if err := s.settleDrafts(app, ""); err != nil {
+		return p.res, err
 	}
-	return createdTasks, createdEdges, nil
+	return p.res, s.finishPass(req.JobID, "")
 }
 
 // ListApps returns every app that has tasks or questions, with status counts.

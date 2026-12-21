@@ -79,3 +79,47 @@ func TestInTxCommitsWhenFnReturnsNil(t *testing.T) {
 		t.Fatalf("want the task committed, got %+v", ts)
 	}
 }
+
+func TestApplySuggestionsStoresKindAndPlanPathWithoutQueueingAnotherPass(t *testing.T) {
+	s, _ := newStore(t)
+	job, _ := s.QueueOrchestrate("claudio", model.OrchestrateRequest{DocumentPath: "docs/spec.md"})
+	res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{JobID: job.ID, NewTasks: []model.SuggestedTask{
+		{ClientID: "a", Title: "Write plan 1", Prompt: "write", Kind: model.TaskKindPlan, PlanPath: "docs/p1.md"},
+		{ClientID: "b", Title: "Old format", Prompt: "do b"},
+	}})
+	if err != nil || len(res.Tasks) != 2 {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	plan, old := res.Tasks[0], res.Tasks[1]
+	if plan.Kind != model.TaskKindPlan || plan.PlanPath != "docs/p1.md" || plan.OrchestratorNeeded || plan.Status != model.TaskStatusDraft {
+		t.Fatalf("plan: %+v", plan)
+	}
+	if old.Kind != model.TaskKindTask || old.PlanPath != "" || old.ProjectID != nil || old.OrchestratorNeeded {
+		t.Fatalf("old format: %+v", old)
+	}
+	jobs, _ := s.ListOrchestrateJobs()
+	if len(jobs) != 1 || jobs[0].Status != model.OrchestrateDone {
+		t.Fatalf("want only the finished job, got %+v", jobs)
+	}
+}
+
+func TestARejectedPassChangesNothingAndFailsItsJob(t *testing.T) {
+	s, _ := newStore(t)
+	draft := addTask(t, s, model.CreateTaskRequest{Title: "mine"})
+	job, _ := s.NextOrchestrateJob()
+	res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{JobID: job.ID, NewTasks: []model.SuggestedTask{
+		{ClientID: "a", Title: "Fine", Prompt: "do a"},
+		{ClientID: "b", Title: "Bad", Prompt: "do b", Kind: "nonsense"},
+	}})
+	if !errors.Is(err, ErrInvalidTask) || len(res.Tasks) != 0 {
+		t.Fatalf("want ErrInvalidTask and no tasks, got %+v, %v", res, err)
+	}
+	ts, _ := s.ListTasks("", "")
+	if len(ts) != 1 || ts[0].ID != draft.ID || ts[0].OrchestratorNeeded || ts[0].OrchestratorError == "" {
+		t.Fatalf("want only the draft, carrying the error, got %+v", ts)
+	}
+	failed, _ := s.GetOrchestrateJob(job.ID)
+	if failed.Status != model.OrchestrateFailed || failed.Error == "" {
+		t.Fatalf("job: %+v", failed)
+	}
+}
