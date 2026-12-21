@@ -216,6 +216,64 @@ func (s *Store) finalTask(projectID int64) (*model.Task, error) {
 	return &ts[0], nil
 }
 
+const finalTaskTitle = "Integrate, deploy and notify"
+
+// finalTaskPrompt is the prompt of a final task the orchestrator left out.
+func finalTaskPrompt(p model.Project) string {
+	spec := ""
+	if p.SpecPath != "" {
+		spec = " Its spec is " + p.SpecPath + "."
+	}
+	return fmt.Sprintf(`Final task of the project %q in the app %s.%s Every other task of the project is merged into main, and this branch starts from it.
+
+1. Run the app's tests and checks. Fix trivial integration breaks and commit them; for anything bigger, use ask_question.
+2. Deploy the app the way it ships: read its README, CLAUDE.md and scripts (for example the deploy-ios skill or ./deploy for an iOS app, ./activate and ./serve for a server, git-sync for the macmini). Start or restart its servers and check that they answer.
+3. Send an ntfy notification (the ntfy skill) that says what is new and how to try it.
+
+You run unattended in your own worktree and the runner merges it: commit and leave a clean tree, do not merge, do not run finishing-a-development-branch, and do not call orchestrate_app or orchestrate_project. When you are done, call complete_task with a summary of what is new and how to try it.`,
+		p.Title, p.App, spec)
+}
+
+// wireFinalTask makes a project's final task wait for every other task of the project that is
+// not cancelled, and for no cancelled one. It does nothing when there is no final task, or
+// once it has started. reasons, by task id, explains the new edges. An edge that would close
+// a cycle is returned in cyclic.
+func (s *Store) wireFinalTask(projectID int64, reasons map[int64]string) (added []model.Dependency, cyclic []model.SkippedEdge, err error) {
+	final, err := s.finalTask(projectID)
+	if err != nil || final == nil || !canStillWait(*final) {
+		return nil, nil, err
+	}
+	if _, err := s.db.Exec(`DELETE FROM task_dependencies WHERE task_id=? AND dep_kind='task'
+		AND dep_id IN (SELECT id FROM tasks WHERE project_id=? AND status='cancelled')`, final.ID, projectID); err != nil {
+		return nil, nil, err
+	}
+	missing, err := s.queryTasks(`WHERE t.project_id=? AND t.id!=? AND t.status!='cancelled'
+		AND NOT EXISTS (SELECT 1 FROM task_dependencies d WHERE d.task_id=? AND d.dep_kind='task' AND d.dep_id=t.id)
+		ORDER BY t.id ASC`, projectID, final.ID, final.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, t := range missing {
+		reason := reasons[t.ID]
+		if reason == "" {
+			reason = "The final task waits for the rest of the project"
+		}
+		dep, err := s.AddDependency(final.ID, model.AddDependencyRequest{
+			DepKind: model.DepKindTask, DepID: t.ID, Source: model.DepSourceOrchestrator, Reason: reason,
+		})
+		if errors.Is(err, ErrCycle) {
+			cyclic = append(cyclic, model.SkippedEdge{Why: err.Error(), SuggestedEdge: model.SuggestedEdge{
+				FromKind: model.DepKindTask, FromID: t.ID, ToID: final.ID, Reason: reason}})
+			continue
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		added = append(added, dep)
+	}
+	return added, cyclic, nil
+}
+
 // canStillJoin reports whether a task can be added to a project: it is not done, and its
 // final task has not started, so that task can still be made to wait for the new one.
 func (s *Store) canStillJoin(projectID int64) (bool, error) {
@@ -238,11 +296,13 @@ type pass struct {
 	started     map[string]int64 // title of a project this pass started -> its id
 	links       map[int64]int64  // project this pass started -> linked_project_id, 0 when none
 	specProject *int64           // the project the request's spec turned into, if it has one
+	joined      []int64          // projects that got a task, in order
+	reasons     map[int64]string // new task -> why it was placed where it is
 	res         model.SuggestionsResult
 }
 
 func newPass(s *Store, app string) *pass {
-	return &pass{s: s, app: app, taskIDs: map[string]int64{}, started: map[string]int64{}, links: map[int64]int64{},
+	return &pass{s: s, app: app, taskIDs: map[string]int64{}, started: map[string]int64{}, links: map[int64]int64{}, reasons: map[int64]string{},
 		res: model.SuggestionsResult{Projects: []model.Project{}, Tasks: []model.Task{}, Dependencies: []model.Dependency{}, SkippedEdges: []model.SkippedEdge{}}}
 }
 
@@ -370,6 +430,21 @@ func (p *pass) addTask(st model.SuggestedTask) error {
 	if err != nil {
 		return fmt.Errorf("new task %q: %w", st.ClientID, err)
 	}
+	if projectID != nil && !slices.Contains(p.joined, *projectID) {
+		p.joined = append(p.joined, *projectID)
+	}
+	if projectID != nil && st.Kind == model.TaskKindDeploy {
+		final, err := p.s.finalTask(*projectID)
+		if err != nil {
+			return err
+		}
+		if final != nil { // a project has one final task: this one is folded into it
+			if st.ClientID != "" {
+				p.taskIDs[st.ClientID] = final.ID
+			}
+			return nil
+		}
+	}
 	t, err := p.s.insertTask(model.CreateTaskRequest{
 		App: p.app, ProjectID: projectID, Title: st.Title, Prompt: st.Prompt, Kind: st.Kind, PlanPath: st.PlanPath,
 	}, false)
@@ -379,7 +454,41 @@ func (p *pass) addTask(st model.SuggestedTask) error {
 	if st.ClientID != "" {
 		p.taskIDs[st.ClientID] = t.ID
 	}
+	if st.Placement != nil && strings.TrimSpace(st.Placement.Reason) != "" {
+		p.reasons[t.ID] = "Joined as " + st.Placement.Mode + ": " + strings.TrimSpace(st.Placement.Reason)
+	}
 	p.res.Tasks = append(p.res.Tasks, t)
+	return nil
+}
+
+// wireFinalTasks gives every project that got a task its final task, and makes that task wait
+// for all the others.
+func (p *pass) wireFinalTasks() error {
+	for _, id := range p.joined {
+		final, err := p.s.finalTask(id)
+		if err != nil {
+			return err
+		}
+		if final == nil {
+			proj, err := p.s.GetProject(id)
+			if err != nil {
+				return err
+			}
+			t, err := p.s.insertTask(model.CreateTaskRequest{
+				App: p.app, ProjectID: &id, Kind: model.TaskKindDeploy, Title: finalTaskTitle, Prompt: finalTaskPrompt(proj),
+			}, false)
+			if err != nil {
+				return err
+			}
+			p.res.Tasks = append(p.res.Tasks, t)
+		}
+		added, cyclic, err := p.s.wireFinalTask(id, p.reasons)
+		if err != nil {
+			return err
+		}
+		p.res.Dependencies = append(p.res.Dependencies, added...)
+		p.res.SkippedEdges = append(p.res.SkippedEdges, cyclic...)
+	}
 	return nil
 }
 
@@ -474,6 +583,9 @@ func (p *pass) edgeProblem(e model.SuggestedEdge) (string, error) {
 	}
 	if from.Status == model.TaskStatusCancelled {
 		return fmt.Sprintf("task %d is cancelled: nothing can wait for it", from.ID), nil
+	}
+	if from.Kind == model.TaskKindDeploy && from.ProjectID != nil && to.ProjectID != nil && *from.ProjectID == *to.ProjectID {
+		return fmt.Sprintf("task %d is the project's final task: the project's other tasks come before it", from.ID), nil
 	}
 	return "", nil
 }

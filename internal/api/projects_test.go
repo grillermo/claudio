@@ -75,7 +75,7 @@ func TestProjectRoutes(t *testing.T) {
 	}
 }
 
-// The server accepts the whole suggestions contract. Applying placement is a later plan.
+// The server accepts the whole suggestions contract.
 func TestSuggestionsAcceptPlacementFields(t *testing.T) {
 	srv := newServer(t)
 	resp, err := http.Post(srv.URL+"/api/apps/claudio/suggestions", "application/json", strings.NewReader(`{
@@ -98,7 +98,7 @@ func TestSuggestionsAcceptPlacementFields(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		t.Fatal(err)
 	}
-	if resp.StatusCode != 200 || len(out.Tasks) != 2 || len(out.Dependencies) != 1 {
+	if resp.StatusCode != 200 || len(out.Tasks) != 3 || len(out.Dependencies) != 3 { // plus the deploy task, which waits for both
 		t.Fatalf("status %d, %+v", resp.StatusCode, out)
 	}
 }

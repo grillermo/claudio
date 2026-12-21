@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -671,5 +672,155 @@ func TestDependencyLinkedOnlyJoinsAnOpenProject(t *testing.T) {
 		Placement: &model.Placement{Mode: model.PlacementDependency, LinkedProjectID: &f.live.ID, Reason: "x"}}}})
 	if err != nil || len(res.Projects) != 0 || res.Tasks[0].ProjectID == nil || *res.Tasks[0].ProjectID != f.live.ID {
 		t.Fatalf("%+v, %v", res, err)
+	}
+}
+
+func deployTasks(t *testing.T, s *Store, projectID int64) []model.Task {
+	t.Helper()
+	ts, err := s.queryTasks(`WHERE t.project_id=? AND t.kind='deploy' AND t.status!='cancelled' ORDER BY t.id`, projectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ts
+}
+
+// checkFinalTask fails unless the project has exactly one live deploy task and it waits on
+// exactly the given tasks.
+func checkFinalTask(t *testing.T, s *Store, projectID int64, want ...int64) model.Task {
+	t.Helper()
+	finals := deployTasks(t, s, projectID)
+	if len(finals) != 1 {
+		t.Fatalf("want one deploy task, got %+v", finals)
+	}
+	got := slices.Sorted(maps.Keys(waitsOn(t, s, finals[0].ID)))
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("the deploy task waits on %v, want %v", got, want)
+	}
+	return finals[0]
+}
+
+func TestANewProjectGetsAFinalTask(t *testing.T) {
+	s, _ := newStore(t)
+	res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
+		Project: &model.SuggestedProject{Title: "M8", SpecPath: "docs/m8.md"},
+		NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Title: "A", Prompt: "a"},
+			{ClientID: "b", Title: "B", Prompt: "b"},
+		},
+		Edges: []model.SuggestedEdge{{FromKind: "task", FromClientID: "a", ToClientID: "b", Reason: "b needs a"}},
+	})
+	if err != nil || len(res.Tasks) != 3 || len(res.Dependencies) != 3 {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	final := checkFinalTask(t, s, res.Projects[0].ID, res.Tasks[0].ID, res.Tasks[1].ID)
+	if final.ID != res.Tasks[2].ID || final.Status != model.TaskStatusDraft || final.OrchestratorNeeded || final.Title != finalTaskTitle {
+		t.Fatalf("final task: %+v", final)
+	}
+	for _, want := range []string{"M8", "docs/m8.md", "ntfy", "complete_task"} {
+		if !strings.Contains(final.Prompt, want) {
+			t.Errorf("the final task's prompt does not mention %q", want)
+		}
+	}
+}
+
+func TestTheOrchestratorsDeployTaskIsKeptAndASecondOneFolded(t *testing.T) {
+	s, _ := newStore(t)
+	place := &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "M8", Reason: "new"}
+	res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
+		NewTasks: []model.SuggestedTask{
+			{ClientID: "ship", Title: "Ship it", Prompt: "deploy my way", Kind: model.TaskKindDeploy, Placement: place},
+			{ClientID: "a", Title: "A", Prompt: "a", Placement: place},
+			{ClientID: "b", Title: "B", Prompt: "b", Placement: place},
+			{ClientID: "ship2", Title: "Ship again", Prompt: "twice", Kind: model.TaskKindDeploy, Placement: place},
+		},
+		Edges: []model.SuggestedEdge{{FromKind: "task", FromClientID: "a", ToClientID: "ship2", Reason: "ships a"}},
+	})
+	if err != nil || len(res.Tasks) != 3 || len(res.SkippedEdges) != 0 {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	final := checkFinalTask(t, s, res.Projects[0].ID, res.Tasks[1].ID, res.Tasks[2].ID)
+	if final.Prompt != "deploy my way" || waitsOn(t, s, final.ID)[res.Tasks[1].ID] != "ships a" {
+		t.Fatalf("want the first deploy task with the orchestrator's own edge, got %+v", final)
+	}
+}
+
+func TestTheFinalTaskIsRewiredWhenATaskJoins(t *testing.T) {
+	for _, status := range []string{model.TaskStatusDraft, model.TaskStatusQueued, ""} {
+		t.Run("final task "+status, func(t *testing.T) { // "": the project has none yet
+			s, _ := newStore(t)
+			p := newProject(t, s, "claudio", "Live")
+			running := addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID})
+			dropped := addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID})
+			setStatus(t, s, running.ID, model.TaskStatusRunning)
+			setStatus(t, s, dropped.ID, model.TaskStatusCancelled)
+			var final model.Task
+			if status != "" {
+				final = addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID, Kind: model.TaskKindDeploy})
+				setStatus(t, s, final.ID, status)
+			}
+			res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+				{ClientID: "a", Title: "A", Prompt: "a", Placement: &model.Placement{Mode: model.PlacementDependency, ProjectID: &p.ID, Reason: "Live needs it"}},
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := checkFinalTask(t, s, p.ID, running.ID, res.Tasks[0].ID)
+			if status != "" && got.ID != final.ID {
+				t.Fatalf("want the existing final task %d, got %d", final.ID, got.ID)
+			}
+			if reason := waitsOn(t, s, got.ID)[res.Tasks[0].ID]; reason != "Joined as dependency: Live needs it" {
+				t.Fatalf("the edge should carry the placement's reason, got %q", reason)
+			}
+		})
+	}
+}
+
+func TestNothingInAProjectWaitsForItsFinalTask(t *testing.T) {
+	s, _ := newStore(t)
+	p := newProject(t, s, "claudio", "Live")
+	work := addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID})
+	final := addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID, Kind: model.TaskKindDeploy})
+	res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
+		NewTasks: []model.SuggestedTask{{ClientID: "a", Title: "A", Prompt: "a",
+			Placement: &model.Placement{Mode: model.PlacementFollowUp, ProjectID: &p.ID, Reason: "after it ships"}}},
+		Edges: []model.SuggestedEdge{{FromKind: "task", FromID: final.ID, ToClientID: "a", Reason: "after it ships"}},
+	})
+	if err != nil || len(res.SkippedEdges) != 1 {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	checkFinalTask(t, s, p.ID, work.ID, res.Tasks[0].ID)
+}
+
+func TestTasksAddedOrCancelledByHandKeepTheFinalTaskWired(t *testing.T) {
+	s, _ := newStore(t)
+	p := newProject(t, s, "claudio", "Live")
+	first := addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID})
+	if finals := deployTasks(t, s, p.ID); len(finals) != 0 {
+		t.Fatalf("only the orchestrator starts a final task, got %+v", finals)
+	}
+	final := addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID, Kind: model.TaskKindDeploy})
+	second := addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID})
+	checkFinalTask(t, s, p.ID, first.ID, second.ID)
+
+	if _, err := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "again", ProjectID: &p.ID, Kind: model.TaskKindDeploy}); !errors.Is(err, ErrInvalidTask) {
+		t.Fatalf("want ErrInvalidTask for a second final task, got %v", err)
+	}
+
+	cancelled, draft, queued := model.TaskStatusCancelled, model.TaskStatusDraft, model.TaskStatusQueued
+	s.UpdateTask(second.ID, model.UpdateTaskRequest{Status: &cancelled})
+	checkFinalTask(t, s, p.ID, first.ID)
+	s.UpdateTask(second.ID, model.UpdateTaskRequest{Status: &draft})
+	checkFinalTask(t, s, p.ID, first.ID, second.ID)
+
+	// A cancelled task no longer holds the final task back.
+	s.UpdateTask(second.ID, model.UpdateTaskRequest{Status: &cancelled})
+	s.UpdateTask(final.ID, model.UpdateTaskRequest{Status: &queued})
+	if ready, _ := s.NextReadyTask(); ready != nil {
+		t.Fatalf("the final task must wait for task %d, got %+v", first.ID, ready)
+	}
+	setStatus(t, s, first.ID, model.TaskStatusDone)
+	if ready, _ := s.NextReadyTask(); ready == nil || ready.ID != final.ID {
+		t.Fatalf("want the final task ready, got %+v", ready)
 	}
 }

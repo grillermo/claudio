@@ -172,7 +172,11 @@ func (s *Store) CreateTask(req model.CreateTaskRequest) (model.Task, error) {
 		if err := tx.queueForApp(task.App); err != nil {
 			return fmt.Errorf("queue orchestrator for task %d: %w", task.ID, err)
 		}
-		return nil
+		if task.ProjectID == nil {
+			return nil
+		}
+		_, _, err = tx.wireFinalTask(*task.ProjectID, nil)
+		return err
 	})
 	if err != nil {
 		return model.Task{}, err
@@ -203,6 +207,15 @@ func (s *Store) insertTask(req model.CreateTaskRequest, needsOrchestrator bool) 
 	if req.ProjectID != nil {
 		if err := s.checkProjectInApp(*req.ProjectID, req.App); err != nil {
 			return model.Task{}, fmt.Errorf("%w: project_id: %v", ErrInvalidTask, err)
+		}
+		if req.Kind == model.TaskKindDeploy {
+			final, err := s.finalTask(*req.ProjectID)
+			if err != nil {
+				return model.Task{}, err
+			}
+			if final != nil {
+				return model.Task{}, fmt.Errorf("%w: project %d already has a deploy task, %d", ErrInvalidTask, *req.ProjectID, final.ID)
+			}
 		}
 	}
 	now := s.Now().UnixMilli()
@@ -293,6 +306,12 @@ func (s *Store) UpdateTask(id int64, req model.UpdateTaskRequest) (model.Task, e
 		title, prompt, status, completedAt, id)
 	if err != nil {
 		return model.Task{}, err
+	}
+	if cur.ProjectID != nil && (status == model.TaskStatusCancelled) != (cur.Status == model.TaskStatusCancelled) {
+		// The project's final task waits for everything that is not cancelled.
+		if _, _, err := s.wireFinalTask(*cur.ProjectID, nil); err != nil {
+			return model.Task{}, err
+		}
 	}
 	return s.GetTask(id)
 }
@@ -690,6 +709,9 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 		if err := p.addPlanEdge(st); err != nil {
 			return p.res, err
 		}
+	}
+	if err := p.wireFinalTasks(); err != nil {
+		return p.res, err
 	}
 	if err := s.recordSkippedEdges(req.JobID, p.res.SkippedEdges); err != nil {
 		return p.res, err
