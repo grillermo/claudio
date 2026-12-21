@@ -360,8 +360,8 @@ func (p *pass) startProject(req model.CreateProjectRequest) (*int64, error) {
 func (p *pass) place(st model.SuggestedTask) (*int64, error) {
 	pl := st.Placement
 	if pl == nil {
-		if p.specProject == nil && p.replaced != nil {
-			return p.replaced.ProjectID, nil
+		if p.specProject == nil && p.replaced != nil && p.replaced.ProjectID != nil {
+			return p.joinOrFollowUp(*p.replaced.ProjectID, "")
 		}
 		return p.specProject, nil
 	}
@@ -396,23 +396,29 @@ func (p *pass) place(st model.SuggestedTask) (*int64, error) {
 		if proj.App != p.app {
 			return nil, fmt.Errorf("%w: placement: project %d belongs to %s, not %s", ErrInvalidTask, *target, proj.App, p.app)
 		}
-		open, err := p.s.canStillJoin(*target)
+		return p.joinOrFollowUp(*target, title)
+	}
+	return nil, fmt.Errorf("%w: placement mode must be independent, dependency or follow_up, got %q", ErrInvalidTask, pl.Mode)
+}
+
+// joinOrFollowUp returns the project when it can still take a task, else a new project linked
+// to it, titled title or "Follow-up to <its title>".
+func (p *pass) joinOrFollowUp(target int64, title string) (*int64, error) {
+	open, err := p.s.canStillJoin(target)
+	if err != nil {
+		return nil, err
+	}
+	if open {
+		return &target, nil
+	}
+	if title == "" {
+		old, err := p.s.GetProject(target)
 		if err != nil {
 			return nil, err
 		}
-		if open {
-			return target, nil
-		}
-		if title == "" {
-			old, err := p.s.GetProject(*target)
-			if err != nil {
-				return nil, err
-			}
-			title = "Follow-up to " + old.Title
-		}
-		return p.startProject(model.CreateProjectRequest{Title: title, LinkedProjectID: target})
+		title = "Follow-up to " + old.Title
 	}
-	return nil, fmt.Errorf("%w: placement mode must be independent, dependency or follow_up, got %q", ErrInvalidTask, pl.Mode)
+	return p.startProject(model.CreateProjectRequest{Title: title, LinkedProjectID: &target})
 }
 
 // loadProjects fills in the projects the pass started, as they are now that it is applied.
@@ -496,7 +502,8 @@ func (p *pass) cancelReplaced() error {
 }
 
 // handOverEdges moves the edges of the cancelled replaced draft to the new tasks. Left alone,
-// whatever waited for the draft would wait for a cancelled task forever.
+// whatever waited for the draft would wait for a cancelled task forever. An inherited edge goes
+// through the same guard rails as a suggested one.
 func (p *pass) handOverEdges() error {
 	edges, err := p.s.edgesOf(p.replaced.ID)
 	if err != nil {
@@ -506,50 +513,53 @@ func (p *pass) handOverEdges() error {
 		p.replaced.ID, p.replaced.ID); err != nil {
 		return err
 	}
-	// A deploy task's own edges are the project wiring's business: wiring re-adds what the
-	// project needs. Whatever else waited for a replaced deploy task is moved to the project's
-	// live deploy task once the pass has wired it.
-	var handed []model.Dependency
+	// A deploy task's edges move to the project's live deploy task once the pass has wired it,
+	// except its edges from its own project's tasks, which the wiring re-adds.
 	if p.replaced.Kind == model.TaskKindDeploy {
 		for _, d := range edges {
-			if d.DepKind == model.DepKindTask && d.DepID == p.replaced.ID {
+			if d.TaskID != p.replaced.ID {
+				p.orphans = append(p.orphans, d)
+				continue
+			}
+			inProject, err := p.inReplacedProject(d)
+			if err != nil {
+				return err
+			}
+			if !inProject {
 				p.orphans = append(p.orphans, d)
 			}
 		}
-	} else {
-		for _, d := range edges {
-			if d.TaskID != p.replaced.ID {
-				dependent, err := p.s.GetTask(d.TaskID)
-				if err != nil {
-					return err
-				}
-				if dependent.Kind == model.TaskKindDeploy && dependent.ProjectID != nil && p.replaced.ProjectID != nil && *dependent.ProjectID == *p.replaced.ProjectID {
-					continue
-				}
+		return nil
+	}
+	targets, err := p.handoverTargets()
+	if err != nil {
+		return err
+	}
+	for _, d := range edges {
+		if d.TaskID != p.replaced.ID {
+			// Nothing here makes the project's deploy task wait for a task: wiring does.
+			dependent, err := p.s.GetTask(d.TaskID)
+			if err != nil {
+				return err
 			}
-			handed = append(handed, d)
+			if dependent.Kind == model.TaskKindDeploy && sameProject(dependent.ProjectID, p.replaced.ProjectID) {
+				continue
+			}
 		}
-	}
-	// The new tasks, and the tasks they were folded into. A new deploy task waits for the
-	// others, and nothing waits for it.
-	var targets []int64
-	for _, t := range p.res.Tasks {
-		if t.Kind != model.TaskKindDeploy {
-			targets = append(targets, t.ID)
-		}
-	}
-	for _, id := range slices.Sorted(maps.Values(p.taskIDs)) {
-		if !slices.ContainsFunc(p.res.Tasks, func(t model.Task) bool { return t.ID == id }) && !slices.Contains(targets, id) {
-			targets = append(targets, id)
-		}
-	}
-	for _, target := range targets {
-		for _, d := range handed {
+		for _, target := range targets {
 			e := model.SuggestedEdge{FromKind: d.DepKind, FromID: d.DepID, ToID: d.TaskID, Reason: d.Reason}
 			if d.TaskID == p.replaced.ID {
 				e.ToID = target
 			} else {
 				e.FromID = target
+			}
+			why, err := p.edgeProblem(e)
+			if err != nil {
+				return err
+			}
+			if why != "" {
+				p.skip(e, why)
+				continue
 			}
 			if err := p.addEdge(e, d.Source); err != nil {
 				return err
@@ -559,23 +569,64 @@ func (p *pass) handOverEdges() error {
 	return nil
 }
 
-// moveOrphanedEdges makes whatever waited for the replaced deploy draft wait for the
-// project's live deploy task instead. It runs after the project is wired.
+func sameProject(a, b *int64) bool { return a != nil && b != nil && *a == *b }
+
+// inReplacedProject reports whether the task that an incoming edge of the replaced draft comes
+// from belongs to the draft's project. A question never does.
+func (p *pass) inReplacedProject(d model.Dependency) (bool, error) {
+	if d.DepKind != model.DepKindTask {
+		return false, nil
+	}
+	from, err := p.s.GetTask(d.DepID)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	return err == nil && sameProject(from.ProjectID, p.replaced.ProjectID), err
+}
+
+// handoverTargets returns the tasks that inherit the replaced draft's edges: the pass's new
+// tasks, and the tasks they were folded into (an existing deploy task, which the pass did not
+// create). A deploy task that the pass did create is left out: it waits for the others, and
+// nothing waits for it.
+func (p *pass) handoverTargets() ([]int64, error) {
+	created := map[int64]bool{}
+	var targets []int64
+	for _, t := range p.res.Tasks {
+		created[t.ID] = true
+		if t.Kind != model.TaskKindDeploy {
+			targets = append(targets, t.ID)
+		}
+	}
+	for _, id := range slices.Sorted(maps.Values(p.taskIDs)) {
+		if !created[id] {
+			targets = append(targets, id)
+			created[id] = true
+		}
+	}
+	return targets, nil
+}
+
+// moveOrphanedEdges gives the project's live deploy task the edges of the replaced deploy
+// draft: the tasks that waited for it, and what it waited for outside its project, questions
+// included. It runs after the project is wired.
 func (p *pass) moveOrphanedEdges() error {
 	for _, d := range p.orphans {
-		e := model.SuggestedEdge{FromKind: model.DepKindTask, ToID: d.TaskID, Reason: d.Reason}
+		e := model.SuggestedEdge{FromKind: d.DepKind, FromID: d.DepID, ToID: d.TaskID, Reason: d.Reason}
+		var final *model.Task
 		if p.replaced.ProjectID != nil {
-			final, err := p.s.finalTask(*p.replaced.ProjectID)
-			if err != nil {
+			var err error
+			if final, err = p.s.finalTask(*p.replaced.ProjectID); err != nil {
 				return err
 			}
-			if final != nil {
-				e.FromID = final.ID
-			}
 		}
-		if e.FromID == 0 {
-			p.skip(e, "the project has no live deploy task to wait for")
+		if final == nil {
+			p.skip(e, "the project has no live deploy task to take this edge")
 			continue
+		}
+		if d.TaskID == p.replaced.ID {
+			e.ToID = final.ID
+		} else {
+			e.FromID = final.ID
 		}
 		why, err := p.edgeProblem(e)
 		if err != nil {

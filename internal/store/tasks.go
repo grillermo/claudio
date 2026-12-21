@@ -746,7 +746,7 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 			return p.res, err
 		}
 	}
-	if req.ReplaceTaskID != nil {
+	if req.ReplaceTaskID != nil && len(req.NewTasks) > 0 { // with nothing to place there is nothing to replace
 		if err := p.loadReplaced(*req.ReplaceTaskID); err != nil {
 			return p.res, err
 		}
@@ -807,7 +807,8 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 	// The orchestrator places one draft per pass, and a spec's pass may place none. The app's
 	// other drafts without a project then wait for the next pass. A pass that was only asked to
 	// place drafts and placed none is not repeated.
-	keepWaiting := job.DocumentPath != "" || p.replaced != nil && len(p.joined) > 0
+	placedOne := p.replaced != nil && p.replaced.ProjectID == nil && p.replaced.OrchestratorNeeded && len(p.joined) > 0
+	keepWaiting := job.DocumentPath != "" || placedOne
 	if err := s.settleDrafts(app, job, "", keepWaiting); err != nil {
 		return p.res, err
 	}
