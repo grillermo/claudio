@@ -96,3 +96,18 @@
 - **Server URL:** `http://100.113.180.3:4610` (Caddy Tailscale listener on `macmini` added in `~/c/server` `ee9572c`; ATS fix `51ca824` dropped `NSAllowsLocalNetworking` so `NSAllowsArbitraryLoads` allows Tailscale HTTP).
 - **Multiple-choice card (#5):** PC `clauto` asked `"Which color do you prefer? Red or Blue?"`; answered `Blue` (`source: "app"`) from Claudio 0.1.2 on iPhone → PC session unblocked and printed `Blue`.
 - **Free-text card (#6):** PC `clauto` asked favorite snack with empty options array; answered `"pizza"` (`source: "app"`) from Claudio 0.1.2 on iPhone over 4G + Tailscale → PC session unblocked and printed `pizza`.
+
+---
+
+## M2 — APNs Notifications on iPhone (iOS app 0.1.3, 2026-12-20)
+
+**Result: PASS**
+
+- **Server:** `claudio-server` on `macmini` with APNs enabled (`topic=com.grillermo.claudio`, `key=ZQN8A3V6RV`, `.env` loaded via `serve_load_env`).
+- **App build:** Claudio `0.1.3` (build 4, tag `claudio-ota-v0.1.3`) deployed via `./deploy --yes` on `immunemac` with `aps-environment = production`.
+- **Device registration:** Installed on iPhone, granted Notifications permission, verified SQLite row on `macmini` (`production | ios | 816e9dc3…`).
+- **Attention levels verified:**
+  - `silent` (`#11`): no banner, no sound, no push sent.
+  - `badge` (`#12`): no banner, no sound, Home Screen icon badge updated quietly to **2** (APNs 200 OK).
+  - `buzz` (`#13`, `#14`): banner + sound/vibration with title, `claudio · pc` subtitle, body, and incremented badge (**3**, **4**); tapping `#14` deep-linked directly to the `#14` card in Claudio.
+- **Terminal badge clear:** Answered `#11`–`#14` via `POST /api/questions/{id}/answer` (`source: "terminal"`); open count dropped to `0` and the iPhone Home Screen badge cleared to **0** without opening the app.

@@ -162,3 +162,7 @@ Deviations from the original spec implemented in M1:
 2. **No 7-day timeout.** `ask_question` returns `pending: true` after 20 h (`MaxBlock = 20h`) and instructs Claude to re-call it, reattaching to the same cards under Claude Code's default ~28 h tool timeout.
 3. **"Stale" is computed on read.** The `status` column stores only `open` or `answered`; `stale` is computed when a session has no heartbeat for 2 minutes (`StaleAfter`).
 4. **Tables deferred.** `bundle_id` was dropped (the proxy waits on the IDs its own call returned); `messages`, `helper_runs`, and `devices` wait for M2 and M3.
+
+## M2 delivered (2026-12-20)
+
+M2 (APNs Notifications) is live on `macmini` (`claudio-server` with `sideshow/apns2`, `.p8` key `ZQN8A3V6RV`, dual sandbox/production routing, dead-token pruning, `.env` loaded via `serve_load_env`) and installed on iPhone (`Claudio 0.1.3`, build 4, `aps-environment = production`). Verified end-to-end on iPhone: `silent` (no push), `badge` (quiet badge update), `buzz` (banner + sound + deep-link straight to the card), and terminal-answer badge clearing to 0 without opening the app.
