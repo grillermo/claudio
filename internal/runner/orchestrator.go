@@ -272,8 +272,8 @@ func ParseOrchestratorOutput(stdout string, jobID int64) (model.SuggestionsReque
 
 // CheckSuggestions rejects orchestrator output that breaks the prompt's hard rules, so a bad pass
 // fails where the user can see it instead of wiring a broken graph. It checks what the runner
+// can see: the output itself and the app graph the pass was given. It returns every problem at once.
 // A rule added here must also be stated in orchestratorSystemPrompt, or the model walks into it.
-// It checks what the runner can see: the output itself and the app graph the pass was given. It returns every problem at once.
 func CheckSuggestions(req model.SuggestionsRequest, graph model.AppGraph) error {
 	var errs []error
 	fail := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
