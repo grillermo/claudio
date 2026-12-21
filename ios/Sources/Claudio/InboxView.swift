@@ -3,7 +3,7 @@ import ClaudioCore
 
 struct InboxView: View {
     private enum AppTab: Hashable {
-        case open, answered, settings
+        case open, projects, answered, settings
     }
 
     @Environment(InboxStore.self) private var store
@@ -21,6 +21,11 @@ struct InboxView: View {
                 }
             }
             .badge(store.open.count)
+            Tab("Projects", systemImage: "point.3.connected.trianglepath.dotted", value: AppTab.projects) {
+                NavigationStack {
+                    ProjectsView()
+                }
+            }
             Tab("Answered", systemImage: "checkmark.circle", value: AppTab.answered) {
                 NavigationStack {
                     QuestionList(questions: store.answered, empty: "Nothing answered yet")

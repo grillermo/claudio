@@ -1,0 +1,387 @@
+import SwiftUI
+import ClaudioCore
+
+struct GraphView: View {
+    private struct TaskSelection: Identifiable {
+        let id: Int64
+    }
+
+    @Environment(InboxStore.self) private var store
+
+    var project: String
+
+    @State private var direction: GraphDirection = .topBottom
+    @State private var scale: CGFloat = 1.0
+    @State private var lastScale: CGFloat = 1.0
+    @State private var offset: CGSize = .zero
+    @State private var lastOffset: CGSize = .zero
+
+    @State private var selectedTask: TaskSelection?
+    @State private var selectedQuestion: Question?
+    @State private var selectedEdge: PositionedEdge?
+    @State private var connectingForTaskID: Int64?
+    @State private var showingAddTask = false
+    @State private var orchestrating = false
+    @State private var errorAlert: String?
+
+    private var graph: ProjectGraph {
+        store.graphs[project] ?? ProjectGraph(project: project)
+    }
+
+    private var layout: GraphLayout {
+        (try? GraphLayout.compute(for: graph, direction: direction))
+            ?? GraphLayout(size: GraphSize(width: 0, height: 0), nodes: [], edges: [])
+    }
+
+    var body: some View {
+        Group {
+            if graph.nodes.isEmpty {
+                ContentUnavailableView {
+                    Label("No tasks yet", systemImage: "point.3.connected.trianglepath.dotted")
+                } description: {
+                    Text("Add a task to start building the graph for \(project).")
+                } actions: {
+                    Button("Add Task") {
+                        showingAddTask = true
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+            } else {
+                graphCanvas
+            }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let connectID = connectingForTaskID {
+                connectBanner(for: connectID)
+            }
+        }
+        .navigationTitle(project)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button {
+                    showingAddTask = true
+                } label: {
+                    Label("Add Task", systemImage: "plus")
+                }
+
+                Button {
+                    Task { await runOrchestrator() }
+                } label: {
+                    Label("Orchestrate", systemImage: "sparkles")
+                }
+                .disabled(orchestrating)
+
+                Button {
+                    direction = direction == .topBottom ? .leftRight : .topBottom
+                } label: {
+                    Label(
+                        direction == .topBottom ? "Switch to Left-Right" : "Switch to Top-Bottom",
+                        systemImage: direction == .topBottom ? "arrow.down.square" : "arrow.right.square"
+                    )
+                }
+
+                Button {
+                    resetViewport()
+                } label: {
+                    Label("Reset Zoom", systemImage: "viewfinder")
+                }
+            }
+        }
+        .task(id: project) {
+            try? await store.loadGraph(project: project)
+        }
+        .onDisappear {
+            if store.activeProject == project {
+                store.activeProject = nil
+            }
+        }
+        .sheet(item: $selectedTask) { selection in
+            TaskInspectorSheet(project: project, taskID: selection.id) { taskID in
+                connectingForTaskID = taskID
+            }
+        }
+        .sheet(item: $selectedQuestion) { question in
+            NavigationStack {
+                QuestionDetailView(question: question)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done") {
+                                selectedQuestion = nil
+                            }
+                        }
+                    }
+            }
+        }
+        .sheet(item: $selectedEdge) { edge in
+            EdgeDetailSheet(project: project, positionedEdge: edge, graph: graph)
+        }
+        .sheet(isPresented: $showingAddTask) {
+            AddTaskSheet(initialProject: project)
+        }
+        .alert(
+            "Error",
+            isPresented: Binding(
+                get: { errorAlert != nil },
+                set: { if !$0 { errorAlert = nil } }
+            )
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(errorAlert ?? "")
+        }
+    }
+
+    private var graphCanvas: some View {
+        let currentLayout = layout
+        let contentWidth = max(CGFloat(currentLayout.size.width), 1)
+        let contentHeight = max(CGFloat(currentLayout.size.height), 1)
+
+        return GeometryReader { proxy in
+            ZStack(alignment: .topLeading) {
+                Canvas { context, _ in
+                    drawEdges(in: &context, edges: currentLayout.edges)
+                }
+                .frame(width: contentWidth, height: contentHeight)
+                .contentShape(Rectangle())
+                .onTapGesture { location in
+                    guard connectingForTaskID == nil else { return }
+                    if let hit = currentLayout.edge(near: GraphPoint(x: location.x, y: location.y)) {
+                        selectedEdge = hit
+                    }
+                }
+
+                ForEach(currentLayout.nodes) { positionedNode in
+                    nodeCard(for: positionedNode)
+                        .position(
+                            x: CGFloat(positionedNode.center.x),
+                            y: CGFloat(positionedNode.center.y)
+                        )
+                }
+            }
+            .frame(width: contentWidth, height: contentHeight, alignment: .topLeading)
+            .scaleEffect(scale, anchor: .topLeading)
+            .offset(offset)
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+            .contentShape(Rectangle())
+            .clipped()
+            .gesture(panGesture)
+            .simultaneousGesture(zoomGesture)
+        }
+    }
+
+    private var panGesture: some Gesture {
+        DragGesture(minimumDistance: 6)
+            .onChanged { value in
+                offset = CGSize(
+                    width: lastOffset.width + value.translation.width,
+                    height: lastOffset.height + value.translation.height
+                )
+            }
+            .onEnded { _ in
+                lastOffset = offset
+            }
+    }
+
+    private var zoomGesture: some Gesture {
+        MagnifyGesture()
+            .onChanged { value in
+                scale = min(max(lastScale * value.magnification, 0.4), 2.0)
+            }
+            .onEnded { _ in
+                lastScale = scale
+            }
+    }
+
+    private func approveHandler(for taskID: Int64) -> (@MainActor () -> Void)? {
+        guard connectingForTaskID == nil else { return nil }
+        return {
+            Task { await approveTask(taskID) }
+        }
+    }
+
+    @ViewBuilder
+    private func nodeCard(for positionedNode: PositionedNode) -> some View {
+        switch (positionedNode.node.kind, positionedNode.node.task, positionedNode.node.question) {
+        case ("task", let task?, _):
+            TaskNodeCard(
+                task: task,
+                isSelected: selectedTask?.id == task.id || connectingForTaskID == task.id,
+                isConnectTarget: connectingForTaskID != nil && connectingForTaskID != task.id,
+                onApprove: approveHandler(for: task.id)
+            )
+            .onTapGesture {
+                handleNodeTap(kind: "task", id: task.id, question: nil)
+            }
+        case ("question", _, let question?):
+            QuestionNodeCard(
+                question: question,
+                isSelected: selectedQuestion?.id == question.id,
+                isConnectTarget: connectingForTaskID != nil
+            )
+            .onTapGesture {
+                handleNodeTap(kind: "question", id: question.id, question: question)
+            }
+        default:
+            EmptyView()
+        }
+    }
+
+    private func connectBanner(for taskID: Int64) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "link.badge.plus")
+                .foregroundStyle(.tint)
+            Text("Tap an upstream task or question for #\(taskID)")
+                .font(.subheadline.weight(.medium))
+                .lineLimit(2)
+            Spacer(minLength: 8)
+            Button("Cancel") {
+                connectingForTaskID = nil
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.regularMaterial)
+        .overlay(alignment: .bottom) {
+            Divider()
+        }
+    }
+
+    private func handleNodeTap(kind: String, id: Int64, question: Question?) {
+        if let targetTaskID = connectingForTaskID {
+            guard !(kind == "task" && id == targetTaskID) else { return }
+            connectingForTaskID = nil
+            Task {
+                do {
+                    try await store.addDependency(
+                        taskId: targetTaskID,
+                        project: project,
+                        depKind: kind,
+                        depId: id
+                    )
+                } catch {
+                    errorAlert = error.localizedDescription
+                }
+            }
+            return
+        }
+
+        if kind == "task" {
+            selectedTask = TaskSelection(id: id)
+        } else if kind == "question", let question {
+            selectedQuestion = question
+        }
+    }
+
+    private func approveTask(_ taskID: Int64) async {
+        do {
+            try await store.updateTask(taskID, project: project, status: "queued")
+        } catch {
+            errorAlert = error.localizedDescription
+        }
+    }
+
+    private func runOrchestrator() async {
+        orchestrating = true
+        defer { orchestrating = false }
+        do {
+            try await store.orchestrate(project: project)
+        } catch {
+            errorAlert = error.localizedDescription
+        }
+    }
+
+    private func resetViewport() {
+        scale = 1.0
+        lastScale = 1.0
+        offset = .zero
+        lastOffset = .zero
+    }
+
+    private func drawEdges(in context: inout GraphicsContext, edges: [PositionedEdge]) {
+        for positionedEdge in edges {
+            let pts = positionedEdge.points.map { CGPoint(x: $0.x, y: $0.y) }
+            guard pts.count >= 2 else { continue }
+
+            let color = edgeColor(for: positionedEdge)
+            let style = edgeStrokeStyle(for: positionedEdge.edge)
+
+            var path = Path()
+            path.move(to: pts[0])
+            if pts.count == 2 {
+                path.addLine(to: pts[1])
+            } else if pts.count == 3 {
+                path.addQuadCurve(to: pts[2], control: pts[1])
+            } else {
+                for index in 1..<(pts.count - 1) {
+                    let control = pts[index]
+                    if index < pts.count - 2 {
+                        let next = pts[index + 1]
+                        let mid = CGPoint(x: (control.x + next.x) / 2, y: (control.y + next.y) / 2)
+                        path.addQuadCurve(to: mid, control: control)
+                    } else {
+                        path.addQuadCurve(to: pts[pts.count - 1], control: control)
+                    }
+                }
+            }
+
+            context.stroke(path, with: .color(color), style: style)
+
+            if let arrow = arrowheadPath(points: pts, length: positionedEdge.edge.isAskedBy ? 7 : 9) {
+                context.fill(arrow, with: .color(color))
+            }
+        }
+    }
+
+    private func edgeColor(for positionedEdge: PositionedEdge) -> Color {
+        if positionedEdge.edge.isAskedBy {
+            return .secondary.opacity(0.6)
+        }
+        if positionedEdge.satisfied {
+            return .green
+        }
+        if positionedEdge.edge.fromKind == "question" {
+            return .orange
+        }
+        return .secondary
+    }
+
+    private func edgeStrokeStyle(for edge: GraphEdge) -> StrokeStyle {
+        if edge.isAskedBy {
+            return StrokeStyle(lineWidth: 1.25, lineCap: .round, lineJoin: .round, dash: [2, 4])
+        }
+        if edge.isOrchestrator {
+            return StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round, dash: [6, 4])
+        }
+        return StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
+    }
+
+    private func arrowheadPath(points: [CGPoint], length: CGFloat) -> Path? {
+        guard let tip = points.last else { return nil }
+        guard let prev = points.dropLast().last(where: { hypot(tip.x - $0.x, tip.y - $0.y) > 0.001 }) else {
+            return nil
+        }
+
+        let angle = atan2(tip.y - prev.y, tip.x - prev.x)
+        let spread: CGFloat = .pi / 6
+        let left = CGPoint(
+            x: tip.x - length * cos(angle - spread),
+            y: tip.y - length * sin(angle - spread)
+        )
+        let right = CGPoint(
+            x: tip.x - length * cos(angle + spread),
+            y: tip.y - length * sin(angle + spread)
+        )
+
+        var path = Path()
+        path.move(to: tip)
+        path.addLine(to: left)
+        path.addLine(to: right)
+        path.closeSubpath()
+        return path
+    }
+}
