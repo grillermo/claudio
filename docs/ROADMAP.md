@@ -110,7 +110,7 @@ Execute wave by wave (tasks in the same wave can run in parallel in isolated wor
 
 ---
 
-### Phase M8 — Apps, Projects &amp; Hands-Free Orchestrator Pipeline `[TODO]`
+### Phase M8 — Apps, Projects & Hands-Free Orchestrator Pipeline `[TODO]`
 - **Gap analysis (approved):** `docs/superpowers/specs/2026-12-21-orchestrator-pipeline-gaps.md`
 - Next: write the implementation plan(s) from its build order: apps vs projects, runner on the PC, single orchestrator call, server-enforced cap with one queued orchestrator, runner-aware skills, final integrate/deploy/notify task.
 
