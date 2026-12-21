@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"syscall"
+	"time"
 
 	"claudio/internal/runner"
 )
@@ -36,6 +37,9 @@ func main() {
 	clautoBin := flag.String("clauto", "clauto", "path to clauto executable")
 	clautonBin := flag.String("clauton", "clauton", "path to clauton executable")
 	modelName := flag.String("orchestrator-model", "sonnet", "model passed to clauto -p")
+	checkTimeout := flag.Duration("check-timeout", 10*time.Minute, "limit for an app's .claudio/check before a merge")
+	reapInterval := flag.Duration("reap-interval", 5*time.Minute, "how often to look for stuck task sessions (0 = never)")
+	idleTimeout := flag.Duration("idle-timeout", 45*time.Minute, "flag a task needs_review after its tmux session is idle this long (0 = only when it is gone)")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -48,8 +52,12 @@ func main() {
 		Machine:      *machine,
 		Slots:        *slots,
 		ClautonBin:   *clautonBin,
+		CheckTimeout: *checkTimeout,
+		ReapInterval: *reapInterval,
+		IdleTimeout:  *idleTimeout,
 	}
-	log.Printf("claudio-runner starting: machine=%s slots=%d apps=%s server=%s", *machine, *slots, *appsDir, *serverURL)
+	log.Printf("claudio-runner starting: machine=%s slots=%d apps=%s server=%s check-timeout=%s reap-interval=%s idle-timeout=%s",
+		*machine, *slots, *appsDir, *serverURL, *checkTimeout, *reapInterval, *idleTimeout)
 	if err := r.Run(ctx); err != nil && ctx.Err() == nil {
 		log.Fatalf("claudio-runner exited: %v", err)
 	}
