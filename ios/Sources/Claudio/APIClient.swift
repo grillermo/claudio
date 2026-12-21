@@ -51,18 +51,18 @@ struct APIClient: Sendable {
         try check(response, data)
     }
 
-    func projects() async throws -> [ProjectSummary] {
-        let (data, response) = try await URLSession.shared.data(from: baseURL.appending(path: "api/projects"))
+    func apps() async throws -> [AppSummary] {
+        let (data, response) = try await URLSession.shared.data(from: baseURL.appending(path: "api/apps"))
         try check(response, data)
-        return try JSON.decoder.decode([ProjectSummary].self, from: data)
+        return try JSON.decoder.decode([AppSummary].self, from: data)
     }
 
-    func projectGraph(project: String) async throws -> ProjectGraph {
+    func appGraph(app: String) async throws -> AppGraph {
         let (data, response) = try await URLSession.shared.data(
-            from: baseURL.appending(path: "api/projects").appending(component: project).appending(path: "graph")
+            from: baseURL.appending(path: "api/apps").appending(component: app).appending(path: "graph")
         )
         try check(response, data)
-        return try JSON.decoder.decode(ProjectGraph.self, from: data)
+        return try JSON.decoder.decode(AppGraph.self, from: data)
     }
 
     func createTask(_ body: CreateTaskRequest) async throws -> ClaudioTask {
@@ -95,8 +95,8 @@ struct APIClient: Sendable {
         try check(response, data)
     }
 
-    func orchestrate(project: String) async throws {
-        var req = URLRequest(url: baseURL.appending(path: "api/projects").appending(component: project).appending(path: "orchestrate"))
+    func orchestrate(app: String) async throws {
+        var req = URLRequest(url: baseURL.appending(path: "api/apps").appending(component: app).appending(path: "orchestrate"))
         req.httpMethod = "POST"
         let (data, response) = try await URLSession.shared.data(for: req)
         try check(response, data)

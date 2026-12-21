@@ -8,15 +8,15 @@ import Observation
 final class InboxStore {
     var open: [Question] = []
     var answered: [Question] = []
-    var projects: [ProjectSummary] = []
-    var graphs: [String: ProjectGraph] = [:]
-    var activeProject: String?
+    var apps: [AppSummary] = []
+    var graphs: [String: AppGraph] = [:]
+    var activeApp: String?
     var connected = false
     var lastError: String?
     var serverURL: URL
 
-    @ObservationIgnored private var projectSyncTask: Task<Void, Never>?
-    @ObservationIgnored private var projectsGen: UInt64 = 0
+    @ObservationIgnored private var appSyncTask: Task<Void, Never>?
+    @ObservationIgnored private var appsGen: UInt64 = 0
     @ObservationIgnored private var graphGen: [String: UInt64] = [:]
 
     init(serverURL: URL) {
@@ -27,7 +27,7 @@ final class InboxStore {
 
     /// Runs until the task is cancelled: fetch everything, follow events, reconnect after 2 s.
     func run() async {
-        defer { projectSyncTask?.cancel() }
+        defer { appSyncTask?.cancel() }
         while !Task.isCancelled {
             do {
                 try await refresh()
@@ -44,18 +44,18 @@ final class InboxStore {
     }
 
     func refresh() async throws {
-        projectSyncTask?.cancel()
-        let pGen = nextProjectsGen()
+        appSyncTask?.cancel()
+        let pGen = nextAppsGen()
         async let o = client.questions(status: "open")
         async let a = client.questions(status: "answered")
-        async let p = client.projects()
-        let (openList, answeredList, projectList) = try await (o, a, p)
+        async let p = client.apps()
+        let (openList, answeredList, appList) = try await (o, a, p)
         open = openList
         answered = answeredList
-        setProjects(projectList, generation: pGen)
-        if let proj = activeProject {
+        setApps(appList, generation: pGen)
+        if let proj = activeApp {
             let gGen = nextGraphGen(for: proj)
-            if let g = try? await client.projectGraph(project: proj) {
+            if let g = try? await client.appGraph(app: proj) {
                 setGraph(g, for: proj, generation: gGen)
             }
         }
@@ -97,73 +97,73 @@ final class InboxStore {
         if let q = event.question {
             apply(q)
         }
-        // Any task, dependency, or question event may affect project counts and the open graph.
+        // Any task, dependency, or question event may affect app counts and the open graph.
         if event.task != nil || event.dependency != nil || event.question != nil {
-            scheduleProjectSync()
+            scheduleAppSync()
         }
     }
 
-    func loadGraph(project: String) async throws {
-        activeProject = project
-        let gGen = nextGraphGen(for: project)
-        let graph = try await client.projectGraph(project: project)
-        setGraph(graph, for: project, generation: gGen)
+    func loadGraph(app: String) async throws {
+        activeApp = app
+        let gGen = nextGraphGen(for: app)
+        let graph = try await client.appGraph(app: app)
+        setGraph(graph, for: app, generation: gGen)
     }
 
-    func createTask(project: String, title: String?, prompt: String) async throws -> ClaudioTask {
-        let t = try await client.createTask(CreateTaskRequest(project: project, title: title, prompt: prompt))
-        try? await refreshProject(project)
+    func createTask(app: String, title: String?, prompt: String) async throws -> ClaudioTask {
+        let t = try await client.createTask(CreateTaskRequest(app: app, title: title, prompt: prompt))
+        try? await refreshApp(app)
         return t
     }
 
-    func updateTask(_ id: Int64, project: String, title: String? = nil, prompt: String? = nil, status: String? = nil) async throws {
+    func updateTask(_ id: Int64, app: String, title: String? = nil, prompt: String? = nil, status: String? = nil) async throws {
         _ = try await client.updateTask(id, UpdateTaskRequest(title: title, prompt: prompt, status: status))
-        try? await refreshProject(project)
+        try? await refreshApp(app)
     }
 
-    func deleteTask(_ id: Int64, project: String) async throws {
+    func deleteTask(_ id: Int64, app: String) async throws {
         try await client.deleteTask(id)
-        try? await refreshProject(project)
+        try? await refreshApp(app)
     }
 
-    func completeTask(_ id: Int64, project: String, summary: String? = nil) async throws {
+    func completeTask(_ id: Int64, app: String, summary: String? = nil) async throws {
         _ = try await client.completeTask(id, summary: summary)
-        try? await refreshProject(project)
+        try? await refreshApp(app)
     }
 
-    func addDependency(taskId: Int64, project: String, depKind: String, depId: Int64, reason: String? = nil) async throws {
+    func addDependency(taskId: Int64, app: String, depKind: String, depId: Int64, reason: String? = nil) async throws {
         _ = try await client.addDependency(taskId: taskId, AddDependencyRequest(depKind: depKind, depId: depId, source: "user", reason: reason))
-        try? await refreshProject(project)
+        try? await refreshApp(app)
     }
 
-    func deleteDependency(_ id: Int64, project: String) async throws {
+    func deleteDependency(_ id: Int64, app: String) async throws {
         try await client.deleteDependency(id)
-        try? await refreshProject(project)
+        try? await refreshApp(app)
     }
 
-    func orchestrate(project: String) async throws {
-        try await client.orchestrate(project: project)
+    func orchestrate(app: String) async throws {
+        try await client.orchestrate(app: app)
     }
 
-    private func scheduleProjectSync() {
-        projectSyncTask?.cancel()
-        projectSyncTask = Task { [weak self] in
+    private func scheduleAppSync() {
+        appSyncTask?.cancel()
+        appSyncTask = Task { [weak self] in
             // Coalesce rapid event bursts into a single parallel refresh.
             try? await Task.sleep(for: .milliseconds(100))
             guard let self, !Task.isCancelled else { return }
             let c = self.client
-            let proj = self.activeProject
-            let pGen = self.nextProjectsGen()
+            let proj = self.activeApp
+            let pGen = self.nextAppsGen()
             let gGen = proj.map { self.nextGraphGen(for: $0) }
-            async let refreshedProjects: [ProjectSummary]? = try? c.projects()
-            async let refreshedGraph: ProjectGraph? = {
+            async let refreshedApps: [AppSummary]? = try? c.apps()
+            async let refreshedGraph: AppGraph? = {
                 guard let proj else { return nil }
-                return try? await c.projectGraph(project: proj)
+                return try? await c.appGraph(app: proj)
             }()
-            let (list, graph) = await (refreshedProjects, refreshedGraph)
+            let (list, graph) = await (refreshedApps, refreshedGraph)
             guard !Task.isCancelled else { return }
             if let list {
-                self.setProjects(list, generation: pGen)
+                self.setApps(list, generation: pGen)
             }
             if let proj, let graph, let gGen {
                 self.setGraph(graph, for: proj, generation: gGen)
@@ -171,35 +171,35 @@ final class InboxStore {
         }
     }
 
-    private func refreshProject(_ project: String) async throws {
-        projectSyncTask?.cancel()
-        let pGen = nextProjectsGen()
-        let gGen = nextGraphGen(for: project)
-        async let ps = client.projects()
-        async let g = client.projectGraph(project: project)
+    private func refreshApp(_ app: String) async throws {
+        appSyncTask?.cancel()
+        let pGen = nextAppsGen()
+        let gGen = nextGraphGen(for: app)
+        async let ps = client.apps()
+        async let g = client.appGraph(app: app)
         let (list, graph) = try await (ps, g)
-        setProjects(list, generation: pGen)
-        setGraph(graph, for: project, generation: gGen)
+        setApps(list, generation: pGen)
+        setGraph(graph, for: app, generation: gGen)
     }
 
-    private func setProjects(_ list: [ProjectSummary], generation: UInt64) {
-        guard generation == projectsGen else { return }
-        projects = list.sorted { $0.project.localizedCaseInsensitiveCompare($1.project) == .orderedAscending }
+    private func setApps(_ list: [AppSummary], generation: UInt64) {
+        guard generation == appsGen else { return }
+        apps = list.sorted { $0.app.localizedCaseInsensitiveCompare($1.app) == .orderedAscending }
     }
 
-    private func setGraph(_ graph: ProjectGraph, for project: String, generation: UInt64) {
-        guard generation == graphGen[project] else { return }
-        graphs[project] = graph
+    private func setGraph(_ graph: AppGraph, for app: String, generation: UInt64) {
+        guard generation == graphGen[app] else { return }
+        graphs[app] = graph
     }
 
-    private func nextProjectsGen() -> UInt64 {
-        projectsGen &+= 1
-        return projectsGen
+    private func nextAppsGen() -> UInt64 {
+        appsGen &+= 1
+        return appsGen
     }
 
-    private func nextGraphGen(for project: String) -> UInt64 {
-        let next = (graphGen[project] ?? 0) &+ 1
-        graphGen[project] = next
+    private func nextGraphGen(for app: String) -> UInt64 {
+        let next = (graphGen[app] ?? 0) &+ 1
+        graphGen[app] = next
         return next
     }
 

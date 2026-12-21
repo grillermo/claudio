@@ -2,15 +2,15 @@ import Foundation
 import Testing
 import ClaudioCore
 
-private func sampleGraph() -> ProjectGraph {
-    let t1 = ClaudioTask(id: 1, project: "claudio", title: "Backend", prompt: "API", status: "done")
-    let t2 = ClaudioTask(id: 2, project: "claudio", title: "Frontend", prompt: "UI", status: "queued")
-    let q1 = Question(id: 5, sessionId: "s1", machine: "pc", cwd: "/c/claudio", project: "claudio",
+private func sampleGraph() -> AppGraph {
+    let t1 = ClaudioTask(id: 1, app: "claudio", title: "Backend", prompt: "API", status: "done")
+    let t2 = ClaudioTask(id: 2, app: "claudio", title: "Frontend", prompt: "UI", status: "queued")
+    let q1 = Question(id: 5, sessionId: "s1", machine: "pc", cwd: "/c/claudio", app: "claudio",
                       question: "Dark mode?", header: "Theme", options: [], multiSelect: false,
                       summary: "", attention: "silent", status: "open", stale: false,
                       answer: nil, createdAt: .now, answeredAt: nil)
-    return ProjectGraph(
-        project: "claudio",
+    return AppGraph(
+        app: "claudio",
         nodes: [
             GraphNode(kind: "task", id: 1, task: t1),
             GraphNode(kind: "task", id: 2, task: t2),
@@ -59,20 +59,20 @@ private func sampleGraph() -> ProjectGraph {
 }
 
 @Test func emptyGraphProducesEmptyLayout() throws {
-    let layout = try GraphLayout.compute(for: ProjectGraph(project: "empty"))
+    let layout = try GraphLayout.compute(for: AppGraph(app: "empty"))
     #expect(layout.nodes.isEmpty && layout.edges.isEmpty)
     #expect(layout.size == GraphSize(width: 0, height: 0))
 }
 
 @Test func askedByEdgesAreSatisfiedAndSkippedByHitTest() throws {
-    let t1 = ClaudioTask(id: 1, project: "claudio", title: "Backend", prompt: "API", status: "running")
-    let q5 = Question(id: 5, sessionId: "s1", machine: "pc", cwd: "/c/claudio", project: "claudio",
+    let t1 = ClaudioTask(id: 1, app: "claudio", title: "Backend", prompt: "API", status: "running")
+    let q5 = Question(id: 5, sessionId: "s1", machine: "pc", cwd: "/c/claudio", app: "claudio",
                       question: "Dark mode?", header: "Theme", options: [], multiSelect: false,
                       summary: "", attention: "silent", status: "answered", stale: false,
                       answer: nil, createdAt: .now, answeredAt: .now)
-    let t2 = ClaudioTask(id: 2, project: "claudio", title: "Frontend", prompt: "UI", status: "queued")
-    let graph = ProjectGraph(
-        project: "claudio",
+    let t2 = ClaudioTask(id: 2, app: "claudio", title: "Frontend", prompt: "UI", status: "queued")
+    let graph = AppGraph(
+        app: "claudio",
         nodes: [
             GraphNode(kind: "task", id: 1, task: t1),
             GraphNode(kind: "question", id: 5, question: q5),
@@ -103,8 +103,8 @@ private func sampleGraph() -> ProjectGraph {
 
 @Test func layoutIsDeterministicAcrossInputOrderings() throws {
     let original = sampleGraph()
-    let reversed = ProjectGraph(
-        project: original.project,
+    let reversed = AppGraph(
+        app: original.app,
         nodes: original.nodes.reversed(),
         edges: original.edges.reversed()
     )
@@ -130,15 +130,15 @@ private func sampleGraph() -> ProjectGraph {
 }
 
 @Test func handlesCyclesSelfLoopsAndDeduplicatesEdges() throws {
-    let t1 = ClaudioTask(id: 1, project: "claudio", title: "A", prompt: "A", status: "queued")
-    let t2 = ClaudioTask(id: 2, project: "claudio", title: "B", prompt: "B", status: "queued")
+    let t1 = ClaudioTask(id: 1, app: "claudio", title: "A", prompt: "A", status: "queued")
+    let t2 = ClaudioTask(id: 2, app: "claudio", title: "B", prompt: "B", status: "queued")
     let dupEdge = GraphEdge(id: 20, fromKind: "task", fromId: 1, toKind: "task", toId: 2, source: "user", reason: "first")
     let dupEdgeLatest = GraphEdge(id: 20, fromKind: "task", fromId: 1, toKind: "task", toId: 2, source: "user", reason: "latest")
     let backEdge = GraphEdge(id: 21, fromKind: "task", fromId: 2, toKind: "task", toId: 1, source: "user", reason: "cycle")
     let selfLoop = GraphEdge(id: 22, fromKind: "task", fromId: 1, toKind: "task", toId: 1, source: "user", reason: "self")
 
-    let graph = ProjectGraph(
-        project: "claudio",
+    let graph = AppGraph(
+        app: "claudio",
         nodes: [
             GraphNode(kind: "task", id: 1, task: t1),
             GraphNode(kind: "task", id: 2, task: t2),

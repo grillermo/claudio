@@ -1,22 +1,22 @@
 import SwiftUI
 import ClaudioCore
 
-struct ProjectsView: View {
+struct AppsView: View {
     @Environment(InboxStore.self) private var store
     @State private var showingAddTask = false
 
     var body: some View {
-        List(store.projects) { summary in
-            NavigationLink(value: summary.project) {
-                ProjectSummaryRow(summary: summary)
+        List(store.apps) { summary in
+            NavigationLink(value: summary.app) {
+                AppSummaryRow(summary: summary)
             }
         }
         .overlay {
-            if store.projects.isEmpty {
+            if store.apps.isEmpty {
                 ContentUnavailableView {
-                    Label("No projects yet", systemImage: "point.3.connected.trianglepath.dotted")
+                    Label("No apps yet", systemImage: "point.3.connected.trianglepath.dotted")
                 } description: {
-                    Text("Add a task to create a project and build its dependency graph.")
+                    Text("Add a task to an app to build its dependency graph.")
                 } actions: {
                     Button("Add Task") {
                         showingAddTask = true
@@ -25,9 +25,9 @@ struct ProjectsView: View {
                 }
             }
         }
-        .navigationTitle("Projects")
-        .navigationDestination(for: String.self) { project in
-            GraphView(project: project)
+        .navigationTitle("Apps")
+        .navigationDestination(for: String.self) { app in
+            GraphView(app: app)
         }
         .refreshable {
             try? await store.refresh()
@@ -47,8 +47,8 @@ struct ProjectsView: View {
     }
 }
 
-private struct ProjectSummaryRow: View {
-    var summary: ProjectSummary
+private struct AppSummaryRow: View {
+    var summary: AppSummary
 
     private var pills: [(text: String, color: Color)] {
         var result: [(String, Color)] = []
@@ -75,7 +75,7 @@ private struct ProjectSummaryRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(summary.project)
+            Text(summary.app)
                 .font(.headline)
 
             if !pills.isEmpty {

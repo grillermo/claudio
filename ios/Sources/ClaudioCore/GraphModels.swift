@@ -4,7 +4,7 @@ import Foundation
 /// Keys are snake_case on the wire.
 public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
     public var id: Int64
-    public var project: String
+    public var app: String
     public var title: String
     public var prompt: String
     public var status: String
@@ -23,7 +23,7 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
 
     public init(
         id: Int64,
-        project: String,
+        app: String,
         title: String = "",
         prompt: String,
         status: String = "draft",
@@ -41,7 +41,7 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         completedAt: Date? = nil
     ) {
         self.id = id
-        self.project = project
+        self.app = app
         self.title = title
         self.prompt = prompt
         self.status = status
@@ -143,8 +143,8 @@ public struct GraphEdge: Codable, Hashable, Sendable {
     public var isAskedBy: Bool { source == "asked_by" }
 }
 
-public struct ProjectSummary: Codable, Identifiable, Hashable, Sendable {
-    public var project: String
+public struct AppSummary: Codable, Identifiable, Hashable, Sendable {
+    public var app: String
     public var draft: Int
     public var queued: Int
     public var running: Int
@@ -152,10 +152,10 @@ public struct ProjectSummary: Codable, Identifiable, Hashable, Sendable {
     public var needsReview: Int
     public var openQuestions: Int
 
-    public var id: String { project }
+    public var id: String { app }
 
     public init(
-        project: String,
+        app: String,
         draft: Int = 0,
         queued: Int = 0,
         running: Int = 0,
@@ -163,7 +163,7 @@ public struct ProjectSummary: Codable, Identifiable, Hashable, Sendable {
         needsReview: Int = 0,
         openQuestions: Int = 0
     ) {
-        self.project = project
+        self.app = app
         self.draft = draft
         self.queued = queued
         self.running = running
@@ -173,25 +173,25 @@ public struct ProjectSummary: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
-public struct ProjectGraph: Codable, Hashable, Sendable {
-    public var project: String
+public struct AppGraph: Codable, Hashable, Sendable {
+    public var app: String
     public var nodes: [GraphNode]
     public var edges: [GraphEdge]
 
-    public init(project: String, nodes: [GraphNode] = [], edges: [GraphEdge] = []) {
-        self.project = project
+    public init(app: String, nodes: [GraphNode] = [], edges: [GraphEdge] = []) {
+        self.app = app
         self.nodes = nodes
         self.edges = edges
     }
 }
 
 public struct CreateTaskRequest: Codable, Hashable, Sendable {
-    public var project: String
+    public var app: String
     public var title: String?
     public var prompt: String
 
-    public init(project: String, title: String? = nil, prompt: String) {
-        self.project = project
+    public init(app: String, title: String? = nil, prompt: String) {
+        self.app = app
         self.title = title
         self.prompt = prompt
     }
