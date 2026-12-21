@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"claudio/internal/model"
 )
@@ -877,5 +878,149 @@ func TestACancelledDeployTaskCannotBeRestoredBesideALiveOne(t *testing.T) {
 	}
 	if got, _ := s.GetTask(old.ID); got.Status != model.TaskStatusCancelled {
 		t.Fatalf("status changed: %+v", got)
+	}
+}
+
+func TestAReplacedDraftHandsOverItsEdges(t *testing.T) {
+	s, _ := newStore(t)
+	before, after := addTask(t, s, model.CreateTaskRequest{}), addTask(t, s, model.CreateTaskRequest{})
+	draft := addTask(t, s, model.CreateTaskRequest{})
+	for _, e := range []struct{ from, to int64 }{{before.ID, draft.ID}, {draft.ID, after.ID}} {
+		if _, err := s.AddDependency(e.to, model.AddDependencyRequest{DepKind: model.DepKindTask, DepID: e.from, Reason: "by hand"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	place := &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "Split", Reason: "new"}
+	res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
+		ReplaceTaskID: &draft.ID,
+		NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Title: "A", Prompt: "a", Placement: place},
+			{ClientID: "b", Title: "B", Prompt: "b", Placement: place},
+			{ClientID: "ship", Title: "Ship", Prompt: "s", Kind: model.TaskKindDeploy, Placement: place},
+		},
+		Edges: []model.SuggestedEdge{{FromKind: "task", FromClientID: "a", ToClientID: "b", Reason: "b needs a"}},
+	})
+	if err != nil || len(res.SkippedEdges) != 0 {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	a, b, ship := res.Tasks[0].ID, res.Tasks[1].ID, res.Tasks[2].ID
+	for id, want := range map[int64]map[int64]string{
+		a:        {before.ID: "by hand"},
+		b:        {before.ID: "by hand", a: "b needs a"},
+		after.ID: {a: "by hand", b: "by hand"}, // not ship, and no longer the cancelled draft
+		draft.ID: {},
+	} {
+		if got := waitsOn(t, s, id); !maps.Equal(got, want) {
+			t.Errorf("task %d waits on %v, want %v", id, got, want)
+		}
+	}
+	checkFinalTask(t, s, res.Projects[0].ID, a, b)
+	if got, _ := s.GetTask(draft.ID); got.Status != model.TaskStatusCancelled || ship == 0 {
+		t.Fatalf("draft: %+v", got)
+	}
+}
+
+func TestReplacementsWithoutAPlacementStayInTheProject(t *testing.T) {
+	s, _ := newStore(t)
+	p := newProject(t, s, "claudio", "Live")
+	draft := addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID})
+	res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
+		ReplaceTaskID: &draft.ID,
+		NewTasks:      []model.SuggestedTask{{ClientID: "a", Title: "A", Prompt: "a"}, {ClientID: "b", Title: "B", Prompt: "b"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkFinalTask(t, s, p.ID, res.Tasks[0].ID, res.Tasks[1].ID)
+}
+
+func TestOnlyADraftOfTheAppCanBeReplaced(t *testing.T) {
+	s, _ := newStore(t)
+	approved, other := addTask(t, s, model.CreateTaskRequest{}), addTask(t, s, model.CreateTaskRequest{App: "mema"})
+	setStatus(t, s, approved.ID, model.TaskStatusQueued)
+	for name, id := range map[string]int64{"approved meanwhile": approved.ID, "another app's": other.ID, "deleted": 999} {
+		_, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
+			ReplaceTaskID: &id, NewTasks: []model.SuggestedTask{{ClientID: "a", Title: "A", Prompt: "a"}},
+		})
+		if !errors.Is(err, ErrInvalidTask) {
+			t.Errorf("%s: want ErrInvalidTask, got %v", name, err)
+		}
+	}
+	if ts, _ := s.ListTasks("", ""); len(ts) != 2 || ts[0].Status != model.TaskStatusQueued {
+		t.Fatalf("tasks changed: %+v", ts)
+	}
+}
+
+func TestDraftsAPassDidNotPlaceWaitForTheNextOne(t *testing.T) {
+	placed := func(replace *int64) model.SuggestionsRequest {
+		return model.SuggestionsRequest{ReplaceTaskID: replace, NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Title: "A", Prompt: "a", Placement: &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "A", Reason: "new"}},
+		}}
+	}
+	for _, tc := range []struct {
+		name string
+		doc  string                                          // the job's document
+		req  func(first model.Task) model.SuggestionsRequest // what the pass posts
+		wait bool                                            // the second draft still waits, with a job
+	}{
+		{"placed the first draft", "", func(first model.Task) model.SuggestionsRequest { return placed(&first.ID) }, true},
+		{"worked on a spec", "docs/spec.md", func(model.Task) model.SuggestionsRequest { return placed(nil) }, true},
+		{"placed nothing", "", func(model.Task) model.SuggestionsRequest { return model.SuggestionsRequest{} }, false},
+		{"failed", "", func(model.Task) model.SuggestionsRequest { return model.SuggestionsRequest{Error: "clauto failed"} }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, now := newStore(t)
+			if tc.doc != "" {
+				s.QueueOrchestrate("claudio", model.OrchestrateRequest{DocumentPath: tc.doc})
+			}
+			first, second := addTask(t, s, model.CreateTaskRequest{}), addTask(t, s, model.CreateTaskRequest{})
+			job, _ := s.ClaimOrchestrateJob("pc", time.Hour)
+			*now = now.Add(time.Minute)
+			during := addTask(t, s, model.CreateTaskRequest{Title: "added during the pass"})
+
+			req := tc.req(first)
+			req.JobID = job.ID
+			if _, err := s.ApplySuggestions("claudio", req); err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := s.GetTask(during.ID); !got.OrchestratorNeeded || got.OrchestratorError != "" {
+				t.Fatalf("the pass never saw this draft: %+v", got)
+			}
+			if got, _ := s.GetTask(second.ID); got.OrchestratorNeeded != tc.wait {
+				t.Fatalf("second draft waits: %v, want %v", got.OrchestratorNeeded, tc.wait)
+			}
+			if next, _ := s.NextOrchestrateJob(); next == nil || next.ID == job.ID {
+				t.Fatalf("want another pass queued, got %+v", next)
+			}
+		})
+	}
+}
+
+func TestPlacingDraftsOneByOneEnds(t *testing.T) {
+	s, _ := newStore(t)
+	for range 3 {
+		addTask(t, s, model.CreateTaskRequest{})
+	}
+	passes := 0
+	for {
+		job, err := s.ClaimOrchestrateJob("pc", time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if job == nil {
+			break
+		}
+		if passes++; passes > 10 {
+			t.Fatal("the passes never end")
+		}
+		ts, _ := s.queryTasks(`WHERE t.status='draft' AND t.project_id IS NULL ORDER BY t.id LIMIT 1`)
+		if _, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{JobID: job.ID, ReplaceTaskID: &ts[0].ID,
+			NewTasks: []model.SuggestedTask{{ClientID: "a", Title: ts[0].Title, Prompt: ts[0].Prompt,
+				Placement: &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "P", Reason: "new"}}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ps, _ := s.ListProjects("claudio"); passes != 3 || len(ps) != 3 {
+		t.Fatalf("want 3 passes and 3 projects, got %d and %+v", passes, ps)
 	}
 }

@@ -296,6 +296,7 @@ type pass struct {
 	started     map[string]int64 // title of a project this pass started -> its id
 	links       map[int64]int64  // project this pass started -> linked_project_id, 0 when none
 	specProject *int64           // the project the request's spec turned into, if it has one
+	replaced    *model.Task      // the draft that the new tasks replace, if any
 	joined      []int64          // projects that got a task, in order
 	rewire      []int64          // projects that lost a replaced draft: re-wired, but given no deploy task
 	reasons     map[int64]string // new task -> why it was placed where it is
@@ -353,10 +354,14 @@ func (p *pass) startProject(req model.CreateProjectRequest) (*int64, error) {
 }
 
 // place returns the project a suggested task belongs to, starting it when needed. It is nil
-// for a task without a placement in a pass without a spec: an old runner's suggestions.
+// for a task without a placement (an old runner's suggestion) in a pass without a spec, unless
+// it replaces a draft that has a project.
 func (p *pass) place(st model.SuggestedTask) (*int64, error) {
 	pl := st.Placement
 	if pl == nil {
+		if p.specProject == nil && p.replaced != nil {
+			return p.replaced.ProjectID, nil
+		}
 		return p.specProject, nil
 	}
 	title := strings.TrimSpace(pl.NewProjectTitle)
@@ -460,6 +465,97 @@ func (p *pass) addTask(st model.SuggestedTask) error {
 	}
 	p.res.Tasks = append(p.res.Tasks, t)
 	return nil
+}
+
+// loadReplaced checks that the draft to replace is still one: the user may have approved or
+// deleted it while the pass ran.
+func (p *pass) loadReplaced(id int64) error {
+	t, err := p.s.GetTask(id)
+	if errors.Is(err, ErrNotFound) {
+		return fmt.Errorf("%w: replace_task_id: there is no task %d", ErrInvalidTask, id)
+	}
+	if err != nil {
+		return err
+	}
+	if t.App != p.app || t.Status != model.TaskStatusDraft {
+		return fmt.Errorf("%w: replace_task_id: task %d of %s is %s, not a draft of %s", ErrInvalidTask, id, t.App, t.Status, p.app)
+	}
+	p.replaced = &t
+	return nil
+}
+
+// replaceDraft cancels the replaced draft and hands its edges to the new tasks. Left alone,
+// whatever waited for the draft would wait for a cancelled task forever. The pass re-wires the
+// draft's project at its end.
+func (p *pass) replaceDraft() error {
+	if p.replaced.ProjectID != nil {
+		p.rewire = append(p.rewire, *p.replaced.ProjectID)
+	}
+	cancelled := model.TaskStatusCancelled
+	if _, err := p.s.updateTask(p.replaced.ID, model.UpdateTaskRequest{Status: &cancelled}, false); err != nil {
+		return err
+	}
+	edges, err := p.s.edgesOf(p.replaced.ID)
+	if err != nil {
+		return err
+	}
+	if _, err := p.s.db.Exec(`DELETE FROM task_dependencies WHERE task_id=? OR (dep_kind='task' AND dep_id=?)`,
+		p.replaced.ID, p.replaced.ID); err != nil {
+		return err
+	}
+	// A deploy task's edges are the project wiring's business, not the user's: wiring re-adds
+	// what the project needs.
+	var handed []model.Dependency
+	if p.replaced.Kind != model.TaskKindDeploy {
+		for _, d := range edges {
+			if d.TaskID != p.replaced.ID {
+				dependent, err := p.s.GetTask(d.TaskID)
+				if err != nil {
+					return err
+				}
+				if dependent.Kind == model.TaskKindDeploy && dependent.ProjectID != nil && p.replaced.ProjectID != nil && *dependent.ProjectID == *p.replaced.ProjectID {
+					continue
+				}
+			}
+			handed = append(handed, d)
+		}
+	}
+	for _, t := range p.res.Tasks {
+		if t.Kind == model.TaskKindDeploy { // it waits for the others, and nothing waits for it
+			continue
+		}
+		for _, d := range handed {
+			e := model.SuggestedEdge{FromKind: d.DepKind, FromID: d.DepID, ToID: d.TaskID, Reason: d.Reason}
+			if d.TaskID == p.replaced.ID {
+				e.ToID = t.ID
+			} else {
+				e.FromID = t.ID
+			}
+			if err := p.addEdge(e, d.Source); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// edgesOf returns the edges into and out of a task.
+func (s *Store) edgesOf(taskID int64) ([]model.Dependency, error) {
+	rows, err := s.db.Query(`SELECT id, task_id, dep_kind, dep_id, source, reason FROM task_dependencies
+		WHERE task_id=? OR (dep_kind='task' AND dep_id=?) ORDER BY id ASC`, taskID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.Dependency
+	for rows.Next() {
+		var d model.Dependency
+		if err := rows.Scan(&d.ID, &d.TaskID, &d.DepKind, &d.DepID, &d.Source, &d.Reason); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
 }
 
 // wireFinalTasks gives every project that got a task its final task, and makes that task wait

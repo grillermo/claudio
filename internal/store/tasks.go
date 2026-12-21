@@ -662,7 +662,11 @@ func (s *Store) failPass(app string, jobID int64, errText string) error {
 		if ended, err := tx.jobEnded(jobID); err != nil || ended {
 			return err
 		}
-		if err := tx.settleDrafts(app, errText); err != nil {
+		job, err := tx.passJob(jobID)
+		if err != nil {
+			return err
+		}
+		if err := tx.settleDrafts(app, job, errText, false); err != nil {
 			return err
 		}
 		return tx.finishPass(jobID, errText)
@@ -680,19 +684,60 @@ func (s *Store) finishPass(jobID int64, errText string) error {
 	return nil
 }
 
+// passJob returns the pass's job, or an empty one when there is none.
+func (s *Store) passJob(id int64) (model.OrchestrateJob, error) {
+	if id == 0 {
+		return model.OrchestrateJob{}, nil
+	}
+	job, err := s.GetOrchestrateJob(id)
+	if errors.Is(err, ErrNotFound) {
+		return model.OrchestrateJob{}, nil
+	}
+	return job, err
+}
+
 // settleDrafts marks the app's waiting drafts as seen by the orchestrator, with errText when
-// the pass failed.
-func (s *Store) settleDrafts(app, errText string) error {
-	_, err := s.db.Exec(`UPDATE tasks SET orchestrator_needed=0, orchestrator_error=?
-		WHERE app=? AND status='draft' AND orchestrator_needed=1`, errText, app)
-	return err
+// the pass failed. Drafts added after the job was claimed were not in the graph the pass
+// read, so they keep waiting. With keepUnplaced, so do drafts that have no project yet. A job
+// is queued when any draft still waits.
+func (s *Store) settleDrafts(app string, job model.OrchestrateJob, errText string, keepUnplaced bool) error {
+	query := `UPDATE tasks SET orchestrator_needed=0, orchestrator_error=?
+		WHERE app=? AND status='draft' AND orchestrator_needed=1`
+	args := []any{errText, app}
+	if job.ClaimedAt != nil {
+		query += ` AND created_at<=?`
+		args = append(args, job.ClaimedAt.UnixMilli())
+	}
+	if keepUnplaced {
+		query += ` AND project_id IS NOT NULL`
+	}
+	if _, err := s.db.Exec(query, args...); err != nil {
+		return err
+	}
+	var waiting bool
+	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM tasks WHERE app=? AND status='draft' AND orchestrator_needed=1)`, app).Scan(&waiting); err != nil {
+		return err
+	}
+	if waiting {
+		return s.queueForApp(app)
+	}
+	return nil
 }
 
 // applyPass does the work of ApplySuggestions. It must run inside inTx.
 func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.SuggestionsResult, error) {
 	p := newPass(s, app)
+	job, err := s.passJob(req.JobID)
+	if err != nil {
+		return p.res, err
+	}
 	if req.Project != nil {
 		if err := p.startSpecProject(*req.Project); err != nil {
+			return p.res, err
+		}
+	}
+	if req.ReplaceTaskID != nil {
+		if err := p.loadReplaced(*req.ReplaceTaskID); err != nil {
 			return p.res, err
 		}
 	}
@@ -701,12 +746,8 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 			return p.res, err
 		}
 	}
-	if req.ReplaceTaskID != nil && len(p.res.Tasks) > 0 {
-		cancelled := model.TaskStatusCancelled
-		if old, err := s.GetTask(*req.ReplaceTaskID); err == nil && old.ProjectID != nil {
-			p.rewire = append(p.rewire, *old.ProjectID)
-		}
-		if _, err := s.updateTask(*req.ReplaceTaskID, model.UpdateTaskRequest{Status: &cancelled}, false); err != nil && !errors.Is(err, ErrNotFound) {
+	if p.replaced != nil && len(p.res.Tasks) > 0 {
+		if err := p.replaceDraft(); err != nil {
 			return p.res, err
 		}
 	}
@@ -743,7 +784,11 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 	if err := p.loadProjects(); err != nil {
 		return p.res, err
 	}
-	if err := s.settleDrafts(app, ""); err != nil {
+	// The orchestrator places one draft per pass, and a spec's pass may place none. The app's
+	// other drafts without a project then wait for the next pass. A pass that was only asked to
+	// place drafts and placed none is not repeated.
+	keepWaiting := job.DocumentPath != "" || p.replaced != nil && len(p.joined) > 0
+	if err := s.settleDrafts(app, job, "", keepWaiting); err != nil {
 		return p.res, err
 	}
 	return p.res, s.finishPass(req.JobID, "")
