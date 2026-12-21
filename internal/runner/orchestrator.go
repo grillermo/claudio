@@ -159,6 +159,9 @@ func (o *Orchestrator) Run(ctx context.Context, repoDir string, graph model.AppG
 		"--model", mdl,
 		"--output-format", "json",
 		"--json-schema", orchestratorJSONSchema,
+		// --tools limits only the built-in tools: without this, every configured MCP server,
+		// Claudio's own included, stays callable from the orchestrator.
+		"--strict-mcp-config",
 		"--tools", orchestratorTools,
 	)
 	cmd.Dir = repoDir
@@ -175,6 +178,9 @@ func (o *Orchestrator) Run(ctx context.Context, repoDir string, graph model.AppG
 	}
 	if err := CheckSuggestions(req, graph); err != nil {
 		return model.SuggestionsRequest{}, fmt.Errorf("orchestrator output breaks the rules: %w", err)
+	}
+	if job.DocumentPath != "" && req.Project == nil {
+		return model.SuggestionsRequest{}, fmt.Errorf("the job attached the spec %s but the orchestrator output names no project: a spec pass must set project {title, spec_path}", job.DocumentPath)
 	}
 	return req, nil
 }

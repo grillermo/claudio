@@ -37,7 +37,9 @@ func TestInvokeOrchestratorWithFakeClauto(t *testing.T) {
 echo "cswap banner: active account test@example.com"
 echo '{"structured_output":{"summary":"ok","new_tasks":[{"client_id":"a","title":"Task A","prompt":"Do A","kind":"task","placement":{"mode":"dependency","project_id":1,"reason":"Apps needs it"}}],"edges":[]}}'
 `
-	os.WriteFile(fake, []byte(script), 0755)
+	if err := os.WriteFile(fake, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
 
 	o := &Orchestrator{ClautoBin: fake, Model: "sonnet"}
 	g := model.AppGraph{App: "claudio", Projects: []model.Project{{ID: 1, App: "claudio", Title: "Apps", Status: model.ProjectStatusActive}}}
@@ -599,8 +601,8 @@ echo '{"structured_output":{"summary":"ok","new_tasks":[],"edges":[]}}'
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(args), "\n--tools\nRead,Grep,Glob\n") {
-		t.Errorf("clauto args:\n%s\nwant --tools Read,Grep,Glob", args)
+	if !strings.Contains(string(args), "\n--strict-mcp-config\n--tools\nRead,Grep,Glob\n") {
+		t.Errorf("clauto args:\n%s\nwant --strict-mcp-config then --tools Read,Grep,Glob", args)
 	}
 	pwd, err := os.ReadFile(filepath.Join(bin, "pwd"))
 	if err != nil {
@@ -612,6 +614,34 @@ echo '{"structured_output":{"summary":"ok","new_tasks":[],"edges":[]}}'
 	}
 	if got := strings.TrimSpace(string(pwd)); got != wantDir {
 		t.Errorf("clauto ran in %s, want the app repo %s", got, wantDir)
+	}
+}
+
+func TestRunRequiresAProjectWhenASpecIsAttached(t *testing.T) {
+	dir := t.TempDir()
+	spec := filepath.Join(dir, "spec.md")
+	if err := os.WriteFile(spec, []byte("# Dark mode"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fake := func(name, output string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte("#!/bin/sh\necho '"+output+"'\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	job := model.OrchestrateJob{ID: 1, App: "claudio", DocumentPath: spec}
+	g := model.AppGraph{App: "claudio"}
+
+	noProject := fake("no-project", `{"structured_output":{"summary":"ok","new_tasks":[],"edges":[]}}`)
+	_, err := (&Orchestrator{ClautoBin: noProject}).Run(context.Background(), dir, g, job)
+	if err == nil || !strings.Contains(err.Error(), "names no project") {
+		t.Fatalf("Run error = %v, want the missing project", err)
+	}
+
+	withProject := fake("with-project", strings.ReplaceAll(specOutput, "\n", " "))
+	if _, err := (&Orchestrator{ClautoBin: withProject}).Run(context.Background(), dir, g, job); err != nil {
+		t.Fatalf("Run with a project: %v", err)
 	}
 }
 
