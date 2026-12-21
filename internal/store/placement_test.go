@@ -123,3 +123,83 @@ func TestARejectedPassChangesNothingAndFailsItsJob(t *testing.T) {
 		t.Fatalf("job: %+v", failed)
 	}
 }
+
+func TestAnyErrorInAPassFailsItsJob(t *testing.T) {
+	s, _ := newStore(t)
+	draft := addTask(t, s, model.CreateTaskRequest{Title: "mine"})
+	job, _ := s.NextOrchestrateJob()
+	// The edge ends at a task that is gone, which is not an invalid suggestion but still an error.
+	_, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{JobID: job.ID,
+		NewTasks: []model.SuggestedTask{{ClientID: "a", Title: "A", Prompt: "do a"}},
+		Edges:    []model.SuggestedEdge{{FromKind: model.DepKindTask, FromClientID: "a", ToID: 9999}},
+	})
+	if err == nil || errors.Is(err, ErrInvalidTask) {
+		t.Fatalf("want a plain error, got %v", err)
+	}
+	failed, _ := s.GetOrchestrateJob(job.ID)
+	if failed.Status != model.OrchestrateFailed || failed.Error == "" {
+		t.Fatalf("job: %+v", failed)
+	}
+	ts, _ := s.ListTasks("", "")
+	if len(ts) != 1 || ts[0].ID != draft.ID || ts[0].OrchestratorNeeded || ts[0].OrchestratorError == "" {
+		t.Fatalf("want only the draft, carrying the error, got %+v", ts)
+	}
+}
+
+// staleSetup finishes a job, then adds a draft that queues a second job. It returns the
+// finished job, the new draft and the second job.
+func staleSetup(t *testing.T, s *Store) (done model.OrchestrateJob, draft model.Task, next model.OrchestrateJob) {
+	t.Helper()
+	addTask(t, s, model.CreateTaskRequest{Title: "first"})
+	first, _ := s.NextOrchestrateJob()
+	done = *first
+	if _, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{JobID: done.ID}); err != nil {
+		t.Fatal(err)
+	}
+	draft = addTask(t, s, model.CreateTaskRequest{Title: "second"})
+	jobs, _ := s.ListOrchestrateJobs()
+	for _, j := range jobs {
+		if j.Status == model.OrchestrateQueued {
+			next = j
+		}
+	}
+	if next.ID == 0 {
+		t.Fatalf("want a queued job, got %+v", jobs)
+	}
+	return done, draft, next
+}
+
+func TestALatePostForAnEndedJobChangesNothing(t *testing.T) {
+	cases := map[string]model.SuggestionsRequest{
+		"success": {NewTasks: []model.SuggestedTask{{ClientID: "a", Title: "A", Prompt: "do a"}}},
+		"error":   {Error: "clauto failed"},
+		"invalid": {NewTasks: []model.SuggestedTask{{ClientID: "a", Title: "A", Prompt: "do a", Kind: "nonsense"}}},
+	}
+	for name, req := range cases {
+		t.Run(name, func(t *testing.T) {
+			s, _ := newStore(t)
+			done, draft, next := staleSetup(t, s)
+			req.JobID = done.ID
+			res, err := s.ApplySuggestions("claudio", req)
+			if !errors.Is(err, ErrStalePass) || len(res.Tasks) != 0 || res.Tasks == nil {
+				t.Fatalf("want ErrStalePass and an empty result, got %+v, %v", res, err)
+			}
+			ts, _ := s.ListTasks("", "")
+			if len(ts) != 2 {
+				t.Fatalf("want the two drafts, got %+v", ts)
+			}
+			got, _ := s.GetTask(draft.ID)
+			if !got.OrchestratorNeeded || got.OrchestratorError != "" {
+				t.Fatalf("draft was settled: %+v", got)
+			}
+			j, _ := s.GetOrchestrateJob(next.ID)
+			if j.Status != model.OrchestrateQueued {
+				t.Fatalf("next job: %+v", j)
+			}
+			old, _ := s.GetOrchestrateJob(done.ID)
+			if old.Status != model.OrchestrateDone || old.Error != "" {
+				t.Fatalf("ended job changed: %+v", old)
+			}
+		})
+	}
+}

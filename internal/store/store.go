@@ -22,6 +22,9 @@ var ErrAlreadyAnswered = errors.New("question already answered")
 // ErrNotFound is returned when a question, task, dependency or project id does not exist.
 var ErrNotFound = errors.New("not found")
 
+// ErrStalePass is returned by ApplySuggestions for a pass whose job has already ended.
+var ErrStalePass = errors.New("stale pass: its job has already ended")
+
 // ErrInvalidAnswer is returned by Answer when the answer fails validation.
 var ErrInvalidAnswer = errors.New("invalid answer")
 

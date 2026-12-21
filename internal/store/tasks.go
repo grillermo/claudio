@@ -566,31 +566,62 @@ func (s *Store) MarkMerged(id int64, req model.MergedRequest) (model.Task, error
 }
 
 // ApplySuggestions applies one orchestrator pass in a single transaction and finishes its
-// job. A pass that reports an error, or whose suggestions are invalid, changes nothing but
-// fails the job; invalid ones also return ErrInvalidTask or ErrInvalidProject.
+// job. A pass that reports an error, or that fails for any reason (invalid suggestions
+// included), changes nothing else but fails the job and settles the app's waiting drafts
+// with the error. Invalid suggestions also return ErrInvalidTask or ErrInvalidProject. A pass
+// whose job has already ended is stale: it changes nothing and returns ErrStalePass.
 func (s *Store) ApplySuggestions(app string, req model.SuggestionsRequest) (model.SuggestionsResult, error) {
-	if req.Error != "" {
-		return newPass(s, app).res, s.failPass(app, req.JobID, req.Error)
-	}
 	var res model.SuggestionsResult
 	err := s.inTx(func(tx *Store) error {
+		if ended, err := tx.jobEnded(req.JobID); err != nil {
+			return err
+		} else if ended {
+			return ErrStalePass
+		}
+		if req.Error != "" {
+			return tx.failPass(app, req.JobID, req.Error)
+		}
 		var err error
 		res, err = tx.applyPass(app, req)
 		return err
 	})
-	if errors.Is(err, ErrInvalidTask) || errors.Is(err, ErrInvalidProject) {
+	if err != nil && !errors.Is(err, ErrStalePass) && req.Error == "" {
 		// The transaction rolled back. Without this the job would run again when its lease expires.
 		err = errors.Join(err, s.failPass(app, req.JobID, err.Error()))
 	}
 	if err != nil {
-		return newPass(s, app).res, err
+		return emptyResult(), err
 	}
 	return res, nil
 }
 
-// failPass records on the job and on the drafts that waited for it why the pass failed.
+func emptyResult() model.SuggestionsResult {
+	return model.SuggestionsResult{Tasks: []model.Task{}, Dependencies: []model.Dependency{}}
+}
+
+// jobEnded reports whether the job exists and is done or failed. A zero id (an old runner
+// that sends no job_id) or an unknown one is not ended.
+func (s *Store) jobEnded(jobID int64) (bool, error) {
+	if jobID == 0 {
+		return false, nil
+	}
+	job, err := s.GetOrchestrateJob(jobID)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return job.Status == model.OrchestrateDone || job.Status == model.OrchestrateFailed, nil
+}
+
+// failPass fails the pass's job and records why on the drafts that waited for it. When the
+// job had already ended meanwhile it does nothing: those drafts belong to a newer job.
 func (s *Store) failPass(app string, jobID int64, errText string) error {
 	return s.inTx(func(tx *Store) error {
+		if ended, err := tx.jobEnded(jobID); err != nil || ended {
+			return err
+		}
 		if err := tx.settleDrafts(app, errText); err != nil {
 			return err
 		}

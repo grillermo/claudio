@@ -172,6 +172,8 @@ func (s *Server) applySuggestions(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	switch {
+	case errors.Is(err, store.ErrStalePass):
+		writeErr(w, 409, err.Error())
 	case errors.Is(err, store.ErrInvalidTask), errors.Is(err, store.ErrInvalidProject):
 		writeErr(w, 422, err.Error())
 	case err != nil:
