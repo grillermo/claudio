@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -288,7 +289,8 @@ func TestUnusableEdgesAreSkippedAndRecorded(t *testing.T) {
 	gone := addTask(t, s, model.CreateTaskRequest{})
 	setStatus(t, s, gone.ID, model.TaskStatusCancelled)
 	other := addTask(t, s, model.CreateTaskRequest{App: "mema"})
-	res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{Edges: []model.SuggestedEdge{
+	job, _ := s.QueueOrchestrate("claudio", model.OrchestrateRequest{Summary: "place"})
+	res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{JobID: job.ID, Edges: []model.SuggestedEdge{
 		{FromKind: "task", FromID: x.ID, ToID: y.ID, Reason: "good"},
 		{FromKind: "task", FromID: y.ID, ToID: x.ID, Reason: "cycle"},
 		{FromKind: "task", FromClientID: "typo", ToID: y.ID, Reason: "unknown client_id"},
@@ -297,6 +299,7 @@ func TestUnusableEdgesAreSkippedAndRecorded(t *testing.T) {
 		{FromKind: "question", FromID: 999, ToID: y.ID, Reason: "no such question"},
 		{FromKind: "task", FromID: gone.ID, ToID: y.ID, Reason: "cancelled upstream"},
 		{FromKind: "task", FromID: x.ID, ToID: other.ID, Reason: "another app"},
+		{FromKind: "task", FromID: other.ID, ToID: y.ID, Reason: "upstream another app"},
 	}})
 	if err != nil || len(res.Dependencies) != 1 || res.Dependencies[0].Reason != "good" {
 		t.Fatalf("added: %+v, %v", res.Dependencies, err)
@@ -308,9 +311,31 @@ func TestUnusableEdgesAreSkippedAndRecorded(t *testing.T) {
 		}
 		skipped = append(skipped, e.Reason)
 	}
-	want := []string{"cycle", "unknown client_id", "no such task", "no such target", "no such question", "cancelled upstream", "another app"}
+	want := []string{"cycle", "unknown client_id", "no such task", "no such target", "no such question", "cancelled upstream", "another app", "upstream another app"}
 	if !slices.Equal(skipped, want) {
 		t.Fatalf("skipped %q, want %q", skipped, want)
+	}
+	for _, e := range res.SkippedEdges {
+		switch e.Reason {
+		case "no such question":
+			if e.Why != "there is no question 999" {
+				t.Errorf("why: %q", e.Why)
+			}
+		case "upstream another app":
+			if e.Why != fmt.Sprintf("task %d belongs to mema", other.ID) {
+				t.Errorf("why: %q", e.Why)
+			}
+		}
+	}
+	done, _ := s.GetOrchestrateJob(job.ID)
+	if !slices.Equal(done.SkippedEdges, res.SkippedEdges) {
+		t.Fatalf("on the job %+v, in the response %+v", done.SkippedEdges, res.SkippedEdges)
+	}
+	bad, _ := s.ApplySuggestions("claudio", model.SuggestionsRequest{Edges: []model.SuggestedEdge{
+		{FromKind: "idea", FromID: 1, ToID: y.ID, Reason: "odd kind"},
+	}})
+	if len(bad.SkippedEdges) != 1 || !strings.Contains(bad.SkippedEdges[0].Why, "from_kind") {
+		t.Fatalf("unknown kind: %+v", bad.SkippedEdges)
 	}
 }
 
@@ -333,5 +358,57 @@ func TestAnExecuteTaskWaitsForTheTaskThatWritesItsPlan(t *testing.T) {
 				t.Fatalf("want the execute task to wait for the plan task, got %+v", d)
 			}
 		})
+	}
+}
+
+func TestAPlanClientIDOfNoTaskIsSkipped(t *testing.T) {
+	s, _ := newStore(t)
+	res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+		{ClientID: "exec-1", Title: "Execute", Prompt: "run", Kind: model.TaskKindExecute, PlanPath: "p.md", PlanClientID: "nope"},
+	}})
+	if err != nil || len(res.Tasks) != 1 || len(res.Dependencies) != 0 || len(res.SkippedEdges) != 1 {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	if why := res.SkippedEdges[0].Why; !strings.Contains(why, "plan_client_id") || !strings.Contains(why, "nope") {
+		t.Fatalf("why: %q", why)
+	}
+}
+
+func TestTheReverseEdgeMakesThePlanEdgeACycle(t *testing.T) {
+	s, _ := newStore(t)
+	res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
+		NewTasks: []model.SuggestedTask{
+			{ClientID: "exec-1", Title: "Execute", Prompt: "run", Kind: model.TaskKindExecute, PlanPath: "p.md", PlanClientID: "plan-1"},
+			{ClientID: "plan-1", Title: "Write", Prompt: "write", Kind: model.TaskKindPlan, PlanPath: "p.md"},
+		},
+		Edges: []model.SuggestedEdge{{FromKind: "task", FromClientID: "exec-1", ToClientID: "plan-1", Reason: "backwards"}},
+	})
+	if err != nil || len(res.Dependencies) != 1 || res.Dependencies[0].Reason != "backwards" {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	if len(res.SkippedEdges) != 1 || res.SkippedEdges[0].Reason != "Executes the plan this task writes" ||
+		!strings.Contains(res.SkippedEdges[0].Why, "cycle") {
+		t.Fatalf("skipped: %+v", res.SkippedEdges)
+	}
+}
+
+func TestTitlesRenameOnlyTasksOfThisApp(t *testing.T) {
+	s, _ := newStore(t)
+	mine := addTask(t, s, model.CreateTaskRequest{Title: "old"})
+	running := addTask(t, s, model.CreateTaskRequest{Title: "busy"})
+	setStatus(t, s, running.ID, model.TaskStatusRunning)
+	other := addTask(t, s, model.CreateTaskRequest{App: "mema", Title: "theirs"})
+	blank := addTask(t, s, model.CreateTaskRequest{Title: "keep"})
+	_, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{Titles: map[int64]string{
+		mine.ID: "new", running.ID: "renamed", other.ID: "hijacked", blank.ID: "  ", 999: "ghost",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[int64]string{mine.ID: "new", running.ID: "renamed", other.ID: "theirs", blank.ID: "keep"} {
+		got, _ := s.GetTask(id)
+		if got.Title != want {
+			t.Errorf("task %d: title %q, want %q", id, got.Title, want)
+		}
 	}
 }

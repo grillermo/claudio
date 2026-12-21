@@ -262,6 +262,13 @@ func (p *pass) addPlanEdge(st model.SuggestedTask) error {
 		return nil
 	}
 	from, to := p.taskIDs[st.PlanClientID], p.taskIDs[st.ClientID]
+	if from == 0 {
+		p.skip(model.SuggestedEdge{FromKind: model.DepKindTask, FromClientID: st.PlanClientID, ToClientID: st.ClientID, ToID: to,
+			Reason: "Executes the plan this task writes"},
+			fmt.Sprintf("plan_client_id %q is not a task of this pass", st.PlanClientID))
+		return nil
+	}
+	// The orchestrator's edge may already be there, possibly under another reason; don't repeat it.
 	for _, d := range p.res.Dependencies {
 		if d.DepKind == model.DepKindTask && d.DepID == from && d.TaskID == to {
 			return nil
@@ -276,6 +283,9 @@ func (p *pass) addPlanEdge(st model.SuggestedTask) error {
 // edgeProblem says why a suggested edge must not be added, or "". Cycles and missing
 // questions are left to AddDependency.
 func (p *pass) edgeProblem(e model.SuggestedEdge) (string, error) {
+	if e.FromKind != model.DepKindTask && e.FromKind != model.DepKindQuestion {
+		return fmt.Sprintf("unknown from_kind %q: it must be task or question", e.FromKind), nil
+	}
 	if e.FromID == 0 || e.ToID == 0 {
 		return "an end of the edge is not a task of this pass or an existing id", nil
 	}
@@ -292,7 +302,14 @@ func (p *pass) edgeProblem(e model.SuggestedEdge) (string, error) {
 	if !canStillWait(to) {
 		return fmt.Sprintf("task %d is %s: only a draft or queued task can be made to wait", to.ID, to.Status), nil
 	}
-	if e.FromKind != model.DepKindTask {
+	if e.FromKind == model.DepKindQuestion {
+		qs, err := p.s.Get([]int64{e.FromID})
+		if err != nil {
+			return "", err
+		}
+		if len(qs) == 0 {
+			return fmt.Sprintf("there is no question %d", e.FromID), nil
+		}
 		return "", nil
 	}
 	from, err := p.s.GetTask(e.FromID)
@@ -301,6 +318,9 @@ func (p *pass) edgeProblem(e model.SuggestedEdge) (string, error) {
 	}
 	if err != nil {
 		return "", err
+	}
+	if from.App != p.app {
+		return fmt.Sprintf("task %d belongs to %s", from.ID, from.App), nil
 	}
 	if from.Status == model.TaskStatusCancelled {
 		return fmt.Sprintf("task %d is cancelled: nothing can wait for it", from.ID), nil

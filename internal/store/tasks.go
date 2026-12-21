@@ -663,7 +663,15 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 		}
 	}
 	for id, title := range req.Titles {
-		title := title
+		title = strings.TrimSpace(title)
+		if title == "" {
+			continue
+		}
+		if t, err := s.GetTask(id); errors.Is(err, ErrNotFound) || (err == nil && t.App != app) {
+			continue
+		} else if err != nil {
+			return p.res, err
+		}
 		if _, err := s.UpdateTask(id, model.UpdateTaskRequest{Title: &title}); err != nil && !errors.Is(err, ErrNotFound) {
 			return p.res, err
 		}
