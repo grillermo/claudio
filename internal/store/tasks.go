@@ -67,6 +67,9 @@ func (s *Store) migrateTasks() error {
 	if _, err := s.db.Exec(taskSchema); err != nil {
 		return fmt.Errorf("task schema: %w", err)
 	}
+	if _, err := s.db.Exec(projectSchema); err != nil {
+		return fmt.Errorf("project schema: %w", err)
+	}
 	cols, err := s.columns("questions")
 	if err != nil {
 		return err
@@ -173,6 +176,11 @@ func (s *Store) CreateTask(req model.CreateTaskRequest) (model.Task, error) {
 	case model.TaskKindTask, model.TaskKindPlan, model.TaskKindExecute, model.TaskKindDeploy:
 	default:
 		return model.Task{}, fmt.Errorf("%w: kind must be task, plan, execute or deploy, got %q", ErrInvalidTask, req.Kind)
+	}
+	if req.ProjectID != nil {
+		if err := s.checkProjectInApp(*req.ProjectID, req.App); err != nil {
+			return model.Task{}, fmt.Errorf("%w: project_id: %v", ErrInvalidTask, err)
+		}
 	}
 	now := s.Now().UnixMilli()
 	res, err := s.db.Exec(`INSERT INTO tasks(app, project_id, kind, plan_path, title, prompt, status, orchestrator_needed, created_at)

@@ -1,0 +1,187 @@
+package store
+
+import (
+	"errors"
+	"testing"
+
+	"claudio/internal/model"
+)
+
+func newProject(t *testing.T, s *Store, app, title string) model.Project {
+	t.Helper()
+	p, err := s.CreateProject(model.CreateProjectRequest{App: app, Title: title})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestCreateGetAndListProjects(t *testing.T) {
+	s, now := newStore(t)
+	first, err := s.CreateProject(model.CreateProjectRequest{App: " claudio ", Title: " M8 ", SpecPath: " docs/m8.md "})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.ID == 0 || first.App != "claudio" || first.Title != "M8" || first.SpecPath != "docs/m8.md" ||
+		first.Status != model.ProjectStatusDraft || first.LinkedProjectID != nil || !first.CreatedAt.Equal(*now) {
+		t.Fatalf("created: %+v", first)
+	}
+	second, err := s.CreateProject(model.CreateProjectRequest{App: "claudio", Title: "M8 fixes", LinkedProjectID: &first.ID})
+	if err != nil || second.LinkedProjectID == nil || *second.LinkedProjectID != first.ID {
+		t.Fatalf("linked: %+v, %v", second, err)
+	}
+	newProject(t, s, "mema", "Other")
+
+	got, err := s.GetProject(first.ID)
+	if err != nil || got.Title != "M8" {
+		t.Fatalf("get: %+v, %v", got, err)
+	}
+	ps, err := s.ListProjects("claudio")
+	if err != nil || len(ps) != 2 || ps[0].ID != first.ID || ps[1].ID != second.ID {
+		t.Fatalf("list: %+v, %v", ps, err)
+	}
+	if none, err := s.ListProjects("nothing"); err != nil || none == nil || len(none) != 0 {
+		t.Fatalf("want an empty non-nil list, got %#v, %v", none, err)
+	}
+}
+
+func TestProjectValidation(t *testing.T) {
+	s, _ := newStore(t)
+	other := newProject(t, s, "mema", "Other")
+	missing := int64(999)
+	for name, req := range map[string]model.CreateProjectRequest{
+		"no app":            {Title: "x"},
+		"no title":          {App: "claudio", Title: " "},
+		"unknown link":      {App: "claudio", Title: "x", LinkedProjectID: &missing},
+		"link in other app": {App: "claudio", Title: "x", LinkedProjectID: &other.ID},
+	} {
+		if _, err := s.CreateProject(req); !errors.Is(err, ErrInvalidProject) {
+			t.Errorf("%s: want ErrInvalidProject, got %v", name, err)
+		}
+	}
+	empty, bogus := " ", "paused"
+	for name, req := range map[string]model.UpdateProjectRequest{"empty title": {Title: &empty}, "bad status": {Status: &bogus}} {
+		if _, err := s.UpdateProject(other.ID, req); !errors.Is(err, ErrInvalidProject) {
+			t.Errorf("%s: want ErrInvalidProject, got %v", name, err)
+		}
+	}
+	if _, err := s.GetProject(missing); !errors.Is(err, ErrNotFound) {
+		t.Errorf("get: want ErrNotFound, got %v", err)
+	}
+	if _, err := s.UpdateProject(missing, model.UpdateProjectRequest{}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("update: want ErrNotFound, got %v", err)
+	}
+	if _, err := s.DeleteProject(missing); !errors.Is(err, ErrNotFound) {
+		t.Errorf("delete: want ErrNotFound, got %v", err)
+	}
+}
+
+func TestUpdateProject(t *testing.T) {
+	s, _ := newStore(t)
+	p := newProject(t, s, "claudio", "M8")
+	title, spec, done := "Apps", "docs/new.md", model.ProjectStatusDone
+	got, err := s.UpdateProject(p.ID, model.UpdateProjectRequest{Title: &title, SpecPath: &spec, Status: &done})
+	if err != nil || got.Title != title || got.SpecPath != spec || got.Status != done {
+		t.Fatalf("updated: %+v, %v", got, err)
+	}
+	// Once it has a live task, the status comes from the task.
+	if _, err := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "go", ProjectID: &p.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = s.GetProject(p.ID); err != nil || got.Status != model.ProjectStatusDraft || got.Title != title {
+		t.Fatalf("with a draft task: %+v, %v", got, err)
+	}
+}
+
+func TestDeleteProjectKeepsTasksAndFollowUps(t *testing.T) {
+	s, _ := newStore(t)
+	p := newProject(t, s, "claudio", "M8")
+	next, err := s.CreateProject(model.CreateProjectRequest{App: "claudio", Title: "M8 fixes", LinkedProjectID: &p.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "go", ProjectID: &p.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deleted, err := s.DeleteProject(p.ID); err != nil || deleted.ID != p.ID {
+		t.Fatalf("delete: %+v, %v", deleted, err)
+	}
+	if task, err = s.GetTask(task.ID); err != nil || task.ProjectID != nil {
+		t.Fatalf("task should stay, without a project: %+v, %v", task, err)
+	}
+	if next, err = s.GetProject(next.ID); err != nil || next.LinkedProjectID != nil {
+		t.Fatalf("follow-up should stay, without a link: %+v, %v", next, err)
+	}
+}
+
+func TestCreateTaskInProject(t *testing.T) {
+	s, _ := newStore(t)
+	p := newProject(t, s, "claudio", "M8")
+	task, err := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "go", ProjectID: &p.ID})
+	if err != nil || task.ProjectID == nil || *task.ProjectID != p.ID {
+		t.Fatalf("task: %+v, %v", task, err)
+	}
+	if got, err := s.GetTask(task.ID); err != nil || got.ProjectID == nil || *got.ProjectID != p.ID {
+		t.Fatalf("read back: %+v, %v", got, err)
+	}
+	missing := int64(999)
+	for name, req := range map[string]model.CreateTaskRequest{
+		"unknown project":      {App: "claudio", Prompt: "go", ProjectID: &missing},
+		"project in other app": {App: "mema", Prompt: "go", ProjectID: &p.ID},
+	} {
+		if _, err := s.CreateTask(req); !errors.Is(err, ErrInvalidTask) {
+			t.Errorf("%s: want ErrInvalidTask, got %v", name, err)
+		}
+	}
+}
+
+func TestProjectStatusFollowsItsTasks(t *testing.T) {
+	type task struct{ kind, status string }
+	const (
+		work, deploy             = model.TaskKindTask, model.TaskKindDeploy
+		draft, queued, running   = model.TaskStatusDraft, model.TaskStatusQueued, model.TaskStatusRunning
+		completing, review, done = model.TaskStatusCompleting, model.TaskStatusNeedsReview, model.TaskStatusDone
+		cancelled                = model.TaskStatusCancelled
+	)
+	cases := []struct {
+		name  string
+		tasks []task
+		want  string
+	}{
+		{"no tasks", nil, model.ProjectStatusDraft},
+		{"only cancelled", []task{{work, cancelled}}, model.ProjectStatusDraft},
+		{"all draft", []task{{work, draft}, {deploy, draft}}, model.ProjectStatusDraft},
+		{"approved", []task{{work, queued}, {deploy, draft}}, model.ProjectStatusActive},
+		{"running", []task{{work, running}, {deploy, queued}}, model.ProjectStatusActive},
+		{"merging", []task{{work, completing}, {deploy, queued}}, model.ProjectStatusActive},
+		{"needs review", []task{{work, done}, {work, review}}, model.ProjectStatusActive},
+		{"half done, rest draft", []task{{work, done}, {work, draft}}, model.ProjectStatusActive},
+		{"final task can run", []task{{work, done}, {work, done}, {deploy, queued}}, model.ProjectStatusDone},
+		{"final task done", []task{{work, done}, {deploy, done}}, model.ProjectStatusDone},
+		{"no final task, all done", []task{{work, done}, {work, cancelled}}, model.ProjectStatusDone},
+		{"final task ran, a task joined later", []task{{work, queued}, {deploy, done}}, model.ProjectStatusDone},
+		{"only a draft final task", []task{{deploy, draft}}, model.ProjectStatusDraft},
+		{"only a queued final task", []task{{deploy, queued}}, model.ProjectStatusDone},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := newStore(t)
+			p := newProject(t, s, "claudio", "M8")
+			for _, tk := range tc.tasks {
+				created, err := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "go", Kind: tk.kind, ProjectID: &p.ID})
+				if err != nil {
+					t.Fatal(err)
+				}
+				// Straight to the column: some statuses are only reachable through the runner.
+				if _, err := s.db.Exec(`UPDATE tasks SET status=? WHERE id=?`, tk.status, created.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := s.GetProject(p.ID)
+			if err != nil || got.Status != tc.want {
+				t.Fatalf("got %q, %v; want %q", got.Status, err, tc.want)
+			}
+		})
+	}
+}
