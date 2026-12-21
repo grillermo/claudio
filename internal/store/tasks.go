@@ -596,7 +596,7 @@ func (s *Store) ApplySuggestions(app string, req model.SuggestionsRequest) (mode
 }
 
 func emptyResult() model.SuggestionsResult {
-	return model.SuggestionsResult{Tasks: []model.Task{}, Dependencies: []model.Dependency{}, SkippedEdges: []model.SkippedEdge{}}
+	return model.SuggestionsResult{Projects: []model.Project{}, Tasks: []model.Task{}, Dependencies: []model.Dependency{}, SkippedEdges: []model.SkippedEdge{}}
 }
 
 // jobEnded reports whether the job exists and is done or failed. A zero id (an old runner

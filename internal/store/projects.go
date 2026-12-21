@@ -207,6 +207,7 @@ func (s *Store) queryProjects(where string, args ...any) ([]model.Project, error
 }
 
 // finalTask returns a project's final (deploy) task, or nil when it has none that is live.
+// The oldest live deploy task wins, since a project may not have a second one.
 func (s *Store) finalTask(projectID int64) (*model.Task, error) {
 	ts, err := s.queryTasks(`WHERE t.project_id=? AND t.kind='deploy' AND t.status!='cancelled' ORDER BY t.id ASC LIMIT 1`, projectID)
 	if err != nil || len(ts) == 0 {
@@ -235,12 +236,13 @@ type pass struct {
 	app         string
 	taskIDs     map[string]int64 // client_id of a suggested task -> its id
 	started     map[string]int64 // title of a project this pass started -> its id
+	links       map[int64]int64  // project this pass started -> linked_project_id, 0 when none
 	specProject *int64           // the project the request's spec turned into, if it has one
 	res         model.SuggestionsResult
 }
 
 func newPass(s *Store, app string) *pass {
-	return &pass{s: s, app: app, taskIDs: map[string]int64{}, started: map[string]int64{},
+	return &pass{s: s, app: app, taskIDs: map[string]int64{}, started: map[string]int64{}, links: map[int64]int64{},
 		res: model.SuggestionsResult{Projects: []model.Project{}, Tasks: []model.Task{}, Dependencies: []model.Dependency{}, SkippedEdges: []model.SkippedEdge{}}}
 }
 
@@ -252,11 +254,25 @@ func (p *pass) startSpecProject(sp model.SuggestedProject) error {
 }
 
 // startProject starts a project, or returns the one this pass already started under that title.
+// Whichever project is shared by title, the tasks sharing it must agree on what it is linked to,
+// except that the spec's project may be linked by a task that follows up a finished project.
 func (p *pass) startProject(req model.CreateProjectRequest) (*int64, error) {
 	req.App = p.app
 	title := strings.TrimSpace(req.Title)
 	if id, ok := p.started[title]; ok {
-		if req.LinkedProjectID != nil { // a spec that follows up a finished project
+		var link int64
+		if req.LinkedProjectID != nil {
+			link = *req.LinkedProjectID
+		}
+		isSpec := p.specProject != nil && *p.specProject == id
+		switch {
+		case isSpec && link == 0, p.links[id] == link:
+		case isSpec && p.links[id] == 0:
+		default:
+			return nil, fmt.Errorf("%w: project %q is shared by tasks with different linked projects", ErrInvalidTask, title)
+		}
+		if link != 0 && p.links[id] == 0 {
+			p.links[id] = link
 			if _, err := p.s.db.Exec(`UPDATE projects SET linked_project_id=? WHERE id=? AND linked_project_id IS NULL`,
 				*req.LinkedProjectID, id); err != nil {
 				return nil, err
@@ -269,6 +285,9 @@ func (p *pass) startProject(req model.CreateProjectRequest) (*int64, error) {
 		return nil, err
 	}
 	p.started[title] = proj.ID
+	if req.LinkedProjectID != nil {
+		p.links[proj.ID] = *req.LinkedProjectID
+	}
 	return &proj.ID, nil
 }
 
@@ -300,8 +319,15 @@ func (p *pass) place(st model.SuggestedTask) (*int64, error) {
 		if target == nil {
 			return nil, fmt.Errorf("%w: a %s placement needs project_id or linked_project_id", ErrInvalidTask, pl.Mode)
 		}
-		if err := p.s.checkProjectInApp(*target, p.app); err != nil {
-			return nil, fmt.Errorf("%w: placement: %v", ErrInvalidTask, err)
+		proj, err := p.s.GetProject(*target)
+		if errors.Is(err, ErrNotFound) {
+			return nil, fmt.Errorf("%w: placement: no project %d", ErrInvalidTask, *target)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if proj.App != p.app {
+			return nil, fmt.Errorf("%w: placement: project %d belongs to %s, not %s", ErrInvalidTask, *target, proj.App, p.app)
 		}
 		open, err := p.s.canStillJoin(*target)
 		if err != nil {
@@ -337,6 +363,9 @@ func (p *pass) loadProjects() error {
 
 // addTask creates one suggested task in its project.
 func (p *pass) addTask(st model.SuggestedTask) error {
+	if strings.TrimSpace(st.Prompt) == "" {
+		return fmt.Errorf("%w: new task %q needs a prompt", ErrInvalidTask, st.ClientID)
+	}
 	projectID, err := p.place(st)
 	if err != nil {
 		return fmt.Errorf("new task %q: %w", st.ClientID, err)

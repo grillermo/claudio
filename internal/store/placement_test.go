@@ -619,3 +619,57 @@ func TestASpecThatFollowsUpAFinishedProjectIsLinkedToIt(t *testing.T) {
 		t.Fatalf("project: %+v", p)
 	}
 }
+
+func TestSharedTitleNeedsOneLink(t *testing.T) {
+	f := newPlacementFixture(t)
+	other := f.shipping.ID
+	for name, pls := range map[string][2]model.Placement{
+		"two links": {
+			{Mode: model.PlacementFollowUp, NewProjectTitle: "X", LinkedProjectID: &f.finished.ID},
+			{Mode: model.PlacementFollowUp, NewProjectTitle: "X", LinkedProjectID: &other}},
+		"independent and follow-up": {
+			{Mode: model.PlacementIndependent, NewProjectTitle: "X"},
+			{Mode: model.PlacementFollowUp, NewProjectTitle: "X", LinkedProjectID: &f.finished.ID}},
+	} {
+		_, err := f.s.ApplySuggestions("claudio", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Title: "A", Prompt: "a", Placement: &pls[0]},
+			{ClientID: "b", Title: "B", Prompt: "b", Placement: &pls[1]},
+		}})
+		if !errors.Is(err, ErrInvalidTask) {
+			t.Errorf("%s: want ErrInvalidTask, got %v", name, err)
+		}
+	}
+}
+
+func TestSuggestedTaskNeedsAPrompt(t *testing.T) {
+	s, _ := newStore(t)
+	_, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{{ClientID: "a", Title: "A", Prompt: " "}}})
+	if !errors.Is(err, ErrInvalidTask) || !strings.Contains(err.Error(), "prompt") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestDoneProjectWithDraftDeployTaskCountsAsFinished(t *testing.T) {
+	s, _ := newStore(t)
+	p := newProject(t, s, "claudio", "Done")
+	w := addTask(t, s, model.CreateTaskRequest{Title: "work", ProjectID: &p.ID})
+	addTask(t, s, model.CreateTaskRequest{Title: "ship", ProjectID: &p.ID, Kind: model.TaskKindDeploy})
+	setStatus(t, s, w.ID, model.TaskStatusDone)
+	if got, _ := s.GetProject(p.ID); got.Status != model.ProjectStatusDone {
+		t.Fatalf("fixture: project is %s", got.Status)
+	}
+	res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{{ClientID: "a", Title: "A", Prompt: "a",
+		Placement: &model.Placement{Mode: model.PlacementFollowUp, ProjectID: &p.ID, Reason: "late"}}}})
+	if err != nil || len(res.Projects) != 1 || res.Projects[0].LinkedProjectID == nil || *res.Projects[0].LinkedProjectID != p.ID {
+		t.Fatalf("%+v, %v", res.Projects, err)
+	}
+}
+
+func TestDependencyLinkedOnlyJoinsAnOpenProject(t *testing.T) {
+	f := newPlacementFixture(t)
+	res, err := f.s.ApplySuggestions("claudio", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{{ClientID: "a", Title: "A", Prompt: "a",
+		Placement: &model.Placement{Mode: model.PlacementDependency, LinkedProjectID: &f.live.ID, Reason: "x"}}}})
+	if err != nil || len(res.Projects) != 0 || res.Tasks[0].ProjectID == nil || *res.Tasks[0].ProjectID != f.live.ID {
+		t.Fatalf("%+v, %v", res, err)
+	}
+}
