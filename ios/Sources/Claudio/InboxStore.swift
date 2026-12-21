@@ -70,7 +70,7 @@ final class InboxStore {
             }
         }
         if queueVisible {
-            await loadOrchestrateQueue()
+            scheduleQueueSync()
         }
         lastError = nil
         #if canImport(UIKit)
@@ -191,7 +191,7 @@ final class InboxStore {
         queueSyncTask = Task { [weak self] in
             // Coalesce bursts (a pass that adds many tasks) into one fetch.
             try? await Task.sleep(for: .milliseconds(100))
-            guard let self, !Task.isCancelled else { return }
+            guard let self, !Task.isCancelled, self.queueVisible else { return }
             await self.loadOrchestrateQueue()
         }
     }

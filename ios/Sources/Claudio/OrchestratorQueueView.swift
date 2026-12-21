@@ -13,6 +13,13 @@ struct OrchestratorQueueView: View {
     var body: some View {
         List {
             if let queue = store.orchestrateQueue {
+                if let error = store.queueError {
+                    Section {
+                        Label("Couldn't refresh: \(error)", systemImage: "exclamationmark.triangle")
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+                }
                 Section {
                     AgentLoadRow(load: queue.load)
                 }

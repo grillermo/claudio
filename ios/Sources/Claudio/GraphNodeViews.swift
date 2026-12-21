@@ -90,19 +90,34 @@ struct TaskKindBadge: View {
 struct ProjectClusterHeader: View {
     var project: Project
 
+    private var displayTitle: String {
+        let trimmed = project.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "Project #\(project.id)" : trimmed
+    }
+
     var body: some View {
+        HStack(spacing: 0) {
+            content
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                // Edges cross the title band; the backing keeps the text readable.
+                .background(nodeCardBackground.opacity(0.92), in: Capsule())
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 6)
+    }
+
+    private var content: some View {
         HStack(spacing: 6) {
             Image(systemName: "square.stack.3d.up")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Text(project.title.isEmpty ? "Project #\(project.id)" : project.title)
+            Text(displayTitle)
                 .font(.caption.weight(.semibold))
                 .lineLimit(1)
                 .truncationMode(.tail)
             StatusPill(text: project.status, color: projectStatusColor(project.status))
-            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 10)
     }
 }
 
