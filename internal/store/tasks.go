@@ -805,8 +805,9 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 		return p.res, err
 	}
 	// The orchestrator places one draft per pass, and a spec's pass may place none. The app's
-	// other drafts without a project then wait for the next pass. A pass that was only asked to
-	// place drafts and placed none is not repeated.
+	// other drafts without a project then wait for the next pass. Only a pass that placed a
+	// draft that had no project (placedOne) keeps the others waiting: replacing a draft that
+	// already had a project, or placing nothing, settles them, so passes end.
 	placedOne := p.replaced != nil && p.replaced.ProjectID == nil && p.replaced.OrchestratorNeeded && len(p.joined) > 0
 	keepWaiting := job.DocumentPath != "" || placedOne
 	if err := s.settleDrafts(app, job, "", keepWaiting); err != nil {

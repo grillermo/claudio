@@ -531,10 +531,7 @@ func (p *pass) handOverEdges() error {
 		}
 		return nil
 	}
-	targets, err := p.handoverTargets()
-	if err != nil {
-		return err
-	}
+	targets := p.handoverTargets()
 	for _, d := range edges {
 		if d.TaskID != p.replaced.ID {
 			// Nothing here makes the project's deploy task wait for a task: wiring does.
@@ -588,7 +585,7 @@ func (p *pass) inReplacedProject(d model.Dependency) (bool, error) {
 // tasks, and the tasks they were folded into (an existing deploy task, which the pass did not
 // create). A deploy task that the pass did create is left out: it waits for the others, and
 // nothing waits for it.
-func (p *pass) handoverTargets() ([]int64, error) {
+func (p *pass) handoverTargets() []int64 {
 	created := map[int64]bool{}
 	var targets []int64
 	for _, t := range p.res.Tasks {
@@ -603,7 +600,7 @@ func (p *pass) handoverTargets() ([]int64, error) {
 			created[id] = true
 		}
 	}
-	return targets, nil
+	return targets
 }
 
 // moveOrphanedEdges gives the project's live deploy task the edges of the replaced deploy

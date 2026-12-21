@@ -1146,7 +1146,10 @@ func TestPassesThatReplaceDraftsOfAProjectEnd(t *testing.T) {
 		if passes++; passes > 5 {
 			t.Fatal("the passes never end")
 		}
-		ts, _ := s.queryTasks(`WHERE t.status='draft' AND t.project_id=? ORDER BY t.id DESC LIMIT 1`, p.ID)
+		ts, err := s.queryTasks(`WHERE t.status='draft' AND t.project_id=? ORDER BY t.id DESC LIMIT 1`, p.ID)
+		if err != nil || len(ts) != 1 {
+			t.Fatalf("want a draft of the project to replace, got %+v, %v", ts, err)
+		}
 		if _, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{JobID: job.ID, ReplaceTaskID: &ts[0].ID,
 			NewTasks: []model.SuggestedTask{{ClientID: "a", Title: "A", Prompt: "a"}}}); err != nil {
 			t.Fatal(err)
