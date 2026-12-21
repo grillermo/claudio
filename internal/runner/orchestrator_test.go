@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"claudio/internal/model"
@@ -33,12 +34,12 @@ func TestInvokeOrchestratorWithFakeClauto(t *testing.T) {
 	fake := filepath.Join(tmp, "clauto")
 	script := `#!/bin/sh
 echo "cswap banner: active account test@example.com"
-echo '{"structured_output":{"summary":"ok","new_tasks":[{"client_id":"a","title":"Task A","prompt":"Do A"}],"edges":[]}}'
+echo '{"structured_output":{"summary":"ok","new_tasks":[{"client_id":"a","title":"Task A","prompt":"Do A","kind":"task","placement":{"mode":"dependency","project_id":1,"reason":"Apps needs it"}}],"edges":[]}}'
 `
 	os.WriteFile(fake, []byte(script), 0755)
 
 	o := &Orchestrator{ClautoBin: fake, Model: "sonnet"}
-	g := model.AppGraph{App: "claudio"}
+	g := model.AppGraph{App: "claudio", Projects: []model.Project{{ID: 1, App: "claudio", Title: "Apps", Status: model.ProjectStatusActive}}}
 	job := model.OrchestrateJob{ID: 4, App: "claudio"}
 	req, err := o.Run(context.Background(), tmp, g, job)
 	if err != nil {
@@ -169,5 +170,160 @@ func TestOrchestratorSchemaAsksForTheContract(t *testing.T) {
 	project := s.Properties["project"]
 	if _, ok := project.Properties["title"]; !ok || !slices.Equal(project.Required, []string{"title", "spec_path"}) {
 		t.Errorf("project = %+v, want title and required [title spec_path]", project)
+	}
+}
+
+func TestOrchestratorRunRejectsOutputThatBreaksTheRules(t *testing.T) {
+	tmp := t.TempDir()
+	fake := filepath.Join(tmp, "clauto")
+	script := `#!/bin/sh
+echo '{"structured_output":{"summary":"ok","new_tasks":[{"client_id":"a","title":"Task A","prompt":"Do A","kind":"task"}],"edges":[]}}'
+`
+	if err := os.WriteFile(fake, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	o := &Orchestrator{ClautoBin: fake}
+	_, err := o.Run(context.Background(), tmp, model.AppGraph{App: "claudio"}, model.OrchestrateJob{ID: 4, App: "claudio"})
+	if err == nil || !strings.Contains(err.Error(), `task "a": no placement`) {
+		t.Fatalf("Run error = %v, want the missing placement", err)
+	}
+}
+
+func ptr(v int64) *int64 { return &v }
+
+// checkGraph has an active project 1 (a running task 10, its queued deploy task 11, a draft 12)
+// and a done project 2 (a done task 20 and its done deploy task 21).
+func checkGraph() model.AppGraph {
+	task := func(id, project int64, kind, status string) model.GraphNode {
+		return model.GraphNode{Kind: "task", ID: id, Task: &model.Task{ID: id, App: "claudio", ProjectID: ptr(project), Kind: kind, Status: status}}
+	}
+	return model.AppGraph{
+		App: "claudio",
+		Projects: []model.Project{
+			{ID: 1, App: "claudio", Title: "Apps", Status: model.ProjectStatusActive},
+			{ID: 2, App: "claudio", Title: "Graph UI", Status: model.ProjectStatusDone},
+		},
+		Nodes: []model.GraphNode{
+			task(10, 1, model.TaskKindTask, model.TaskStatusRunning),
+			task(11, 1, model.TaskKindDeploy, model.TaskStatusQueued),
+			task(12, 1, model.TaskKindTask, model.TaskStatusDraft),
+			task(20, 2, model.TaskKindTask, model.TaskStatusDone),
+			task(21, 2, model.TaskKindDeploy, model.TaskStatusDone),
+		},
+	}
+}
+
+func TestCheckSuggestionsAcceptsTheSpecPass(t *testing.T) {
+	req, err := ParseOrchestratorOutput(specOutput, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckSuggestions(req, checkGraph()); err != nil {
+		t.Fatalf("CheckSuggestions: %v", err)
+	}
+}
+
+func TestCheckSuggestionsAcceptsPlacementsIntoExistingProjects(t *testing.T) {
+	req := model.SuggestionsRequest{
+		NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Title: "A", Prompt: "a", Kind: model.TaskKindTask,
+				Placement: &model.Placement{Mode: model.PlacementDependency, ProjectID: ptr(1), Reason: "12 needs it"}},
+			{ClientID: "b", Title: "B", Prompt: "b", Kind: model.TaskKindTask,
+				Placement: &model.Placement{Mode: model.PlacementFollowUp, ProjectID: ptr(1), Reason: "waits on 10"}},
+			{ClientID: "c", Title: "C", Prompt: "c", Kind: model.TaskKindTask,
+				Placement: &model.Placement{Mode: model.PlacementFollowUp, NewProjectTitle: "Graph UI fixes", LinkedProjectID: ptr(2), Reason: "Graph UI is done"}},
+			{ClientID: "c-deploy", Title: "Integrate, deploy and notify", Prompt: "ship", Kind: model.TaskKindDeploy,
+				Placement: &model.Placement{Mode: model.PlacementFollowUp, NewProjectTitle: "Graph UI fixes", LinkedProjectID: ptr(2), Reason: "ends the project"}},
+		},
+		Edges: []model.SuggestedEdge{
+			{FromKind: "task", FromClientID: "a", ToID: 12, Reason: "12 uses a"},
+			{FromKind: "task", FromClientID: "a", ToID: 11, Reason: "the deploy task ships a"},
+			{FromKind: "task", FromID: 10, ToClientID: "b", Reason: "b builds on 10"},
+			{FromKind: "task", FromClientID: "b", ToID: 11, Reason: "the deploy task ships b"},
+			{FromKind: "task", FromID: 20, ToClientID: "c", Reason: "c fixes 20"},
+			{FromKind: "task", FromClientID: "c", ToClientID: "c-deploy", Reason: "ships c"},
+		},
+	}
+	if err := CheckSuggestions(req, checkGraph()); err != nil {
+		t.Fatalf("CheckSuggestions: %v", err)
+	}
+}
+
+func TestCheckSuggestionsRejectsBrokenRules(t *testing.T) {
+	placed := &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "New", Reason: "new"}
+	deploy := model.SuggestedTask{ClientID: "deploy", Title: "Deploy", Prompt: "ship", Kind: model.TaskKindDeploy, Placement: placed}
+	withDeploy := func(ts ...model.SuggestedTask) []model.SuggestedTask { return append(ts, deploy) }
+	cases := []struct {
+		name string
+		req  model.SuggestionsRequest
+		want string
+	}{
+		{"no placement", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Kind: model.TaskKindTask}}},
+			`task "a": no placement`},
+		{"no reason", model.SuggestionsRequest{NewTasks: withDeploy(
+			model.SuggestedTask{ClientID: "a", Kind: model.TaskKindTask, Placement: &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "New"}})},
+			"placement has no reason"},
+		{"unknown kind", model.SuggestionsRequest{NewTasks: withDeploy(
+			model.SuggestedTask{ClientID: "a", Kind: "review", Placement: placed})},
+			`unknown kind "review"`},
+		{"unknown mode", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Kind: model.TaskKindTask, Placement: &model.Placement{Mode: "orphan", Reason: "r"}}}},
+			`unknown placement mode "orphan"`},
+		{"plan without path", model.SuggestionsRequest{NewTasks: withDeploy(
+			model.SuggestedTask{ClientID: "plan-1", Kind: model.TaskKindPlan, Placement: placed})},
+			"a plan task needs a plan_path"},
+		{"execute without its plan", model.SuggestionsRequest{NewTasks: withDeploy(
+			model.SuggestedTask{ClientID: "exec-1", Kind: model.TaskKindExecute, PlanPath: "p.md", PlanClientID: "plan-1", Placement: placed})},
+			`plan_client_id "plan-1" is not a new task`},
+		{"execute reads another path", model.SuggestionsRequest{NewTasks: withDeploy(
+			model.SuggestedTask{ClientID: "plan-1", Kind: model.TaskKindPlan, PlanPath: "p1.md", Placement: placed},
+			model.SuggestedTask{ClientID: "exec-1", Kind: model.TaskKindExecute, PlanPath: "p2.md", PlanClientID: "plan-1", Placement: placed})},
+			`plan_path "p2.md" is not its plan task's "p1.md"`},
+		{"duplicate client_id", model.SuggestionsRequest{NewTasks: withDeploy(
+			model.SuggestedTask{ClientID: "a", Kind: model.TaskKindTask, Placement: placed},
+			model.SuggestedTask{ClientID: "a", Kind: model.TaskKindTask, Placement: placed})},
+			`client_id "a" is used by two tasks`},
+		{"new project without deploy", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Kind: model.TaskKindTask, Placement: placed}}},
+			`new project "New" has 0 deploy tasks, want exactly 1`},
+		{"new project with two deploys", model.SuggestionsRequest{NewTasks: withDeploy(
+			model.SuggestedTask{ClientID: "deploy-2", Kind: model.TaskKindDeploy, Placement: placed})},
+			`new project "New" has 2 deploy tasks`},
+		{"second deploy in an existing project", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+			{ClientID: "d", Kind: model.TaskKindDeploy, Placement: &model.Placement{Mode: model.PlacementDependency, ProjectID: ptr(1), Reason: "r"}}}},
+			"project 1 (Apps) would have 2 deploy tasks"},
+		{"join a done project", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Kind: model.TaskKindTask, Placement: &model.Placement{Mode: model.PlacementFollowUp, ProjectID: ptr(2), Reason: "r"}}}},
+			"project 2 is done: start a new project linked to it instead"},
+		{"link an active project", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Kind: model.TaskKindTask, Placement: &model.Placement{Mode: model.PlacementFollowUp, NewProjectTitle: "X", LinkedProjectID: ptr(1), Reason: "r"}},
+			{ClientID: "d", Kind: model.TaskKindDeploy, Placement: &model.Placement{Mode: model.PlacementFollowUp, NewProjectTitle: "X", LinkedProjectID: ptr(1), Reason: "r"}}}},
+			"linked project 1 is active, not done"},
+		{"unknown project", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Kind: model.TaskKindTask, Placement: &model.Placement{Mode: model.PlacementDependency, ProjectID: ptr(9), Reason: "r"}}}},
+			"project 9 is not one of this app's projects"},
+		{"dependency without project", model.SuggestionsRequest{NewTasks: withDeploy(
+			model.SuggestedTask{ClientID: "a", Kind: model.TaskKindTask, Placement: &model.Placement{Mode: model.PlacementDependency, NewProjectTitle: "New", Reason: "r"}})},
+			"dependency needs project_id and nothing else"},
+		{"spec project nobody starts", model.SuggestionsRequest{Project: &model.SuggestedProject{Title: "Spec", SpecPath: "s.md"}, NewTasks: withDeploy()},
+			`project "Spec" is not started by any new task`},
+		{"edge into a running task", model.SuggestionsRequest{Edges: []model.SuggestedEdge{
+			{FromKind: "task", FromID: 12, ToID: 10, Reason: "r"}}},
+			"edge into task 10, which is running"},
+		{"edge into a done task", model.SuggestionsRequest{Edges: []model.SuggestedEdge{
+			{FromKind: "task", FromID: 12, ToID: 20, Reason: "r"}}},
+			"edge into task 20, which is done"},
+		{"edge without reason", model.SuggestionsRequest{Edges: []model.SuggestedEdge{
+			{FromKind: "task", FromID: 10, ToID: 12}}},
+			"edge #10 -> #12 has no reason"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := CheckSuggestions(tc.req, checkGraph())
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want it to contain %q", err, tc.want)
+			}
+		})
 	}
 }

@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -126,7 +128,14 @@ func (o *Orchestrator) Run(ctx context.Context, repoDir string, graph model.AppG
 	if err := cmd.Run(); err != nil {
 		return model.SuggestionsRequest{}, fmt.Errorf("clauto -p failed: %v (stderr: %s)", err, strings.TrimSpace(stderr.String()))
 	}
-	return ParseOrchestratorOutput(stdout.String(), job.ID)
+	req, err := ParseOrchestratorOutput(stdout.String(), job.ID)
+	if err != nil {
+		return model.SuggestionsRequest{}, err
+	}
+	if err := CheckSuggestions(req, graph); err != nil {
+		return model.SuggestionsRequest{}, fmt.Errorf("orchestrator output breaks the rules: %w", err)
+	}
+	return req, nil
 }
 
 func buildOrchestratorPrompt(repoDir string, graph model.AppGraph, job model.OrchestrateJob) (string, error) {
@@ -218,4 +227,166 @@ func ParseOrchestratorOutput(stdout string, jobID int64) (model.SuggestionsReque
 		}
 	}
 	return req, nil
+}
+
+// CheckSuggestions rejects orchestrator output that breaks the prompt's hard rules, so a bad pass
+// fails where the user can see it instead of wiring a broken graph. It checks what the runner
+// can see: the output itself and the app graph the pass was given. It returns every problem at once.
+func CheckSuggestions(req model.SuggestionsRequest, graph model.AppGraph) error {
+	var errs []error
+	fail := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
+
+	tasks := map[int64]model.Task{}
+	liveDeploys := map[int64]int{} // project id -> deploy tasks that are not cancelled
+	for _, n := range graph.Nodes {
+		if n.Task == nil {
+			continue
+		}
+		tasks[n.Task.ID] = *n.Task
+		if n.Task.ProjectID != nil && n.Task.Kind == model.TaskKindDeploy && n.Task.Status != model.TaskStatusCancelled {
+			liveDeploys[*n.Task.ProjectID]++
+		}
+	}
+	projects := map[int64]model.Project{}
+	for _, p := range graph.Projects {
+		projects[p.ID] = p
+	}
+
+	byClientID := map[string]model.SuggestedTask{}
+	for _, t := range req.NewTasks {
+		if _, dup := byClientID[t.ClientID]; dup {
+			fail("client_id %q is used by two tasks", t.ClientID)
+		}
+		byClientID[t.ClientID] = t
+	}
+
+	newDeploys := map[string]int{} // project key -> deploy tasks in this output
+	var newProjects []string       // titles of the projects this output starts, in order
+	for _, t := range req.NewTasks {
+		errs = append(errs, checkTask(t, byClientID, projects)...)
+		if t.Placement == nil {
+			continue
+		}
+		key := projectKey(t.Placement)
+		if t.Placement.ProjectID == nil && t.Placement.NewProjectTitle != "" && !slices.Contains(newProjects, t.Placement.NewProjectTitle) {
+			newProjects = append(newProjects, t.Placement.NewProjectTitle)
+		}
+		if t.Kind == model.TaskKindDeploy {
+			newDeploys[key]++
+		}
+	}
+	for _, title := range newProjects {
+		if n := newDeploys["new:"+title]; n != 1 {
+			fail("new project %q has %d deploy tasks, want exactly 1", title, n)
+		}
+	}
+	for id, p := range projects {
+		added := newDeploys[fmt.Sprintf("id:%d", id)]
+		if added > 0 && liveDeploys[id]+added > 1 {
+			fail("project %d (%s) would have %d deploy tasks, want exactly 1", id, p.Title, liveDeploys[id]+added)
+		}
+	}
+	if req.Project != nil && !slices.Contains(newProjects, req.Project.Title) {
+		fail("project %q is not started by any new task (placement independent with that new_project_title)", req.Project.Title)
+	}
+
+	for _, e := range req.Edges {
+		if strings.TrimSpace(e.Reason) == "" {
+			fail("edge %s -> %s has no reason", edgeEnd(e.FromID, e.FromClientID), edgeEnd(e.ToID, e.ToClientID))
+		}
+		if e.ToID == 0 {
+			continue
+		}
+		if to, ok := tasks[e.ToID]; ok && to.Status != model.TaskStatusDraft && to.Status != model.TaskStatusQueued {
+			fail("edge into task %d, which is %s: only draft or queued tasks can gain a dependency", e.ToID, to.Status)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// checkTask checks one new task's kind, plan fields and placement.
+func checkTask(t model.SuggestedTask, byClientID map[string]model.SuggestedTask, projects map[int64]model.Project) []error {
+	var errs []error
+	fail := func(format string, a ...any) {
+		errs = append(errs, fmt.Errorf("task %q: "+format, append([]any{t.ClientID}, a...)...))
+	}
+
+	switch t.Kind {
+	case "", model.TaskKindTask, model.TaskKindDeploy:
+	case model.TaskKindPlan:
+		if t.PlanPath == "" {
+			fail("a plan task needs a plan_path")
+		}
+	case model.TaskKindExecute:
+		plan, ok := byClientID[t.PlanClientID]
+		switch {
+		case !ok:
+			fail("plan_client_id %q is not a new task", t.PlanClientID)
+		case plan.Kind != model.TaskKindPlan:
+			fail("plan_client_id %q is a %q task, not a plan task", t.PlanClientID, plan.Kind)
+		case plan.PlanPath != t.PlanPath:
+			fail("plan_path %q is not its plan task's %q", t.PlanPath, plan.PlanPath)
+		}
+	default:
+		fail("unknown kind %q", t.Kind)
+	}
+
+	p := t.Placement
+	if p == nil {
+		fail("no placement")
+		return errs
+	}
+	if strings.TrimSpace(p.Reason) == "" {
+		fail("placement has no reason")
+	}
+	joins := p.ProjectID != nil && p.NewProjectTitle == "" && p.LinkedProjectID == nil
+	starts := p.ProjectID == nil && p.NewProjectTitle != ""
+	switch p.Mode {
+	case model.PlacementIndependent:
+		if !starts || p.LinkedProjectID != nil {
+			fail("independent needs new_project_title and nothing else")
+		}
+	case model.PlacementDependency:
+		if !joins {
+			fail("dependency needs project_id and nothing else")
+		}
+	case model.PlacementFollowUp:
+		if !joins && !(starts && p.LinkedProjectID != nil) {
+			fail("follow_up needs project_id, or new_project_title with linked_project_id")
+		}
+	default:
+		fail("unknown placement mode %q", p.Mode)
+	}
+	if p.ProjectID != nil {
+		switch pr, ok := projects[*p.ProjectID]; {
+		case !ok:
+			fail("project %d is not one of this app's projects", *p.ProjectID)
+		case pr.Status == model.ProjectStatusDone:
+			fail("project %d is done: start a new project linked to it instead", *p.ProjectID)
+		}
+	}
+	if p.LinkedProjectID != nil {
+		switch pr, ok := projects[*p.LinkedProjectID]; {
+		case !ok:
+			fail("linked project %d is not one of this app's projects", *p.LinkedProjectID)
+		case pr.Status != model.ProjectStatusDone:
+			fail("linked project %d is %s, not done: join it with project_id instead", *p.LinkedProjectID, pr.Status)
+		}
+	}
+	return errs
+}
+
+// projectKey names the project a placement puts its task in: an existing one by id, a new one by title.
+func projectKey(p *model.Placement) string {
+	if p.ProjectID != nil {
+		return fmt.Sprintf("id:%d", *p.ProjectID)
+	}
+	return "new:" + p.NewProjectTitle
+}
+
+func edgeEnd(id int64, clientID string) string {
+	if clientID != "" {
+		return clientID
+	}
+	return fmt.Sprintf("#%d", id)
 }
