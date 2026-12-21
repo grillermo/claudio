@@ -25,16 +25,16 @@ func main() {
 			defaultSlots = n
 		}
 	}
-	defaultProjects := os.Getenv("CLAUDIO_PROJECTS_DIR")
-	if defaultProjects == "" {
+	defaultAppsDir := os.Getenv("CLAUDIO_PROJECTS_DIR")
+	if defaultAppsDir == "" {
 		home, _ := os.UserHomeDir()
-		defaultProjects = filepath.Join(home, "c")
+		defaultAppsDir = filepath.Join(home, "c")
 	}
 	host, _ := os.Hostname()
 
 	serverURL := flag.String("url", defaultURL, "claudio-server base URL")
 	slots := flag.Int("slots", defaultSlots, "maximum concurrent running tasks")
-	projectsDir := flag.String("projects-dir", defaultProjects, "directory containing <project> repos")
+	appsDir := flag.String("projects-dir", defaultAppsDir, "directory containing <project> repos")
 	machine := flag.String("machine", host, "runner machine name")
 	clautoBin := flag.String("clauto", "clauto", "path to clauto executable")
 	clautonBin := flag.String("clauton", "clauton", "path to clauton executable")
@@ -47,12 +47,12 @@ func main() {
 	r := &runner.Runner{
 		Client:       runner.NewClient(*serverURL, nil),
 		Orchestrator: &runner.Orchestrator{ClautoBin: *clautoBin, Model: *modelName},
-		ProjectsDir:  *projectsDir,
+		AppsDir:      *appsDir,
 		Machine:      *machine,
 		Slots:        *slots,
 		ClautonBin:   *clautonBin,
 	}
-	log.Printf("claudio-runner starting: machine=%s slots=%d projects=%s server=%s", *machine, *slots, *projectsDir, *serverURL)
+	log.Printf("claudio-runner starting: machine=%s slots=%d projects=%s server=%s", *machine, *slots, *appsDir, *serverURL)
 	if err := r.Run(ctx); err != nil && ctx.Err() == nil {
 		log.Fatalf("claudio-runner exited: %v", err)
 	}

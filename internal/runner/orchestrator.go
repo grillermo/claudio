@@ -72,7 +72,7 @@ type Orchestrator struct {
 	Model     string
 }
 
-func (o *Orchestrator) Run(ctx context.Context, repoDir string, graph model.ProjectGraph, job model.OrchestrateJob) (model.SuggestionsRequest, error) {
+func (o *Orchestrator) Run(ctx context.Context, repoDir string, graph model.AppGraph, job model.OrchestrateJob) (model.SuggestionsRequest, error) {
 	bin := o.ClautoBin
 	if bin == "" {
 		bin = "clauto"
@@ -107,11 +107,11 @@ func (o *Orchestrator) Run(ctx context.Context, repoDir string, graph model.Proj
 	return ParseOrchestratorOutput(stdout.String(), job.ID)
 }
 
-func buildOrchestratorPrompt(repoDir string, graph model.ProjectGraph, job model.OrchestrateJob) (string, error) {
+func buildOrchestratorPrompt(repoDir string, graph model.AppGraph, job model.OrchestrateJob) (string, error) {
 	var b strings.Builder
 	b.WriteString(orchestratorSystemPrompt)
-	b.WriteString("\n\n## Project: ")
-	b.WriteString(job.Project)
+	b.WriteString("\n\n## App: ")
+	b.WriteString(job.App)
 	if job.Summary != "" {
 		b.WriteString("\nTrigger summary: ")
 		b.WriteString(job.Summary)

@@ -35,8 +35,8 @@ echo '{"structured_output":{"summary":"ok","new_tasks":[{"client_id":"a","title"
 	os.WriteFile(fake, []byte(script), 0755)
 
 	o := &Orchestrator{ClautoBin: fake, Model: "sonnet"}
-	g := model.ProjectGraph{Project: "claudio"}
-	job := model.OrchestrateJob{ID: 4, Project: "claudio"}
+	g := model.AppGraph{App: "claudio"}
+	job := model.OrchestrateJob{ID: 4, App: "claudio"}
 	req, err := o.Run(context.Background(), tmp, g, job)
 	if err != nil {
 		t.Fatalf("Orchestrator.Run: %v", err)

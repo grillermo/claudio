@@ -19,7 +19,7 @@ import (
 type Runner struct {
 	Client       *Client
 	Orchestrator *Orchestrator
-	ProjectsDir  string // e.g. ~/c
+	AppsDir      string // e.g. ~/c
 	Machine      string
 	Slots        int
 	ClautonBin   string
@@ -133,24 +133,24 @@ func (r *Runner) Step(ctx context.Context) error {
 }
 
 func (r *Runner) handleOrchestrate(ctx context.Context, job model.OrchestrateJob) error {
-	graph, err := r.Client.ProjectGraph(ctx, job.Project)
+	graph, err := r.Client.AppGraph(ctx, job.App)
 	if err != nil {
 		return err
 	}
-	repoDir := filepath.Join(r.ProjectsDir, job.Project)
+	repoDir := filepath.Join(r.AppsDir, job.App)
 	suggestions, err := r.Orchestrator.Run(ctx, repoDir, graph, job)
 	if err != nil {
-		log.Printf("orchestrate %s failed: %v", job.Project, err)
-		return r.Client.PostSuggestions(ctx, job.Project, model.SuggestionsRequest{
+		log.Printf("orchestrate %s failed: %v", job.App, err)
+		return r.Client.PostSuggestions(ctx, job.App, model.SuggestionsRequest{
 			JobID: job.ID,
 			Error: err.Error(),
 		})
 	}
-	return r.Client.PostSuggestions(ctx, job.Project, suggestions)
+	return r.Client.PostSuggestions(ctx, job.App, suggestions)
 }
 
 func (r *Runner) handleRun(ctx context.Context, task model.Task, upTasks []model.Task, upQs []model.Question) error {
-	repoDir := filepath.Join(r.ProjectsDir, task.Project)
+	repoDir := filepath.Join(r.AppsDir, task.App)
 	wtPath, branch, err := PrepareWorktree(ctx, repoDir, task.ID)
 	if err != nil {
 		_, _ = r.Client.MarkMerged(ctx, task.ID, model.MergedRequest{OK: false, Error: err.Error()})
@@ -182,7 +182,7 @@ func (r *Runner) handleRun(ctx context.Context, task model.Task, upTasks []model
 }
 
 func (r *Runner) handleMerge(ctx context.Context, task model.Task) error {
-	repoDir := filepath.Join(r.ProjectsDir, task.Project)
+	repoDir := filepath.Join(r.AppsDir, task.App)
 	err := MergeAndCleanup(ctx, repoDir, task.WorktreePath, task.Branch)
 	if err != nil {
 		_, merr := r.Client.MarkMerged(ctx, task.ID, model.MergedRequest{OK: false, Error: err.Error()})

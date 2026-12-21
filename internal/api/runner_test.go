@@ -13,7 +13,7 @@ import (
 
 func TestRunnerNextWakesOnApproval(t *testing.T) {
 	srv := newServer(t)
-	r := post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{Project: "claudio", Title: "T1", Prompt: "go"})
+	r := post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{App: "claudio", Title: "T1", Prompt: "go"})
 	var task model.Task
 	json.NewDecoder(r.Body).Decode(&task)
 	r.Body.Close()
@@ -55,7 +55,7 @@ func TestRunnerNextWakesOnApproval(t *testing.T) {
 
 func TestRunnerNextRespectsCanRunZeroAndMergePriority(t *testing.T) {
 	srv := newServer(t)
-	r := post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{Project: "claudio", Title: "T1", Prompt: "go"})
+	r := post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{App: "claudio", Title: "T1", Prompt: "go"})
 	var task model.Task
 	json.NewDecoder(r.Body).Decode(&task)
 	r.Body.Close()
@@ -99,7 +99,7 @@ func TestRunnerNextRespectsCanRunZeroAndMergePriority(t *testing.T) {
 
 func TestRunnerNextPrioritizesOrchestrateOverRun(t *testing.T) {
 	srv := newServer(t)
-	r := post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{Project: "claudio", Title: "T1", Prompt: "go"})
+	r := post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{App: "claudio", Title: "T1", Prompt: "go"})
 	var task model.Task
 	json.NewDecoder(r.Body).Decode(&task)
 	r.Body.Close()

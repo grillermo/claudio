@@ -56,8 +56,8 @@ func (c *Client) ListRunningTasks(ctx context.Context, runnerMachine string) ([]
 	return out, err
 }
 
-func (c *Client) ProjectGraph(ctx context.Context, project string) (model.ProjectGraph, error) {
-	var out model.ProjectGraph
+func (c *Client) AppGraph(ctx context.Context, project string) (model.AppGraph, error) {
+	var out model.AppGraph
 	err := c.doJSON(ctx, http.MethodGet, "/api/projects/"+url.PathEscape(project)+"/graph", nil, &out)
 	return out, err
 }

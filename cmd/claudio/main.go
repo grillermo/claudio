@@ -69,10 +69,10 @@ func run(baseURL string, client *http.Client, args []string, envTaskID string) e
 		project := fs.Arg(0)
 		prompt := strings.Join(fs.Args()[1:], " ")
 		var out model.Task
-		if err := postJSON(client, baseURL+"/api/tasks", model.CreateTaskRequest{Project: project, Title: *title, Prompt: prompt}, &out); err != nil {
+		if err := postJSON(client, baseURL+"/api/tasks", model.CreateTaskRequest{App: project, Title: *title, Prompt: prompt}, &out); err != nil {
 			return err
 		}
-		fmt.Printf("task #%d (%s) queued for orchestrator in %s\n", out.ID, out.Title, out.Project)
+		fmt.Printf("task #%d (%s) queued for orchestrator in %s\n", out.ID, out.Title, out.App)
 		return nil
 
 	default:

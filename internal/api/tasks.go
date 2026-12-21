@@ -9,8 +9,8 @@ import (
 	"claudio/internal/store"
 )
 
-func (s *Server) listProjects(w http.ResponseWriter, r *http.Request) {
-	ps, err := s.Store.ListProjects()
+func (s *Server) listApps(w http.ResponseWriter, r *http.Request) {
+	ps, err := s.Store.ListApps()
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -18,8 +18,8 @@ func (s *Server) listProjects(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, ps)
 }
 
-func (s *Server) projectGraph(w http.ResponseWriter, r *http.Request) {
-	g, err := s.Store.ProjectGraph(r.PathValue("project"))
+func (s *Server) appGraph(w http.ResponseWriter, r *http.Request) {
+	g, err := s.Store.AppGraph(r.PathValue("project"))
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -138,7 +138,7 @@ func (s *Server) deleteDependency(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) orchestrateProject(w http.ResponseWriter, r *http.Request) {
+func (s *Server) orchestrateApp(w http.ResponseWriter, r *http.Request) {
 	var req model.OrchestrateRequest
 	if r.ContentLength > 0 {
 		if !readJSON(w, r, &req) {

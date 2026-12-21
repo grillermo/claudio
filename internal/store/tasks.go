@@ -95,10 +95,10 @@ func (s *Store) migrateTasks() error {
 
 // CreateTask inserts a draft task and flags it for orchestrator review.
 func (s *Store) CreateTask(req model.CreateTaskRequest) (model.Task, error) {
-	req.Project = strings.TrimSpace(req.Project)
+	req.App = strings.TrimSpace(req.App)
 	req.Prompt = strings.TrimSpace(req.Prompt)
 	req.Title = strings.TrimSpace(req.Title)
-	if req.Project == "" || req.Prompt == "" {
+	if req.App == "" || req.Prompt == "" {
 		return model.Task{}, fmt.Errorf("%w: project and prompt required", ErrInvalidTask)
 	}
 	if req.Title == "" {
@@ -106,7 +106,7 @@ func (s *Store) CreateTask(req model.CreateTaskRequest) (model.Task, error) {
 	}
 	now := s.Now().UnixMilli()
 	res, err := s.db.Exec(`INSERT INTO tasks(project, title, prompt, status, orchestrator_needed, created_at)
-		VALUES(?,?,?,?,1,?)`, req.Project, req.Title, req.Prompt, model.TaskStatusDraft, now)
+		VALUES(?,?,?,?,1,?)`, req.App, req.Title, req.Prompt, model.TaskStatusDraft, now)
 	if err != nil {
 		return model.Task{}, err
 	}
@@ -344,7 +344,7 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 		var created int64
 		var started, completed sql.NullInt64
 		var waiting bool
-		if err := rows.Scan(&t.ID, &t.Project, &t.Title, &t.Prompt, &t.Status, &t.OrchestratorNeeded,
+		if err := rows.Scan(&t.ID, &t.App, &t.Title, &t.Prompt, &t.Status, &t.OrchestratorNeeded,
 			&t.OrchestratorError, &t.RunnerMachine, &t.WorktreePath, &t.Branch, &t.TmuxSession,
 			&t.Summary, &t.Error, &created, &started, &completed, &waiting); err != nil {
 			return nil, err
@@ -469,7 +469,7 @@ func (s *Store) QueueOrchestrate(project string, req model.OrchestrateRequest) (
 	}
 	id, _ := res.LastInsertId()
 	return model.OrchestrateJob{
-		ID: id, Project: project, DocumentPath: req.DocumentPath, Summary: req.Summary, CreatedAt: time.UnixMilli(now),
+		ID: id, App: project, DocumentPath: req.DocumentPath, Summary: req.Summary, CreatedAt: time.UnixMilli(now),
 	}, nil
 }
 
@@ -479,7 +479,7 @@ func (s *Store) NextOrchestrateJob() (*model.OrchestrateJob, error) {
 	var job model.OrchestrateJob
 	var created int64
 	err := s.db.QueryRow(`SELECT id, project, document_path, summary, created_at FROM orchestrate_jobs ORDER BY id ASC LIMIT 1`).
-		Scan(&job.ID, &job.Project, &job.DocumentPath, &job.Summary, &created)
+		Scan(&job.ID, &job.App, &job.DocumentPath, &job.Summary, &created)
 	if err == nil {
 		job.CreatedAt = time.UnixMilli(created)
 		return &job, nil
@@ -495,7 +495,7 @@ func (s *Store) NextOrchestrateJob() (*model.OrchestrateJob, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &model.OrchestrateJob{Project: project, CreatedAt: s.Now()}, nil
+	return &model.OrchestrateJob{App: project, CreatedAt: s.Now()}, nil
 }
 
 // ApplySuggestions atomically saves newly decomposed draft tasks, optional title updates,
@@ -512,7 +512,7 @@ func (s *Store) ApplySuggestions(project string, req model.SuggestionsRequest) (
 	clientMap := map[string]int64{}
 	var createdTasks []model.Task
 	for _, st := range req.NewTasks {
-		t, err := s.CreateTask(model.CreateTaskRequest{Project: project, Title: st.Title, Prompt: st.Prompt})
+		t, err := s.CreateTask(model.CreateTaskRequest{App: project, Title: st.Title, Prompt: st.Prompt})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -562,14 +562,14 @@ func (s *Store) ApplySuggestions(project string, req model.SuggestionsRequest) (
 	return createdTasks, createdEdges, nil
 }
 
-// ListProjects returns every project that has tasks or questions, with status counts.
-func (s *Store) ListProjects() ([]model.ProjectSummary, error) {
-	byProj := map[string]*model.ProjectSummary{}
-	get := func(p string) *model.ProjectSummary {
+// ListApps returns every project that has tasks or questions, with status counts.
+func (s *Store) ListApps() ([]model.AppSummary, error) {
+	byProj := map[string]*model.AppSummary{}
+	get := func(p string) *model.AppSummary {
 		if ps, ok := byProj[p]; ok {
 			return ps
 		}
-		ps := &model.ProjectSummary{Project: p}
+		ps := &model.AppSummary{App: p}
 		byProj[p] = ps
 		return ps
 	}
@@ -578,7 +578,7 @@ func (s *Store) ListProjects() ([]model.ProjectSummary, error) {
 		return nil, err
 	}
 	for _, t := range ts {
-		ps := get(t.Project)
+		ps := get(t.App)
 		switch t.Status {
 		case model.TaskStatusDraft:
 			ps.Draft++
@@ -598,28 +598,28 @@ func (s *Store) ListProjects() ([]model.ProjectSummary, error) {
 		return nil, err
 	}
 	for _, q := range qs {
-		get(q.Project).OpenQuestions++
+		get(q.App).OpenQuestions++
 	}
-	out := make([]model.ProjectSummary, 0, len(byProj))
+	out := make([]model.AppSummary, 0, len(byProj))
 	for _, ps := range byProj {
 		out = append(out, *ps)
 	}
 	return out, nil
 }
 
-// ProjectGraph returns all non-cancelled tasks and open/recent (24 h) questions for a project,
+// AppGraph returns all non-cancelled tasks and open/recent (24 h) questions for a project,
 // along with both explicit dependency edges and asking_task -> question links.
-func (s *Store) ProjectGraph(project string) (model.ProjectGraph, error) {
+func (s *Store) AppGraph(project string) (model.AppGraph, error) {
 	ts, err := s.queryTasks(`WHERE t.project=? AND t.status != 'cancelled' ORDER BY t.id ASC`, project)
 	if err != nil {
-		return model.ProjectGraph{}, err
+		return model.AppGraph{}, err
 	}
 	allQs, err := s.query(`WHERE q.status='open' OR q.answered_at >= ? ORDER BY q.id ASC`,
 		s.Now().Add(-model.ReattachWindow).UnixMilli())
 	if err != nil {
-		return model.ProjectGraph{}, err
+		return model.AppGraph{}, err
 	}
-	g := model.ProjectGraph{Project: project, Nodes: []model.GraphNode{}, Edges: []model.GraphEdge{}}
+	g := model.AppGraph{App: project, Nodes: []model.GraphNode{}, Edges: []model.GraphEdge{}}
 	taskIDs := map[int64]bool{}
 	for i := range ts {
 		taskIDs[ts[i].ID] = true
@@ -642,14 +642,14 @@ func (s *Store) ProjectGraph(project string) (model.ProjectGraph, error) {
 		FROM task_dependencies d JOIN tasks t ON t.id=d.task_id
 		WHERE t.project=? AND t.status != 'cancelled' ORDER BY d.id ASC`, project)
 	if err != nil {
-		return model.ProjectGraph{}, err
+		return model.AppGraph{}, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var e model.GraphEdge
 		e.ToKind = "task"
 		if err := rows.Scan(&e.ID, &e.ToID, &e.FromKind, &e.FromID, &e.Source, &e.Reason); err != nil {
-			return model.ProjectGraph{}, err
+			return model.AppGraph{}, err
 		}
 		g.Edges = append(g.Edges, e)
 	}

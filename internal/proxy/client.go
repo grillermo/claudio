@@ -142,8 +142,8 @@ func (c *Client) CompleteTask(ctx context.Context, id int64, summary string) (mo
 	return out, err
 }
 
-// OrchestrateProject queues an orchestrator job for a project.
-func (c *Client) OrchestrateProject(ctx context.Context, project, documentPath, summary string) (model.OrchestrateJob, error) {
+// OrchestrateApp queues an orchestrator job for a project.
+func (c *Client) OrchestrateApp(ctx context.Context, project, documentPath, summary string) (model.OrchestrateJob, error) {
 	var out model.OrchestrateJob
 	path := "/api/projects/" + url.PathEscape(project) + "/orchestrate"
 	_, err := c.do(ctx, "POST", path, model.OrchestrateRequest{DocumentPath: documentPath, Summary: summary}, &out)

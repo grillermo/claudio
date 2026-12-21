@@ -45,8 +45,8 @@ func TestComposeTaskPromptIncludesUpstreamContext(t *testing.T) {
 
 func TestReconcileFlagsOrphanedTmuxSessionsAndCountsLiveSlots(t *testing.T) {
 	st, ts := newTestAPI(t)
-	t1, _ := st.CreateTask(model.CreateTaskRequest{Project: "demo", Title: "Alive", Prompt: "a"})
-	t2, _ := st.CreateTask(model.CreateTaskRequest{Project: "demo", Title: "Dead", Prompt: "b"})
+	t1, _ := st.CreateTask(model.CreateTaskRequest{App: "demo", Title: "Alive", Prompt: "a"})
+	t2, _ := st.CreateTask(model.CreateTaskRequest{App: "demo", Title: "Dead", Prompt: "b"})
 	q := model.TaskStatusQueued
 	st.UpdateTask(t1.ID, model.UpdateTaskRequest{Status: &q})
 	st.UpdateTask(t2.ID, model.UpdateTaskRequest{Status: &q})
@@ -77,8 +77,8 @@ func TestReconcileFlagsOrphanedTmuxSessionsAndCountsLiveSlots(t *testing.T) {
 
 func TestRunnerLaunchAndAutoMergeEndToEnd(t *testing.T) {
 	st, ts := newTestAPI(t)
-	projectsDir := t.TempDir()
-	repo := filepath.Join(projectsDir, "demo")
+	appsDir := t.TempDir()
+	repo := filepath.Join(appsDir, "demo")
 	os.MkdirAll(repo, 0755)
 	runGit(t, repo, "init", "-b", "main")
 	runGit(t, repo, "config", "user.email", "test@example.com")
@@ -99,7 +99,7 @@ echo "claude-demo-task-1"
 	fakeTmux := filepath.Join(binDir, "tmux")
 	os.WriteFile(fakeTmux, []byte("#!/bin/sh\nexit 0\n"), 0755)
 
-	task, _ := st.CreateTask(model.CreateTaskRequest{Project: "demo", Title: "Work", Prompt: "do work"})
+	task, _ := st.CreateTask(model.CreateTaskRequest{App: "demo", Title: "Work", Prompt: "do work"})
 	// Clear orchestrator flag and approve task.
 	st.ApplySuggestions("demo", model.SuggestionsRequest{})
 	q := model.TaskStatusQueued
@@ -107,7 +107,7 @@ echo "claude-demo-task-1"
 
 	r := &Runner{
 		Client:       NewClient(ts.URL, ts.Client()),
-		ProjectsDir:  projectsDir,
+		AppsDir:      appsDir,
 		Machine:      "pc",
 		Slots:        1,
 		ClautonBin:   fakeClauton,

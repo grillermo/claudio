@@ -77,7 +77,7 @@ type CompleteTaskOutput struct {
 
 // OrchestrateInput is the orchestrate_project argument.
 type OrchestrateInput struct {
-	Project      string `json:"project" jsonschema:"project name to orchestrate"`
+	App          string `json:"project" jsonschema:"project name to orchestrate"`
 	DocumentPath string `json:"document_path,omitempty" jsonschema:"optional path to a plan or design document to split into draft tasks"`
 	Summary      string `json:"summary,omitempty" jsonschema:"optional summary or context for the orchestrator"`
 }
@@ -137,10 +137,10 @@ func Register(s *mcp.Server, c *Client, opt Options) {
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "orchestrate_project", Description: "Queue an orchestrator pass for a Claudio project (optionally pointing at a plan/document path) so claudio-runner generates draft tasks and dependencies."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in OrchestrateInput) (*mcp.CallToolResult, OrchestrateOutput, error) {
-			if in.Project == "" {
+			if in.App == "" {
 				return nil, OrchestrateOutput{}, fmt.Errorf("project is required")
 			}
-			job, err := c.OrchestrateProject(ctx, in.Project, in.DocumentPath, in.Summary)
+			job, err := c.OrchestrateApp(ctx, in.App, in.DocumentPath, in.Summary)
 			if err != nil {
 				return nil, OrchestrateOutput{}, err
 			}

@@ -21,7 +21,7 @@ func TestClientEndpoints(t *testing.T) {
 		case "/api/tasks":
 			json.NewEncoder(w).Encode([]model.Task{{ID: 3, Status: "running", TmuxSession: "claude-3"}})
 		case "/api/projects/claudio/graph":
-			json.NewEncoder(w).Encode(model.ProjectGraph{Project: "claudio"})
+			json.NewEncoder(w).Encode(model.AppGraph{App: "claudio"})
 		case "/api/projects/claudio/suggestions":
 			json.NewEncoder(w).Encode(map[string]any{"tasks": []any{}, "dependencies": []any{}})
 		case "/api/tasks/3/claim":
@@ -45,9 +45,9 @@ func TestClientEndpoints(t *testing.T) {
 	if err != nil || len(running) != 1 || lastPath != "/api/tasks" {
 		t.Fatalf("ListRunningTasks: %+v %v", running, err)
 	}
-	g, err := c.ProjectGraph(ctx, "claudio")
-	if err != nil || g.Project != "claudio" {
-		t.Fatalf("ProjectGraph: %+v %v", g, err)
+	g, err := c.AppGraph(ctx, "claudio")
+	if err != nil || g.App != "claudio" {
+		t.Fatalf("AppGraph: %+v %v", g, err)
 	}
 	if err := c.PostSuggestions(ctx, "claudio", model.SuggestionsRequest{JobID: 1}); err != nil {
 		t.Fatalf("PostSuggestions: %v", err)

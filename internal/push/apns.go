@@ -127,7 +127,7 @@ func BuildQuestionNotification(q model.Question, openCount int, topic string) *a
 			"aps": map[string]any{
 				"alert": map[string]string{
 					"title":    q.Header,
-					"subtitle": q.Project + " · " + q.Machine,
+					"subtitle": q.App + " · " + q.Machine,
 					"body":     q.Question,
 				},
 				"badge": openCount,

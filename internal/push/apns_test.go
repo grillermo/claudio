@@ -49,7 +49,7 @@ func newTestStore(t *testing.T) *store.Store {
 func TestBuildNotificationByAttention(t *testing.T) {
 	q := model.Question{
 		ID:        42,
-		Project:   "claudio",
+		App:       "claudio",
 		Machine:   "pc",
 		Header:    "Color",
 		Question:  "Which color?",
@@ -104,7 +104,7 @@ func TestServiceRoutesByEnvironmentAndPrunesInvalidTokens(t *testing.T) {
 	}
 	svc := &Service{Store: st, Sender: fake, Topic: "com.grillermo.claudio"}
 	svc.NotifyCreated(context.Background(), []model.Question{{
-		ID: 7, Project: "claudio", Machine: "pc", Header: "Deploy", Question: "Ship it?", Attention: "buzz",
+		ID: 7, App: "claudio", Machine: "pc", Header: "Deploy", Question: "Ship it?", Attention: "buzz",
 	}}, 1)
 
 	if len(fake.sent) != 2 {
@@ -146,7 +146,7 @@ func TestServicePreservesTokensOnTransientFailuresAndErrors(t *testing.T) {
 	}
 	svc := &Service{Store: st, Sender: fake, Topic: "com.grillermo.claudio"}
 	svc.NotifyCreated(context.Background(), []model.Question{{
-		ID: 9, Project: "claudio", Machine: "pc", Header: "Deploy", Question: "Ship it?", Attention: "buzz",
+		ID: 9, App: "claudio", Machine: "pc", Header: "Deploy", Question: "Ship it?", Attention: "buzz",
 	}}, 1)
 
 	if len(fake.sent) != 3 {

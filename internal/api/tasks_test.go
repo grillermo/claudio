@@ -40,7 +40,7 @@ func doReq(t *testing.T, method, url string, body any) *http.Response {
 
 func TestTaskGraphAndCycleRejection(t *testing.T) {
 	srv := newServer(t)
-	r1 := post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{Project: "claudio", Title: "T1", Prompt: "one"})
+	r1 := post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{App: "claudio", Title: "T1", Prompt: "one"})
 	if r1.StatusCode != 200 {
 		t.Fatalf("create T1: %d", r1.StatusCode)
 	}
@@ -48,7 +48,7 @@ func TestTaskGraphAndCycleRejection(t *testing.T) {
 	json.NewDecoder(r1.Body).Decode(&t1)
 	r1.Body.Close()
 
-	r2 := post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{Project: "claudio", Title: "T2", Prompt: "two"})
+	r2 := post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{App: "claudio", Title: "T2", Prompt: "two"})
 	if r2.StatusCode != 200 {
 		t.Fatalf("create T2: %d", r2.StatusCode)
 	}
@@ -78,7 +78,7 @@ func TestTaskGraphAndCycleRejection(t *testing.T) {
 	if gResp.StatusCode != 200 {
 		t.Fatalf("graph: %d", gResp.StatusCode)
 	}
-	var g model.ProjectGraph
+	var g model.AppGraph
 	json.NewDecoder(gResp.Body).Decode(&g)
 	if len(g.Nodes) != 2 || len(g.Edges) != 1 {
 		t.Fatalf("got %d nodes, %d edges", len(g.Nodes), len(g.Edges))
@@ -95,7 +95,7 @@ func TestWebSocketStreamsTaskCreated(t *testing.T) {
 	}
 	defer c.CloseNow()
 	time.Sleep(50 * time.Millisecond)
-	resp := post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{Project: "claudio", Title: "T1", Prompt: "go"})
+	resp := post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{App: "claudio", Title: "T1", Prompt: "go"})
 	resp.Body.Close()
 	var e model.Event
 	if err := wsjson.Read(ctx, c, &e); err != nil {
@@ -106,9 +106,9 @@ func TestWebSocketStreamsTaskCreated(t *testing.T) {
 	}
 }
 
-func TestListProjects(t *testing.T) {
+func TestListApps(t *testing.T) {
 	srv := newServer(t)
-	post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{Project: "alpha", Title: "A1", Prompt: "do a"}).Body.Close()
+	post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{App: "alpha", Title: "A1", Prompt: "do a"}).Body.Close()
 	askOne(t, srv) // adds open question in project "claudio"
 
 	resp, err := http.Get(srv.URL + "/api/projects")
@@ -119,13 +119,13 @@ func TestListProjects(t *testing.T) {
 	if resp.StatusCode != 200 {
 		t.Fatalf("want 200, got %d", resp.StatusCode)
 	}
-	var ps []model.ProjectSummary
+	var ps []model.AppSummary
 	if err := json.NewDecoder(resp.Body).Decode(&ps); err != nil {
 		t.Fatal(err)
 	}
-	byProj := map[string]model.ProjectSummary{}
+	byProj := map[string]model.AppSummary{}
 	for _, p := range ps {
-		byProj[p.Project] = p
+		byProj[p.App] = p
 	}
 	if byProj["alpha"].Draft != 1 {
 		t.Fatalf("alpha summary: %+v", byProj["alpha"])
@@ -139,18 +139,18 @@ func TestCreateAndUpdateTaskAndDeleteDependency(t *testing.T) {
 	srv := newServer(t)
 
 	// Invalid task creation -> 422
-	bad := post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{Project: "", Prompt: ""})
+	bad := post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{App: "", Prompt: ""})
 	bad.Body.Close()
 	if bad.StatusCode != 422 {
 		t.Fatalf("want 422 on invalid task, got %d", bad.StatusCode)
 	}
 
-	r1 := post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{Project: "claudio", Title: "T1", Prompt: "one"})
+	r1 := post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{App: "claudio", Title: "T1", Prompt: "one"})
 	var t1 model.Task
 	json.NewDecoder(r1.Body).Decode(&t1)
 	r1.Body.Close()
 
-	r2 := post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{Project: "claudio", Title: "T2", Prompt: "two"})
+	r2 := post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{App: "claudio", Title: "T2", Prompt: "two"})
 	var t2 model.Task
 	json.NewDecoder(r2.Body).Decode(&t2)
 	r2.Body.Close()
@@ -228,7 +228,7 @@ func TestOrchestrateAndSuggestions(t *testing.T) {
 	var job1 model.OrchestrateJob
 	json.NewDecoder(emptyOrch.Body).Decode(&job1)
 	emptyOrch.Body.Close()
-	if emptyOrch.StatusCode != 200 || job1.ID == 0 || job1.Project != "claudio" {
+	if emptyOrch.StatusCode != 200 || job1.ID == 0 || job1.App != "claudio" {
 		t.Fatalf("orchestrate empty: status=%d job=%+v", emptyOrch.StatusCode, job1)
 	}
 
@@ -273,7 +273,7 @@ func TestTaskLifecycleClaimCompleteMerged(t *testing.T) {
 	srv := newServer(t)
 
 	// Create and queue a task
-	r1 := post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{Project: "claudio", Title: "Work", Prompt: "build it"})
+	r1 := post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{App: "claudio", Title: "Work", Prompt: "build it"})
 	var task model.Task
 	json.NewDecoder(r1.Body).Decode(&task)
 	r1.Body.Close()
@@ -343,7 +343,7 @@ func TestTaskLifecycleClaimCompleteMerged(t *testing.T) {
 
 func TestListTasksEndpoint(t *testing.T) {
 	srv := newServer(t)
-	r := post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{Project: "claudio", Title: "T1", Prompt: "go"})
+	r := post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{App: "claudio", Title: "T1", Prompt: "go"})
 	var task model.Task
 	json.NewDecoder(r.Body).Decode(&task)
 	r.Body.Close()

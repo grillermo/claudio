@@ -302,7 +302,7 @@ func (s *Store) query(where string, args ...any) ([]model.Question, error) {
 				return nil, err
 			}
 		}
-		q.Project = filepath.Base(q.Cwd)
+		q.App = filepath.Base(q.Cwd)
 		q.CreatedAt = time.UnixMilli(created)
 		if answered.Valid {
 			t := time.UnixMilli(answered.Int64)

@@ -11,7 +11,7 @@ import (
 
 func TestCreateUpdateTaskAndQuestionTaskID(t *testing.T) {
 	s, _ := newStore(t)
-	task, err := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Prompt: "Build the graph"})
+	task, err := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "Build the graph"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,9 +36,9 @@ func TestCreateUpdateTaskAndQuestionTaskID(t *testing.T) {
 
 func TestCycleDetection(t *testing.T) {
 	s, _ := newStore(t)
-	a, _ := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Title: "A", Prompt: "a"})
-	b, _ := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Title: "B", Prompt: "b"})
-	c, _ := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Title: "C", Prompt: "c"})
+	a, _ := s.CreateTask(model.CreateTaskRequest{App: "claudio", Title: "A", Prompt: "a"})
+	b, _ := s.CreateTask(model.CreateTaskRequest{App: "claudio", Title: "B", Prompt: "b"})
+	c, _ := s.CreateTask(model.CreateTaskRequest{App: "claudio", Title: "C", Prompt: "c"})
 	if _, err := s.AddDependency(b.ID, model.AddDependencyRequest{DepKind: model.DepKindTask, DepID: a.ID}); err != nil {
 		t.Fatal(err)
 	}
@@ -58,16 +58,16 @@ func TestDeleteDependencyAndValidation(t *testing.T) {
 	s, _ := newStore(t)
 
 	// Invalid CreateTask inputs.
-	if _, err := s.CreateTask(model.CreateTaskRequest{Project: " ", Prompt: "x"}); !errors.Is(err, ErrInvalidTask) {
+	if _, err := s.CreateTask(model.CreateTaskRequest{App: " ", Prompt: "x"}); !errors.Is(err, ErrInvalidTask) {
 		t.Fatalf("want ErrInvalidTask for empty project, got %v", err)
 	}
-	if _, err := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Prompt: ""}); !errors.Is(err, ErrInvalidTask) {
+	if _, err := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: ""}); !errors.Is(err, ErrInvalidTask) {
 		t.Fatalf("want ErrInvalidTask for empty prompt, got %v", err)
 	}
 
 	// Long prompt default title truncation.
 	longPrompt := strings.Repeat("a", 80) + "\nsecond line"
-	longTask, err := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Prompt: longPrompt})
+	longTask, err := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: longPrompt})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,8 +89,8 @@ func TestDeleteDependencyAndValidation(t *testing.T) {
 	}
 
 	// Dependencies: invalid dep_kind, question dependency, delete dependency.
-	a, _ := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Title: "A", Prompt: "a"})
-	b, _ := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Title: "B", Prompt: "b"})
+	a, _ := s.CreateTask(model.CreateTaskRequest{App: "claudio", Title: "A", Prompt: "a"})
+	b, _ := s.CreateTask(model.CreateTaskRequest{App: "claudio", Title: "B", Prompt: "b"})
 	if _, err := s.AddDependency(b.ID, model.AddDependencyRequest{DepKind: "other", DepID: a.ID}); !errors.Is(err, ErrInvalidTask) {
 		t.Fatalf("want ErrInvalidTask for invalid dep_kind, got %v", err)
 	}
@@ -149,7 +149,7 @@ func TestMigrateTasksIdempotent(t *testing.T) {
 
 func TestCreateApproveAndReadyTask(t *testing.T) {
 	s, _ := newStore(t)
-	task, _ := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Title: "Add graph", Prompt: "Build it"})
+	task, _ := s.CreateTask(model.CreateTaskRequest{App: "claudio", Title: "Add graph", Prompt: "Build it"})
 	if ready, _ := s.NextReadyTask(); ready != nil {
 		t.Fatalf("draft task must not be ready: %+v", ready)
 	}
@@ -163,8 +163,8 @@ func TestCreateApproveAndReadyTask(t *testing.T) {
 
 func TestMultiQuestionAndTaskBlocking(t *testing.T) {
 	s, _ := newStore(t)
-	t1, _ := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Title: "T1", Prompt: "first"})
-	t2, _ := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Title: "T2", Prompt: "second"})
+	t1, _ := s.CreateTask(model.CreateTaskRequest{App: "claudio", Title: "T1", Prompt: "first"})
+	t2, _ := s.CreateTask(model.CreateTaskRequest{App: "claudio", Title: "T2", Prompt: "second"})
 	qs, _, err := s.Ask(model.AskRequest{
 		Session: model.Session{ID: "s1", Machine: "pc", Cwd: "/home/u/c/claudio"},
 		Summary: "two decisions",
@@ -206,7 +206,7 @@ func TestMultiQuestionAndTaskBlocking(t *testing.T) {
 
 func TestAtomicClaimAndCompletionFlow(t *testing.T) {
 	s, _ := newStore(t)
-	task, _ := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Title: "Run me", Prompt: "go"})
+	task, _ := s.CreateTask(model.CreateTaskRequest{App: "claudio", Title: "Run me", Prompt: "go"})
 	queued := model.TaskStatusQueued
 	s.UpdateTask(task.ID, model.UpdateTaskRequest{Status: &queued})
 
@@ -240,9 +240,9 @@ func TestAtomicClaimAndCompletionFlow(t *testing.T) {
 	}
 }
 
-func TestProjectGraphLinksAskedQuestionsAndWaitingState(t *testing.T) {
+func TestAppGraphLinksAskedQuestionsAndWaitingState(t *testing.T) {
 	s, _ := newStore(t)
-	task, _ := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Title: "Build UI", Prompt: "go"})
+	task, _ := s.CreateTask(model.CreateTaskRequest{App: "claudio", Title: "Build UI", Prompt: "go"})
 	queued := model.TaskStatusQueued
 	s.UpdateTask(task.ID, model.UpdateTaskRequest{Status: &queued})
 	s.ClaimTask(task.ID, model.ClaimRequest{RunnerMachine: "pc"})
@@ -253,7 +253,7 @@ func TestProjectGraphLinksAskedQuestionsAndWaitingState(t *testing.T) {
 		Summary:   "need choice",
 		Questions: []model.QuestionInput{{Question: "Light or dark?", Header: "Theme", Options: []model.Option{{Label: "Light"}, {Label: "Dark"}}}},
 	})
-	g, err := s.ProjectGraph("claudio")
+	g, err := s.AppGraph("claudio")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,16 +295,16 @@ func TestApplySuggestionsDecomposesPlanAtomically(t *testing.T) {
 	}
 }
 
-func TestOrchestrateSynthesisReplaceErrorAndListProjects(t *testing.T) {
+func TestOrchestrateSynthesisReplaceErrorAndListApps(t *testing.T) {
 	s, _ := newStore(t)
 
 	// Synthesized orchestrate job from draft task with orchestrator_needed=1.
-	orig, err := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Title: "Big task", Prompt: "split me"})
+	orig, err := s.CreateTask(model.CreateTaskRequest{App: "claudio", Title: "Big task", Prompt: "split me"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	synth, err := s.NextOrchestrateJob()
-	if err != nil || synth == nil || synth.ID != 0 || synth.Project != "claudio" {
+	if err != nil || synth == nil || synth.ID != 0 || synth.App != "claudio" {
 		t.Fatalf("expected synthesized job for claudio, got %+v, %v", synth, err)
 	}
 
@@ -325,7 +325,7 @@ func TestOrchestrateSynthesisReplaceErrorAndListProjects(t *testing.T) {
 	}
 
 	// ApplySuggestions with Error clears orchestrator_needed and records orchestrator_error.
-	errTask, _ := s.CreateTask(model.CreateTaskRequest{Project: "other", Title: "Draft", Prompt: "p"})
+	errTask, _ := s.CreateTask(model.CreateTaskRequest{App: "other", Title: "Draft", Prompt: "p"})
 	errJob, _ := s.QueueOrchestrate("other", model.OrchestrateRequest{Summary: "plan"})
 	if _, _, err := s.ApplySuggestions("other", model.SuggestionsRequest{JobID: errJob.ID, Error: "llm timeout"}); err != nil {
 		t.Fatal(err)
@@ -335,7 +335,7 @@ func TestOrchestrateSynthesisReplaceErrorAndListProjects(t *testing.T) {
 		t.Fatalf("unexpected task after error suggestion: %+v", errTaskAfter)
 	}
 
-	// ListProjects summarizes tasks and open questions per project.
+	// ListApps summarizes tasks and open questions per project.
 	queued := model.TaskStatusQueued
 	s.UpdateTask(created[0].ID, model.UpdateTaskRequest{Status: &queued})
 	s.ClaimTask(created[0].ID, model.ClaimRequest{RunnerMachine: "pc"})
@@ -345,13 +345,13 @@ func TestOrchestrateSynthesisReplaceErrorAndListProjects(t *testing.T) {
 		Questions: []model.QuestionInput{{Question: "Wait?", Header: "W", Options: []model.Option{{Label: "Yes"}, {Label: "No"}}}},
 	})
 
-	projs, err := s.ListProjects()
+	projs, err := s.ListApps()
 	if err != nil {
 		t.Fatal(err)
 	}
-	byName := map[string]model.ProjectSummary{}
+	byName := map[string]model.AppSummary{}
 	for _, p := range projs {
-		byName[p.Project] = p
+		byName[p.App] = p
 	}
 	if got := byName["claudio"]; got.Running != 1 || got.WaitingForAnswer != 1 || got.OpenQuestions != 1 {
 		t.Fatalf("unexpected claudio summary: %+v", got)
@@ -363,8 +363,8 @@ func TestOrchestrateSynthesisReplaceErrorAndListProjects(t *testing.T) {
 
 func TestListTasksFiltersByStatusAndRunnerMachine(t *testing.T) {
 	s, _ := newStore(t)
-	t1, _ := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Title: "T1", Prompt: "one"})
-	t2, _ := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Title: "T2", Prompt: "two"})
+	t1, _ := s.CreateTask(model.CreateTaskRequest{App: "claudio", Title: "T1", Prompt: "one"})
+	t2, _ := s.CreateTask(model.CreateTaskRequest{App: "claudio", Title: "T2", Prompt: "two"})
 	queued := model.TaskStatusQueued
 	s.UpdateTask(t1.ID, model.UpdateTaskRequest{Status: &queued})
 	s.UpdateTask(t2.ID, model.UpdateTaskRequest{Status: &queued})
@@ -382,8 +382,8 @@ func TestListTasksFiltersByStatusAndRunnerMachine(t *testing.T) {
 
 func TestDeleteTaskCleansDependenciesAndQuestions(t *testing.T) {
 	s, _ := newStore(t)
-	t1, _ := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Title: "T1", Prompt: "one"})
-	t2, _ := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Title: "T2", Prompt: "two"})
+	t1, _ := s.CreateTask(model.CreateTaskRequest{App: "claudio", Title: "T1", Prompt: "one"})
+	t2, _ := s.CreateTask(model.CreateTaskRequest{App: "claudio", Title: "T2", Prompt: "two"})
 	if _, err := s.AddDependency(t2.ID, model.AddDependencyRequest{DepKind: "task", DepID: t1.ID}); err != nil {
 		t.Fatal(err)
 	}
@@ -407,7 +407,7 @@ func TestDeleteTaskCleansDependenciesAndQuestions(t *testing.T) {
 		t.Fatalf("want ErrNotFound on second delete, got %v", err)
 	}
 
-	g, err := s.ProjectGraph("claudio")
+	g, err := s.AppGraph("claudio")
 	if err != nil {
 		t.Fatal(err)
 	}

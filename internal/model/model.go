@@ -34,23 +34,24 @@ type Session struct {
 
 // Question is a stored card.
 type Question struct {
-	ID          int64      `json:"id"`
-	SessionID   string     `json:"session_id"`
-	TaskID      *int64     `json:"task_id,omitempty"`
-	Machine     string     `json:"machine"`
-	Cwd         string     `json:"cwd"`
-	Project     string     `json:"project"`
-	Question    string     `json:"question"`
-	Header      string     `json:"header"`
-	Options     []Option   `json:"options"`
-	MultiSelect bool       `json:"multi_select"`
-	Summary     string     `json:"summary"`
-	Attention   string     `json:"attention"`
-	Status      string     `json:"status"` // "open" or "answered"
-	Stale       bool       `json:"stale"`  // session sent no heartbeat for StaleAfter
-	Answer      *Answer    `json:"answer,omitempty"`
-	CreatedAt   time.Time  `json:"created_at"`
-	AnsweredAt  *time.Time `json:"answered_at,omitempty"`
+	ID            int64      `json:"id"`
+	SessionID     string     `json:"session_id"`
+	TaskID        *int64     `json:"task_id,omitempty"`
+	Machine       string     `json:"machine"`
+	Cwd           string     `json:"cwd"`
+	App           string     `json:"app"`
+	LegacyProject string     `json:"project,omitempty"` // old name of App; see compat.go
+	Question      string     `json:"question"`
+	Header        string     `json:"header"`
+	Options       []Option   `json:"options"`
+	MultiSelect   bool       `json:"multi_select"`
+	Summary       string     `json:"summary"`
+	Attention     string     `json:"attention"`
+	Status        string     `json:"status"` // "open" or "answered"
+	Stale         bool       `json:"stale"`  // session sent no heartbeat for StaleAfter
+	Answer        *Answer    `json:"answer,omitempty"`
+	CreatedAt     time.Time  `json:"created_at"`
+	AnsweredAt    *time.Time `json:"answered_at,omitempty"`
 }
 
 // AskRequest is the body of POST /api/questions.
@@ -103,10 +104,11 @@ const (
 	DepSourceUser         = "user"
 )
 
-// Task is a queued or running prompt for a project.
+// Task is a queued or running prompt for an app (a repo, ~/c/<app>).
 type Task struct {
 	ID                 int64      `json:"id"`
-	Project            string     `json:"project"`
+	App                string     `json:"app"`
+	LegacyProject      string     `json:"project,omitempty"` // old name of App; see compat.go
 	Title              string     `json:"title"`
 	Prompt             string     `json:"prompt"`
 	Status             string     `json:"status"`
@@ -135,7 +137,7 @@ type Dependency struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// GraphNode is a first-class node on a project's dependency graph (task or question).
+// GraphNode is a first-class node on an app's dependency graph (task or question).
 type GraphNode struct {
 	Kind     string    `json:"kind"` // "task" or "question"
 	ID       int64     `json:"id"`
@@ -143,7 +145,7 @@ type GraphNode struct {
 	Question *Question `json:"question,omitempty"`
 }
 
-// GraphEdge is a directed edge on a project's dependency graph.
+// GraphEdge is a directed edge on an app's dependency graph.
 type GraphEdge struct {
 	ID       int64  `json:"id,omitempty"` // 0 for derived asking_task -> question links
 	FromKind string `json:"from_kind"`    // "task" or "question"
@@ -154,9 +156,9 @@ type GraphEdge struct {
 	Reason   string `json:"reason,omitempty"`
 }
 
-// ProjectSummary lists counts for one project on the Projects tab.
-type ProjectSummary struct {
-	Project          string `json:"project"`
+// AppSummary lists counts for one app on the Apps tab.
+type AppSummary struct {
+	App              string `json:"app"`
 	Draft            int    `json:"draft"`
 	Queued           int    `json:"queued"`
 	Running          int    `json:"running"`
@@ -165,18 +167,20 @@ type ProjectSummary struct {
 	OpenQuestions    int    `json:"open_questions"`
 }
 
-// ProjectGraph is the response of GET /api/projects/{project}/graph.
-type ProjectGraph struct {
-	Project string      `json:"project"`
-	Nodes   []GraphNode `json:"nodes"`
-	Edges   []GraphEdge `json:"edges"`
+// AppGraph is the response of GET /api/apps/{app}/graph.
+type AppGraph struct {
+	App           string      `json:"app"`
+	LegacyProject string      `json:"project,omitempty"` // old name of App; see compat.go
+	Nodes         []GraphNode `json:"nodes"`
+	Edges         []GraphEdge `json:"edges"`
 }
 
 // CreateTaskRequest is the body of POST /api/tasks.
 type CreateTaskRequest struct {
-	Project string `json:"project"`
-	Title   string `json:"title,omitempty"`
-	Prompt  string `json:"prompt"`
+	App           string `json:"app"`
+	LegacyProject string `json:"project,omitempty"` // old name of App; see compat.go
+	Title         string `json:"title,omitempty"`
+	Prompt        string `json:"prompt"`
 }
 
 // UpdateTaskRequest is the body of PATCH /api/tasks/{id}.
@@ -194,7 +198,7 @@ type AddDependencyRequest struct {
 	Reason  string `json:"reason,omitempty"`
 }
 
-// OrchestrateRequest is the body of POST /api/projects/{project}/orchestrate.
+// OrchestrateRequest is the body of POST /api/apps/{app}/orchestrate.
 type OrchestrateRequest struct {
 	DocumentPath string `json:"document_path,omitempty"`
 	Summary      string `json:"summary,omitempty"`
@@ -202,11 +206,12 @@ type OrchestrateRequest struct {
 
 // OrchestrateJob is a queued orchestrator run for claudio-runner.
 type OrchestrateJob struct {
-	ID           int64     `json:"id"`
-	Project      string    `json:"project"`
-	DocumentPath string    `json:"document_path,omitempty"`
-	Summary      string    `json:"summary,omitempty"`
-	CreatedAt    time.Time `json:"created_at"`
+	ID            int64     `json:"id"`
+	App           string    `json:"app"`
+	LegacyProject string    `json:"project,omitempty"` // old name of App; see compat.go
+	DocumentPath  string    `json:"document_path,omitempty"`
+	Summary       string    `json:"summary,omitempty"`
+	CreatedAt     time.Time `json:"created_at"`
 }
 
 // SuggestedTask is a new draft task created by the orchestrator when splitting a plan/prompt.
@@ -226,7 +231,7 @@ type SuggestedEdge struct {
 	Reason       string `json:"reason,omitempty"`
 }
 
-// SuggestionsRequest is the body of POST /api/projects/{project}/suggestions.
+// SuggestionsRequest is the body of POST /api/apps/{app}/suggestions.
 type SuggestionsRequest struct {
 	JobID         int64            `json:"job_id,omitempty"`
 	ReplaceTaskID *int64           `json:"replace_task_id,omitempty"`

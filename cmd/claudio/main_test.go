@@ -19,7 +19,7 @@ func TestCLIDoneAndAdd(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
 			t.Errorf("decode request body: %v", err)
 		}
-		_ = json.NewEncoder(w).Encode(model.Task{ID: 7, Project: "claudio", Title: "T", Status: "completing"})
+		_ = json.NewEncoder(w).Encode(model.Task{ID: 7, App: "claudio", Title: "T", Status: "completing"})
 	}))
 	defer srv.Close()
 
@@ -45,7 +45,7 @@ func TestCLIDoneExplicitIDOverridesEnv(t *testing.T) {
 		gotPath = r.URL.Path
 		gotBody = nil
 		_ = json.NewDecoder(r.Body).Decode(&gotBody)
-		_ = json.NewEncoder(w).Encode(model.Task{ID: 42, Project: "claudio", Title: "Explicit", Status: "completing"})
+		_ = json.NewEncoder(w).Encode(model.Task{ID: 42, App: "claudio", Title: "Explicit", Status: "completing"})
 	}))
 	defer srv.Close()
 

@@ -162,7 +162,7 @@ func TestListOpen(t *testing.T) {
 	defer resp.Body.Close()
 	var qs []model.Question
 	json.NewDecoder(resp.Body).Decode(&qs)
-	if len(qs) != 1 || qs[0].Project != "claudio" {
+	if len(qs) != 1 || qs[0].App != "claudio" {
 		t.Fatalf("got %+v", qs)
 	}
 }

@@ -39,7 +39,7 @@ func TestAskCreatesOpenCard(t *testing.T) {
 		t.Fatalf("got %d cards, %d created; want 1, 1", len(all), len(created))
 	}
 	q := all[0]
-	if q.Status != model.StatusOpen || q.Project != "claudio" || q.Attention != "silent" || len(q.Options) != 2 {
+	if q.Status != model.StatusOpen || q.App != "claudio" || q.Attention != "silent" || len(q.Options) != 2 {
 		t.Fatalf("unexpected card: %+v", q)
 	}
 }

@@ -258,7 +258,7 @@ func TestClientRetriesUntilServerIsUp(t *testing.T) {
 
 func createRunningTask(t *testing.T, baseURL, project, title, prompt string) model.Task {
 	t.Helper()
-	b, _ := json.Marshal(model.CreateTaskRequest{Project: project, Title: title, Prompt: prompt})
+	b, _ := json.Marshal(model.CreateTaskRequest{App: project, Title: title, Prompt: prompt})
 	resp, err := http.Post(baseURL+"/api/tasks", "application/json", bytes.NewReader(b))
 	if err != nil {
 		t.Fatal(err)
@@ -290,7 +290,7 @@ func createRunningTask(t *testing.T, baseURL, project, title, prompt string) mod
 	return task
 }
 
-func TestCompleteTaskAndOrchestrateProjectTools(t *testing.T) {
+func TestCompleteTaskAndOrchestrateAppTools(t *testing.T) {
 	h := newHarness(t, Options{PollEvery: time.Second, MaxBlock: 500 * time.Millisecond})
 	task := createRunningTask(t, h.srv.URL, "claudio", "T1", "go")
 
@@ -306,7 +306,7 @@ func TestCompleteTaskAndOrchestrateProjectTools(t *testing.T) {
 	if err := json.Unmarshal(ob, &orchOut); err != nil {
 		t.Fatal(err)
 	}
-	if orchOut.Job.ID == 0 || orchOut.Job.Project != "claudio" || orchOut.Job.DocumentPath != "docs/plan.md" || orchOut.Job.Summary != "plan ready" {
+	if orchOut.Job.ID == 0 || orchOut.Job.App != "claudio" || orchOut.Job.DocumentPath != "docs/plan.md" || orchOut.Job.Summary != "plan ready" {
 		t.Fatalf("unexpected orchestrate_project output: %+v", orchOut)
 	}
 
