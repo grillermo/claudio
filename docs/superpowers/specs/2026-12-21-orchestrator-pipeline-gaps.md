@@ -35,7 +35,7 @@ What's needed:
 - **The orchestrator places every new task.** For each one it answers, with a one-line reason:
   - **independent**: start a new project with just this task (or the tasks it splits into);
   - **dependency**: it joins an existing project, and some of that project's not-yet-started tasks now wait on it (edges into them);
-  - **follow-up**: it joins an existing project and waits on some of its tasks (edges out of them). If that project is already finished, it reopens it, or starts a new project linked to it (your call).
+  - **follow-up**: it joins an existing project and waits on some of its tasks (edges out of them). If that project is already finished, it starts a new project linked to the finished one (decided).
 - **Guard rails:** never add an edge into a task that's already `running` or `done`; a dependency only makes sense for tasks that haven't started. Each project's final **integrate, deploy, notify** task (gap 5) must be re-wired whenever a task joins.
 - **App UI:** the Projects tab becomes an Apps tab; inside an app's graph, each project is drawn as its own cluster, with its title and status.
 
@@ -58,7 +58,7 @@ What has to change for that single call to carry the whole feature:
 - **Today's schema can't say this yet.** Every task looks alike, and the prompt says "implementation tasks ≤50% context". Each task needs a kind (`plan` / `execute`, later `deploy`) and a plan path, and the prompt needs rewriting for spec → plans.
 - **`writing-plans` inside a task:** write only its part of the spec, save to the given path, commit, call `complete_task`. No orchestrate call, no Execution Handoff.
 - **"Execute plan K" sessions** run `subagent-driven-development` on the plan, so subagents keep the session's own context small.
-- **Possibly:** the orchestrator runs with `--tools ""`, so it judges sizes from the spec alone, without looking at the code. Giving it read-only tools (Read/Grep/Glob) would make the "how many plans" call better grounded.
+- **Decided: the orchestrator gets read-only tools** (Read/Grep/Glob) instead of today's `--tools ""`, so it judges how many plans a spec needs, and where new tasks belong, by looking at the code as well as the spec.
 
 ### 4. Unattended sessions: skills conflict and stuck sessions go unnoticed
 
@@ -117,8 +117,8 @@ What has to change for that single call to carry the whole feature:
 5. Runner-aware skills: no handoff, merge or deploy inside a task; a test gate; stuck-session detection (gap 4).
 6. A final integrate/deploy/notify task per project, re-wired as tasks join (gap 5).
 
-## Decisions only you can make
+## Decisions (2026-12-21)
 
-- Should tasks merge straight into `main` (deploying via git-sync and `./activate`), or into a feature branch that merges once, at the end?
-- A follow-up to a project that's already finished: reopen that project, or start a new one linked to it?
-- Should the orchestrator get read-only tools, so it can look at the code when deciding how many plans a spec needs?
+- **Merging:** each task merges straight into `main` when it finishes (as the runner does today); deploys go out through git-sync and `./activate`. No feature branches.
+- **Follow-ups to a finished project:** start a new project, linked to the finished one.
+- **Orchestrator tools:** it gets read-only tools (Read/Grep/Glob) so it can look at the code.
