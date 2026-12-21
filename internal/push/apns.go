@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strings"
+	"unicode/utf8"
 
 	"claudio/internal/model"
 	"claudio/internal/store"
@@ -90,6 +92,101 @@ func (s *Service) NotifyBadge(ctx context.Context, openCount int) {
 		return
 	}
 	s.sendAll(ctx, devices, BuildBadgeUpdate(openCount, s.Topic))
+}
+
+// Task pushes keep under APNs's 4 KB payload limit, whatever a task's title or summary holds.
+const (
+	maxTaskTitle = 200
+	maxTaskBody  = 1500
+)
+
+// NotifyTask sends one alert about a task to every device. event is a model.TaskEvent*;
+// a project_done push is titled with the task's project when it has one.
+func (s *Service) NotifyTask(ctx context.Context, task model.Task, event string) {
+	if s == nil || s.Sender == nil || s.Store == nil {
+		return
+	}
+	projectTitle := ""
+	if event == model.TaskEventProjectDone && task.ProjectID != nil {
+		p, err := s.Store.GetProject(*task.ProjectID)
+		if err != nil {
+			log.Printf("apns task #%d: project %d: %v", task.ID, *task.ProjectID, err)
+		} else {
+			projectTitle = p.Title
+		}
+	}
+	n := BuildTaskNotification(task, event, projectTitle, s.Topic)
+	if n == nil {
+		return
+	}
+	devices, err := s.Store.ListDevices()
+	if err != nil {
+		log.Printf("apns list devices: %v", err)
+		return
+	}
+	s.sendAll(ctx, devices, n)
+}
+
+// BuildTaskNotification builds the alert for a task event, or nil for an unknown event.
+// Besides "aps" the payload has task_id, event and, when the task has a project, project_id:
+// the app opens the project for project_done and the task otherwise.
+func BuildTaskNotification(task model.Task, event, projectTitle, topic string) *apns2.Notification {
+	var title, subtitle, body string
+	switch event {
+	case model.TaskEventNeedsReview:
+		title, subtitle = task.Title, task.App+" · needs review"
+		body = orDefault(task.Error, "The session stopped without completing.")
+	case model.TaskEventMergeFailed:
+		title, subtitle = task.Title, task.App+" · merge failed"
+		body = orDefault(task.Error, "The branch could not be merged.")
+	case model.TaskEventProjectDone:
+		title, subtitle = orDefault(projectTitle, task.Title), task.App+" · deployed"
+		body = orDefault(task.Summary, "Deployed.")
+	default:
+		return nil
+	}
+	payload := map[string]any{
+		"aps": map[string]any{
+			"alert": map[string]string{
+				"title":    truncate(title, maxTaskTitle),
+				"subtitle": subtitle,
+				"body":     truncate(body, maxTaskBody),
+			},
+			"sound":     "default",
+			"thread-id": task.App,
+		},
+		"task_id": task.ID,
+		"event":   event,
+	}
+	if task.ProjectID != nil {
+		payload["project_id"] = *task.ProjectID
+	}
+	b, _ := json.Marshal(payload)
+	return &apns2.Notification{
+		Topic:    topic,
+		PushType: apns2.PushTypeAlert,
+		Priority: apns2.PriorityHigh,
+		Payload:  b,
+	}
+}
+
+func orDefault(s, def string) string {
+	if s = strings.TrimSpace(s); s == "" {
+		return def
+	}
+	return s
+}
+
+// truncate cuts s to at most max bytes, on a rune boundary, ending in "…" when it cuts.
+func truncate(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	cut := max - len("…")
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "…"
 }
 
 func (s *Service) sendAll(ctx context.Context, devices []model.Device, base *apns2.Notification) {
