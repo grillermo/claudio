@@ -274,7 +274,8 @@ func TestApplySuggestionsDecomposesPlanAtomically(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	createdTasks, createdEdges, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
+	startJob(t, s, job.ID)
+	res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
 		JobID: job.ID,
 		NewTasks: []model.SuggestedTask{
 			{ClientID: "backend", Title: "Backend API", Prompt: "Build API"},
@@ -287,8 +288,8 @@ func TestApplySuggestionsDecomposesPlanAtomically(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(createdTasks) != 2 || len(createdEdges) != 1 {
-		t.Fatalf("got %d tasks, %d edges", len(createdTasks), len(createdEdges))
+	if len(res.Tasks) != 2 || len(res.Dependencies) != 1 {
+		t.Fatalf("got %d tasks, %d edges", len(res.Tasks), len(res.Dependencies))
 	}
 	if next, _ := s.NextOrchestrateJob(); next != nil {
 		t.Fatalf("job should be cleared, got %+v", next)
@@ -309,12 +310,12 @@ func TestOrchestrateSynthesisReplaceErrorAndListApps(t *testing.T) {
 	}
 
 	// ApplySuggestions with ReplaceTaskID cancels original and creates replacements.
-	created, _, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
+	res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
 		ReplaceTaskID: &orig.ID,
 		NewTasks:      []model.SuggestedTask{{ClientID: "sub1", Title: "Sub 1", Prompt: "part 1"}},
 	})
-	if err != nil || len(created) != 1 {
-		t.Fatalf("replace failed: %+v, %v", created, err)
+	if err != nil || len(res.Tasks) != 1 {
+		t.Fatalf("replace failed: %+v, %v", res, err)
 	}
 	origAfter, _ := s.GetTask(orig.ID)
 	if origAfter.Status != model.TaskStatusCancelled {
@@ -327,7 +328,8 @@ func TestOrchestrateSynthesisReplaceErrorAndListApps(t *testing.T) {
 	// ApplySuggestions with Error clears orchestrator_needed and records orchestrator_error.
 	errTask, _ := s.CreateTask(model.CreateTaskRequest{App: "other", Title: "Draft", Prompt: "p"})
 	errJob, _ := s.QueueOrchestrate("other", model.OrchestrateRequest{Summary: "plan"})
-	if _, _, err := s.ApplySuggestions("other", model.SuggestionsRequest{JobID: errJob.ID, Error: "llm timeout"}); err != nil {
+	startJob(t, s, errJob.ID)
+	if _, err := s.ApplySuggestions("other", model.SuggestionsRequest{JobID: errJob.ID, Error: "llm timeout"}); err != nil {
 		t.Fatal(err)
 	}
 	errTaskAfter, _ := s.GetTask(errTask.ID)
@@ -337,11 +339,11 @@ func TestOrchestrateSynthesisReplaceErrorAndListApps(t *testing.T) {
 
 	// ListApps summarizes tasks and open questions per app.
 	queued := model.TaskStatusQueued
-	s.UpdateTask(created[0].ID, model.UpdateTaskRequest{Status: &queued})
-	s.ClaimTask(created[0].ID, model.ClaimRequest{RunnerMachine: "pc"})
+	s.UpdateTask(res.Tasks[0].ID, model.UpdateTaskRequest{Status: &queued})
+	s.ClaimTask(res.Tasks[0].ID, model.ClaimRequest{RunnerMachine: "pc"})
 	s.Ask(model.AskRequest{
 		Session:   model.Session{ID: "s1", Machine: "pc", Cwd: "/home/u/c/claudio"},
-		TaskID:    &created[0].ID,
+		TaskID:    &res.Tasks[0].ID,
 		Questions: []model.QuestionInput{{Question: "Wait?", Header: "W", Options: []model.Option{{Label: "Yes"}, {Label: "No"}}}},
 	})
 
@@ -426,8 +428,9 @@ func TestCreateTaskKindAndPlanPath(t *testing.T) {
 	if err != nil || plain.Kind != model.TaskKindTask || plain.PlanPath != "" || plain.ProjectID != nil {
 		t.Fatalf("plain task: %+v, %v", plain, err)
 	}
+	proj := newProject(t, s, "claudio", "Live")
 	for _, kind := range []string{model.TaskKindTask, model.TaskKindPlan, model.TaskKindExecute, model.TaskKindDeploy} {
-		got, err := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "go", Kind: kind, PlanPath: " docs/p.md "})
+		got, err := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "go", Kind: kind, PlanPath: " docs/p.md ", ProjectID: &proj.ID})
 		if err != nil || got.Kind != kind || got.PlanPath != "docs/p.md" {
 			t.Fatalf("%s: %+v, %v", kind, got, err)
 		}

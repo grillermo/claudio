@@ -48,9 +48,13 @@ func TestTaskEvent(t *testing.T) {
 }
 
 // startTask creates a task of the given kind and takes it to running, as the runner does.
-func startTask(t *testing.T, url, kind string) model.Task {
+func startTask(t *testing.T, url, kind string, project ...int64) model.Task {
 	t.Helper()
-	r := post(t, url+"/api/tasks", model.CreateTaskRequest{App: "claudio", Kind: kind, Title: kind + " work", Prompt: "do it"})
+	req := model.CreateTaskRequest{App: "claudio", Kind: kind, Title: kind + " work", Prompt: "do it"}
+	if len(project) > 0 {
+		req.ProjectID = &project[0]
+	}
+	r := post(t, url+"/api/tasks", req)
 	defer r.Body.Close()
 	if r.StatusCode != 201 && r.StatusCode != 200 {
 		t.Fatalf("create %s task: %d", kind, r.StatusCode)
@@ -101,7 +105,11 @@ func TestCompleteAndMergedNotifyTaskEvents(t *testing.T) {
 	step(conflict, "complete", model.CompleteRequest{Summary: "fixed it"})
 	step(conflict, "merged", model.MergedRequest{OK: true})
 	// The deploy task merges: its project is live.
-	deploy := startTask(t, srv.URL, model.TaskKindDeploy)
+	proj, err := st.CreateProject(model.CreateProjectRequest{App: "claudio", Title: "Live"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deploy := startTask(t, srv.URL, model.TaskKindDeploy, proj.ID)
 	step(deploy, "complete", model.CompleteRequest{Summary: "New: task pushes. Try: break a merge."})
 	step(deploy, "merged", model.MergedRequest{OK: true})
 

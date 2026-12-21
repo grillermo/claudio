@@ -59,7 +59,8 @@ func TestApplySuggestionsFinishesTheJob(t *testing.T) {
 	s, _ := newStore(t)
 	s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "go"})
 	job, _ := s.NextOrchestrateJob()
-	_, _, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
+	startJob(t, s, job.ID)
+	_, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
 		JobID:    job.ID,
 		NewTasks: []model.SuggestedTask{{ClientID: "a", Title: "A", Prompt: "do a"}},
 	})
@@ -75,6 +76,7 @@ func TestApplySuggestionsFinishesTheJob(t *testing.T) {
 	}
 
 	failing, _ := s.QueueOrchestrate("claudio", model.OrchestrateRequest{Summary: "spec"})
+	startJob(t, s, failing.ID)
 	s.ApplySuggestions("claudio", model.SuggestionsRequest{JobID: failing.ID, Error: "clauto failed"})
 	failed, _ := s.GetOrchestrateJob(failing.ID)
 	if failed.Status != model.OrchestrateFailed || failed.Error != "clauto failed" {
@@ -244,9 +246,8 @@ func TestFinishedPassLeavesNothingQueued(t *testing.T) {
 	s, _ := newStore(t)
 	s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "go"})
 	job, _ := s.ClaimOrchestrateJob("pc", time.Minute)
-	// ApplySuggestions creates the suggested task while the job runs, which queues a job for
-	// it. The pass placed that task, so the job has nothing to do.
-	if _, _, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
+	// The pass placed the task it suggests, so that task queues no job of its own.
+	if _, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
 		JobID:    job.ID,
 		NewTasks: []model.SuggestedTask{{ClientID: "a", Title: "A", Prompt: "do a"}},
 	}); err != nil {
@@ -264,7 +265,7 @@ func TestFailedJobRetry(t *testing.T) {
 	s, _ := newStore(t)
 	draft, _ := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "go"})
 	job, _ := s.ClaimOrchestrateJob("pc", time.Minute)
-	if _, _, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{JobID: job.ID, Error: "clauto failed"}); err != nil {
+	if _, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{JobID: job.ID, Error: "clauto failed"}); err != nil {
 		t.Fatal(err)
 	}
 	failed, _ := s.GetOrchestrateJob(job.ID)

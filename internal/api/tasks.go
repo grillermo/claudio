@@ -159,23 +159,28 @@ func (s *Server) applySuggestions(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	tasks, deps, err := s.Store.ApplySuggestions(r.PathValue("app"), req)
-	if err != nil {
-		writeErr(w, 500, err.Error())
-		return
+	res, err := s.Store.ApplySuggestions(r.PathValue("app"), req)
+	for i := range res.Tasks {
+		s.Hub.Publish(model.Event{Type: "task.created", Task: &res.Tasks[i]})
 	}
-	for i := range tasks {
-		s.Hub.Publish(model.Event{Type: "task.created", Task: &tasks[i]})
+	for i := range res.Dependencies {
+		s.Hub.Publish(model.Event{Type: "dependency.created", Dependency: &res.Dependencies[i]})
 	}
-	for i := range deps {
-		s.Hub.Publish(model.Event{Type: "dependency.created", Dependency: &deps[i]})
-	}
-	if req.JobID > 0 {
+	if req.JobID > 0 { // also when the pass was rejected: its job has failed
 		if job, err := s.Store.GetOrchestrateJob(req.JobID); err == nil {
 			s.Hub.Publish(model.Event{Type: "orchestrate.updated", OrchestrateJob: &job})
 		}
 	}
-	writeJSON(w, 200, map[string]any{"tasks": tasks, "dependencies": deps})
+	switch {
+	case errors.Is(err, store.ErrStalePass):
+		writeErr(w, 409, err.Error())
+	case errors.Is(err, store.ErrInvalidTask), errors.Is(err, store.ErrInvalidProject):
+		writeErr(w, 422, err.Error())
+	case err != nil:
+		writeErr(w, 500, err.Error())
+	default:
+		writeJSON(w, 200, res)
+	}
 }
 
 func (s *Server) claimTask(w http.ResponseWriter, r *http.Request) {

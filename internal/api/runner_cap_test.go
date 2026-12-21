@@ -73,6 +73,14 @@ func nextWork(t *testing.T, srv *httptest.Server, query string) model.RunnerWork
 	return w
 }
 
+// claimJob has a runner claim the queued orchestrate job: a pass can only be posted for a running job.
+func claimJob(t *testing.T, srv *httptest.Server, id int64) {
+	t.Helper()
+	if w := nextWork(t, srv, "runner=pc"); w.Kind != "orchestrate" || w.OrchestrateJob.ID != id {
+		t.Fatalf("want orchestrate %d claimed, got %+v", id, w)
+	}
+}
+
 func TestRunnerNextCountsTheOrchestratorAgainstTheCap(t *testing.T) {
 	srv, st, _ := newCappedServer(t, 2)
 	t1 := readyTask(t, st, "claudio")

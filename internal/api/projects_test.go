@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -75,7 +76,7 @@ func TestProjectRoutes(t *testing.T) {
 	}
 }
 
-// The server accepts the whole suggestions contract. Applying placement is a later plan.
+// The server accepts the whole suggestions contract.
 func TestSuggestionsAcceptPlacementFields(t *testing.T) {
 	srv := newServer(t)
 	resp, err := http.Post(srv.URL+"/api/apps/claudio/suggestions", "application/json", strings.NewReader(`{
@@ -98,7 +99,66 @@ func TestSuggestionsAcceptPlacementFields(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		t.Fatal(err)
 	}
-	if resp.StatusCode != 200 || len(out.Tasks) != 2 || len(out.Dependencies) != 1 {
+	if resp.StatusCode != 200 || len(out.Tasks) != 3 || len(out.Dependencies) != 3 { // plus the deploy task, which waits for both
 		t.Fatalf("status %d, %+v", resp.StatusCode, out)
+	}
+}
+
+// The whole path over HTTP: a pass places a follow-up to a finished project, one of its edges
+// is refused, and the queue shows why.
+func TestSuggestionsPlaceTasksAndReportSkippedEdges(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "api.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	srv := httptest.NewServer((&Server{Store: st, Hub: hub.New(), MaxWait: 5 * time.Second}).Handler())
+	t.Cleanup(srv.Close)
+
+	old, err := st.CreateProject(model.CreateProjectRequest{App: "claudio", Title: "M7"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged, err := st.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "go", ProjectID: &old.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := model.TaskStatusDone
+	if _, err := st.UpdateTask(merged.ID, model.UpdateTaskRequest{Status: &done}); err != nil {
+		t.Fatal(err)
+	}
+	job, err := st.QueueOrchestrate("claudio", model.OrchestrateRequest{Summary: "place"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	claimJob(t, srv, job.ID)
+	resp := post(t, srv.URL+"/api/apps/claudio/suggestions", model.SuggestionsRequest{
+		JobID: job.ID,
+		NewTasks: []model.SuggestedTask{{ClientID: "fix", Title: "Fix", Prompt: "fix it",
+			Placement: &model.Placement{Mode: model.PlacementFollowUp, NewProjectTitle: "M7 fixes", LinkedProjectID: &old.ID, Reason: "M7 is done"}}},
+		Edges: []model.SuggestedEdge{
+			{FromKind: "task", FromID: merged.ID, ToClientID: "fix", Reason: "builds on it"},
+			{FromKind: "task", FromClientID: "fix", ToID: merged.ID, Reason: "too late"},
+		},
+	})
+	defer resp.Body.Close()
+	var out model.SuggestionsResult
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || resp.StatusCode != 200 {
+		t.Fatalf("status %d, %v", resp.StatusCode, err)
+	}
+	if len(out.Projects) != 1 || out.Projects[0].LinkedProjectID == nil || *out.Projects[0].LinkedProjectID != old.ID {
+		t.Fatalf("projects: %+v", out.Projects)
+	}
+	if len(out.Tasks) != 2 || out.Tasks[1].Kind != model.TaskKindDeploy || len(out.Dependencies) != 2 || len(out.SkippedEdges) != 1 {
+		t.Fatalf("result: %+v", out)
+	}
+
+	var q model.OrchestrateQueue
+	getJSON(t, srv.URL+"/api/orchestrate/jobs", &q)
+	i := slices.IndexFunc(q.Jobs, func(j model.OrchestrateJob) bool { return j.ID == job.ID })
+	if i < 0 || q.Jobs[i].Status != model.OrchestrateDone || len(q.Jobs[i].SkippedEdges) != 1 ||
+		q.Jobs[i].SkippedEdges[0].ToID != merged.ID || !strings.Contains(q.Jobs[i].SkippedEdges[0].Why, "is done") {
+		t.Fatalf("queue: %+v", q.Jobs)
 	}
 }

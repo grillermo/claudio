@@ -243,6 +243,9 @@ func TestOrchestrateAndSuggestions(t *testing.T) {
 	}
 
 	// Apply suggestions
+	claimJob(t, srv, job1.ID) // the runner takes jobs in order: finish the first
+	post(t, srv.URL+"/api/apps/claudio/suggestions", model.SuggestionsRequest{JobID: job1.ID}).Body.Close()
+	claimJob(t, srv, job2.ID)
 	sugResp := post(t, srv.URL+"/api/apps/claudio/suggestions", model.SuggestionsRequest{
 		JobID: job2.ID,
 		NewTasks: []model.SuggestedTask{
@@ -366,4 +369,58 @@ func TestListTasksEndpoint(t *testing.T) {
 	if len(list) != 1 || list[0].ID != task.ID {
 		t.Fatalf("want 1 running task for pc, got %+v", list)
 	}
+}
+
+func TestRejectedSuggestionsAnswer422(t *testing.T) {
+	srv := newServer(t)
+	post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{App: "claudio", Prompt: "go"}).Body.Close()
+	job := claimedJob(t, srv.URL)
+	resp := post(t, srv.URL+"/api/apps/claudio/suggestions", model.SuggestionsRequest{
+		JobID:    job.ID,
+		NewTasks: []model.SuggestedTask{{ClientID: "a", Title: "A", Prompt: "do a", Kind: "nonsense"}},
+	})
+	resp.Body.Close()
+	if resp.StatusCode != 422 {
+		t.Fatalf("want 422, got %d", resp.StatusCode)
+	}
+	jr, err := http.Get(srv.URL + "/api/orchestrate/jobs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer jr.Body.Close()
+	var queue model.OrchestrateQueue
+	json.NewDecoder(jr.Body).Decode(&queue)
+	jobs := queue.Jobs
+	if len(jobs) != 1 || jobs[0].Status != model.OrchestrateFailed {
+		t.Fatalf("want the job failed, got %+v", jobs)
+	}
+}
+
+func TestSuggestionsForAnEndedJobAnswer409(t *testing.T) {
+	srv := newServer(t)
+	post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{App: "claudio", Prompt: "go"}).Body.Close()
+	job := claimedJob(t, srv.URL)
+	for i, want := range []int{200, 409} {
+		resp := post(t, srv.URL+"/api/apps/claudio/suggestions", model.SuggestionsRequest{JobID: job.ID})
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("post %d: want %d, got %d", i, want, resp.StatusCode)
+		}
+	}
+}
+
+// claimedJob makes the runner claim the orchestrate job the first task queued.
+func claimedJob(t *testing.T, base string) model.OrchestrateJob {
+	t.Helper()
+	resp, err := http.Get(base + "/api/runner/next?timeout=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var work model.RunnerWork
+	json.NewDecoder(resp.Body).Decode(&work)
+	if work.Kind != "orchestrate" || work.OrchestrateJob == nil {
+		t.Fatalf("want an orchestrate job, got %+v", work)
+	}
+	return *work.OrchestrateJob
 }

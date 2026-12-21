@@ -22,6 +22,10 @@ var ErrAlreadyAnswered = errors.New("question already answered")
 // ErrNotFound is returned when a question, task, dependency or project id does not exist.
 var ErrNotFound = errors.New("not found")
 
+// ErrStalePass is returned by ApplySuggestions for a pass whose job is not running: it has
+// ended, or its lease ran out and it went back to the queue.
+var ErrStalePass = errors.New("stale pass: its job is not running")
+
 // ErrInvalidAnswer is returned by Answer when the answer fails validation.
 var ErrInvalidAnswer = errors.New("invalid answer")
 
@@ -30,8 +34,45 @@ var ErrInvalidDevice = errors.New("invalid device")
 
 // Store wraps the SQLite database. Now is replaceable in tests.
 type Store struct {
-	db  *sql.DB
-	Now func() time.Time
+	db   querier // the database, or the open transaction in the Store that inTx hands out
+	pool *sql.DB // nil in the Store that inTx hands out
+	Now  func() time.Time
+}
+
+// querier is what store methods need to talk to SQLite: the database, or a transaction.
+type querier interface {
+	Exec(query string, args ...any) (sql.Result, error)
+	Query(query string, args ...any) (*sql.Rows, error)
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+// begin opens a transaction. Methods that open their own transaction with begin return an
+// error when called inside inTx; the database has a single connection, so a second
+// transaction could never start.
+func (s *Store) begin() (*sql.Tx, error) {
+	if s.pool == nil {
+		return nil, errors.New("store: already in a transaction")
+	}
+	return s.pool.Begin()
+}
+
+// inTx runs fn with a Store whose methods all work in one transaction. It commits when fn
+// returns nil and rolls everything back otherwise. Inside another inTx it joins the open
+// transaction without a savepoint: its error must be returned, or the partial writes it made
+// would be committed by the outer one. fn must use only the Store it is given.
+func (s *Store) inTx(fn func(tx *Store) error) error {
+	if s.pool == nil {
+		return fn(s)
+	}
+	tx, err := s.begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := fn(&Store{db: tx, Now: s.Now}); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 const schema = `
@@ -79,7 +120,7 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("schema: %w", err)
 	}
-	s := &Store{db: db, Now: time.Now}
+	s := &Store{db: db, pool: db, Now: time.Now}
 	if err := s.migrateTasks(); err != nil {
 		db.Close()
 		return nil, err
@@ -88,7 +129,7 @@ func Open(path string) (*Store, error) {
 }
 
 // Close closes the database.
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error { return s.pool.Close() }
 
 // Heartbeat records that a session is alive, creating it if needed.
 func (s *Store) Heartbeat(sess model.Session) error {
@@ -107,7 +148,7 @@ func (s *Store) Ask(req model.AskRequest) (all []model.Question, created []model
 		return nil, nil, err
 	}
 	now := s.Now()
-	tx, err := s.db.Begin()
+	tx, err := s.begin()
 	if err != nil {
 		return nil, nil, err
 	}
