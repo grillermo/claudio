@@ -303,9 +303,10 @@ public struct GraphLayout: Hashable, Sendable {
     /// so makes a node inside another project's box, or two overlapping boxes, rare. It is not
     /// ruled out: dagre's border columns bend between ranks, so a project whose tasks skip a rank
     /// (it depends on an outside task between its own) can get a box that covers an outside node
-    /// in that rank or touches another cluster. The box is built from the members rather than read from the parent node: SwiftDagre's
-    /// parent sizes are unreliable (it measures them from the border nodes of the last rank only,
-    /// so a parent can come out narrower or shorter than its own tasks).
+    /// in that rank or touches another cluster. The box is built from the members rather than read
+    /// from the parent node: SwiftDagre's parent sizes are unreliable (it measures them from the
+    /// border nodes of the last rank only, so a parent can come out narrower or shorter than its
+    /// own tasks).
     static func projectClusters(projects: [Project], nodes: [PositionedNode]) -> [ProjectCluster] {
         var members: [Int64: [PositionedNode]] = [:]
         for positioned in nodes {

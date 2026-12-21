@@ -27,6 +27,7 @@ private let queueJSON = """
     #expect(q.jobs.count == 6)
     #expect(q.load == AgentLoad(running: 2, orchestrating: true, max: 4))
     #expect(q.load.used == 3)
+    #expect(AgentLoad(running: 2, max: 4).used == 2)
 
     let running = try #require(q.jobs.first { $0.id == 5 })
     #expect(running.jobStatus == .running)

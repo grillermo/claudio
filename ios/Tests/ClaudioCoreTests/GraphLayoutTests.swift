@@ -353,8 +353,8 @@ private let clusterSpacings: [(nodeSep: Double, rankSep: Double)] = [(36, 64), (
 }
 
 /// Project 2 owns tasks 1, 4 and 5 and project 1 owns task 2; task 3 has none. Project 2 skips a
-/// rank: task 1 feeds tasks 2 and 3, which both feed tasks 4 and 5. Found by a seeded fuzz
-/// (seed 117).
+/// rank: task 1 feeds tasks 2 and 3, which both feed tasks 4 and 5. Found by a one-off
+/// randomized check.
 private func projectSkippingARankGraph() -> AppGraph {
     let task = { (id: Int64, project: Int64?) in
         GraphNode(kind: "task", id: id, task: ClaudioTask(
