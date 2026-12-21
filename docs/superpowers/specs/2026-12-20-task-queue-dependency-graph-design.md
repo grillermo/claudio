@@ -190,3 +190,6 @@ Two new tables in `data/claudio.db`, plus one nullable column on `questions`:
   - `clauto` and `clauton` are zsh functions in `claude-menu.zsh:288-291`, not binaries on `$PATH`.
   - `_run_claude_cswap` (`claude-menu.zsh:87-168`) does not detect `-p`, always runs `tmux attach` unless `--no-tmux` is passed, does not forward custom `-e` env vars into `tmux new-session`, and does not print `session_name`.
   - `cswap run` (`claude_swap/session.py:560-584`) prints a one-line account banner to stdout with no `--quiet` flag, so JSON callers must parse from the first `{`.
+- **Orchestrator PoC (`claude-menu --auto --unattended` + `cswap run`, Sonnet, 2026-12-20):**
+  - Ran the orchestrator prompt + JSON schema (`new_tasks` with `client_id`, `title`, `repo`, `seam`, `estimated_context_pct`, `standalone_value`, `prompt`; `edges` with `from_kind`, `from_client_id`, `to_client_id`, `reason`) against the initial 7-task M5 plan.
+  - Completed in 36.1 s ($0.32), decomposing M5 into **9 tasks and 12 edges across 6 waves** (up to 3x parallel, max ~40% context window per task) by splitting `store` into `store-core` + `store-flow`, isolating `/api/runner/next` into `internal/api/runner.go`, and running `claude-menu-flags` in parallel from Wave 1. M5 plan was updated to this 9-task DAG.

@@ -6,13 +6,29 @@
 
 **Architecture:**
 - **`~/c/claude-menu`**: Patch `claude-menu.zsh` so `-p`/`--print` implies `--no-tmux`, `--detached` skips `tmux attach` and prints the session name, `-e KEY=VAL` forwards env vars via `env(1)`, and `--unattended` works from any arg position; add thin executable shims `bin/clauto` and `bin/clauton`.
-- **`claudio-server`** (`internal/model`, `internal/store`, `internal/api`): Extend the existing SQLite DB (`data/claudio.db`) with `tasks`, `task_dependencies`, `orchestrate_jobs`, and `questions.task_id`. Expose project graph, task CRUD, cycle-checked dependency edges, runner long-poll (`/api/runner/next`), and WebSocket events on the existing `/ws`.
+- **`claudio-server`** (`internal/model`, `internal/store`, `internal/api`): Extend the existing SQLite DB (`data/claudio.db`) with `tasks`, `task_dependencies`, `orchestrate_jobs`, and `questions.task_id`. Expose project graph, task CRUD, cycle-checked dependency edges, runner long-poll (`/api/runner/next` in its own `runner.go`), and WebSocket events on the existing `/ws`.
 - **`claudio-proxy` & `claudio` CLI**: Read `CLAUDIO_TASK_ID` in `claudio-proxy` to link mid-run questions to tasks, add `complete_task` and `orchestrate_project` MCP tools, and build `cmd/claudio` (`claudio done`, `claudio add`) via `./activate`.
 
 **Tech Stack:** Go 1.27 (`net/http`, `modernc.org/sqlite`, `github.com/modelcontextprotocol/go-sdk`, `github.com/coder/websocket`), Zsh (`claude-menu.zsh`).
 
 **Spec:** `docs/superpowers/specs/2026-12-20-task-queue-dependency-graph-design.md` (approved 2026-12-20).
-**Scope:** Milestone M5 only. M6 (`claudio-runner`, orchestrator prompt, `writing-plans`/`brainstorming` skill updates) and M7 (native SwiftUI `SwiftDagre` + `GraphView`) each have their own milestone plans.
+**Scope:** Milestone M5 only, decomposed by the Sonnet orchestrator PoC into 9 tasks (≤40% context window each) and 12 dependency edges across 6 waves (up to 3x parallel). M6 (`claudio-runner`, orchestrator, skill updates) and M7 (native SwiftUI `SwiftDagre` + `GraphView`) each have their own milestone plans.
+
+---
+
+## Execution DAG (Waves & Dependencies)
+
+| Wave | Task ID | Repo | Seam | Est. Ctx | Depends On |
+|---|---|---|---|---|---|
+| 1 | Task 1 (`claude-menu-flags`) | `claude-menu` | External CLI repo | ~35% | — |
+| 1 | Task 2 (`model-contract`) | `claudio` | Shared model contract | ~15% | — |
+| 2 | Task 3 (`store-core`) | `claudio` | SQLite store core | ~40% | `model-contract` |
+| 3 | Task 4 (`store-flow`) | `claudio` | SQLite store runner/graph queries | ~40% | `store-core` |
+| 4 | Task 5 (`api-tasks`) | `claudio` | HTTP/WebSocket API CRUD | ~35% | `store-core`, `store-flow` |
+| 5 | Task 6 (`api-runner`) | `claudio` | Runner work feed | ~20% | `api-tasks` |
+| 5 | Task 7 (`proxy-tools`) | `claudio` | MCP proxy | ~30% | `api-tasks` |
+| 5 | Task 8 (`claudio-cli`) | `claudio` | CLI binary | ~20% | `model-contract`, `api-tasks` |
+| 6 | Task 9 (`final-verify`) | `claudio` | Integration verification | ~10% | `api-runner`, `proxy-tools`, `claudio-cli`, `claude-menu-flags` |
 
 ---
 
@@ -24,25 +40,24 @@
 | `~/c/claude-menu/bin/clauto`, `~/c/claude-menu/bin/clauton` | Executable shims on `$PATH` (symlinked into `~/.local/bin`) |
 | `~/c/claude-menu/tests/flags_test.zsh` | Automated tests for `-p`, `--detached`, `-e`, and `--unattended` |
 | `internal/model/model.go` | Shared types for tasks, dependencies, unified graph nodes/edges, runner work, and WebSocket events |
-| `internal/store/store.go` | Add `task_id` column migration and persist `req.TaskID` in `Ask` |
+| `internal/store/store.go` | Add `task_id` column migration hook and persist `req.TaskID` in `Ask` |
 | `internal/store/tasks.go` | SQLite schema & queries for `tasks`, `task_dependencies`, `orchestrate_jobs`, cycle DFS, readiness, atomic claim, suggestions |
-| `internal/store/tasks_test.go` | Unit tests for tasks, cycle rejection, multi-question + multi-task readiness, atomic claim, and suggestions |
-| `internal/api/api.go` | Register task/graph/runner routes on `Server.Handler()` |
-| `internal/api/tasks.go` | HTTP handlers for projects, graph, tasks, dependencies, orchestrate, and long-polled `/api/runner/next` |
-| `internal/api/tasks_test.go` | `httptest` + WebSocket tests for all new endpoints |
-| `internal/proxy/client.go` | Pass `TaskID` in `Ask`; add `CompleteTask` and `OrchestrateProject` |
-| `internal/proxy/tools.go` | Add `complete_task` and `orchestrate_project` MCP tools |
-| `internal/proxy/proxy_test.go` | In-memory MCP tests for `TaskID` tagging, `complete_task`, and `orchestrate_project` |
+| `internal/store/tasks_test.go` | Unit tests for core CRUD/cycle checks (Task 3) and flow/readiness/graph/suggestions (Task 4) |
+| `internal/api/api.go` | Register task/graph routes (Task 5) and runner route (Task 6) on `Server.Handler()` |
+| `internal/api/tasks.go`, `internal/api/tasks_test.go` | HTTP handlers & tests for projects, graph, tasks, dependencies, orchestrate, suggestions, claim/complete/merged |
+| `internal/api/runner.go`, `internal/api/runner_test.go` | Long-polled `GET /api/runner/next` (priority: merge > orchestrate > run; `can_run=0`) & tests |
+| `internal/proxy/client.go`, `internal/proxy/tools.go`, `internal/proxy/proxy_test.go` | Pass `TaskID` in `Ask`; add `complete_task` and `orchestrate_project` MCP tools + tests |
 | `cmd/claudio-proxy/main.go` | Read `CLAUDIO_TASK_ID` from env into `proxy.Client` |
-| `cmd/claudio/main.go` | CLI binary: `claudio done [--summary "..."] [task-id]` and `claudio add <project> "<prompt>"` |
-| `activate` | Build both `claudio-proxy` and `claudio` into `~/.local/bin` |
+| `cmd/claudio/main.go`, `cmd/claudio/main_test.go` | CLI binary (`claudio done`, `claudio add`) + `httptest` unit tests |
+| `activate` | Build both `claudio-proxy` and `claudio` atomically into `~/.local/bin` |
 
 Run all Go commands from `/home/grillermo/c/claudio`.
 
 ---
 
-### Task 1: Patch `~/c/claude-menu` for `-p`, `--detached`, `-e`, and `--unattended`
+### Task 1 (`claude-menu-flags`, Wave 1): Patch `~/c/claude-menu` for `-p`, `--detached`, `-e`, and `--unattended`
 
+**Repo:** `~/c/claude-menu` · **Depends on:** none · **Est. context:** ~35%
 **Files:**
 - Modify: `~/c/claude-menu/claude-menu.zsh:87-168,272-292`
 - Create: `~/c/claude-menu/bin/clauto`, `~/c/claude-menu/bin/clauton`, `~/c/claude-menu/tests/flags_test.zsh`
@@ -249,14 +264,13 @@ git commit -m "Support -p, --detached, -e and order-independent --unattended in 
 
 ---
 
-### Task 2: Extend shared models (`internal/model/model.go`)
+### Task 2 (`model-contract`, Wave 1): Shared model types for tasks, graph & runner
 
+**Repo:** `~/c/claudio` · **Depends on:** none · **Est. context:** ~15%
 **Files:**
 - Modify: `internal/model/model.go`
 
-- [ ] **Step 1: Add `TaskID` to `Question` & `AskRequest`, expand `Event`, and add Task/Graph/Runner types**
-
-Update `Question`, `AskRequest`, and `Event` in `internal/model/model.go`, and append the new types at the bottom of the file:
+- [ ] **Step 1: Update `Question`, `AskRequest`, `Event`, and append task/graph/runner types in `internal/model/model.go`**
 
 ```go
 // Question is a stored card.
@@ -298,7 +312,7 @@ type Event struct {
 }
 ```
 
-Append the task, dependency, graph, and runner types to `internal/model/model.go`:
+Append to `internal/model/model.go`:
 
 ```go
 const (
@@ -482,10 +496,10 @@ type RunnerWork struct {
 - [ ] **Step 2: Verify compilation and existing tests**
 
 ```bash
-go test -race ./...
+go vet ./... && go test -race ./...
 ```
 
-Expected: all existing packages (`api`, `apns`, `hub`, `proxy`, `store`) pass.
+Expected: all existing packages pass.
 
 - [ ] **Step 3: Commit**
 
@@ -496,13 +510,14 @@ git commit -m "Add task queue, dependency graph and runner types to model"
 
 ---
 
-### Task 3: SQLite store for tasks, dependencies, cycle checks & readiness (TDD)
+### Task 3 (`store-core`, Wave 2): SQLite schema, migration, task CRUD, dependencies & cycle DFS (TDD)
 
+**Repo:** `~/c/claudio` · **Depends on:** Task 2 (`model-contract`) · **Est. context:** ~40%
 **Files:**
 - Modify: `internal/store/store.go`
 - Create: `internal/store/tasks.go`, `internal/store/tasks_test.go`
 
-- [ ] **Step 1: Write the failing tests in `internal/store/tasks_test.go`**
+- [ ] **Step 1: Write failing core tests in `internal/store/tasks_test.go`**
 
 ```go
 package store
@@ -514,73 +529,28 @@ import (
 	"claudio/internal/model"
 )
 
-func TestCreateApproveAndReadyTask(t *testing.T) {
+func TestCreateUpdateTaskAndQuestionTaskID(t *testing.T) {
 	s, _ := newStore(t)
-	task, err := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Title: "Add graph", Prompt: "Build it"})
+	task, err := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Prompt: "Build the graph"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if task.Status != model.TaskStatusDraft || !task.OrchestratorNeeded {
+	if task.Status != model.TaskStatusDraft || !task.OrchestratorNeeded || task.Title != "Build the graph" {
 		t.Fatalf("unexpected draft task: %+v", task)
 	}
-	if ready, _ := s.NextReadyTask(); ready != nil {
-		t.Fatalf("draft task must not be ready: %+v", ready)
-	}
 	queued := model.TaskStatusQueued
-	if _, err := s.UpdateTask(task.ID, model.UpdateTaskRequest{Status: &queued}); err != nil {
-		t.Fatal(err)
+	updated, err := s.UpdateTask(task.ID, model.UpdateTaskRequest{Status: &queued})
+	if err != nil || updated.Status != model.TaskStatusQueued {
+		t.Fatalf("update failed: %+v, %v", updated, err)
 	}
-	ready, err := s.NextReadyTask()
-	if err != nil || ready == nil || ready.ID != task.ID {
-		t.Fatalf("want task %d ready, got %+v, %v", task.ID, ready, err)
-	}
-}
-
-func TestMultiQuestionAndTaskBlocking(t *testing.T) {
-	s, _ := newStore(t)
-	t1, _ := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Title: "T1", Prompt: "first"})
-	t2, _ := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Title: "T2", Prompt: "second"})
 	qs, _, err := s.Ask(model.AskRequest{
-		Session: model.Session{ID: "s1", Machine: "pc", Cwd: "/home/u/c/claudio"},
-		Summary: "two decisions",
-		Questions: []model.QuestionInput{
-			{Question: "Q1?", Header: "Q1", Options: []model.Option{{Label: "A"}, {Label: "B"}}},
-			{Question: "Q2?", Header: "Q2", Options: []model.Option{{Label: "X"}, {Label: "Y"}}},
-		},
+		Session:   model.Session{ID: "s1", Machine: "pc", Cwd: "/home/u/c/claudio"},
+		TaskID:    &task.ID,
+		Summary:   "test link",
+		Questions: []model.QuestionInput{{Question: "Proceed?", Header: "Go", Options: []model.Option{{Label: "Yes"}, {Label: "No"}}}},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// T2 depends on T1 AND both questions Q1 and Q2.
-	if _, err := s.AddDependency(t2.ID, model.AddDependencyRequest{DepKind: model.DepKindTask, DepID: t1.ID}); err != nil {
-		t.Fatal(err)
-	}
-	for _, q := range qs {
-		if _, err := s.AddDependency(t2.ID, model.AddDependencyRequest{DepKind: model.DepKindQuestion, DepID: q.ID}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	queued := model.TaskStatusQueued
-	s.UpdateTask(t2.ID, model.UpdateTaskRequest{Status: &queued})
-
-	// Still blocked: T1 not done, Q1 and Q2 open.
-	if ready, _ := s.NextReadyTask(); ready != nil {
-		t.Fatalf("t2 should be blocked, got %+v", ready)
-	}
-
-	// Mark T1 done and answer Q1 only -> still blocked by Q2!
-	done := model.TaskStatusDone
-	s.UpdateTask(t1.ID, model.UpdateTaskRequest{Status: &done})
-	s.Answer(qs[0].ID, model.Answer{Selected: []string{"A"}, Source: "app"})
-	if ready, _ := s.NextReadyTask(); ready != nil {
-		t.Fatalf("t2 should still be blocked by Q2, got %+v", ready)
-	}
-
-	// Answer Q2 -> now T2 is ready!
-	s.Answer(qs[1].ID, model.Answer{Selected: []string{"Y"}, Source: "app"})
-	ready, err := s.NextReadyTask()
-	if err != nil || ready == nil || ready.ID != t2.ID {
-		t.Fatalf("want t2 ready after all deps satisfied, got %+v, %v", ready, err)
+	if err != nil || qs[0].TaskID == nil || *qs[0].TaskID != task.ID {
+		t.Fatalf("expected task_id=%d on question, got %+v, %v", task.ID, qs, err)
 	}
 }
 
@@ -599,90 +569,9 @@ func TestCycleDetection(t *testing.T) {
 		t.Fatalf("want ErrCycle, got %v", err)
 	}
 }
-
-func TestAtomicClaimAndCompletionFlow(t *testing.T) {
-	s, _ := newStore(t)
-	task, _ := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Title: "Run me", Prompt: "go"})
-	queued := model.TaskStatusQueued
-	s.UpdateTask(task.ID, model.UpdateTaskRequest{Status: &queued})
-
-	claimed, err := s.ClaimTask(task.ID, model.ClaimRequest{RunnerMachine: "pc", WorktreePath: "/w", Branch: "claudio/task-1", TmuxSession: "claude-claudio-task-1"})
-	if err != nil || claimed.Status != model.TaskStatusRunning {
-		t.Fatalf("claim failed: %+v, %v", claimed, err)
-	}
-	if _, err := s.ClaimTask(task.ID, model.ClaimRequest{RunnerMachine: "pc"}); !errors.Is(err, ErrAlreadyClaimed) {
-		t.Fatalf("want ErrAlreadyClaimed, got %v", err)
-	}
-	comp, err := s.CompleteTask(task.ID, "finished feature")
-	if err != nil || comp.Status != model.TaskStatusCompleting || comp.Summary != "finished feature" {
-		t.Fatalf("complete failed: %+v, %v", comp, err)
-	}
-	merged, err := s.MarkMerged(task.ID, model.MergedRequest{OK: true})
-	if err != nil || merged.Status != model.TaskStatusDone {
-		t.Fatalf("merge failed: %+v, %v", merged, err)
-	}
-}
-
-func TestProjectGraphLinksAskedQuestionsAndWaitingState(t *testing.T) {
-	s, _ := newStore(t)
-	task, _ := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Title: "Build UI", Prompt: "go"})
-	queued := model.TaskStatusQueued
-	s.UpdateTask(task.ID, model.UpdateTaskRequest{Status: &queued})
-	s.ClaimTask(task.ID, model.ClaimRequest{RunnerMachine: "pc"})
-
-	qs, _, err := s.Ask(model.AskRequest{
-		Session:   model.Session{ID: "s1", Machine: "pc", Cwd: "/home/u/c/claudio"},
-		TaskID:    &task.ID,
-		Summary:   "need choice",
-		Questions: []model.QuestionInput{{Question: "Light or dark?", Header: "Theme", Options: []model.Option{{Label: "Light"}, {Label: "Dark"}}}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	g, err := s.ProjectGraph("claudio")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(g.Nodes) != 2 || len(g.Edges) != 1 {
-		t.Fatalf("want 2 nodes and 1 asked_by edge, got %d nodes, %d edges", len(g.Nodes), len(g.Edges))
-	}
-	if g.Nodes[0].Task == nil || !g.Nodes[0].Task.WaitingForAnswer {
-		t.Fatalf("want running task waiting_for_answer=true, got %+v", g.Nodes[0].Task)
-	}
-	if g.Edges[0].FromKind != "task" || g.Edges[0].FromID != task.ID || g.Edges[0].ToKind != "question" || g.Edges[0].ToID != qs[0].ID {
-		t.Fatalf("unexpected asked_by edge: %+v", g.Edges[0])
-	}
-}
-
-func TestApplySuggestionsDecomposesPlanAtomically(t *testing.T) {
-	s, _ := newStore(t)
-	job, err := s.QueueOrchestrate("claudio", model.OrchestrateRequest{DocumentPath: "docs/plan.md"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	createdTasks, createdEdges, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
-		JobID: job.ID,
-		NewTasks: []model.SuggestedTask{
-			{ClientID: "backend", Title: "Backend API", Prompt: "Build API"},
-			{ClientID: "frontend", Title: "SwiftUI View", Prompt: "Build View"},
-		},
-		Edges: []model.SuggestedEdge{
-			{FromKind: "task", FromClientID: "backend", ToClientID: "frontend", Reason: "UI calls API"},
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(createdTasks) != 2 || len(createdEdges) != 1 {
-		t.Fatalf("got %d tasks, %d edges", len(createdTasks), len(createdEdges))
-	}
-	if next, _ := s.NextOrchestrateJob(); next != nil {
-		t.Fatalf("job should be cleared, got %+v", next)
-	}
-}
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [ ] **Step 2: Run store tests to verify failure**
 
 ```bash
 go test ./internal/store/...
@@ -690,14 +579,14 @@ go test ./internal/store/...
 
 Expected: compile error (`s.CreateTask undefined`, etc.).
 
-- [ ] **Step 3: Update `internal/store/store.go` for `questions.task_id`**
+- [ ] **Step 3: Update `internal/store/store.go` for `questions.task_id` and `migrateTasks()`**
 
 In `internal/store/store.go`:
-1. In `Open()`, after `db.Exec(schema)`, call `s.migrateTasks()` (defined in `tasks.go`) which creates the `tasks`, `task_dependencies`, and `orchestrate_jobs` tables and adds `task_id INTEGER` to `questions` if missing.
-2. In `Ask()`, include `task_id` in the `INSERT INTO questions(...)` statement (`req.TaskID`).
-3. In `query()`, select `q.task_id` into `var taskID sql.NullInt64` and populate `q.TaskID` when valid.
+1. In `Open()`, construct `s := &Store{db: db, Now: time.Now}` and call `if err := s.migrateTasks(); err != nil { db.Close(); return nil, err }` before returning `s, nil`.
+2. In `Ask()`, include `task_id` in `INSERT INTO questions(session_id, task_id, machine, cwd, ...)` passing `req.TaskID`.
+3. In `query()`, select `q.task_id` into `var taskID sql.NullInt64` and set `if taskID.Valid { id := taskID.Int64; q.TaskID = &id }`.
 
-- [ ] **Step 4: Implement `internal/store/tasks.go`**
+- [ ] **Step 4: Write `internal/store/tasks.go` (schema, migration, CRUD, `AddDependency` + DFS `wouldCycle`, `DeleteDependency`, `queryTasks`)**
 
 ```go
 package store
@@ -706,7 +595,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -765,7 +653,6 @@ func (s *Store) migrateTasks() error {
 	if _, err := s.db.Exec(taskSchema); err != nil {
 		return fmt.Errorf("task schema: %w", err)
 	}
-	// Add questions.task_id if upgrading an existing M1/M2 database.
 	var hasTaskID bool
 	rows, err := s.db.Query(`PRAGMA table_info(questions)`)
 	if err != nil {
@@ -980,6 +867,213 @@ func (s *Store) DeleteDependency(id int64) (model.Dependency, error) {
 	return d, nil
 }
 
+func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
+	rows, err := s.db.Query(`SELECT t.id, t.project, t.title, t.prompt, t.status, t.orchestrator_needed,
+		t.orchestrator_error, t.runner_machine, t.worktree_path, t.branch, t.tmux_session,
+		t.summary, t.error, t.created_at, t.started_at, t.completed_at,
+		EXISTS(SELECT 1 FROM questions q WHERE q.task_id=t.id AND q.status='open')
+		FROM tasks t `+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.Task
+	for rows.Next() {
+		var t model.Task
+		var created int64
+		var started, completed sql.NullInt64
+		var waiting bool
+		if err := rows.Scan(&t.ID, &t.Project, &t.Title, &t.Prompt, &t.Status, &t.OrchestratorNeeded,
+			&t.OrchestratorError, &t.RunnerMachine, &t.WorktreePath, &t.Branch, &t.TmuxSession,
+			&t.Summary, &t.Error, &created, &started, &completed, &waiting); err != nil {
+			return nil, err
+		}
+		t.CreatedAt = time.UnixMilli(created)
+		if started.Valid {
+			tm := time.UnixMilli(started.Int64)
+			t.StartedAt = &tm
+		}
+		if completed.Valid {
+			tm := time.UnixMilli(completed.Int64)
+			t.CompletedAt = &tm
+		}
+		t.WaitingForAnswer = t.Status == model.TaskStatusRunning && waiting
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+```
+
+- [ ] **Step 5: Run store tests**
+
+```bash
+go test -race ./internal/store/...
+```
+
+Expected: `ok  claudio/internal/store`.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add internal/store
+git commit -m "Add SQLite task schema, CRUD, questions.task_id and DFS cycle checks"
+```
+
+---
+
+### Task 4 (`store-flow`, Wave 3): Store readiness, atomic claim/merge, project graph & orchestrate suggestions (TDD)
+
+**Repo:** `~/c/claudio` · **Depends on:** Task 3 (`store-core`) · **Est. context:** ~40%
+**Files:**
+- Modify: `internal/store/tasks.go`, `internal/store/tasks_test.go`
+
+- [ ] **Step 1: Append failing flow/graph tests to `internal/store/tasks_test.go`**
+
+```go
+func TestCreateApproveAndReadyTask(t *testing.T) {
+	s, _ := newStore(t)
+	task, _ := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Title: "Add graph", Prompt: "Build it"})
+	if ready, _ := s.NextReadyTask(); ready != nil {
+		t.Fatalf("draft task must not be ready: %+v", ready)
+	}
+	queued := model.TaskStatusQueued
+	s.UpdateTask(task.ID, model.UpdateTaskRequest{Status: &queued})
+	ready, err := s.NextReadyTask()
+	if err != nil || ready == nil || ready.ID != task.ID {
+		t.Fatalf("want task %d ready, got %+v, %v", task.ID, ready, err)
+	}
+}
+
+func TestMultiQuestionAndTaskBlocking(t *testing.T) {
+	s, _ := newStore(t)
+	t1, _ := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Title: "T1", Prompt: "first"})
+	t2, _ := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Title: "T2", Prompt: "second"})
+	qs, _, err := s.Ask(model.AskRequest{
+		Session: model.Session{ID: "s1", Machine: "pc", Cwd: "/home/u/c/claudio"},
+		Summary: "two decisions",
+		Questions: []model.QuestionInput{
+			{Question: "Q1?", Header: "Q1", Options: []model.Option{{Label: "A"}, {Label: "B"}}},
+			{Question: "Q2?", Header: "Q2", Options: []model.Option{{Label: "X"}, {Label: "Y"}}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.AddDependency(t2.ID, model.AddDependencyRequest{DepKind: model.DepKindTask, DepID: t1.ID})
+	for _, q := range qs {
+		s.AddDependency(t2.ID, model.AddDependencyRequest{DepKind: model.DepKindQuestion, DepID: q.ID})
+	}
+	queued := model.TaskStatusQueued
+	s.UpdateTask(t2.ID, model.UpdateTaskRequest{Status: &queued})
+
+	if ready, _ := s.NextReadyTask(); ready != nil {
+		t.Fatalf("t2 should be blocked, got %+v", ready)
+	}
+	done := model.TaskStatusDone
+	s.UpdateTask(t1.ID, model.UpdateTaskRequest{Status: &done})
+	s.Answer(qs[0].ID, model.Answer{Selected: []string{"A"}, Source: "app"})
+	if ready, _ := s.NextReadyTask(); ready != nil {
+		t.Fatalf("t2 should still be blocked by Q2, got %+v", ready)
+	}
+	s.Answer(qs[1].ID, model.Answer{Selected: []string{"Y"}, Source: "app"})
+	ready, err := s.NextReadyTask()
+	if err != nil || ready == nil || ready.ID != t2.ID {
+		t.Fatalf("want t2 ready after all deps satisfied, got %+v, %v", ready, err)
+	}
+}
+
+func TestAtomicClaimAndCompletionFlow(t *testing.T) {
+	s, _ := newStore(t)
+	task, _ := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Title: "Run me", Prompt: "go"})
+	queued := model.TaskStatusQueued
+	s.UpdateTask(task.ID, model.UpdateTaskRequest{Status: &queued})
+
+	claimed, err := s.ClaimTask(task.ID, model.ClaimRequest{RunnerMachine: "pc", WorktreePath: "/w", Branch: "claudio/task-1", TmuxSession: "claude-claudio-task-1"})
+	if err != nil || claimed.Status != model.TaskStatusRunning {
+		t.Fatalf("claim failed: %+v, %v", claimed, err)
+	}
+	if _, err := s.ClaimTask(task.ID, model.ClaimRequest{RunnerMachine: "pc"}); !errors.Is(err, ErrAlreadyClaimed) {
+		t.Fatalf("want ErrAlreadyClaimed, got %v", err)
+	}
+	comp, err := s.CompleteTask(task.ID, "finished feature")
+	if err != nil || comp.Status != model.TaskStatusCompleting || comp.Summary != "finished feature" {
+		t.Fatalf("complete failed: %+v, %v", comp, err)
+	}
+	merged, err := s.MarkMerged(task.ID, model.MergedRequest{OK: true})
+	if err != nil || merged.Status != model.TaskStatusDone {
+		t.Fatalf("merge failed: %+v, %v", merged, err)
+	}
+}
+
+func TestProjectGraphLinksAskedQuestionsAndWaitingState(t *testing.T) {
+	s, _ := newStore(t)
+	task, _ := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Title: "Build UI", Prompt: "go"})
+	queued := model.TaskStatusQueued
+	s.UpdateTask(task.ID, model.UpdateTaskRequest{Status: &queued})
+	s.ClaimTask(task.ID, model.ClaimRequest{RunnerMachine: "pc"})
+
+	qs, _, _ := s.Ask(model.AskRequest{
+		Session:   model.Session{ID: "s1", Machine: "pc", Cwd: "/home/u/c/claudio"},
+		TaskID:    &task.ID,
+		Summary:   "need choice",
+		Questions: []model.QuestionInput{{Question: "Light or dark?", Header: "Theme", Options: []model.Option{{Label: "Light"}, {Label: "Dark"}}}},
+	})
+	g, err := s.ProjectGraph("claudio")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(g.Nodes) != 2 || len(g.Edges) != 1 {
+		t.Fatalf("want 2 nodes and 1 asked_by edge, got %d nodes, %d edges", len(g.Nodes), len(g.Edges))
+	}
+	if g.Nodes[0].Task == nil || !g.Nodes[0].Task.WaitingForAnswer {
+		t.Fatalf("want running task waiting_for_answer=true, got %+v", g.Nodes[0].Task)
+	}
+	if g.Edges[0].FromKind != "task" || g.Edges[0].FromID != task.ID || g.Edges[0].ToKind != "question" || g.Edges[0].ToID != qs[0].ID {
+		t.Fatalf("unexpected asked_by edge: %+v", g.Edges[0])
+	}
+}
+
+func TestApplySuggestionsDecomposesPlanAtomically(t *testing.T) {
+	s, _ := newStore(t)
+	job, err := s.QueueOrchestrate("claudio", model.OrchestrateRequest{DocumentPath: "docs/plan.md"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	createdTasks, createdEdges, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
+		JobID: job.ID,
+		NewTasks: []model.SuggestedTask{
+			{ClientID: "backend", Title: "Backend API", Prompt: "Build API"},
+			{ClientID: "frontend", Title: "SwiftUI View", Prompt: "Build View"},
+		},
+		Edges: []model.SuggestedEdge{
+			{FromKind: "task", FromClientID: "backend", ToClientID: "frontend", Reason: "UI calls API"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(createdTasks) != 2 || len(createdEdges) != 1 {
+		t.Fatalf("got %d tasks, %d edges", len(createdTasks), len(createdEdges))
+	}
+	if next, _ := s.NextOrchestrateJob(); next != nil {
+		t.Fatalf("job should be cleared, got %+v", next)
+	}
+}
+```
+
+- [ ] **Step 2: Run store tests to verify failure**
+
+```bash
+go test ./internal/store/...
+```
+
+Expected: compile error (`s.NextReadyTask undefined`, etc.).
+
+- [ ] **Step 3: Append flow, orchestrate, and graph methods to `internal/store/tasks.go`**
+
+(Add `"path/filepath"` to imports in `internal/store/tasks.go`.)
+
+```go
 // NextReadyTask returns the oldest queued task whose incoming task dependencies are all done
 // and whose incoming question dependencies are all answered.
 func (s *Store) NextReadyTask() (*model.Task, error) {
@@ -1271,45 +1365,9 @@ func (s *Store) ProjectGraph(project string) (model.ProjectGraph, error) {
 	}
 	return g, rows.Err()
 }
-
-func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
-	rows, err := s.db.Query(`SELECT t.id, t.project, t.title, t.prompt, t.status, t.orchestrator_needed,
-		t.orchestrator_error, t.runner_machine, t.worktree_path, t.branch, t.tmux_session,
-		t.summary, t.error, t.created_at, t.started_at, t.completed_at,
-		EXISTS(SELECT 1 FROM questions q WHERE q.task_id=t.id AND q.status='open')
-		FROM tasks t `+where, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []model.Task
-	for rows.Next() {
-		var t model.Task
-		var created int64
-		var started, completed sql.NullInt64
-		var waiting bool
-		if err := rows.Scan(&t.ID, &t.Project, &t.Title, &t.Prompt, &t.Status, &t.OrchestratorNeeded,
-			&t.OrchestratorError, &t.RunnerMachine, &t.WorktreePath, &t.Branch, &t.TmuxSession,
-			&t.Summary, &t.Error, &created, &started, &completed, &waiting); err != nil {
-			return nil, err
-		}
-		t.CreatedAt = time.UnixMilli(created)
-		if started.Valid {
-			tm := time.UnixMilli(started.Int64)
-			t.StartedAt = &tm
-		}
-		if completed.Valid {
-			tm := time.UnixMilli(completed.Int64)
-			t.CompletedAt = &tm
-		}
-		t.WaitingForAnswer = t.Status == model.TaskStatusRunning && waiting
-		out = append(out, t)
-	}
-	return out, rows.Err()
-}
 ```
 
-- [ ] **Step 5: Run store tests**
+- [ ] **Step 4: Run store tests**
 
 ```bash
 go test -race ./internal/store/...
@@ -1317,22 +1375,23 @@ go test -race ./internal/store/...
 
 Expected: `ok  claudio/internal/store`.
 
-- [ ] **Step 6: Commit**
+- [ ] **Step 5: Commit**
 
 ```bash
 git add internal/store
-git commit -m "Add SQLite task queue, dependencies, cycle checks and project graph store"
+git commit -m "Add store readiness, atomic claim/merge, project graph and orchestrate suggestions"
 ```
 
 ---
 
-### Task 4: HTTP API & WebSocket events for tasks, graph & runner (TDD)
+### Task 5 (`api-tasks`, Wave 4): HTTP CRUD, graph & orchestrate routes + WebSocket events (TDD)
 
+**Repo:** `~/c/claudio` · **Depends on:** Task 3 (`store-core`), Task 4 (`store-flow`) · **Est. context:** ~35%
 **Files:**
 - Modify: `internal/api/api.go`
 - Create: `internal/api/tasks.go`, `internal/api/tasks_test.go`
 
-- [ ] **Step 1: Write the failing tests in `internal/api/tasks_test.go`**
+- [ ] **Step 1: Write failing API tests in `internal/api/tasks_test.go`**
 
 ```go
 package api
@@ -1390,48 +1449,6 @@ func TestTaskGraphAndCycleRejection(t *testing.T) {
 	}
 }
 
-func TestRunnerNextWakesOnApproval(t *testing.T) {
-	srv := newServer(t)
-	r := post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{Project: "claudio", Title: "T1", Prompt: "go"})
-	var task model.Task
-	json.NewDecoder(r.Body).Decode(&task)
-	r.Body.Close()
-
-	// Clear orchestrator flag via empty suggestions so runner waits for a runnable task.
-	post(t, srv.URL+"/api/projects/claudio/suggestions", model.SuggestionsRequest{}).Body.Close()
-
-	got := make(chan model.RunnerWork, 1)
-	go func() {
-		resp, err := http.Get(srv.URL + "/api/runner/next?timeout=5")
-		if err != nil {
-			return
-		}
-		defer resp.Body.Close()
-		var w model.RunnerWork
-		json.NewDecoder(resp.Body).Decode(&w)
-		got <- w
-	}()
-	time.Sleep(100 * time.Millisecond)
-
-	req, _ := http.NewRequest("PATCH", fmt.Sprintf("%s/api/tasks/%d", srv.URL, task.ID),
-		strings.NewReader(`{"status":"queued"}`))
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil || resp.StatusCode != 200 {
-		t.Fatalf("approve: %v %v", resp, err)
-	}
-	resp.Body.Close()
-
-	select {
-	case w := <-got:
-		if w.Kind != "run" || w.Task == nil || w.Task.ID != task.ID {
-			t.Fatalf("got %+v", w)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("runner/next did not wake on task approval")
-	}
-}
-
 func TestWebSocketStreamsTaskCreated(t *testing.T) {
 	srv := newServer(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -1453,13 +1470,13 @@ func TestWebSocketStreamsTaskCreated(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: Run tests to verify they fail**
+- [ ] **Step 2: Run API tests to verify failure**
 
 ```bash
 go test ./internal/api/...
 ```
 
-Expected: 404s on `/api/tasks`, `/api/projects/...`, `/api/runner/next`.
+Expected: 404s on `/api/tasks`, `/api/projects/...`.
 
 - [ ] **Step 3: Register routes in `internal/api/api.go` and implement `internal/api/tasks.go`**
 
@@ -1477,7 +1494,6 @@ In `internal/api/api.go` (`Handler()`), add:
 	mux.HandleFunc("POST /api/tasks/{id}/claim", s.claimTask)
 	mux.HandleFunc("POST /api/tasks/{id}/complete", s.completeTask)
 	mux.HandleFunc("POST /api/tasks/{id}/merged", s.markMerged)
-	mux.HandleFunc("GET /api/runner/next", s.runnerNext)
 ```
 
 Create `internal/api/tasks.go`:
@@ -1489,7 +1505,6 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
-	"time"
 
 	"claudio/internal/model"
 	"claudio/internal/store"
@@ -1700,6 +1715,145 @@ func (s *Server) markMerged(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, task)
 	}
 }
+```
+
+- [ ] **Step 4: Run API tests**
+
+```bash
+go test -race ./internal/api/...
+```
+
+Expected: `ok  claudio/internal/api`.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add internal/api
+git commit -m "Add task queue, dependency graph and orchestrate HTTP endpoints"
+```
+
+---
+
+### Task 6 (`api-runner`, Wave 5): `/api/runner/next` long-poll endpoint (TDD)
+
+**Repo:** `~/c/claudio` · **Depends on:** Task 5 (`api-tasks`) · **Est. context:** ~20%
+**Files:**
+- Modify: `internal/api/api.go`
+- Create: `internal/api/runner.go`, `internal/api/runner_test.go`
+
+- [ ] **Step 1: Write failing runner tests in `internal/api/runner_test.go`**
+
+```go
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"claudio/internal/model"
+)
+
+func TestRunnerNextWakesOnApproval(t *testing.T) {
+	srv := newServer(t)
+	r := post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{Project: "claudio", Title: "T1", Prompt: "go"})
+	var task model.Task
+	json.NewDecoder(r.Body).Decode(&task)
+	r.Body.Close()
+
+	// Clear orchestrator flag via empty suggestions so runner waits for a runnable task.
+	post(t, srv.URL+"/api/projects/claudio/suggestions", model.SuggestionsRequest{}).Body.Close()
+
+	got := make(chan model.RunnerWork, 1)
+	go func() {
+		resp, err := http.Get(srv.URL + "/api/runner/next?timeout=5")
+		if err != nil {
+			return
+		}
+		defer resp.Body.Close()
+		var w model.RunnerWork
+		json.NewDecoder(resp.Body).Decode(&w)
+		got <- w
+	}()
+	time.Sleep(100 * time.Millisecond)
+
+	req, _ := http.NewRequest("PATCH", fmt.Sprintf("%s/api/tasks/%d", srv.URL, task.ID),
+		strings.NewReader(`{"status":"queued"}`))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("approve: %v %v", resp, err)
+	}
+	resp.Body.Close()
+
+	select {
+	case w := <-got:
+		if w.Kind != "run" || w.Task == nil || w.Task.ID != task.ID {
+			t.Fatalf("got %+v", w)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("runner/next did not wake on task approval")
+	}
+}
+
+func TestRunnerNextRespectsCanRunZeroAndMergePriority(t *testing.T) {
+	srv := newServer(t)
+	r := post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{Project: "claudio", Title: "T1", Prompt: "go"})
+	var task model.Task
+	json.NewDecoder(r.Body).Decode(&task)
+	r.Body.Close()
+	post(t, srv.URL+"/api/projects/claudio/suggestions", model.SuggestionsRequest{}).Body.Close()
+
+	req, _ := http.NewRequest("PATCH", fmt.Sprintf("%s/api/tasks/%d", srv.URL, task.ID), strings.NewReader(`{"status":"queued"}`))
+	req.Header.Set("Content-Type", "application/json")
+	http.DefaultClient.Do(req)
+
+	// With can_run=0, ready task is skipped and returns kind="none".
+	resp, _ := http.Get(srv.URL + "/api/runner/next?can_run=0&timeout=1")
+	var w model.RunnerWork
+	json.NewDecoder(resp.Body).Decode(&w)
+	resp.Body.Close()
+	if w.Kind != "none" {
+		t.Fatalf("want kind=none when can_run=0, got %+v", w)
+	}
+
+	// Claim and complete -> merge work is returned even when can_run=0.
+	post(t, fmt.Sprintf("%s/api/tasks/%d/claim", srv.URL, task.ID), model.ClaimRequest{RunnerMachine: "pc"}).Body.Close()
+	post(t, fmt.Sprintf("%s/api/tasks/%d/complete", srv.URL, task.ID), model.CompleteRequest{Summary: "done"}).Body.Close()
+
+	resp, _ = http.Get(srv.URL + "/api/runner/next?can_run=0&timeout=1")
+	w = model.RunnerWork{}
+	json.NewDecoder(resp.Body).Decode(&w)
+	resp.Body.Close()
+	if w.Kind != "merge" || w.Task == nil || w.Task.ID != task.ID {
+		t.Fatalf("want kind=merge, got %+v", w)
+	}
+}
+```
+
+- [ ] **Step 2: Run tests to verify failure**
+
+```bash
+go test ./internal/api/... -run TestRunnerNext
+```
+
+Expected: FAIL (404 on `/api/runner/next`).
+
+- [ ] **Step 3: Register `GET /api/runner/next` in `internal/api/api.go` and create `internal/api/runner.go`**
+
+```go
+package api
+
+import (
+	"net/http"
+	"strconv"
+	"time"
+
+	"claudio/internal/model"
+)
 
 // runnerNext long-polls until there is a merge job, orchestrator job, or ready task.
 // Priority: merge > orchestrate > run (unless ?can_run=0 when all runner slots are full).
@@ -1752,7 +1906,7 @@ func (s *Server) runnerNext(w http.ResponseWriter, r *http.Request) {
 }
 ```
 
-- [ ] **Step 4: Run API tests**
+- [ ] **Step 4: Run tests**
 
 ```bash
 go test -race ./internal/api/...
@@ -1764,13 +1918,14 @@ Expected: `ok  claudio/internal/api`.
 
 ```bash
 git add internal/api
-git commit -m "Add task queue, dependency graph and runner long-poll HTTP endpoints"
+git commit -m "Add /api/runner/next long-poll endpoint with merge/orchestrate/run priority"
 ```
 
 ---
 
-### Task 5: Proxy MCP tools `complete_task` & `orchestrate_project` + `CLAUDIO_TASK_ID` (TDD)
+### Task 7 (`proxy-tools`, Wave 5): Proxy MCP tools `complete_task` & `orchestrate_project` + `CLAUDIO_TASK_ID` (TDD)
 
+**Repo:** `~/c/claudio` · **Depends on:** Task 5 (`api-tasks`) · **Est. context:** ~30%
 **Files:**
 - Modify: `internal/proxy/client.go`, `internal/proxy/tools.go`, `cmd/claudio-proxy/main.go`, `internal/proxy/proxy_test.go`
 
@@ -1779,7 +1934,6 @@ git commit -m "Add task queue, dependency graph and runner long-poll HTTP endpoi
 ```go
 func TestCompleteTaskAndOrchestrateProjectTools(t *testing.T) {
 	h := newHarness(t, Options{PollEvery: time.Second, MaxBlock: 500 * time.Millisecond})
-	// Create a task and mark it running.
 	b, _ := json.Marshal(model.CreateTaskRequest{Project: "claudio", Title: "T1", Prompt: "go"})
 	resp, err := http.Post(h.srv.URL+"/api/tasks", "application/json", bytes.NewReader(b))
 	if err != nil {
@@ -1789,7 +1943,6 @@ func TestCompleteTaskAndOrchestrateProjectTools(t *testing.T) {
 	json.NewDecoder(resp.Body).Decode(&task)
 	resp.Body.Close()
 
-	// Call orchestrate_project MCP tool.
 	res, err := h.session.CallTool(context.Background(), &mcp.CallToolParams{
 		Name:      "orchestrate_project",
 		Arguments: map[string]any{"project": "claudio", "document_path": "docs/plan.md"},
@@ -1798,13 +1951,25 @@ func TestCompleteTaskAndOrchestrateProjectTools(t *testing.T) {
 		t.Fatalf("orchestrate_project failed: %v, %+v", err, res)
 	}
 
-	// Call complete_task MCP tool with explicit task_id.
 	res, err = h.session.CallTool(context.Background(), &mcp.CallToolParams{
 		Name:      "complete_task",
 		Arguments: map[string]any{"task_id": task.ID, "summary": "all done"},
 	})
 	if err != nil || res.IsError {
 		t.Fatalf("complete_task failed: %v, %+v", err, res)
+	}
+}
+
+func TestAskPropagatesClientTaskID(t *testing.T) {
+	h := newHarness(t, Options{PollEvery: time.Second, MaxBlock: 500 * time.Millisecond})
+	tid := int64(42)
+	c := &Client{BaseURL: h.srv.URL, HTTP: h.srv.Client(), MaxBackoff: 50 * time.Millisecond,
+		Session: model.Session{ID: "s-task", Machine: "pc", Cwd: "/c/claudio"}, TaskID: &tid}
+	qs, err := c.Ask(context.Background(), "sum", "silent", []model.QuestionInput{
+		{Question: "Linked?", Header: "Link", Options: []model.Option{{Label: "Yes"}, {Label: "No"}}},
+	})
+	if err != nil || len(qs) != 1 || qs[0].TaskID == nil || *qs[0].TaskID != 42 {
+		t.Fatalf("want task_id=42, got %+v, %v", qs, err)
 	}
 }
 ```
@@ -1815,103 +1980,23 @@ func TestCompleteTaskAndOrchestrateProjectTools(t *testing.T) {
 go test ./internal/proxy/...
 ```
 
-Expected: FAIL (`unknown tool "orchestrate_project"` / `"complete_task"`).
+Expected: compile/test failure (`TaskID` missing, unknown tools).
 
-- [ ] **Step 3: Extend `internal/proxy/client.go`**
+- [ ] **Step 3: Extend `internal/proxy/client.go`, `internal/proxy/tools.go`, and `cmd/claudio-proxy/main.go`**
 
-Add `TaskID *int64` field to `Client`, pass it in `Ask`, and add `CompleteTask` and `OrchestrateProject`:
+In `internal/proxy/client.go`:
+- Add `TaskID *int64` to `Client`.
+- Pass `TaskID: c.TaskID` in `Ask()`.
+- Add `CompleteTask(ctx, id, summary)` and `OrchestrateProject(ctx, project, documentPath, summary)`.
 
-```go
-// In Client struct:
-	TaskID *int64
+In `internal/proxy/tools.go`:
+- Add `CompleteTaskInput`, `CompleteTaskOutput`, `OrchestrateInput`, `OrchestrateOutput`.
+- Register `complete_task` (defaulting `id` to `*c.TaskID`) and `orchestrate_project` in `Register()`.
 
-// In Ask:
-	_, err := c.do(ctx, "POST", "/api/questions", model.AskRequest{
-		Session: c.Session, TaskID: c.TaskID, Summary: summary, Attention: attention, Questions: qs,
-	}, &out)
+In `cmd/claudio-proxy/main.go`:
+- Parse `CLAUDIO_TASK_ID` with `strconv.ParseInt` into `c.TaskID`.
 
-// CompleteTask signals that a task is done and ready to merge.
-func (c *Client) CompleteTask(ctx context.Context, id int64, summary string) (model.Task, error) {
-	var out model.Task
-	_, err := c.do(ctx, "POST", fmt.Sprintf("/api/tasks/%d/complete", id), model.CompleteRequest{Summary: summary}, &out)
-	return out, err
-}
-
-// OrchestrateProject queues an orchestrator pass for a project (optionally for a finished plan/spec).
-func (c *Client) OrchestrateProject(ctx context.Context, project, documentPath, summary string) (model.OrchestrateJob, error) {
-	var out model.OrchestrateJob
-	path := "/api/projects/" + url.PathEscape(project) + "/orchestrate"
-	_, err := c.do(ctx, "POST", path, model.OrchestrateRequest{DocumentPath: documentPath, Summary: summary}, &out)
-	return out, err
-}
-```
-
-- [ ] **Step 4: Register `complete_task` and `orchestrate_project` in `internal/proxy/tools.go`**
-
-Add input/output structs and register both tools in `Register()`:
-
-```go
-type CompleteTaskInput struct {
-	TaskID  int64  `json:"task_id,omitempty" jsonschema:"optional task id; defaults to CLAUDIO_TASK_ID from this session"`
-	Summary string `json:"summary" jsonschema:"short handoff summary of what was done for downstream tasks"`
-}
-
-type CompleteTaskOutput struct {
-	Task model.Task `json:"task"`
-}
-
-type OrchestrateInput struct {
-	Project      string `json:"project" jsonschema:"project folder name under ~/c/"`
-	DocumentPath string `json:"document_path,omitempty" jsonschema:"path to a finished spec or implementation plan for the orchestrator to decompose into tasks"`
-	Summary      string `json:"summary,omitempty" jsonschema:"optional one-line context"`
-}
-
-type OrchestrateOutput struct {
-	Job model.OrchestrateJob `json:"job"`
-}
-```
-
-In `Register()`:
-
-```go
-	mcp.AddTool(s, &mcp.Tool{Name: "complete_task", Description: "Signal that the current Claudio task is finished and ready for auto-merge into main. Write a crisp handoff summary for any downstream tasks."},
-		func(ctx context.Context, req *mcp.CallToolRequest, in CompleteTaskInput) (*mcp.CallToolResult, CompleteTaskOutput, error) {
-			id := in.TaskID
-			if id == 0 && c.TaskID != nil {
-				id = *c.TaskID
-			}
-			if id == 0 {
-				return nil, CompleteTaskOutput{}, fmt.Errorf("task_id required (CLAUDIO_TASK_ID is not set)")
-			}
-			t, err := c.CompleteTask(ctx, id, in.Summary)
-			return nil, CompleteTaskOutput{Task: t}, err
-		})
-	mcp.AddTool(s, &mcp.Tool{Name: "orchestrate_project", Description: "Trigger the Claudio dependency orchestrator for a project. Pass document_path after finishing a spec or implementation plan so the orchestrator breaks it into <=50%-context-window draft tasks and wires dependencies."},
-		func(ctx context.Context, req *mcp.CallToolRequest, in OrchestrateInput) (*mcp.CallToolResult, OrchestrateOutput, error) {
-			job, err := c.OrchestrateProject(ctx, in.Project, in.DocumentPath, in.Summary)
-			return nil, OrchestrateOutput{Job: job}, err
-		})
-```
-
-- [ ] **Step 5: Parse `CLAUDIO_TASK_ID` in `cmd/claudio-proxy/main.go`**
-
-```go
-	var taskID *int64
-	if raw := os.Getenv("CLAUDIO_TASK_ID"); raw != "" {
-		if id, err := strconv.ParseInt(raw, 10, 64); err == nil {
-			taskID = &id
-		}
-	}
-	c := &proxy.Client{
-		BaseURL:    strings.TrimRight(baseURL, "/"),
-		HTTP:       &http.Client{Timeout: 90 * time.Second},
-		Session:    model.Session{ID: hex.EncodeToString(id), Machine: machine, Cwd: cwd},
-		TaskID:     taskID,
-		MaxBackoff: 30 * time.Second,
-	}
-```
-
-- [ ] **Step 6: Run proxy tests**
+- [ ] **Step 4: Run proxy tests**
 
 ```bash
 go test -race ./internal/proxy/...
@@ -1919,7 +2004,7 @@ go test -race ./internal/proxy/...
 
 Expected: `ok  claudio/internal/proxy`.
 
-- [ ] **Step 7: Commit**
+- [ ] **Step 5: Commit**
 
 ```bash
 git add internal/proxy cmd/claudio-proxy
@@ -1928,19 +2013,60 @@ git commit -m "Add complete_task and orchestrate_project MCP tools and CLAUDIO_T
 
 ---
 
-### Task 6: `claudio` CLI binary (`claudio done`, `claudio add`) and `./activate`
+### Task 8 (`claudio-cli`, Wave 5): `claudio` CLI (`done`, `add`) + `./activate` (TDD)
 
+**Repo:** `~/c/claudio` · **Depends on:** Task 2 (`model-contract`), Task 5 (`api-tasks`) · **Est. context:** ~20%
 **Files:**
-- Create: `cmd/claudio/main.go`
+- Create: `cmd/claudio/main.go`, `cmd/claudio/main_test.go`
 - Modify: `activate`
 
-- [ ] **Step 1: Write `cmd/claudio/main.go`**
+- [ ] **Step 1: Write failing unit tests in `cmd/claudio/main_test.go`**
+
+```go
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"claudio/internal/model"
+)
+
+func TestCLIDoneAndAdd(t *testing.T) {
+	var gotPath string
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		json.NewDecoder(r.Body).Decode(&gotBody)
+		json.NewEncoder(w).Encode(model.Task{ID: 7, Project: "claudio", Title: "T", Status: "completing"})
+	}))
+	defer srv.Close()
+
+	if err := run(srv.URL, srv.Client(), []string{"add", "--title", "My task", "claudio", "do", "thing"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if gotPath != "/api/tasks" || gotBody["project"] != "claudio" || gotBody["prompt"] != "do thing" {
+		t.Fatalf("unexpected add request: %s %+v", gotPath, gotBody)
+	}
+
+	if err := run(srv.URL, srv.Client(), []string{"done", "--summary", "merged ok"}, "7"); err != nil {
+		t.Fatal(err)
+	}
+	if gotPath != "/api/tasks/7/complete" || gotBody["summary"] != "merged ok" {
+		t.Fatalf("unexpected done request: %s %+v", gotPath, gotBody)
+	}
+}
+```
+
+- [ ] **Step 2: Write `cmd/claudio/main.go`**
 
 ```go
 // claudio is the small CLI for interacting with claudio-server from any terminal or tmux pane.
 // Subcommands:
 //   claudio done [--summary "..."] [task-id]
-//   claudio add <project> [--title "..."] "<prompt>"
+//   claudio add [--title "..."] <project> "<prompt>"
 package main
 
 import (
@@ -1959,74 +2085,84 @@ import (
 )
 
 func main() {
-	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: claudio <done|add> [args...]")
-		os.Exit(2)
-	}
 	baseURL := strings.TrimRight(os.Getenv("CLAUDIO_URL"), "/")
 	if baseURL == "" {
 		baseURL = "http://192.168.1.1:4610"
 	}
-	client := &http.Client{Timeout: 15 * time.Second}
+	if err := run(baseURL, &http.Client{Timeout: 15 * time.Second}, os.Args[1:], os.Getenv("CLAUDIO_TASK_ID")); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
 
-	switch os.Args[1] {
+func run(baseURL string, client *http.Client, args []string, envTaskID string) error {
+	if len(args) < 1 {
+		return fmt.Errorf("usage: claudio <done|add> [args...]")
+	}
+	switch args[0] {
 	case "done":
-		fs := flag.NewFlagSet("done", flag.ExitOnError)
+		fs := flag.NewFlagSet("done", flag.ContinueOnError)
 		summary := fs.String("summary", "", "handoff summary for downstream tasks")
-		fs.Parse(os.Args[2:])
-		rawID := os.Getenv("CLAUDIO_TASK_ID")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		rawID := envTaskID
 		if fs.NArg() > 0 {
 			rawID = fs.Arg(0)
 		}
 		id, err := strconv.ParseInt(rawID, 10, 64)
 		if err != nil || id <= 0 {
-			fmt.Fprintln(os.Stderr, "claudio done: pass a task id or set CLAUDIO_TASK_ID")
-			os.Exit(2)
+			return fmt.Errorf("claudio done: pass a task id or set CLAUDIO_TASK_ID")
 		}
 		var out model.Task
-		mustPost(client, fmt.Sprintf("%s/api/tasks/%d/complete", baseURL, id), model.CompleteRequest{Summary: *summary}, &out)
+		if err := postJSON(client, fmt.Sprintf("%s/api/tasks/%d/complete", baseURL, id), model.CompleteRequest{Summary: *summary}, &out); err != nil {
+			return err
+		}
 		fmt.Printf("task #%d (%s) -> %s\n", out.ID, out.Title, out.Status)
+		return nil
 
 	case "add":
-		fs := flag.NewFlagSet("add", flag.ExitOnError)
+		fs := flag.NewFlagSet("add", flag.ContinueOnError)
 		title := fs.String("title", "", "optional short title")
-		fs.Parse(os.Args[2:])
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
 		if fs.NArg() < 2 {
-			fmt.Fprintln(os.Stderr, "usage: claudio add [--title ...] <project> <prompt>")
-			os.Exit(2)
+			return fmt.Errorf("usage: claudio add [--title ...] <project> <prompt>")
 		}
 		project := fs.Arg(0)
 		prompt := strings.Join(fs.Args()[1:], " ")
 		var out model.Task
-		mustPost(client, baseURL+"/api/tasks", model.CreateTaskRequest{Project: project, Title: *title, Prompt: prompt}, &out)
+		if err := postJSON(client, baseURL+"/api/tasks", model.CreateTaskRequest{Project: project, Title: *title, Prompt: prompt}, &out); err != nil {
+			return err
+		}
 		fmt.Printf("task #%d (%s) queued for orchestrator in %s\n", out.ID, out.Title, out.Project)
+		return nil
 
 	default:
-		fmt.Fprintf(os.Stderr, "unknown subcommand %q\n", os.Args[1])
-		os.Exit(2)
+		return fmt.Errorf("unknown subcommand %q", args[0])
 	}
 }
 
-func mustPost(c *http.Client, url string, body, out any) {
+func postJSON(c *http.Client, url string, body, out any) error {
 	b, _ := json.Marshal(body)
 	resp, err := c.Post(url, "application/json", bytes.NewReader(b))
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "claudio: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("claudio: %w", err)
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode/100 != 2 {
-		fmt.Fprintf(os.Stderr, "claudio: HTTP %d: %s\n", resp.StatusCode, strings.TrimSpace(string(data)))
-		os.Exit(1)
+		return fmt.Errorf("claudio: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
 	}
 	if out != nil && len(data) > 0 {
-		_ = json.Unmarshal(data, out)
+		return json.Unmarshal(data, out)
 	}
+	return nil
 }
 ```
 
-- [ ] **Step 2: Update `activate` to build both `claudio-proxy` and `claudio`**
+- [ ] **Step 3: Update `activate` to build both `claudio-proxy` and `claudio`**
 
 ```sh
 if command -v go >/dev/null 2>&1; then
@@ -2038,24 +2174,26 @@ if command -v go >/dev/null 2>&1; then
 fi
 ```
 
-- [ ] **Step 3: Check `shellcheck` and build**
+- [ ] **Step 4: Run tests, `shellcheck`, and `./activate`**
 
 ```bash
-shellcheck activate && ./activate && ls -l ~/.local/bin/claudio ~/.local/bin/claudio-proxy
+go test -race ./cmd/... && shellcheck activate && ./activate && ls -l ~/.local/bin/claudio ~/.local/bin/claudio-proxy
 ```
 
-Expected: `shellcheck` clean; both binaries built in `~/.local/bin/`.
+Expected: tests pass, `shellcheck` clean, both binaries in `~/.local/bin/`.
 
-- [ ] **Step 4: Commit**
+- [ ] **Step 5: Commit**
 
 ```bash
 git add cmd/claudio activate
-git commit -m "Add claudio CLI (done, add) and build it in activate"
+git commit -m "Add claudio CLI (done, add) with tests and build in activate"
 ```
 
 ---
 
-### Task 7: Final verification
+### Task 9 (`final-verify`, Wave 6): M5 integration verification
+
+**Repo:** `~/c/claudio` · **Depends on:** Task 1 (`claude-menu-flags`), Task 6 (`api-runner`), Task 7 (`proxy-tools`), Task 8 (`claudio-cli`) · **Est. context:** ~10%
 
 - [ ] **Step 1: Run all Go tests and `claude-menu` tests**
 
@@ -2066,7 +2204,7 @@ zsh ~/c/claude-menu/tests/flags_test.zsh
 
 Expected: all Go packages pass with `-race`, and `flags_test.zsh` prints `PASS`.
 
-- [ ] **Step 2: Smoke-test the live server after git-sync deploys M5 to the Mac Mini**
+- [ ] **Step 2: Post-deploy smoke test (once git-sync deploys M5 to the Mac Mini)**
 
 ```bash
 curl -s http://192.168.1.1:4610/health
