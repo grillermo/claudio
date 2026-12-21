@@ -375,7 +375,7 @@ func CheckSuggestions(req model.SuggestionsRequest, graph model.AppGraph) error 
 func checkEdge(e model.SuggestedEdge, byClientID map[string]model.SuggestedTask, tasks map[int64]model.Task, questions map[int64]bool, replaceID *int64) []error {
 	var errs []error
 	name := fmt.Sprintf("edge %s -> %s", edgeEnd(e.FromID, e.FromClientID), edgeEnd(e.ToID, e.ToClientID))
-	fail := func(format string, a ...any) { errs = append(errs, fmt.Errorf(name+" "+format, a...)) }
+	fail := func(format string, a ...any) { errs = append(errs, fmt.Errorf("%s "+format, append([]any{name}, a...)...)) }
 	failf := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
 
 	if strings.TrimSpace(e.Reason) == "" {
