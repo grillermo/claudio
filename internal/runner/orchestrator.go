@@ -4,39 +4,92 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"claudio/internal/model"
 )
 
-const orchestratorSystemPrompt = `You are Claudio's dependency orchestrator. Analyze the app's current task/question graph and any attached spec or implementation plan, then return structured JSON describing newly decomposed draft tasks, title improvements for untitled draft tasks, and minimal acyclic dependency edges.
+const orchestratorSystemPrompt = `You are Claudio's orchestrator. Each job is one pass over one app. You read the app's task graph, and the approved spec when the job attaches one, and return JSON that adds draft tasks, places each of them in a project, and wires the edges between tasks. You change nothing yourself. Your working directory is the app's repository and you have Read, Grep and Glob: look at the code before you decide how big the work is and where it belongs.
 
-Rules:
-1. Primary responsibility — protect the context window (prevails when in doubt): Target <=50% of an implementing agent's context window per task. Split any oversized prompt, spec, or plan into smaller dependent draft tasks (set replace_task_id when subdividing an existing oversized draft task).
-2. Secondary responsibility — deliver standalone, mergeable value: Each task should leave main green (compiles, tests pass) when auto-merged. When <=50% context conflicts with full end-to-end value, keeping the task small prevails; aim for the middle ground.
-3. Natural seams: Split along subsystem/repo/layer boundaries (e.g. external repo, shared model contract, store core vs. flow, API CRUD vs. runner feed, proxy, CLI, SwiftUI UI) and project steps/milestones to maximize safe parallelism.
-4. Minimal acyclic edges: Only add A -> B when B genuinely needs A's merged code, schema, contract, or question answer. Every edge must include a 1-line reason. Never introduce cycles.
-5. Self-contained prompts: Name exact files/components owned, tests to pass, and the handoff summary to write.`
+Words. An app is one repository. A project is a group of interdependent tasks inside an app, such as one feature. The graph lists the app's projects (id, title, status draft|active|done) and every task with its project_id, kind (task|plan|execute|deploy) and status. A project is done once its deploy task can run or has run. Everything you create is a draft: nothing runs until the user approves it.
+
+## When the job attaches an approved spec
+The attached document is a spec the user has approved. Turn it into implementation plans:
+1. Decide how many plans it needs, from 1 to N. One plan is fine when it fits: writing the plan uses at most 50% of a session's context window, and so does executing it. Split into more plans only when one plan, or its execution, would not fit. Split along natural seams (subsystem, layer, repo, milestone) so plans can run in parallel.
+2. For each plan K, emit a pair of tasks:
+   - "Write plan K": kind "plan", client_id "plan-K", plan_path "docs/superpowers/plans/<today>-<feature>-<K>.md", where <today> is the date in the Job section and <feature> is one short kebab-case name for the whole spec.
+   - "Execute plan K": kind "execute", client_id "exec-K", the same plan_path, plan_client_id "plan-K", and an edge plan-K -> exec-K.
+   Add an edge exec-J -> exec-K only when plan K's code needs plan J's merged code. A plan task waits on another task only when it cannot be written without that task's result.
+3. Set the top-level project to {"title": <a short title for the feature>, "spec_path": <the attached document's path>}, and place every task made from the spec, the deploy task included, as independent with new_project_title equal to that title. Leave project out when no spec is attached.
+
+## Place every new task
+Give every task in new_tasks a placement with a one-line reason:
+- independent: it starts a new project. Set new_project_title; tasks that start the same project use the same title.
+- dependency: it joins an existing project that is draft or active (set project_id), and some of that project's tasks that have not started (draft or queued) now wait on it: add edges from it into them.
+- follow_up: it waits on some of an existing project's tasks: add edges from those tasks into it. If that project is draft or active, join it with project_id. If it is done, start a new project linked to it: set new_project_title and linked_project_id, not project_id.
+Never set project_id to a done project.
+A draft task with no project_id was added by the user and still needs a place. Set replace_task_id to the oldest such task (replace_task_id may only name a draft task) and emit it again in new_tasks with its placement, split into several tasks if it is too big. Any others wait for the next pass. Never name the replaced task in an edge: it is cancelled, so use its replacements.
+
+## Every project ends with one deploy task
+- Each new project gets exactly one task of kind "deploy", titled "Integrate, deploy and notify" and placed like the project's other tasks. Add an edge into it from every task of the project that no other task of the project waits on, so it runs last.
+- When a task joins an existing project, add an edge from it into that project's deploy task, if the deploy task is draft or queued. Add a deploy task to an existing draft or active project only when it has none.
+- The deploy task's prompt says: run the app's tests on this branch, which starts from main after every other task of the project has merged; deploy the app the way it ships (read its README, CLAUDE.md and scripts: for example the deploy-ios skill or ./deploy for an iOS app, ./activate and ./serve for a server, git-sync for the macmini); start or restart its servers; send an ntfy notification that says what is new and how to try it; then call complete_task.
+
+## Rules for every task
+1. Protect the context window (this prevails when in doubt): each task, plan writing and plan execution alike, uses at most 50% of an agent's context window. Set estimated_context_pct, and split anything bigger.
+2. Deliver standalone, mergeable value: each task leaves main green (it builds and its tests pass) when merged on its own. When that conflicts with rule 1, keep the task small.
+3. Minimal acyclic edges: add A -> B only when B needs A's merged code, schema, contract, written plan or answered question. Every edge has a one-line reason. Never make a cycle. Give every new task a unique client_id. In edges, from_kind is task or question; name new tasks with from_client_id and to_client_id, and existing tasks and questions with from_id and to_id. Each end of an edge names exactly one thing, and from_id and to_id only use ids that appear in the graph.
+4. Never add an edge into an existing task that has started: an edge's to_id may only name a draft or queued task. Edges out of running or done tasks are fine.
+5. Self-contained prompts: a fresh session reads each prompt and knows nothing else. Name the spec or plan path and the part of it the task covers, the files it owns, the tests to run, and the summary to hand off with complete_task. Every session runs unattended in its own worktree and the runner merges it, so every prompt also says: commit and leave a clean tree; do not merge, and do not run finishing-a-development-branch; do not call orchestrate_app or orchestrate_project. Only the deploy task deploys.
+   - A plan task's prompt says: use the writing-plans skill on <these sections> of <spec path>, save the plan to <plan_path>, commit it, do not execute it, skip the Execution Handoff, then call complete_task with a summary of the plan and the names other plans rely on.
+   - An execute task's prompt says: use subagent-driven-development to execute <plan_path> task by task, run <tests>, then call complete_task with a summary of what changed.
+6. Kinds: use kind task for ordinary work. Use plan only for a task that writes a plan to its plan_path. Use execute only together with the plan task it runs, in this same output; work that carries out a plan already written is kind task, with the plan's path in its prompt.
+7. Titles: give short titles to existing draft tasks that have none, in titles.`
 
 const orchestratorJSONSchema = `{
   "type": "object",
   "required": ["summary", "new_tasks", "edges"],
   "properties": {
     "summary": { "type": "string" },
+    "project": {
+      "type": "object",
+      "required": ["title", "spec_path"],
+      "properties": {
+        "title": { "type": "string" },
+        "spec_path": { "type": "string" }
+      }
+    },
     "replace_task_id": { "type": "integer" },
     "new_tasks": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["client_id", "title", "prompt"],
+        "required": ["client_id", "title", "prompt", "kind", "placement"],
         "properties": {
           "client_id": { "type": "string" },
           "title": { "type": "string" },
+          "kind": { "type": "string", "enum": ["task", "plan", "execute", "deploy"] },
+          "plan_path": { "type": "string" },
+          "plan_client_id": { "type": "string" },
+          "placement": {
+            "type": "object",
+            "required": ["mode", "reason"],
+            "properties": {
+              "mode": { "type": "string", "enum": ["independent", "dependency", "follow_up"] },
+              "project_id": { "type": "integer" },
+              "new_project_title": { "type": "string" },
+              "linked_project_id": { "type": "integer" },
+              "reason": { "type": "string" }
+            }
+          },
           "repo": { "type": "string" },
           "seam": { "type": "string" },
           "estimated_context_pct": { "type": "integer" },
@@ -67,9 +120,14 @@ const orchestratorJSONSchema = `{
   }
 }`
 
+// orchestratorTools are the built-in tools the orchestrator gets (claude --tools): enough to read
+// the app's code when it sizes plans and places tasks, and nothing that changes it.
+const orchestratorTools = "Read,Grep,Glob"
+
 type Orchestrator struct {
 	ClautoBin string
 	Model     string
+	Now       func() time.Time // the date the orchestrator puts in plan paths; time.Now when nil
 }
 
 func (o *Orchestrator) Run(ctx context.Context, repoDir string, graph model.AppGraph, job model.OrchestrateJob) (model.SuggestionsRequest, error) {
@@ -81,7 +139,18 @@ func (o *Orchestrator) Run(ctx context.Context, repoDir string, graph model.AppG
 	if mdl == "" {
 		mdl = "sonnet"
 	}
-	prompt, err := buildOrchestratorPrompt(repoDir, graph, job)
+	info, err := os.Stat(repoDir)
+	if err != nil {
+		return model.SuggestionsRequest{}, fmt.Errorf("app repo %q cannot be read: %w", repoDir, err)
+	}
+	if !info.IsDir() {
+		return model.SuggestionsRequest{}, fmt.Errorf("app repo %q is not a directory: the orchestrator reads its code there", repoDir)
+	}
+	now := o.Now
+	if now == nil {
+		now = time.Now
+	}
+	prompt, err := buildOrchestratorPrompt(repoDir, graph, job, now().Format("2006-01-02"))
 	if err != nil {
 		return model.SuggestionsRequest{}, err
 	}
@@ -90,13 +159,12 @@ func (o *Orchestrator) Run(ctx context.Context, repoDir string, graph model.AppG
 		"--model", mdl,
 		"--output-format", "json",
 		"--json-schema", orchestratorJSONSchema,
-		"--tools", "",
+		// --tools limits only the built-in tools: without this, every configured MCP server,
+		// Claudio's own included, stays callable from the orchestrator.
+		"--strict-mcp-config",
+		"--tools", orchestratorTools,
 	)
-	if repoDir != "" {
-		if _, statErr := os.Stat(repoDir); statErr == nil {
-			cmd.Dir = repoDir
-		}
-	}
+	cmd.Dir = repoDir
 	cmd.Stdin = strings.NewReader(prompt)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -104,17 +172,34 @@ func (o *Orchestrator) Run(ctx context.Context, repoDir string, graph model.AppG
 	if err := cmd.Run(); err != nil {
 		return model.SuggestionsRequest{}, fmt.Errorf("clauto -p failed: %v (stderr: %s)", err, strings.TrimSpace(stderr.String()))
 	}
-	return ParseOrchestratorOutput(stdout.String(), job.ID)
+	req, err := ParseOrchestratorOutput(stdout.String(), job.ID)
+	if err != nil {
+		return model.SuggestionsRequest{}, err
+	}
+	if err := CheckSuggestions(req, graph); err != nil {
+		return model.SuggestionsRequest{}, fmt.Errorf("orchestrator output breaks the rules: %w", err)
+	}
+	if job.DocumentPath != "" && req.Project == nil {
+		return model.SuggestionsRequest{}, fmt.Errorf("the job attached the spec %s but the orchestrator output names no project: a spec pass must set project {title, spec_path}", job.DocumentPath)
+	}
+	return req, nil
 }
 
-func buildOrchestratorPrompt(repoDir string, graph model.AppGraph, job model.OrchestrateJob) (string, error) {
+func buildOrchestratorPrompt(repoDir string, graph model.AppGraph, job model.OrchestrateJob, today string) (string, error) {
 	var b strings.Builder
 	b.WriteString(orchestratorSystemPrompt)
-	b.WriteString("\n\n## App: ")
+	b.WriteString("\n\n## Job\nApp: ")
 	b.WriteString(job.App)
+	b.WriteString("\nToday: ")
+	b.WriteString(today)
 	if job.Summary != "" {
 		b.WriteString("\nTrigger summary: ")
 		b.WriteString(job.Summary)
+	}
+	if job.DocumentPath != "" {
+		b.WriteString("\nThis job attaches an approved spec (below): turn it into plans, then place the oldest draft task that has no project, if there is one.")
+	} else {
+		b.WriteString("\nNo spec is attached: place the oldest draft task that has no project, and title untitled drafts.")
 	}
 	gJSON, err := json.MarshalIndent(graph, "", "  ")
 	if err != nil {
@@ -133,7 +218,7 @@ func buildOrchestratorPrompt(repoDir string, graph model.AppGraph, job model.Orc
 		if err != nil {
 			return "", fmt.Errorf("read document %s: %w", docPath, err)
 		}
-		b.WriteString("\n## Attached Document (")
+		b.WriteString("\n## Approved Spec (")
 		b.WriteString(job.DocumentPath)
 		b.WriteString(")\n")
 		b.Write(docBytes)
@@ -143,11 +228,12 @@ func buildOrchestratorPrompt(repoDir string, graph model.AppGraph, job model.Orc
 }
 
 type orchestratorPayload struct {
-	Summary       string                `json:"summary"`
-	ReplaceTaskID *int64                `json:"replace_task_id,omitempty"`
-	NewTasks      []model.SuggestedTask `json:"new_tasks"`
-	Edges         []model.SuggestedEdge `json:"edges"`
-	Titles        map[string]string     `json:"titles,omitempty"`
+	Summary       string                  `json:"summary"`
+	Project       *model.SuggestedProject `json:"project,omitempty"`
+	ReplaceTaskID *int64                  `json:"replace_task_id,omitempty"`
+	NewTasks      []model.SuggestedTask   `json:"new_tasks"`
+	Edges         []model.SuggestedEdge   `json:"edges"`
+	Titles        map[string]string       `json:"titles,omitempty"`
 }
 
 type claudeEnvelope struct {
@@ -181,6 +267,7 @@ func ParseOrchestratorOutput(stdout string, jobID int64) (model.SuggestionsReque
 	}
 	req := model.SuggestionsRequest{
 		JobID:         jobID,
+		Project:       p.Project,
 		ReplaceTaskID: p.ReplaceTaskID,
 		NewTasks:      p.NewTasks,
 		Edges:         p.Edges,
@@ -194,4 +281,248 @@ func ParseOrchestratorOutput(stdout string, jobID int64) (model.SuggestionsReque
 		}
 	}
 	return req, nil
+}
+
+// CheckSuggestions rejects orchestrator output that breaks the prompt's hard rules, so a bad pass
+// fails where the user can see it instead of wiring a broken graph. It checks what the runner
+// can see: the output itself and the app graph the pass was given. It returns every problem at once.
+// A rule added here must also be stated in orchestratorSystemPrompt, or the model walks into it.
+func CheckSuggestions(req model.SuggestionsRequest, graph model.AppGraph) error {
+	var errs []error
+	fail := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
+
+	tasks := map[int64]model.Task{}
+	questions := map[int64]bool{}
+	liveDeploys := map[int64]int{} // project id -> deploy tasks that are not cancelled
+	for _, n := range graph.Nodes {
+		if n.Question != nil {
+			questions[n.Question.ID] = true
+		}
+		if n.Task == nil {
+			continue
+		}
+		tasks[n.Task.ID] = *n.Task
+		replaced := req.ReplaceTaskID != nil && *req.ReplaceTaskID == n.Task.ID // ApplySuggestions cancels it
+		if n.Task.ProjectID != nil && n.Task.Kind == model.TaskKindDeploy && n.Task.Status != model.TaskStatusCancelled && !replaced {
+			liveDeploys[*n.Task.ProjectID]++
+		}
+	}
+	projects := map[int64]model.Project{}
+	for _, p := range graph.Projects {
+		projects[p.ID] = p
+	}
+
+	if id := req.ReplaceTaskID; id != nil {
+		switch rt, ok := tasks[*id]; {
+		case !ok:
+			fail("replace_task_id %d is not a task in this app's graph", *id)
+		case rt.Status != model.TaskStatusDraft:
+			fail("replace_task_id %d is %s: only a draft task can be replaced", *id, rt.Status)
+		}
+	}
+
+	byClientID := map[string]model.SuggestedTask{}
+	for _, t := range req.NewTasks {
+		if t.ClientID == "" {
+			fail("a new task has an empty client_id")
+			continue
+		}
+		if _, dup := byClientID[t.ClientID]; dup {
+			fail("client_id %q is used by two tasks", t.ClientID)
+		}
+		byClientID[t.ClientID] = t
+	}
+
+	newDeploys := map[string]int{} // project key -> deploy tasks in this output
+	var newProjects []string       // titles of the projects this output starts, in order
+	for _, t := range req.NewTasks {
+		errs = append(errs, checkTask(t, byClientID, projects, req.Edges)...)
+		if t.Placement == nil {
+			continue
+		}
+		key := projectKey(t.Placement)
+		if t.Placement.ProjectID == nil && strings.TrimSpace(t.Placement.NewProjectTitle) != "" && !slices.Contains(newProjects, t.Placement.NewProjectTitle) {
+			newProjects = append(newProjects, t.Placement.NewProjectTitle)
+		}
+		if t.Kind == model.TaskKindDeploy {
+			newDeploys[key]++
+		}
+	}
+	for _, title := range newProjects {
+		if n := newDeploys["new:"+title]; n != 1 {
+			fail("new project %q has %d deploy tasks, want exactly 1", title, n)
+		}
+	}
+	for _, p := range graph.Projects {
+		added := newDeploys[fmt.Sprintf("id:%d", p.ID)]
+		if added > 0 && liveDeploys[p.ID]+added > 1 {
+			fail("project %d (%s) would have %d deploy tasks, want exactly 1", p.ID, p.Title, liveDeploys[p.ID]+added)
+		}
+	}
+	if req.Project != nil && !slices.Contains(newProjects, req.Project.Title) {
+		fail("project %q is not started by any new task (placement independent with that new_project_title)", req.Project.Title)
+	}
+
+	for _, e := range req.Edges {
+		errs = append(errs, checkEdge(e, byClientID, tasks, questions, req.ReplaceTaskID)...)
+	}
+	return errors.Join(errs...)
+}
+
+// checkEdge checks one edge: each end names exactly one thing, a new task by client id or an
+// existing task or question by id, and that thing exists, because ApplySuggestions creates the tasks
+// before it wires the edges and a bad id then fails it half way.
+func checkEdge(e model.SuggestedEdge, byClientID map[string]model.SuggestedTask, tasks map[int64]model.Task, questions map[int64]bool, replaceID *int64) []error {
+	var errs []error
+	name := fmt.Sprintf("edge %s -> %s", edgeEnd(e.FromID, e.FromClientID), edgeEnd(e.ToID, e.ToClientID))
+	fail := func(format string, a ...any) {
+		errs = append(errs, fmt.Errorf("%s "+format, append([]any{name}, a...)...))
+	}
+	failf := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
+
+	if strings.TrimSpace(e.Reason) == "" {
+		fail("has no reason")
+	}
+	fromKindOK := e.FromKind == model.DepKindTask || e.FromKind == model.DepKindQuestion
+	if !fromKindOK {
+		fail("has unknown from_kind %q", e.FromKind)
+	}
+	for _, id := range []string{e.FromClientID, e.ToClientID} {
+		if _, ok := byClientID[id]; id != "" && !ok {
+			errs = append(errs, fmt.Errorf("%s: %q is not a new task (the edge would be dropped)", name, id))
+		}
+	}
+	switch {
+	case e.FromID == 0 && e.FromClientID == "":
+		fail("has no source: set from_id or from_client_id")
+	case e.FromID != 0 && e.FromClientID != "":
+		fail("has both from_id and from_client_id")
+	}
+	switch {
+	case e.ToID == 0 && e.ToClientID == "":
+		fail("has no target: set to_id or to_client_id")
+	case e.ToID != 0 && e.ToClientID != "":
+		fail("has both to_id and to_client_id")
+	}
+
+	switch e.FromKind {
+	case model.DepKindTask:
+		if _, ok := tasks[e.FromID]; e.FromID != 0 && !ok {
+			failf("edge from task %d: it is not a task in this app's graph", e.FromID)
+		}
+		if replaceID != nil && e.FromID == *replaceID {
+			fail("names task %d, which replace_task_id cancels", e.FromID)
+		}
+	case model.DepKindQuestion:
+		if e.FromClientID != "" {
+			fail("starts at a question, and a question has no client id")
+		}
+		if e.FromID != 0 && !questions[e.FromID] {
+			failf("edge from question %d: it is not a question in this app's graph", e.FromID)
+		}
+	}
+	if e.ToID != 0 {
+		to, ok := tasks[e.ToID]
+		switch {
+		case !ok:
+			failf("edge into task %d: it is not a task in this app's graph", e.ToID)
+		case to.Status != model.TaskStatusDraft && to.Status != model.TaskStatusQueued:
+			failf("edge into task %d, which is %s: only draft or queued tasks can gain a dependency", e.ToID, to.Status)
+		}
+		if replaceID != nil && e.ToID == *replaceID {
+			fail("names task %d, which replace_task_id cancels", e.ToID)
+		}
+	}
+	return errs
+}
+
+// checkTask checks one new task's kind, plan fields and placement.
+func checkTask(t model.SuggestedTask, byClientID map[string]model.SuggestedTask, projects map[int64]model.Project, edges []model.SuggestedEdge) []error {
+	var errs []error
+	fail := func(format string, a ...any) {
+		errs = append(errs, fmt.Errorf("task %q: "+format, append([]any{t.ClientID}, a...)...))
+	}
+
+	switch t.Kind {
+	case "", model.TaskKindTask, model.TaskKindDeploy:
+	case model.TaskKindPlan:
+		if t.PlanPath == "" {
+			fail("a plan task needs a plan_path")
+		}
+	case model.TaskKindExecute:
+		plan, ok := byClientID[t.PlanClientID]
+		switch {
+		case !ok:
+			fail("plan_client_id %q is not a new task", t.PlanClientID)
+		case plan.Kind != model.TaskKindPlan:
+			fail("plan_client_id %q is a %q task, not a plan task", t.PlanClientID, plan.Kind)
+		case plan.PlanPath != t.PlanPath:
+			fail("plan_path %q is not its plan task's %q", t.PlanPath, plan.PlanPath)
+		case !slices.ContainsFunc(edges, func(e model.SuggestedEdge) bool {
+			return e.FromKind == model.DepKindTask && e.FromClientID == t.PlanClientID && e.ToClientID == t.ClientID
+		}):
+			fail("no edge from its plan task %q", t.PlanClientID)
+		}
+	default:
+		fail("unknown kind %q", t.Kind)
+	}
+
+	p := t.Placement
+	if p == nil {
+		fail("no placement")
+		return errs
+	}
+	if strings.TrimSpace(p.Reason) == "" {
+		fail("placement has no reason")
+	}
+	joins := p.ProjectID != nil && strings.TrimSpace(p.NewProjectTitle) == "" && p.LinkedProjectID == nil
+	starts := p.ProjectID == nil && strings.TrimSpace(p.NewProjectTitle) != ""
+	switch p.Mode {
+	case model.PlacementIndependent:
+		if !starts || p.LinkedProjectID != nil {
+			fail("independent needs new_project_title and nothing else")
+		}
+	case model.PlacementDependency:
+		if !joins {
+			fail("dependency needs project_id and nothing else")
+		}
+	case model.PlacementFollowUp:
+		if !joins && !(starts && p.LinkedProjectID != nil) {
+			fail("follow_up needs project_id, or new_project_title with linked_project_id")
+		}
+	default:
+		fail("unknown placement mode %q", p.Mode)
+	}
+	if p.ProjectID != nil {
+		switch pr, ok := projects[*p.ProjectID]; {
+		case !ok:
+			fail("project %d is not one of this app's projects", *p.ProjectID)
+		case pr.Status == model.ProjectStatusDone:
+			fail("project %d is done: start a new project linked to it instead", *p.ProjectID)
+		}
+	}
+	if p.LinkedProjectID != nil {
+		switch pr, ok := projects[*p.LinkedProjectID]; {
+		case !ok:
+			fail("linked project %d is not one of this app's projects", *p.LinkedProjectID)
+		case pr.Status != model.ProjectStatusDone:
+			fail("linked project %d is %s, not done: join it with project_id instead", *p.LinkedProjectID, pr.Status)
+		}
+	}
+	return errs
+}
+
+// projectKey names the project a placement puts its task in: an existing one by id, a new one by title.
+func projectKey(p *model.Placement) string {
+	if p.ProjectID != nil {
+		return fmt.Sprintf("id:%d", *p.ProjectID)
+	}
+	return "new:" + p.NewProjectTitle
+}
+
+func edgeEnd(id int64, clientID string) string {
+	if clientID != "" {
+		return clientID
+	}
+	return fmt.Sprintf("#%d", id)
 }

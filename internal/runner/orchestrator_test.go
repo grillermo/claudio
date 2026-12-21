@@ -2,9 +2,14 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"claudio/internal/model"
 )
@@ -30,12 +35,14 @@ func TestInvokeOrchestratorWithFakeClauto(t *testing.T) {
 	fake := filepath.Join(tmp, "clauto")
 	script := `#!/bin/sh
 echo "cswap banner: active account test@example.com"
-echo '{"structured_output":{"summary":"ok","new_tasks":[{"client_id":"a","title":"Task A","prompt":"Do A"}],"edges":[]}}'
+echo '{"structured_output":{"summary":"ok","new_tasks":[{"client_id":"a","title":"Task A","prompt":"Do A","kind":"task","placement":{"mode":"dependency","project_id":1,"reason":"Apps needs it"}}],"edges":[]}}'
 `
-	os.WriteFile(fake, []byte(script), 0755)
+	if err := os.WriteFile(fake, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
 
 	o := &Orchestrator{ClautoBin: fake, Model: "sonnet"}
-	g := model.AppGraph{App: "claudio"}
+	g := model.AppGraph{App: "claudio", Projects: []model.Project{{ID: 1, App: "claudio", Title: "Apps", Status: model.ProjectStatusActive}}}
 	job := model.OrchestrateJob{ID: 4, App: "claudio"}
 	req, err := o.Run(context.Background(), tmp, g, job)
 	if err != nil {
@@ -43,5 +50,620 @@ echo '{"structured_output":{"summary":"ok","new_tasks":[{"client_id":"a","title"
 	}
 	if req.JobID != 4 || len(req.NewTasks) != 1 || req.NewTasks[0].Title != "Task A" {
 		t.Fatalf("got %+v", req)
+	}
+}
+
+// What the new prompt asks for: a project from the spec, a plan/execute pair, its deploy task.
+const specOutput = `{"structured_output":{
+  "summary": "One plan is enough.",
+  "project": {"title": "Dark mode", "spec_path": "docs/superpowers/specs/2026-12-21-dark-mode.md"},
+  "new_tasks": [
+    {"client_id": "plan-1", "title": "Write plan 1", "prompt": "write it", "kind": "plan",
+     "plan_path": "docs/superpowers/plans/2026-12-21-dark-mode-1.md", "estimated_context_pct": 30,
+     "placement": {"mode": "independent", "new_project_title": "Dark mode", "reason": "new feature"}},
+    {"client_id": "exec-1", "title": "Execute plan 1", "prompt": "run it", "kind": "execute",
+     "plan_path": "docs/superpowers/plans/2026-12-21-dark-mode-1.md", "plan_client_id": "plan-1",
+     "placement": {"mode": "independent", "new_project_title": "Dark mode", "reason": "new feature"}},
+    {"client_id": "deploy", "title": "Integrate, deploy and notify", "prompt": "ship it", "kind": "deploy",
+     "placement": {"mode": "independent", "new_project_title": "Dark mode", "reason": "ends the project"}}
+  ],
+  "edges": [
+    {"from_kind": "task", "from_client_id": "plan-1", "to_client_id": "exec-1", "reason": "executes the plan"},
+    {"from_kind": "task", "from_client_id": "exec-1", "to_client_id": "deploy", "reason": "ships the code"}
+  ]
+}}`
+
+func TestParseOrchestratorOutputReadsProjectKindsAndPlacement(t *testing.T) {
+	req, err := ParseOrchestratorOutput(specOutput, 7)
+	if err != nil {
+		t.Fatalf("ParseOrchestratorOutput: %v", err)
+	}
+	planPath := "docs/superpowers/plans/2026-12-21-dark-mode-1.md"
+	placed := func(reason string) *model.Placement {
+		return &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "Dark mode", Reason: reason}
+	}
+	want := model.SuggestionsRequest{
+		JobID:   7,
+		Project: &model.SuggestedProject{Title: "Dark mode", SpecPath: "docs/superpowers/specs/2026-12-21-dark-mode.md"},
+		NewTasks: []model.SuggestedTask{
+			{ClientID: "plan-1", Title: "Write plan 1", Prompt: "write it", Kind: model.TaskKindPlan, PlanPath: planPath, Placement: placed("new feature")},
+			{ClientID: "exec-1", Title: "Execute plan 1", Prompt: "run it", Kind: model.TaskKindExecute, PlanPath: planPath, PlanClientID: "plan-1", Placement: placed("new feature")},
+			{ClientID: "deploy", Title: "Integrate, deploy and notify", Prompt: "ship it", Kind: model.TaskKindDeploy, Placement: placed("ends the project")},
+		},
+		Edges: []model.SuggestedEdge{
+			{FromKind: "task", FromClientID: "plan-1", ToClientID: "exec-1", Reason: "executes the plan"},
+			{FromKind: "task", FromClientID: "exec-1", ToClientID: "deploy", Reason: "ships the code"},
+		},
+	}
+	if !reflect.DeepEqual(req, want) {
+		t.Fatalf("got  %+v\nwant %+v", req, want)
+	}
+}
+
+func TestParseOrchestratorOutputPlacesIntoExistingProjects(t *testing.T) {
+	raw := `{"structured_output":{"summary":"placed","new_tasks":[
+	  {"client_id":"a","title":"A","prompt":"do a","kind":"task","placement":{"mode":"dependency","project_id":3,"reason":"3 needs it"}},
+	  {"client_id":"b","title":"B","prompt":"do b","kind":"task","placement":{"mode":"follow_up","new_project_title":"M7 fixes","linked_project_id":2,"reason":"M7 is done"}}
+	],"edges":[]}}`
+	req, err := ParseOrchestratorOutput(raw, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.Project != nil {
+		t.Fatalf("project = %+v, want none", req.Project)
+	}
+	if len(req.NewTasks) != 2 {
+		t.Fatalf("got %d new tasks, want 2", len(req.NewTasks))
+	}
+	a, b := req.NewTasks[0].Placement, req.NewTasks[1].Placement
+	if a == nil || b == nil {
+		t.Fatalf("placements = %+v, %+v, want both set", a, b)
+	}
+	if a.Mode != model.PlacementDependency || a.ProjectID == nil || *a.ProjectID != 3 || a.Reason != "3 needs it" {
+		t.Fatalf("a placement = %+v", a)
+	}
+	if b.Mode != model.PlacementFollowUp || b.LinkedProjectID == nil || *b.LinkedProjectID != 2 || b.NewProjectTitle != "M7 fixes" || b.ProjectID != nil {
+		t.Fatalf("b placement = %+v", b)
+	}
+}
+
+// The schema is what makes the model emit these names, so pin them to the plan 3 contract.
+func TestOrchestratorSchemaAsksForTheContract(t *testing.T) {
+	type prop struct {
+		Required   []string        `json:"required"`
+		Enum       []string        `json:"enum"`
+		Properties map[string]prop `json:"properties"`
+		Items      *prop           `json:"items"`
+	}
+	var s prop
+	if err := json.Unmarshal([]byte(orchestratorJSONSchema), &s); err != nil {
+		t.Fatalf("schema is not JSON: %v", err)
+	}
+	task := s.Properties["new_tasks"].Items
+	if task == nil {
+		t.Fatal("new_tasks has no items")
+	}
+	for _, f := range []string{"client_id", "title", "prompt", "kind", "placement"} {
+		if !slices.Contains(task.Required, f) {
+			t.Errorf("new_tasks[] does not require %s", f)
+		}
+	}
+	for _, f := range []string{"plan_path", "plan_client_id", "estimated_context_pct"} {
+		if _, ok := task.Properties[f]; !ok {
+			t.Errorf("new_tasks[] has no %s", f)
+		}
+	}
+	kinds := []string{model.TaskKindTask, model.TaskKindPlan, model.TaskKindExecute, model.TaskKindDeploy}
+	if got := task.Properties["kind"].Enum; !slices.Equal(got, kinds) {
+		t.Errorf("kind enum = %v, want %v", got, kinds)
+	}
+	placement := task.Properties["placement"]
+	modes := []string{model.PlacementIndependent, model.PlacementDependency, model.PlacementFollowUp}
+	if got := placement.Properties["mode"].Enum; !slices.Equal(got, modes) {
+		t.Errorf("placement.mode enum = %v, want %v", got, modes)
+	}
+	for _, f := range []string{"project_id", "new_project_title", "linked_project_id", "reason"} {
+		if _, ok := placement.Properties[f]; !ok {
+			t.Errorf("placement has no %s", f)
+		}
+	}
+	if !slices.Equal(placement.Required, []string{"mode", "reason"}) {
+		t.Errorf("placement requires %v, want [mode reason]", placement.Required)
+	}
+	project := s.Properties["project"]
+	if _, ok := project.Properties["title"]; !ok || !slices.Equal(project.Required, []string{"title", "spec_path"}) {
+		t.Errorf("project = %+v, want title and required [title spec_path]", project)
+	}
+}
+
+func TestOrchestratorRunRejectsOutputThatBreaksTheRules(t *testing.T) {
+	tmp := t.TempDir()
+	fake := filepath.Join(tmp, "clauto")
+	script := `#!/bin/sh
+echo '{"structured_output":{"summary":"ok","new_tasks":[{"client_id":"a","title":"Task A","prompt":"Do A","kind":"task"}],"edges":[]}}'
+`
+	if err := os.WriteFile(fake, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	o := &Orchestrator{ClautoBin: fake}
+	_, err := o.Run(context.Background(), tmp, model.AppGraph{App: "claudio"}, model.OrchestrateJob{ID: 4, App: "claudio"})
+	if err == nil || !strings.Contains(err.Error(), `task "a": no placement`) {
+		t.Fatalf("Run error = %v, want the missing placement", err)
+	}
+}
+
+func ptr(v int64) *int64 { return &v }
+
+// checkGraph has an active project 1 (a running task 10, its queued deploy task 11, a draft 12)
+// and a done project 2 (a done task 20 and its done deploy task 21).
+func checkGraph() model.AppGraph {
+	task := func(id, project int64, kind, status string) model.GraphNode {
+		return model.GraphNode{Kind: "task", ID: id, Task: &model.Task{ID: id, App: "claudio", ProjectID: ptr(project), Kind: kind, Status: status}}
+	}
+	return model.AppGraph{
+		App: "claudio",
+		Projects: []model.Project{
+			{ID: 1, App: "claudio", Title: "Apps", Status: model.ProjectStatusActive},
+			{ID: 2, App: "claudio", Title: "Graph UI", Status: model.ProjectStatusDone},
+		},
+		Nodes: []model.GraphNode{
+			task(10, 1, model.TaskKindTask, model.TaskStatusRunning),
+			task(11, 1, model.TaskKindDeploy, model.TaskStatusQueued),
+			task(12, 1, model.TaskKindTask, model.TaskStatusDraft),
+			task(20, 2, model.TaskKindTask, model.TaskStatusDone),
+			task(21, 2, model.TaskKindDeploy, model.TaskStatusDone),
+			{Kind: "question", ID: 30, Question: &model.Question{ID: 30}},
+		},
+	}
+}
+
+func TestCheckSuggestionsAcceptsTheSpecPass(t *testing.T) {
+	req, err := ParseOrchestratorOutput(specOutput, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckSuggestions(req, checkGraph()); err != nil {
+		t.Fatalf("CheckSuggestions: %v", err)
+	}
+}
+
+func TestCheckSuggestionsAcceptsPlacementsIntoExistingProjects(t *testing.T) {
+	req := model.SuggestionsRequest{
+		NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Title: "A", Prompt: "a", Kind: model.TaskKindTask,
+				Placement: &model.Placement{Mode: model.PlacementDependency, ProjectID: ptr(1), Reason: "12 needs it"}},
+			{ClientID: "b", Title: "B", Prompt: "b", Kind: model.TaskKindTask,
+				Placement: &model.Placement{Mode: model.PlacementFollowUp, ProjectID: ptr(1), Reason: "waits on 10"}},
+			{ClientID: "c", Title: "C", Prompt: "c", Kind: model.TaskKindTask,
+				Placement: &model.Placement{Mode: model.PlacementFollowUp, NewProjectTitle: "Graph UI fixes", LinkedProjectID: ptr(2), Reason: "Graph UI is done"}},
+			{ClientID: "c-deploy", Title: "Integrate, deploy and notify", Prompt: "ship", Kind: model.TaskKindDeploy,
+				Placement: &model.Placement{Mode: model.PlacementFollowUp, NewProjectTitle: "Graph UI fixes", LinkedProjectID: ptr(2), Reason: "ends the project"}},
+		},
+		Edges: []model.SuggestedEdge{
+			{FromKind: "task", FromClientID: "a", ToID: 12, Reason: "12 uses a"},
+			{FromKind: "task", FromClientID: "a", ToID: 11, Reason: "the deploy task ships a"},
+			{FromKind: "task", FromID: 10, ToClientID: "b", Reason: "b builds on 10"},
+			{FromKind: "task", FromClientID: "b", ToID: 11, Reason: "the deploy task ships b"},
+			{FromKind: "task", FromID: 20, ToClientID: "c", Reason: "c fixes 20"},
+			{FromKind: "task", FromClientID: "c", ToClientID: "c-deploy", Reason: "ships c"},
+		},
+	}
+	if err := CheckSuggestions(req, checkGraph()); err != nil {
+		t.Fatalf("CheckSuggestions: %v", err)
+	}
+}
+
+func TestCheckSuggestionsRejectsBrokenRules(t *testing.T) {
+	placed := &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "New", Reason: "new"}
+	deploy := model.SuggestedTask{ClientID: "deploy", Title: "Deploy", Prompt: "ship", Kind: model.TaskKindDeploy, Placement: placed}
+	withDeploy := func(ts ...model.SuggestedTask) []model.SuggestedTask { return append(ts, deploy) }
+	cases := []struct {
+		name string
+		req  model.SuggestionsRequest
+		want string
+	}{
+		{"no placement", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Kind: model.TaskKindTask}}},
+			`task "a": no placement`},
+		{"no reason", model.SuggestionsRequest{NewTasks: withDeploy(
+			model.SuggestedTask{ClientID: "a", Kind: model.TaskKindTask, Placement: &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "New"}})},
+			"placement has no reason"},
+		{"unknown kind", model.SuggestionsRequest{NewTasks: withDeploy(
+			model.SuggestedTask{ClientID: "a", Kind: "review", Placement: placed})},
+			`unknown kind "review"`},
+		{"unknown mode", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Kind: model.TaskKindTask, Placement: &model.Placement{Mode: "orphan", Reason: "r"}}}},
+			`unknown placement mode "orphan"`},
+		{"plan without path", model.SuggestionsRequest{NewTasks: withDeploy(
+			model.SuggestedTask{ClientID: "plan-1", Kind: model.TaskKindPlan, Placement: placed})},
+			"a plan task needs a plan_path"},
+		{"execute without its plan", model.SuggestionsRequest{NewTasks: withDeploy(
+			model.SuggestedTask{ClientID: "exec-1", Kind: model.TaskKindExecute, PlanPath: "p.md", PlanClientID: "plan-1", Placement: placed})},
+			`plan_client_id "plan-1" is not a new task`},
+		{"execute reads another path", model.SuggestionsRequest{NewTasks: withDeploy(
+			model.SuggestedTask{ClientID: "plan-1", Kind: model.TaskKindPlan, PlanPath: "p1.md", Placement: placed},
+			model.SuggestedTask{ClientID: "exec-1", Kind: model.TaskKindExecute, PlanPath: "p2.md", PlanClientID: "plan-1", Placement: placed})},
+			`plan_path "p2.md" is not its plan task's "p1.md"`},
+		{"duplicate client_id", model.SuggestionsRequest{NewTasks: withDeploy(
+			model.SuggestedTask{ClientID: "a", Kind: model.TaskKindTask, Placement: placed},
+			model.SuggestedTask{ClientID: "a", Kind: model.TaskKindTask, Placement: placed})},
+			`client_id "a" is used by two tasks`},
+		{"new project without deploy", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Kind: model.TaskKindTask, Placement: placed}}},
+			`new project "New" has 0 deploy tasks, want exactly 1`},
+		{"new project with two deploys", model.SuggestionsRequest{NewTasks: withDeploy(
+			model.SuggestedTask{ClientID: "deploy-2", Kind: model.TaskKindDeploy, Placement: placed})},
+			`new project "New" has 2 deploy tasks`},
+		{"second deploy in an existing project", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+			{ClientID: "d", Kind: model.TaskKindDeploy, Placement: &model.Placement{Mode: model.PlacementDependency, ProjectID: ptr(1), Reason: "r"}}}},
+			"project 1 (Apps) would have 2 deploy tasks"},
+		{"join a done project", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Kind: model.TaskKindTask, Placement: &model.Placement{Mode: model.PlacementFollowUp, ProjectID: ptr(2), Reason: "r"}}}},
+			"project 2 is done: start a new project linked to it instead"},
+		{"link an active project", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Kind: model.TaskKindTask, Placement: &model.Placement{Mode: model.PlacementFollowUp, NewProjectTitle: "X", LinkedProjectID: ptr(1), Reason: "r"}},
+			{ClientID: "d", Kind: model.TaskKindDeploy, Placement: &model.Placement{Mode: model.PlacementFollowUp, NewProjectTitle: "X", LinkedProjectID: ptr(1), Reason: "r"}}}},
+			"linked project 1 is active, not done"},
+		{"unknown project", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Kind: model.TaskKindTask, Placement: &model.Placement{Mode: model.PlacementDependency, ProjectID: ptr(9), Reason: "r"}}}},
+			"project 9 is not one of this app's projects"},
+		{"dependency without project", model.SuggestionsRequest{NewTasks: withDeploy(
+			model.SuggestedTask{ClientID: "a", Kind: model.TaskKindTask, Placement: &model.Placement{Mode: model.PlacementDependency, NewProjectTitle: "New", Reason: "r"}})},
+			"dependency needs project_id and nothing else"},
+		{"spec project nobody starts", model.SuggestionsRequest{Project: &model.SuggestedProject{Title: "Spec", SpecPath: "s.md"}, NewTasks: withDeploy()},
+			`project "Spec" is not started by any new task`},
+		{"edge into a running task", model.SuggestionsRequest{Edges: []model.SuggestedEdge{
+			{FromKind: "task", FromID: 12, ToID: 10, Reason: "r"}}},
+			"edge into task 10, which is running"},
+		{"edge into a done task", model.SuggestionsRequest{Edges: []model.SuggestedEdge{
+			{FromKind: "task", FromID: 12, ToID: 20, Reason: "r"}}},
+			"edge into task 20, which is done"},
+		{"blank new_project_title", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Kind: model.TaskKindTask, Placement: &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "  ", Reason: "r"}}}},
+			"independent needs new_project_title and nothing else"},
+		{"edge to an unknown client_id", model.SuggestionsRequest{NewTasks: withDeploy(
+			model.SuggestedTask{ClientID: "a", Kind: model.TaskKindTask, Placement: placed}),
+			Edges: []model.SuggestedEdge{{FromKind: "task", FromClientID: "a", ToClientID: "b", Reason: "r"}}},
+			`"b" is not a new task`},
+		{"edge from an unknown client_id", model.SuggestionsRequest{NewTasks: withDeploy(),
+			Edges: []model.SuggestedEdge{{FromKind: "task", FromClientID: "z", ToID: 12, Reason: "r"}}},
+			`"z" is not a new task`},
+		{"execute without an edge from its plan", model.SuggestionsRequest{NewTasks: withDeploy(
+			model.SuggestedTask{ClientID: "plan-1", Kind: model.TaskKindPlan, PlanPath: "p.md", Placement: placed},
+			model.SuggestedTask{ClientID: "exec-1", Kind: model.TaskKindExecute, PlanPath: "p.md", PlanClientID: "plan-1", Placement: placed})},
+			`no edge from its plan task "plan-1"`},
+		{"execute names a non-plan task", model.SuggestionsRequest{NewTasks: withDeploy(
+			model.SuggestedTask{ClientID: "a", Kind: model.TaskKindTask, Placement: placed},
+			model.SuggestedTask{ClientID: "exec-1", Kind: model.TaskKindExecute, PlanPath: "p.md", PlanClientID: "a", Placement: placed})},
+			`plan_client_id "a" is a "task" task, not a plan task`},
+		{"independent with a project_id", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Kind: model.TaskKindTask, Placement: &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "New", ProjectID: ptr(1), Reason: "r"}}}},
+			"independent needs new_project_title and nothing else"},
+		{"independent with a linked project", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Kind: model.TaskKindTask, Placement: &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "New", LinkedProjectID: ptr(2), Reason: "r"}}}},
+			"independent needs new_project_title and nothing else"},
+		{"follow_up with nothing", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Kind: model.TaskKindTask, Placement: &model.Placement{Mode: model.PlacementFollowUp, Reason: "r"}}}},
+			"follow_up needs project_id, or new_project_title with linked_project_id"},
+		{"follow_up new project without a link", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Kind: model.TaskKindTask, Placement: &model.Placement{Mode: model.PlacementFollowUp, NewProjectTitle: "X", Reason: "r"}}}},
+			"follow_up needs project_id, or new_project_title with linked_project_id"},
+		{"unknown linked project", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Kind: model.TaskKindTask, Placement: &model.Placement{Mode: model.PlacementFollowUp, NewProjectTitle: "X", LinkedProjectID: ptr(9), Reason: "r"}}}},
+			"linked project 9 is not one of this app's projects"},
+		{"edge between new tasks without reason", model.SuggestionsRequest{NewTasks: withDeploy(
+			model.SuggestedTask{ClientID: "a", Kind: model.TaskKindTask, Placement: placed},
+			model.SuggestedTask{ClientID: "b", Kind: model.TaskKindTask, Placement: placed}),
+			Edges: []model.SuggestedEdge{{FromKind: "task", FromClientID: "a", ToClientID: "b"}}},
+			"edge a -> b has no reason"},
+		{"unknown to_id", model.SuggestionsRequest{Edges: []model.SuggestedEdge{
+			{FromKind: "task", FromID: 10, ToID: 99, Reason: "r"}}},
+			"edge into task 99: it is not a task in this app's graph"},
+		{"unknown task from_id", model.SuggestionsRequest{Edges: []model.SuggestedEdge{
+			{FromKind: "task", FromID: 99, ToID: 12, Reason: "r"}}},
+			"edge from task 99: it is not a task in this app's graph"},
+		{"unknown question from_id", model.SuggestionsRequest{Edges: []model.SuggestedEdge{
+			{FromKind: "question", FromID: 12, ToID: 12, Reason: "r"}}},
+			"edge from question 12: it is not a question in this app's graph"},
+		{"question edge with a client id", model.SuggestionsRequest{NewTasks: withDeploy(
+			model.SuggestedTask{ClientID: "a", Kind: model.TaskKindTask, Placement: placed}),
+			Edges: []model.SuggestedEdge{{FromKind: "question", FromClientID: "a", ToID: 12, Reason: "r"}}},
+			"a question has no client id"},
+		{"missing source", model.SuggestionsRequest{Edges: []model.SuggestedEdge{
+			{FromKind: "task", ToID: 12, Reason: "r"}}},
+			"edge #0 -> #12 has no source"},
+		{"missing target", model.SuggestionsRequest{Edges: []model.SuggestedEdge{
+			{FromKind: "task", FromID: 10, Reason: "r"}}},
+			"edge #10 -> #0 has no target"},
+		{"both ids on one end", model.SuggestionsRequest{NewTasks: withDeploy(
+			model.SuggestedTask{ClientID: "a", Kind: model.TaskKindTask, Placement: placed}),
+			Edges: []model.SuggestedEdge{{FromKind: "task", FromID: 10, FromClientID: "a", ToID: 12, Reason: "r"}}},
+			"has both from_id and from_client_id"},
+		{"replace a running task", model.SuggestionsRequest{ReplaceTaskID: ptr(10), NewTasks: withDeploy()},
+			"replace_task_id 10 is running: only a draft task can be replaced"},
+		{"replace an unknown task", model.SuggestionsRequest{ReplaceTaskID: ptr(99), NewTasks: withDeploy()},
+			"replace_task_id 99 is not a task in this app's graph"},
+		{"edge naming the replaced task", model.SuggestionsRequest{ReplaceTaskID: ptr(12), NewTasks: withDeploy(),
+			Edges: []model.SuggestedEdge{{FromKind: "task", FromID: 12, ToID: 11, Reason: "r"}}},
+			"edge #12 -> #11 names task 12, which replace_task_id cancels"},
+		{"empty client_id", model.SuggestionsRequest{NewTasks: withDeploy(
+			model.SuggestedTask{Kind: model.TaskKindTask, Placement: placed})},
+			"a new task has an empty client_id"},
+		{"edge with an empty from_kind", model.SuggestionsRequest{Edges: []model.SuggestedEdge{
+			{FromID: 10, ToID: 12, Reason: "r"}}},
+			`edge #10 -> #12 has unknown from_kind ""`},
+		{"edge with an unknown from_kind", model.SuggestionsRequest{Edges: []model.SuggestedEdge{
+			{FromKind: "epic", FromID: 10, ToID: 12, Reason: "r"}}},
+			`edge #10 -> #12 has unknown from_kind "epic"`},
+		{"edge without reason", model.SuggestionsRequest{Edges: []model.SuggestedEdge{
+			{FromKind: "task", FromID: 10, ToID: 12}}},
+			"edge #10 -> #12 has no reason"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := CheckSuggestions(tc.req, checkGraph())
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want it to contain %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestCheckSuggestionsAcceptsAnEdgeFromAQuestion(t *testing.T) {
+	req := model.SuggestionsRequest{Edges: []model.SuggestedEdge{
+		{FromKind: "question", FromID: 30, ToID: 12, Reason: "12 needs the answer"}}}
+	if err := CheckSuggestions(req, checkGraph()); err != nil {
+		t.Fatalf("CheckSuggestions: %v", err)
+	}
+}
+
+func TestCheckSuggestionsAcceptsAnExecuteTaskWithItsPlanEdge(t *testing.T) {
+	placed := &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "New", Reason: "new"}
+	req := model.SuggestionsRequest{
+		NewTasks: []model.SuggestedTask{
+			{ClientID: "plan-1", Kind: model.TaskKindPlan, PlanPath: "p.md", Placement: placed},
+			{ClientID: "exec-1", Kind: model.TaskKindExecute, PlanPath: "p.md", PlanClientID: "plan-1", Placement: placed},
+			{ClientID: "deploy", Kind: model.TaskKindDeploy, Placement: placed},
+		},
+		Edges: []model.SuggestedEdge{{FromKind: "task", FromClientID: "plan-1", ToClientID: "exec-1", Reason: "plan first"}},
+	}
+	if err := CheckSuggestions(req, checkGraph()); err != nil {
+		t.Fatalf("CheckSuggestions: %v", err)
+	}
+}
+
+func TestCheckSuggestionsCountsAReplacedDeployTaskOnce(t *testing.T) {
+	g := checkGraph()
+	for _, n := range g.Nodes {
+		if n.ID == 11 && n.Kind == "task" {
+			n.Task.Status = model.TaskStatusDraft // only a draft can be replaced
+		}
+	}
+	req := model.SuggestionsRequest{
+		ReplaceTaskID: ptr(11),
+		NewTasks: []model.SuggestedTask{
+			{ClientID: "d", Kind: model.TaskKindDeploy,
+				Placement: &model.Placement{Mode: model.PlacementDependency, ProjectID: ptr(1), Reason: "replaces 11"}}},
+	}
+	if err := CheckSuggestions(req, g); err != nil {
+		t.Fatalf("CheckSuggestions: %v", err)
+	}
+	req.ReplaceTaskID = nil
+	if err := CheckSuggestions(req, g); err == nil {
+		t.Fatal("a second deploy task without replacing the first was accepted")
+	}
+}
+
+func TestCheckSuggestionsIgnoresACancelledDeployTask(t *testing.T) {
+	g := checkGraph()
+	for _, n := range g.Nodes {
+		if n.ID == 11 {
+			n.Task.Status = model.TaskStatusCancelled
+		}
+	}
+	req := model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+		{ClientID: "d", Kind: model.TaskKindDeploy,
+			Placement: &model.Placement{Mode: model.PlacementDependency, ProjectID: ptr(1), Reason: "r"}}}}
+	if err := CheckSuggestions(req, g); err != nil {
+		t.Fatalf("CheckSuggestions: %v", err)
+	}
+}
+
+func TestCheckSuggestionsReportsEveryProblem(t *testing.T) {
+	req := model.SuggestionsRequest{
+		NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Kind: "review"},
+			{ClientID: "b", Kind: model.TaskKindTask, Placement: &model.Placement{Mode: "orphan"}},
+		},
+		Edges: []model.SuggestedEdge{{FromKind: "task", FromID: 12, ToID: 10}},
+	}
+	err := CheckSuggestions(req, checkGraph())
+	if err == nil {
+		t.Fatal("want errors")
+	}
+	for _, want := range []string{`unknown kind "review"`, `task "a": no placement`, `unknown placement mode "orphan"`, "placement has no reason", "edge #12 -> #10 has no reason", "edge into task 10, which is running"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q lacks %q", err, want)
+		}
+	}
+}
+
+func TestBuildOrchestratorPromptForAnApprovedSpec(t *testing.T) {
+	repo := t.TempDir()
+	spec := filepath.Join(repo, "docs", "spec.md")
+	if err := os.MkdirAll(filepath.Dir(spec), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(spec, []byte("# Dark mode\nEvery screen gets a dark theme."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	job := model.OrchestrateJob{ID: 3, App: "claudio", DocumentPath: "docs/spec.md", Summary: "spec approved"}
+	got, err := buildOrchestratorPrompt(repo, model.AppGraph{App: "claudio", Projects: []model.Project{}}, job, "2026-12-21")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"## Job\nApp: claudio\nToday: 2026-12-21\nTrigger summary: spec approved",
+		"This job attaches an approved spec (below): turn it into plans, then place the oldest draft task that has no project, if there is one.",
+		`"projects": []`,
+		"## Approved Spec (docs/spec.md)\n# Dark mode\nEvery screen gets a dark theme.",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("prompt is missing %q", want)
+		}
+	}
+}
+
+func TestBuildOrchestratorPromptWithoutASpec(t *testing.T) {
+	got, err := buildOrchestratorPrompt(t.TempDir(), model.AppGraph{App: "claudio"}, model.OrchestrateJob{App: "claudio"}, "2026-12-21")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "No spec is attached: place the oldest draft task that has no project, and title untitled drafts.") || strings.Contains(got, "## Approved Spec") {
+		t.Fatalf("prompt without a spec:\n%s", got)
+	}
+}
+
+// The rules the rest of M8 relies on. If one of these changes, update docs/ROADMAP.md section 4 too.
+func TestOrchestratorSystemPromptStatesTheRules(t *testing.T) {
+	for _, want := range []string{
+		"you have Read, Grep and Glob",
+		"it joins an existing project that is draft or active (set project_id)",
+		"Never set project_id to a done project.",
+		"Add a deploy task to an existing draft or active project only when it has none.",
+		"Never name the replaced task in an edge: it is cancelled, so use its replacements.",
+		"Leave project out when no spec is attached.",
+		"writing the plan uses at most 50% of a session's context window, and so does executing it",
+		"Kinds: use kind task for ordinary work. Use plan only for a task that writes a plan to its plan_path. Use execute only together with the plan task it runs, in this same output; work that carries out a plan already written is kind task, with the plan's path in its prompt.",
+		"Give every new task a unique client_id. In edges, from_kind is task or question; name new tasks with from_client_id and to_client_id, and existing tasks and questions with from_id and to_id.",
+		"Decide how many plans it needs, from 1 to N. One plan is fine when it fits",
+		`plan_path "docs/superpowers/plans/<today>-<feature>-<K>.md"`,
+		`plan_client_id "plan-K", and an edge plan-K -> exec-K`,
+		"- independent: it starts a new project.",
+		"- dependency: it joins an existing project",
+		"- follow_up: it waits on some of an existing project's tasks",
+		"If it is done, start a new project linked to it",
+		`exactly one task of kind "deploy"`,
+		"at most 50% of an agent's context window",
+		"Every edge has a one-line reason. Never make a cycle.",
+		"an edge's to_id may only name a draft or queued task",
+		"skip the Execution Handoff",
+		"do not call orchestrate_app or orchestrate_project",
+		"use subagent-driven-development to execute <plan_path>",
+		"replace_task_id may only name a draft task",
+		"from_id and to_id only use ids that appear in the graph",
+	} {
+		if !strings.Contains(orchestratorSystemPrompt, want) {
+			t.Errorf("system prompt is missing %q", want)
+		}
+	}
+}
+
+func TestRunPutsTodaysDateInThePrompt(t *testing.T) {
+	tmp := t.TempDir()
+	saved := filepath.Join(tmp, "stdin.txt")
+	fake := filepath.Join(tmp, "clauto")
+	script := "#!/bin/sh\ncat > " + saved + "\necho '{\"structured_output\":{\"summary\":\"ok\",\"new_tasks\":[],\"edges\":[]}}'\n"
+	if err := os.WriteFile(fake, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	o := &Orchestrator{ClautoBin: fake, Now: func() time.Time { return time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC) }}
+	if _, err := o.Run(context.Background(), tmp, model.AppGraph{App: "claudio"}, model.OrchestrateJob{ID: 1, App: "claudio"}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	got, err := os.ReadFile(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), "Today: 2026-12-21") {
+		t.Fatalf("prompt does not carry the date:\n%s", got)
+	}
+}
+
+func TestOrchestratorRunsInTheAppRepoWithReadOnlyTools(t *testing.T) {
+	bin, repo := t.TempDir(), t.TempDir()
+	fake := filepath.Join(bin, "clauto")
+	// Records its arguments one per line, and its working directory, next to itself.
+	script := `#!/bin/sh
+dir=$(dirname "$0")
+printf '%s\n' "$@" > "$dir/args"
+pwd -P > "$dir/pwd"
+echo '{"structured_output":{"summary":"ok","new_tasks":[],"edges":[]}}'
+`
+	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	o := &Orchestrator{ClautoBin: fake}
+	if _, err := o.Run(context.Background(), repo, model.AppGraph{App: "claudio"}, model.OrchestrateJob{ID: 1, App: "claudio"}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	args, err := os.ReadFile(filepath.Join(bin, "args"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(args), "\n--strict-mcp-config\n--tools\nRead,Grep,Glob\n") {
+		t.Errorf("clauto args:\n%s\nwant --strict-mcp-config then --tools Read,Grep,Glob", args)
+	}
+	pwd, err := os.ReadFile(filepath.Join(bin, "pwd"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDir, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(pwd)); got != wantDir {
+		t.Errorf("clauto ran in %s, want the app repo %s", got, wantDir)
+	}
+}
+
+func TestRunRequiresAProjectWhenASpecIsAttached(t *testing.T) {
+	dir := t.TempDir()
+	spec := filepath.Join(dir, "spec.md")
+	if err := os.WriteFile(spec, []byte("# Dark mode"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fake := func(name, output string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte("#!/bin/sh\necho '"+output+"'\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	job := model.OrchestrateJob{ID: 1, App: "claudio", DocumentPath: spec}
+	g := model.AppGraph{App: "claudio"}
+
+	noProject := fake("no-project", `{"structured_output":{"summary":"ok","new_tasks":[],"edges":[]}}`)
+	_, err := (&Orchestrator{ClautoBin: noProject}).Run(context.Background(), dir, g, job)
+	if err == nil || !strings.Contains(err.Error(), "names no project") {
+		t.Fatalf("Run error = %v, want the missing project", err)
+	}
+
+	withProject := fake("with-project", strings.ReplaceAll(specOutput, "\n", " "))
+	if _, err := (&Orchestrator{ClautoBin: withProject}).Run(context.Background(), dir, g, job); err != nil {
+		t.Fatalf("Run with a project: %v", err)
+	}
+}
+
+func TestOrchestratorRefusesAMissingAppRepo(t *testing.T) {
+	bin := t.TempDir()
+	fake := filepath.Join(bin, "clauto")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\ntouch \"$(dirname \"$0\")/ran\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	o := &Orchestrator{ClautoBin: fake}
+	for name, c := range map[string]struct{ dir, want string }{
+		"missing path":    {filepath.Join(bin, "no-such-app"), "cannot be read"},
+		"not a directory": {fake, "is not a directory"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := o.Run(context.Background(), c.dir, model.AppGraph{App: "x"}, model.OrchestrateJob{App: "x"})
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("Run error = %v, want %q", err, c.want)
+			}
+			if _, statErr := os.Stat(filepath.Join(bin, "ran")); statErr == nil {
+				t.Fatal("clauto ran without an app repo")
+			}
+		})
 	}
 }

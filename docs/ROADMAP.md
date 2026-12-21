@@ -126,23 +126,34 @@ Execute wave by wave (tasks in the same wave can run in parallel in isolated wor
 
 ---
 
-## 4. Validated Orchestrator Prompt & Schema (for M6)
+## 4. Orchestrator Prompt & Schema (M8)
 
-Validated in a live Sonnet PoC (2026-12-20: 36.1 s, $0.32, decomposed M5 cleanly into 9 tasks ≤40% context and 12 edges). Embed this prompt verbatim in `claudio-runner`:
+The prompt and schema live in `internal/runner/orchestrator.go` (`orchestratorSystemPrompt`, `orchestratorJSONSchema`); `TestOrchestratorSystemPromptStatesTheRules` pins the rules below, so change both together. The M6 prompt it replaced was validated in a live Sonnet PoC (2026-12-20: 36.1 s, $0.32, M5 split into 9 tasks and 12 edges).
 
-### System / Task Prompt
-- **Primary responsibility — protect the context window (prevails when in doubt):** Target **≤50% of an implementing agent's context window** per task. Split any oversized prompt, spec, or plan into smaller dependent `draft` tasks.
-- **Secondary responsibility — deliver standalone, mergeable value:** Each task should leave `main` green (compiles, tests pass) when auto-merged. When ≤50% context conflicts with full end-to-end value, keeping the task small prevails; aim for the middle ground.
-- **Natural seams:** Split along subsystem/repo/layer boundaries (e.g. external repo, shared model contract, store core vs. flow, API CRUD vs. runner feed, proxy, CLI, SwiftUI UI) and project steps/milestones to maximize safe parallelism.
-- **Minimal acyclic edges:** Only add `A → B` when `B` genuinely needs `A`'s merged code, schema, contract, or question answer. Every edge includes a 1-line `reason`.
-- **Self-contained prompts:** Name exact files/components owned, tests to pass, and handoff summary to write.
+### How it runs
+- One pass per orchestrate job, one app at a time: `clauto --unattended -p --model sonnet --output-format json --json-schema <schema> --strict-mcp-config --tools Read,Grep,Glob`, with the prompt on stdin and `cmd.Dir` set to the app's repo (`~/c/<app>`). The job fails before `clauto` starts if that repo is missing. Read, Grep and Glob let it look at the code; it changes nothing. `--tools` limits only the built-in tools, so `--strict-mcp-config` (with no `--mcp-config`) is what keeps every configured MCP server, Claudio's own included, out of reach.
+- The prompt is the rules, a Job section (app, today's date, trigger summary, whether a spec is attached), the app graph as JSON (projects, tasks with `project_id`, `kind` and `status`, questions, edges) and the attached spec.
+- The runner strips `cswap`'s banner, parses the output (`ParseOrchestratorOutput`), checks it (`CheckSuggestions`), and posts it to `POST /api/apps/{app}/suggestions`, or posts the problems as the job's `error`.
 
-### Structured Output Schema Fields
-- `summary`: 2–3 sentence decomposition overview.
-- `replace_task_id` *(optional int64)*: set when subdividing an existing oversized `draft` task.
-- `new_tasks[]`: `{ client_id, title, repo, seam, estimated_context_pct, standalone_value, prompt }`.
+### Prompt rules
+- **Approved spec to plans:** a job with a `document_path` attaches a spec the user approved. Decide how many plans it needs, 1 to N. One plan is fine when writing it and executing it each use at most 50% of a session's context window; split only when one would not, along natural seams so plans run in parallel.
+- **Plan/execute pairs:** for each plan K, `plan-K` (kind `plan`, `plan_path` `docs/superpowers/plans/<date>-<feature>-<K>.md`) and `exec-K` (kind `execute`, same `plan_path`, `plan_client_id` `plan-K`), with an edge `plan-K -> exec-K`. Edges between execute tasks only where one plan's code needs another's. The top-level `project` is `{title, spec_path}`, and is left out when no spec is attached. `execute` is used only with its plan task in the same output; work carrying out an already written plan is kind `task`.
+- **Placement:** every new task is `independent` (starts a project: `new_project_title`), `dependency` (joins `project_id`, a draft or active project; some of its unstarted tasks wait on it) or `follow_up` (waits on some of a project's tasks: joins it with `project_id`, or, when that project is done, starts a new one with `new_project_title` and `linked_project_id`), each with a one-line reason. `project_id` never names a done project. A draft with no project was added by the user: the oldest one per pass is placed through `replace_task_id`. That id names a draft only, since the server cancels it with no status check, and no edge names the replaced draft.
+- **One deploy task per project:** each new project gets exactly one `deploy` task, "Integrate, deploy and notify", that waits on every task nothing else in the project waits on. A deploy task is added to an existing draft or active project only when it has none. A task joining a project gets an edge into its deploy task while that is draft or queued. It runs the tests, deploys the way the app ships, starts or restarts servers, sends an ntfy message saying what is new and how to try it, and calls `complete_task`.
+- **Every task:** has a unique `client_id`; at most 50% of a context window (`estimated_context_pct`); leaves `main` green when merged alone (small wins over complete); minimal acyclic edges, each with a one-line reason, naming new tasks by `from_client_id`/`to_client_id` and existing tasks or questions by `from_id`/`to_id`; never an edge into a task that has started (`to_id` names a draft or queued task only); a self-contained prompt naming the spec or plan path and part, files, tests and handoff summary, and saying: commit and leave a clean tree, do not merge or run `finishing-a-development-branch`, do not call `orchestrate_app` / `orchestrate_project`; only the deploy task deploys. Plan tasks run `writing-plans`, save to their `plan_path`, commit and skip the Execution Handoff; execute tasks run `subagent-driven-development` on their `plan_path`.
+- **Titles:** short titles for untitled drafts.
+
+### Structured output schema (names from the plan 3 contract)
+- `summary`: a short overview of the pass.
+- `project` *(optional)*: `{ title, spec_path }`, the project an approved spec turns into.
+- `replace_task_id` *(optional int64)*: an existing draft the new tasks replace (it is cancelled; it must be a draft task in the graph).
+- `new_tasks[]`: `{ client_id, title, prompt, kind ("task"|"plan"|"execute"|"deploy"), plan_path?, plan_client_id?, placement, repo?, seam?, estimated_context_pct?, standalone_value? }`; `kind` and `placement` are required.
+- `placement`: `{ mode ("independent"|"dependency"|"follow_up"), project_id?, new_project_title?, linked_project_id?, reason }`.
 - `edges[]`: `{ from_kind ("task"|"question"), from_id?, from_client_id?, to_id?, to_client_id?, reason }`.
-- `titles` *(optional map `task_id -> title`)*: short titles for existing untitled `draft` tasks.
+- `titles` *(optional map `task_id -> title`)*.
+
+### What `CheckSuggestions` rejects
+Unknown kinds or modes; a missing placement or reason; placement fields that do not fit the mode; joining a done project, or linking one that is not done; a project id not in the app; a plan task with no `plan_path`; an execute task whose `plan_client_id` is not a new plan task with the same `plan_path`; an execute task with no edge from its plan task; duplicate `client_id`s; a new project without exactly one deploy task; a second live deploy task in an existing project (the count ignores cancelled tasks and the replaced one); a top-level `project` that no task starts; an edge into a started task; an edge whose client id is not a new task; an edge whose `from_kind` is not task or question; an edge with no reason; an edge end that names both an id and a client id, or neither; a `from_id`/`to_id` that is not in the graph (a task, or for `from_kind` question a question; `to_id` is always a task); a question edge with a `from_client_id`; an empty `client_id`; a `replace_task_id` that is not a draft task in the graph, or an edge naming the replaced task. `Run` also fails a job that attached a spec when the output has no top-level `project`. It does not check that the deploy task waits on the project's other tasks: plan 6 wires that in the server. Cycles are left to `AddDependency`; plan 6 repeats the graph checks in the server. A rule added to `CheckSuggestions` must also be stated in the prompt.
 
 ---
 
@@ -151,9 +162,13 @@ Validated in a live Sonnet PoC (2026-12-20: 36.1 s, $0.32, decomposed M5 cleanly
 1. **No React / web graph UI:** Native SwiftUI (`Custom SwiftUI Canvas` + `lukilabs/dagre-swift`) inside the Claudio iOS/macOS app.
 2. **Questions are first-class graph nodes:** A task can be blocked by **multiple** questions (and/or tasks) and only unblocks when **all** of them are `answered`/`done`, receiving all answers/summaries in its upstream context.
 3. **Human approval gate:** Orchestrator always creates/wires `draft` tasks; nothing executes until approved (`queued`) on the graph.
-4. **Orchestrator owns decomposition:** `writing-plans` and `brainstorming` call `orchestrate_app` (old name: `orchestrate_project`); they do not manually slice tasks.
-5. **Runner uses `clauto -p` & `clauton --detached`:** Strip `cswap`'s leading stdout banner (parse JSON from first `{`); signal completion manually via `complete_task` MCP tool, `claudio done`, or app button; auto-merge cleanly into `main` or flag `needs_review` on conflict.
+4. **Orchestrator owns decomposition, once per spec:** `brainstorming` calls `orchestrate_app` (old name: `orchestrate_project`) once the spec is approved in Plannotator, and that single pass creates every plan/execute pair and the deploy task (section 4). `writing-plans` runs inside a "write plan K" task, writes only its part to the given path and does not call the orchestrator (skill edit: M8 plan 10). No skill slices tasks by hand.
+5. **Runner uses `clauto -p` & `clauton --detached`:** The orchestrator runs `clauto -p --strict-mcp-config --tools Read,Grep,Glob` in the app's repo (read-only tools, no MCP servers, never `--tools ""` again); tasks run in `clauton --detached` worktrees. Strip `cswap`'s leading stdout banner (parse JSON from first `{`); signal completion manually via `complete_task` MCP tool, `claudio done`, or app button; auto-merge cleanly into `main` or flag `needs_review` on conflict.
 6. **Free-form app mapping:** App name `<name>` maps directly to `~/c/<name>` on the runner machine; global concurrency cap (`-slots N`).
+7. **Apps hold projects, and every task is placed:** an app is one repo; a project is a group of interdependent tasks inside it. The orchestrator places every new task as `independent`, `dependency` or `follow_up`, with a reason. A follow-up to a finished project starts a new project linked to it.
+8. **Every project ends with exactly one deploy task** (`kind: deploy`, "Integrate, deploy and notify"), which waits on all the project's other tasks and is re-wired when a task joins. It is the only task that deploys; "the project is done" means it can run.
+9. **Edges only into tasks that have not started:** never add a dependency to a `running`, `completing`, `done`, `needs_review` or `cancelled` task.
+10. **Merging:** each task merges straight into `main` when it finishes; deploys go out through git-sync and `./activate`. No feature branches.
 
 ---
 
