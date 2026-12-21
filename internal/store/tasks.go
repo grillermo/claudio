@@ -134,6 +134,31 @@ func (s *Store) GetTask(id int64) (model.Task, error) {
 	return ts[0], nil
 }
 
+// ListTasks returns non-cancelled tasks optionally filtered by status and runner_machine.
+func (s *Store) ListTasks(status, runnerMachine string) ([]model.Task, error) {
+	var conds []string
+	var args []any
+	if status != "" {
+		conds = append(conds, "t.status=?")
+		args = append(args, status)
+	} else {
+		conds = append(conds, "t.status != 'cancelled'")
+	}
+	if runnerMachine != "" {
+		conds = append(conds, "t.runner_machine=?")
+		args = append(args, runnerMachine)
+	}
+	where := "WHERE " + strings.Join(conds, " AND ") + " ORDER BY t.id ASC"
+	ts, err := s.queryTasks(where, args...)
+	if err != nil {
+		return nil, err
+	}
+	if ts == nil {
+		ts = []model.Task{}
+	}
+	return ts, nil
+}
+
 // UpdateTask edits title, prompt, or status on a task.
 func (s *Store) UpdateTask(id int64, req model.UpdateTaskRequest) (model.Task, error) {
 	cur, err := s.GetTask(id)

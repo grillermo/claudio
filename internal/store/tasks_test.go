@@ -360,3 +360,22 @@ func TestOrchestrateSynthesisReplaceErrorAndListProjects(t *testing.T) {
 		t.Fatalf("unexpected other summary: %+v", got)
 	}
 }
+
+func TestListTasksFiltersByStatusAndRunnerMachine(t *testing.T) {
+	s, _ := newStore(t)
+	t1, _ := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Title: "T1", Prompt: "one"})
+	t2, _ := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Title: "T2", Prompt: "two"})
+	queued := model.TaskStatusQueued
+	s.UpdateTask(t1.ID, model.UpdateTaskRequest{Status: &queued})
+	s.UpdateTask(t2.ID, model.UpdateTaskRequest{Status: &queued})
+	s.ClaimTask(t1.ID, model.ClaimRequest{RunnerMachine: "pc", TmuxSession: "claude-t1"})
+	s.ClaimTask(t2.ID, model.ClaimRequest{RunnerMachine: "macmini", TmuxSession: "claude-t2"})
+
+	got, err := s.ListTasks(model.TaskStatusRunning, "pc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ID != t1.ID {
+		t.Fatalf("want [t1], got %+v", got)
+	}
+}

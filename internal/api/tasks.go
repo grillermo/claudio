@@ -27,6 +27,16 @@ func (s *Server) projectGraph(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, g)
 }
 
+func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	ts, err := s.Store.ListTasks(q.Get("status"), q.Get("runner_machine"))
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, ts)
+}
+
 func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	var req model.CreateTaskRequest
 	if !readJSON(w, r, &req) {

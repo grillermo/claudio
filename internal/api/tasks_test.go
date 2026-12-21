@@ -328,3 +328,30 @@ func TestTaskLifecycleClaimCompleteMerged(t *testing.T) {
 		}
 	}
 }
+
+func TestListTasksEndpoint(t *testing.T) {
+	srv := newServer(t)
+	r := post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{Project: "claudio", Title: "T1", Prompt: "go"})
+	var task model.Task
+	json.NewDecoder(r.Body).Decode(&task)
+	r.Body.Close()
+	req, _ := http.NewRequest("PATCH", fmt.Sprintf("%s/api/tasks/%d", srv.URL, task.ID), strings.NewReader(`{"status":"queued"}`))
+	req.Header.Set("Content-Type", "application/json")
+	respPatch, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	respPatch.Body.Close()
+	post(t, fmt.Sprintf("%s/api/tasks/%d/claim", srv.URL, task.ID), model.ClaimRequest{RunnerMachine: "pc", TmuxSession: "claude-1"}).Body.Close()
+
+	resp, err := http.Get(srv.URL + "/api/tasks?status=running&runner_machine=pc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var list []model.Task
+	json.NewDecoder(resp.Body).Decode(&list)
+	if len(list) != 1 || list[0].ID != task.ID {
+		t.Fatalf("want 1 running task for pc, got %+v", list)
+	}
+}

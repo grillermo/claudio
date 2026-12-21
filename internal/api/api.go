@@ -48,6 +48,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/projects/{project}/graph", s.projectGraph)
 	mux.HandleFunc("POST /api/projects/{project}/orchestrate", s.orchestrateProject)
 	mux.HandleFunc("POST /api/projects/{project}/suggestions", s.applySuggestions)
+	mux.HandleFunc("GET /api/tasks", s.listTasks)
 	mux.HandleFunc("POST /api/tasks", s.createTask)
 	mux.HandleFunc("PATCH /api/tasks/{id}", s.updateTask)
 	mux.HandleFunc("POST /api/tasks/{id}/dependencies", s.addDependency)
