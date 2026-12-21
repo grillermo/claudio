@@ -8,7 +8,7 @@ struct GraphView: View {
 
     @Environment(InboxStore.self) private var store
 
-    var project: String
+    var app: String
 
     @State private var direction: GraphDirection = .topBottom
     @State private var cachedLayout = GraphLayout(
@@ -30,20 +30,20 @@ struct GraphView: View {
     @State private var orchestrating = false
     @State private var errorAlert: String?
 
-    private var graph: ProjectGraph {
-        store.graphs[project] ?? ProjectGraph(project: project)
+    private var graph: AppGraph {
+        store.graphs[app] ?? AppGraph(app: app)
     }
 
     var body: some View {
         Group {
-            if loading && store.graphs[project] == nil {
+            if loading && store.graphs[app] == nil {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if graph.nodes.isEmpty {
                 ContentUnavailableView {
                     Label("No tasks yet", systemImage: "point.3.connected.trianglepath.dotted")
                 } description: {
-                    Text("Add a task to start building the graph for \(project).")
+                    Text("Add a task to start building the graph for \(app).")
                 } actions: {
                     Button("Add Task") {
                         showingAddTask = true
@@ -59,7 +59,7 @@ struct GraphView: View {
                 connectBanner(for: connectID)
             }
         }
-        .navigationTitle(project)
+        .navigationTitle(app)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -103,12 +103,12 @@ struct GraphView: View {
         .onChange(of: direction) {
             recomputeLayout()
         }
-        .task(id: project) {
-            let needsSpinner = store.graphs[project] == nil
+        .task(id: app) {
+            let needsSpinner = store.graphs[app] == nil
             if needsSpinner { loading = true }
             defer { if needsSpinner { loading = false } }
             do {
-                try await store.loadGraph(project: project)
+                try await store.loadGraph(app: app)
             } catch is CancellationError {
                 return
             } catch let urlError as URLError where urlError.code == .cancelled {
@@ -118,12 +118,12 @@ struct GraphView: View {
             }
         }
         .onDisappear {
-            if store.activeProject == project {
-                store.activeProject = nil
+            if store.activeApp == app {
+                store.activeApp = nil
             }
         }
         .sheet(item: $selectedTask) { selection in
-            TaskInspectorSheet(project: project, taskID: selection.id) { taskID in
+            TaskInspectorSheet(app: app, taskID: selection.id) { taskID in
                 connectingForTaskID = taskID
             }
         }
@@ -140,10 +140,10 @@ struct GraphView: View {
             }
         }
         .sheet(item: $selectedEdge) { edge in
-            EdgeDetailSheet(project: project, positionedEdge: edge, graph: graph)
+            EdgeDetailSheet(app: app, positionedEdge: edge, graph: graph)
         }
         .sheet(isPresented: $showingAddTask) {
-            AddTaskSheet(initialProject: project)
+            AddTaskSheet(initialApp: app)
         }
         .alert(
             "Error",
@@ -307,7 +307,7 @@ struct GraphView: View {
                 do {
                     try await store.addDependency(
                         taskId: targetTaskID,
-                        project: project,
+                        app: app,
                         depKind: kind,
                         depId: id
                     )
@@ -327,7 +327,7 @@ struct GraphView: View {
 
     private func approveTask(_ taskID: Int64) async {
         do {
-            try await store.updateTask(taskID, project: project, status: "queued")
+            try await store.updateTask(taskID, app: app, status: "queued")
         } catch {
             errorAlert = error.localizedDescription
         }
@@ -341,7 +341,7 @@ struct GraphView: View {
             selectedTask = nil
         }
         do {
-            try await store.deleteTask(taskID, project: project)
+            try await store.deleteTask(taskID, app: app)
         } catch {
             errorAlert = error.localizedDescription
         }
@@ -351,7 +351,7 @@ struct GraphView: View {
         orchestrating = true
         defer { orchestrating = false }
         do {
-            try await store.orchestrate(project: project)
+            try await store.orchestrate(app: app)
         } catch {
             errorAlert = error.localizedDescription
         }

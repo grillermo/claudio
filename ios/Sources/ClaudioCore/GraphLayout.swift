@@ -110,7 +110,7 @@ public struct GraphLayout: Hashable, Sendable {
     }
 
     public static func compute(
-        for graph: ProjectGraph,
+        for graph: AppGraph,
         direction: GraphDirection = .topBottom,
         nodeSep: Double = 36,
         rankSep: Double = 64,

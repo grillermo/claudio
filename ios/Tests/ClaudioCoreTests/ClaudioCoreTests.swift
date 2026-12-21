@@ -4,7 +4,7 @@ import ClaudioCore
 
 @Test func decodesServerQuestion() throws {
     let json = """
-    {"id":3,"session_id":"ab","machine":"pc","cwd":"/home/u/c/claudio","project":"claudio",
+    {"id":3,"session_id":"ab","machine":"pc","cwd":"/home/u/c/claudio","app":"claudio",
      "question":"Which color?","header":"Color","options":[{"label":"Red"},{"label":"Blue","description":"calm"}],
      "multi_select":false,"summary":"s","attention":"silent","status":"answered","stale":false,
      "answer":{"selected":["Blue"],"source":"terminal"},
@@ -25,7 +25,7 @@ import ClaudioCore
 }
 
 @Test func multiSelectKeepsCardOrderAndTrims() {
-    let q = Question(id: 1, sessionId: "s", machine: "pc", cwd: "/c/x", project: "x", question: "?", header: "H",
+    let q = Question(id: 1, sessionId: "s", machine: "pc", cwd: "/c/x", app: "x", question: "?", header: "H",
                      options: [.init(label: "S"), .init(label: "M"), .init(label: "L")], multiSelect: true,
                      summary: "", attention: "silent", status: "open", stale: false, answer: nil,
                      createdAt: .now, answeredAt: nil)

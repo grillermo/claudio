@@ -39,7 +39,7 @@ struct TaskInspectorSheet: View {
     @Environment(InboxStore.self) private var store
     @Environment(\.dismiss) private var dismiss
 
-    var project: String
+    var app: String
     var taskID: Int64
     var onStartConnect: @MainActor (Int64) -> Void
 
@@ -53,8 +53,8 @@ struct TaskInspectorSheet: View {
     @State private var saving = false
     @State private var errorMessage: String?
 
-    private var graph: ProjectGraph? {
-        store.graphs[project]
+    private var graph: AppGraph? {
+        store.graphs[app]
     }
 
     private var task: ClaudioTask? {
@@ -112,7 +112,7 @@ struct TaskInspectorSheet: View {
                 LabeledContent("State") {
                     StatusPill(text: taskStatusLabel(task.displayStatus), color: taskStatusColor(task.displayStatus))
                 }
-                LabeledContent("Project", value: task.project)
+                LabeledContent("App", value: task.app)
                 if let orchErr = task.orchestratorError, !orchErr.isEmpty {
                     Label(orchErr, systemImage: "exclamationmark.triangle")
                         .font(.caption)
@@ -154,12 +154,12 @@ struct TaskInspectorSheet: View {
         case "draft":
             Section("Actions") {
                 Button("Approve (Queue)") {
-                    Task { await runAction { try await store.updateTask(task.id, project: project, status: "queued") } }
+                    Task { await runAction { try await store.updateTask(task.id, app: app, status: "queued") } }
                 }
                 .disabled(busy)
 
                 Button("Cancel", role: .destructive) {
-                    Task { await runAction { try await store.updateTask(task.id, project: project, status: "cancelled") } }
+                    Task { await runAction { try await store.updateTask(task.id, app: app, status: "cancelled") } }
                 }
                 .disabled(busy)
             }
@@ -167,12 +167,12 @@ struct TaskInspectorSheet: View {
         case "queued":
             Section("Actions") {
                 Button("Move to Draft") {
-                    Task { await runAction { try await store.updateTask(task.id, project: project, status: "draft") } }
+                    Task { await runAction { try await store.updateTask(task.id, app: app, status: "draft") } }
                 }
                 .disabled(busy)
 
                 Button("Cancel", role: .destructive) {
-                    Task { await runAction { try await store.updateTask(task.id, project: project, status: "cancelled") } }
+                    Task { await runAction { try await store.updateTask(task.id, app: app, status: "cancelled") } }
                 }
                 .disabled(busy)
             }
@@ -185,7 +185,7 @@ struct TaskInspectorSheet: View {
                     let trimmed = completionSummary.trimmingCharacters(in: .whitespacesAndNewlines)
                     Task {
                         await runAction {
-                            try await store.completeTask(task.id, project: project, summary: trimmed.isEmpty ? nil : trimmed)
+                            try await store.completeTask(task.id, app: app, summary: trimmed.isEmpty ? nil : trimmed)
                         }
                     }
                 }
@@ -215,7 +215,7 @@ struct TaskInspectorSheet: View {
                 Button("Retry Merge (Mark Done)") {
                     Task {
                         await runAction {
-                            try await store.completeTask(task.id, project: project, summary: nil)
+                            try await store.completeTask(task.id, app: app, summary: nil)
                         }
                     }
                 }
@@ -224,7 +224,7 @@ struct TaskInspectorSheet: View {
                 Button("Mark Resolved") {
                     Task {
                         await runAction {
-                            try await store.updateTask(task.id, project: project, status: "done")
+                            try await store.updateTask(task.id, app: app, status: "done")
                         }
                     }
                 }
@@ -307,7 +307,7 @@ struct TaskInspectorSheet: View {
                             Button("Remove", role: .destructive) {
                                 Task {
                                     await runAction {
-                                        try await store.deleteDependency(edgeID, project: project)
+                                        try await store.deleteDependency(edgeID, app: app)
                                     }
                                 }
                             }
@@ -362,7 +362,7 @@ struct TaskInspectorSheet: View {
         await runAction {
             try await store.updateTask(
                 task.id,
-                project: project,
+                app: app,
                 title: trimmedTitle,
                 prompt: trimmedPrompt
             )
@@ -389,22 +389,22 @@ struct AddTaskSheet: View {
     @Environment(InboxStore.self) private var store
     @Environment(\.dismiss) private var dismiss
 
-    var initialProject: String?
+    var initialApp: String?
 
-    @State private var project: String
+    @State private var app: String
     @State private var title = ""
     @State private var prompt = ""
     @State private var submitting = false
     @State private var errorMessage: String?
 
-    init(initialProject: String? = nil) {
-        let trimmed = initialProject?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        self.initialProject = trimmed.isEmpty ? nil : trimmed
-        _project = State(initialValue: trimmed)
+    init(initialApp: String? = nil) {
+        let trimmed = initialApp?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.initialApp = trimmed.isEmpty ? nil : trimmed
+        _app = State(initialValue: trimmed)
     }
 
     private var canSubmit: Bool {
-        !project.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !app.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -413,11 +413,11 @@ struct AddTaskSheet: View {
             Form {
                 ErrorSection(message: errorMessage)
 
-                Section("Project") {
-                    if let initialProject {
-                        LabeledContent("Project", value: initialProject)
+                Section("App") {
+                    if let initialApp {
+                        LabeledContent("App", value: initialApp)
                     } else {
-                        TextField("Project name", text: $project)
+                        TextField("App name", text: $app)
                             .autocorrectionDisabled()
                             #if os(iOS)
                             .textInputAutocapitalization(.never)
@@ -453,17 +453,17 @@ struct AddTaskSheet: View {
     }
 
     private func submit() async {
-        let trimmedProject = project.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedApp = app.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedProject.isEmpty, !trimmedPrompt.isEmpty else { return }
+        guard !trimmedApp.isEmpty, !trimmedPrompt.isEmpty else { return }
 
         submitting = true
         errorMessage = nil
         defer { submitting = false }
         do {
             _ = try await store.createTask(
-                project: trimmedProject,
+                app: trimmedApp,
                 title: trimmedTitle.isEmpty ? nil : trimmedTitle,
                 prompt: trimmedPrompt
             )
@@ -478,15 +478,15 @@ struct EdgeDetailSheet: View {
     @Environment(InboxStore.self) private var store
     @Environment(\.dismiss) private var dismiss
 
-    var project: String
+    var app: String
     var positionedEdge: PositionedEdge
-    var graph: ProjectGraph
+    var graph: AppGraph
 
     @State private var removing = false
     @State private var errorMessage: String?
 
-    private var liveGraph: ProjectGraph {
-        store.graphs[project] ?? graph
+    private var liveGraph: AppGraph {
+        store.graphs[app] ?? graph
     }
 
     private var nodesByKey: [String: GraphNode] {
@@ -564,7 +564,7 @@ struct EdgeDetailSheet: View {
         errorMessage = nil
         defer { removing = false }
         do {
-            try await store.deleteDependency(edgeID, project: project)
+            try await store.deleteDependency(edgeID, app: app)
             dismiss()
         } catch {
             errorMessage = error.localizedDescription
