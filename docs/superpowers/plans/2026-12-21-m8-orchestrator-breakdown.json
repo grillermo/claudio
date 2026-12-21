@@ -1,0 +1,600 @@
+{
+  "summary": "M8 split into 10 plan/execute pairs plus one deploy task. The Go-side project->app rename lands first, alone, because every other Go plan edits the same files. Store work on internal/store/tasks.go runs in order (projects schema -> orchestrate queue and cap -> placement) to avoid merge conflicts. The orchestrator prompt, notifications, runner hardening, iOS and the skills/PC-runner work run in parallel around that chain. Every task runs under today's runner and keeps the legacy API names working until the final deploy.",
+  "project": {
+    "title": "M8: Apps, projects & hands-free orchestrator pipeline",
+    "spec_path": "docs/superpowers/specs/2026-12-21-orchestrator-pipeline-gaps.md"
+  },
+  "plans": [
+    {
+      "client_id": "plan-1",
+      "title": "Rename project -> app (Go: DB, model, routes, MCP tool, CLI, runner)",
+      "spec_sections": [
+        "Gap 1: Rename project -> app"
+      ],
+      "plan_path": "docs/superpowers/plans/2026-12-21-m8-apps-rename-go.md",
+      "files_owned": [
+        "internal/model/model.go",
+        "internal/store/store.go",
+        "internal/store/tasks.go",
+        "internal/store/*_test.go",
+        "internal/api/api.go",
+        "internal/api/tasks.go",
+        "internal/api/runner.go",
+        "internal/api/*_test.go",
+        "internal/proxy/tools.go",
+        "internal/proxy/client.go",
+        "internal/proxy/proxy_test.go",
+        "internal/runner/*.go",
+        "cmd/claudio/main.go",
+        "cmd/claudio/main_test.go",
+        "cmd/claudio-runner/main.go",
+        "cmd/claudio-proxy/main.go"
+      ],
+      "write_context_pct": 30,
+      "execute_context_pct": 40
+    },
+    {
+      "client_id": "plan-2",
+      "title": "Rename project -> app (Swift models, APIClient, Apps tab)",
+      "spec_sections": [
+        "Gap 1: Rename project -> app (Swift)",
+        "Gap 1: App UI (Projects tab becomes Apps tab)"
+      ],
+      "plan_path": "docs/superpowers/plans/2026-12-21-m8-apps-rename-ios.md",
+      "files_owned": [
+        "ios/Sources/ClaudioCore/GraphModels.swift",
+        "ios/Sources/ClaudioCore/Models.swift",
+        "ios/Sources/ClaudioCore/GraphLayout.swift",
+        "ios/Sources/Claudio/APIClient.swift",
+        "ios/Sources/Claudio/InboxStore.swift",
+        "ios/Sources/Claudio/InboxView.swift",
+        "ios/Sources/Claudio/ProjectsView.swift -> AppsView.swift",
+        "ios/Sources/Claudio/GraphView.swift",
+        "ios/Sources/Claudio/GraphSheets.swift",
+        "ios/Tests/ClaudioCoreTests/*"
+      ],
+      "write_context_pct": 25,
+      "execute_context_pct": 30
+    },
+    {
+      "client_id": "plan-3",
+      "title": "Projects table, project_id, task kind and plan_path (schema, model contract, read API)",
+      "spec_sections": [
+        "Gap 1: projects table and project_id",
+        "Gap 3: task kind and plan path",
+        "Gap 5: project done = final task"
+      ],
+      "plan_path": "docs/superpowers/plans/2026-12-21-m8-projects-schema.md",
+      "files_owned": [
+        "internal/store/projects.go (new)",
+        "internal/store/projects_test.go (new)",
+        "internal/store/tasks.go (schema, CreateTask, queryTasks, AppGraph)",
+        "internal/model/model.go",
+        "internal/api/projects.go (new)",
+        "internal/api/projects_test.go (new)",
+        "internal/api/api.go (route registration)",
+        "internal/proxy/tools.go (orchestrate_app params only if needed)"
+      ],
+      "write_context_pct": 30,
+      "execute_context_pct": 35
+    },
+    {
+      "client_id": "plan-4",
+      "title": "Orchestrator v2: spec -> N plans prompt, kinds/placement schema, read-only tools",
+      "spec_sections": [
+        "Gap 3: tell the orchestrator about plans; plan/execute pairs; read-only tools",
+        "Gap 1: the orchestrator places every new task (prompt side)",
+        "Gap 5: final deploy task emitted per project"
+      ],
+      "plan_path": "docs/superpowers/plans/2026-12-21-m8-orchestrator-spec-to-plans.md",
+      "files_owned": [
+        "internal/runner/orchestrator.go",
+        "internal/runner/orchestrator_test.go",
+        "docs/ROADMAP.md (section 4 and 5)"
+      ],
+      "write_context_pct": 20,
+      "execute_context_pct": 25
+    },
+    {
+      "client_id": "plan-5",
+      "title": "Server-enforced cap and leased single-orchestrator queue",
+      "spec_sections": [
+        "Gap 6 (all)"
+      ],
+      "plan_path": "docs/superpowers/plans/2026-12-21-m8-server-cap-orchestrate-queue.md",
+      "files_owned": [
+        "internal/store/orchestrate.go (new; QueueOrchestrate/NextOrchestrateJob move here)",
+        "internal/store/orchestrate_test.go (new)",
+        "internal/store/tasks.go (orchestrate_jobs schema, CreateTask enqueue/join, job finalization in ApplySuggestions)",
+        "internal/api/runner.go",
+        "internal/api/runner_test.go",
+        "internal/api/orchestrate.go (new)",
+        "cmd/claudio-server/main.go",
+        "internal/runner/runner.go (background orchestrate)",
+        "internal/runner/client.go"
+      ],
+      "write_context_pct": 35,
+      "execute_context_pct": 45
+    },
+    {
+      "client_id": "plan-6",
+      "title": "Task placement: independent/dependency/follow-up, guard rails, deploy-task re-wire",
+      "spec_sections": [
+        "Gap 1: the orchestrator places every new task (server apply)",
+        "Gap 1: guard rails",
+        "Gap 5: final task re-wired when a task joins",
+        "Decision: follow-ups to finished projects start a linked project"
+      ],
+      "plan_path": "docs/superpowers/plans/2026-12-21-m8-task-placement.md",
+      "files_owned": [
+        "internal/store/tasks.go (ApplySuggestions)",
+        "internal/store/projects.go (placement + rewire helpers)",
+        "internal/store/tasks_test.go",
+        "internal/store/projects_test.go",
+        "internal/api/tasks.go (applySuggestions handler)"
+      ],
+      "write_context_pct": 30,
+      "execute_context_pct": 40
+    },
+    {
+      "client_id": "plan-7",
+      "title": "Task and project notifications (push)",
+      "spec_sections": [
+        "Gap 5: no notifications for tasks"
+      ],
+      "plan_path": "docs/superpowers/plans/2026-12-21-m8-task-notifications.md",
+      "files_owned": [
+        "internal/api/api.go (Notifier interface)",
+        "internal/api/tasks.go (complete/merged handlers)",
+        "internal/api/api_test.go",
+        "internal/push/apns.go",
+        "internal/push/apns_test.go",
+        "ios/Sources/ClaudioCore/PushPayload.swift",
+        "ios/Tests/ClaudioCoreTests/PushPayloadTests.swift"
+      ],
+      "write_context_pct": 20,
+      "execute_context_pct": 25
+    },
+    {
+      "client_id": "plan-8",
+      "title": "iOS: project clusters in the graph, kind badges, orchestrator queue view with retry",
+      "spec_sections": [
+        "Gap 1: App UI (project clusters)",
+        "Gap 6: the queue is visible in Claudio, with retry"
+      ],
+      "plan_path": "docs/superpowers/plans/2026-12-21-m8-ios-projects-queue.md",
+      "files_owned": [
+        "ios/Sources/ClaudioCore/GraphModels.swift",
+        "ios/Sources/ClaudioCore/GraphLayout.swift",
+        "ios/Sources/Claudio/GraphView.swift",
+        "ios/Sources/Claudio/GraphNodeViews.swift",
+        "ios/Sources/Claudio/AppsView.swift",
+        "ios/Sources/Claudio/OrchestratorQueueView.swift (new)",
+        "ios/Sources/Claudio/APIClient.swift",
+        "ios/Sources/Claudio/InboxStore.swift",
+        "ios/Tests/ClaudioCoreTests/*"
+      ],
+      "write_context_pct": 30,
+      "execute_context_pct": 40
+    },
+    {
+      "client_id": "plan-9",
+      "title": "Runner hardening: pre-merge test gate and stuck-session detection",
+      "spec_sections": [
+        "Gap 4: stuck sessions; runner merges without tests"
+      ],
+      "plan_path": "docs/superpowers/plans/2026-12-21-m8-runner-hardening.md",
+      "files_owned": [
+        "internal/runner/runner.go (merge + reaper)",
+        "internal/runner/git.go",
+        "internal/runner/runner_test.go",
+        "internal/runner/git_test.go",
+        "cmd/claudio-runner/main.go"
+      ],
+      "write_context_pct": 20,
+      "execute_context_pct": 30
+    },
+    {
+      "client_id": "plan-10",
+      "title": "Runner-aware skills and PC runner pane",
+      "spec_sections": [
+        "Gap 4: skills conflict (CLAUDIO_TASK_ID)",
+        "Gap 3: writing-plans inside a task; orchestrator called only from brainstorming",
+        "Gap 2: runner on the PC"
+      ],
+      "plan_path": "docs/superpowers/plans/2026-12-21-m8-unattended-skills-pc-runner.md",
+      "files_owned": [
+        "~/c/agents-configs/skills/brainstorming/SKILL.md",
+        "~/c/agents-configs/skills/writing-plans/SKILL.md",
+        "~/c/agents-configs/skills/finishing-a-development-branch/SKILL.md",
+        "~/c/agents-configs/skills/subagent-driven-development/SKILL.md",
+        "~/c/server/after-reboot.linux.sh"
+      ],
+      "write_context_pct": 15,
+      "execute_context_pct": 20
+    }
+  ],
+  "new_tasks": [
+    {
+      "client_id": "plan-1",
+      "kind": "plan",
+      "plan_client_id": "plan-1",
+      "title": "Write plan 1: rename project -> app (Go)",
+      "estimated_context_pct": 30,
+      "standalone_value": "Reviewable plan for the rename that every later Go plan builds on.",
+      "prompt": "Write implementation plan 1 of M8 for the claudio app. Read docs/superpowers/specs/2026-12-21-orchestrator-pipeline-gaps.md, gap 1, the 'Rename project -> app' bullet ONLY, for the Go side. The Swift side is plan 2. The projects table is plan 3. Use the writing-plans skill to write the plan, save it to docs/superpowers/plans/2026-12-21-m8-apps-rename-go.md, commit it, and do not execute it.\n\nScope (about 180 mentions; grep -rni project --include=*.go): internal/model/model.go (Task.Project->App, ProjectSummary->AppSummary, ProjectGraph->AppGraph, OrchestrateJob.Project->App), internal/store/{store,tasks}.go and tests (SQLite migration: ALTER TABLE tasks RENAME COLUMN project TO app, the same for orchestrate_jobs, recreate index tasks_app_status; idempotent via PRAGMA table_info; ListProjects->ListApps, ProjectGraph->AppGraph), internal/api/*.go (new routes GET /api/apps, GET /api/apps/{app}/graph, POST /api/apps/{app}/orchestrate, POST /api/apps/{app}/suggestions), internal/proxy/tools.go+client.go (MCP tool orchestrate_app with an `app` argument), cmd/claudio (claudio add <app>), internal/runner/*.go and cmd/claudio-runner (ProjectsDir->AppsDir, keep the -projects-dir flag as a deprecated alias of -apps-dir).\n\nMANDATORY COMPATIBILITY: the plan must require these, with tests. Every merge to main restarts the macmini claudio-server through git-sync and ./activate. Meanwhile the old claudio-runner binary on the PC and the shipped iOS app keep talking to it. So keep the old /api/projects/* routes as aliases. Emit BOTH `app` and `project` JSON fields on tasks, jobs and summaries, and accept either on input. Keep orchestrate_project as an alias MCP tool. Include a migration test that opens a pre-rename DB.\n\nRUNNER RULES: today's claudio-runner launched you in a worktree on branch claudio/task-<id> and merges it into main after complete_task. Commit everything and leave git status clean. Do NOT call orchestrate_project or orchestrate_app. Skip writing-plans' Execution Handoff. Do not merge, push or deploy. Use ask_question only for true blockers.\n\nHandoff: call complete_task with a summary listing the exact new names (types, store funcs, routes, MCP tool, JSON fields), the alias strategy, and the plan's task count."
+    },
+    {
+      "client_id": "exec-1",
+      "kind": "execute",
+      "plan_client_id": "plan-1",
+      "title": "Execute plan 1: rename project -> app (Go)",
+      "estimated_context_pct": 40,
+      "standalone_value": "Go code speaks 'app'; legacy routes, JSON and the MCP tool keep working.",
+      "prompt": "Execute docs/superpowers/plans/2026-12-21-m8-apps-rename-go.md in the claudio repo using the subagent-driven-development skill. Dispatch one subagent per package group (model+store, api, proxy+cli, runner) so your own context stays small.\n\nYou own every Go file listed in the plan. Main must stay green: go vet ./... && go test -race ./... must pass before you finish. Also verify by hand that a copy of today's data/claudio.db schema migrates. Use a temp DB in the test, not the live file.\n\nCompatibility is mandatory. The old runner on the PC and the shipped iOS app hit the macmini server, which restarts on every merge. /api/projects/* routes, the JSON `project` field and the orchestrate_project MCP tool must keep working.\n\nRUNNER RULES: you run inside today's claudio-runner worktree, and the runner merges your branch into main after complete_task. Do NOT run finishing-a-development-branch. Do not merge, push, deploy, restart servers or run ./activate. Do not call orchestrate_project or orchestrate_app. Commit everything and leave git status clean (a dirty tree becomes needs_review).\n\nHandoff: call complete_task with a summary of the final names, the alias routes and fields kept, the migration behavior, and the test results."
+    },
+    {
+      "client_id": "plan-2",
+      "kind": "plan",
+      "plan_client_id": "plan-2",
+      "title": "Write plan 2: rename project -> app (Swift, Apps tab)",
+      "estimated_context_pct": 25,
+      "standalone_value": "Plan for the iOS side of the rename.",
+      "prompt": "Write implementation plan 2 of M8 for the claudio app. Read docs/superpowers/specs/2026-12-21-orchestrator-pipeline-gaps.md, gap 1: 'Rename project -> app' (Swift) and 'App UI: the Projects tab becomes an Apps tab'. Project clusters are NOT in scope; they belong to plan 8. Use the API names decided in docs/superpowers/plans/2026-12-21-m8-apps-rename-go.md (routes /api/apps..., JSON field `app`, with `project` still emitted).\n\nScope (about 160 Swift mentions): ios/Sources/ClaudioCore/{GraphModels,Models,GraphLayout}.swift (ProjectSummary->AppSummary, ProjectGraph->AppGraph; decode `app`, falling back to `project`), ios/Sources/Claudio/{APIClient,InboxStore,InboxView,GraphView,GraphSheets}.swift, rename ProjectsView.swift -> AppsView.swift, and ios/Tests/ClaudioCoreTests/*. Tests: cd ios && source ~/.local/share/swiftly/env.sh && CLAUDIO_CORE_ONLY=1 swift test, plus ./ios/build.sh.\n\nUse the writing-plans skill to write the plan, save it to docs/superpowers/plans/2026-12-21-m8-apps-rename-ios.md, commit it, and do not execute it.\n\nRUNNER RULES: you run inside a claudio-runner worktree. Commit and leave a clean tree. Do NOT call orchestrate_project or orchestrate_app. Skip the Execution Handoff. Do not merge or deploy.\n\nHandoff: call complete_task with a summary of the renamed Swift types and files, the decoding fallback, and the task count."
+    },
+    {
+      "client_id": "exec-2",
+      "kind": "execute",
+      "plan_client_id": "plan-2",
+      "title": "Execute plan 2: Swift rename and Apps tab",
+      "estimated_context_pct": 30,
+      "standalone_value": "iOS app shows an Apps tab and talks /api/apps (old servers still decode).",
+      "prompt": "Execute docs/superpowers/plans/2026-12-21-m8-apps-rename-ios.md using the subagent-driven-development skill. You own only the ios/ files listed in the plan.\n\nMain must stay green: on the PC run cd ios && source ~/.local/share/swiftly/env.sh && CLAUDIO_CORE_ONLY=1 swift test and ~/c/claudio/ios/build.sh, and run go vet ./... && go test ./... as a sanity check. Do NOT run ./deploy or the deploy-ios skill; the final deploy task ships the app.\n\nRUNNER RULES: you run inside today's claudio-runner worktree, and the runner merges into main after complete_task. Do NOT run finishing-a-development-branch. Do not merge, push or deploy. Do not call orchestrate_project or orchestrate_app. Commit everything and leave git status clean.\n\nHandoff: call complete_task with a summary of the files renamed, the new view and type names, and the test counts."
+    },
+    {
+      "client_id": "plan-3",
+      "kind": "plan",
+      "plan_client_id": "plan-3",
+      "title": "Write plan 3: projects table, project_id, task kind and plan_path",
+      "estimated_context_pct": 30,
+      "standalone_value": "Defines the data contract (projects, kinds, plan paths, placement fields) that plans 4-8 build on.",
+      "prompt": "Write implementation plan 3 of M8 for the claudio app, against the already-renamed Go code (app, not project). Spec: docs/superpowers/specs/2026-12-21-orchestrator-pipeline-gaps.md, gap 1 ('A projects table', 'Words used below'), gap 3 ('Today's schema can't say this yet': task kind and plan path) and gap 5 ('The project is done' = its final task can run or is done).\n\nScope:\n- new internal/store/projects.go and tests: projects(id, app, title, spec_path, status draft|active|done, linked_project_id nullable, created_at), plus CRUD and a status derivation.\n- internal/store/tasks.go: idempotent ALTERs adding tasks.project_id (nullable), tasks.kind (task|plan|execute|deploy, default 'task') and tasks.plan_path; CreateTask and queryTasks carry them; AppGraph includes the app's projects.\n- internal/model/model.go: Project type; Task.ProjectID, Kind, PlanPath. The SuggestedTask contract gains kind, plan_path, plan_client_id and a placement object {mode independent|dependency|follow_up, project_id?, new_project_title?, linked_project_id?, reason}; SuggestionsRequest gains optional project {title, spec_path}. Define these contract fields NOW, but plan 6 applies placement; here they only need to round-trip.\n- new internal/api/projects.go: GET /api/apps/{app}/projects and GET /api/projects/{id} (careful: /api/projects/{project}/graph is the legacy alias route; pick non-colliding paths such as /api/project-groups/{id} if needed and say so).\n\nKeep all legacy aliases from plan 1. Tests: go vet ./... && go test -race ./...\n\nUse the writing-plans skill to write the plan, save it to docs/superpowers/plans/2026-12-21-m8-projects-schema.md, commit it, and do not execute it.\n\nRUNNER RULES: you run inside a claudio-runner worktree. Commit and leave a clean tree. Do not call orchestrate_project or orchestrate_app. Skip the Execution Handoff. Do not merge or deploy.\n\nHandoff: call complete_task with a summary listing the exact JSON field names of the new contract (Project, Task.kind/plan_path/project_id, SuggestedTask placement), the routes, and the function names in projects.go. Plans 4-8 are written from this summary."
+    },
+    {
+      "client_id": "exec-3",
+      "kind": "execute",
+      "plan_client_id": "plan-3",
+      "title": "Execute plan 3: projects schema, kinds, plan paths",
+      "estimated_context_pct": 35,
+      "standalone_value": "Server stores projects, task kinds and plan paths and exposes them in the graph.",
+      "prompt": "Execute docs/superpowers/plans/2026-12-21-m8-projects-schema.md using the subagent-driven-development skill. You own internal/store/projects.go (new), the schema, CreateTask and queryTasks sections of internal/store/tasks.go, internal/model/model.go, internal/api/projects.go (new), route registration in internal/api/api.go, and their tests. Do NOT touch ApplySuggestions or orchestrate_jobs logic; plans 5 and 6 own those.\n\nMain must stay green: go vet ./... && go test -race ./... The migration must be idempotent on the live macmini DB, which restarts on merge. Legacy routes and the `project` JSON field must keep working for the old runner and iOS app.\n\nRUNNER RULES: you run inside today's claudio-runner worktree, and the runner merges into main after complete_task. Do NOT run finishing-a-development-branch. Do not merge, push, deploy or call orchestrate_project or orchestrate_app. Commit everything and leave git status clean.\n\nHandoff: call complete_task with a summary of the final contract field names, routes and store functions, and any deviations from the plan."
+    },
+    {
+      "client_id": "plan-4",
+      "kind": "plan",
+      "plan_client_id": "plan-4",
+      "title": "Write plan 4: orchestrator v2 (spec -> N plans, placement, read-only tools)",
+      "estimated_context_pct": 20,
+      "standalone_value": "Plan for the new orchestrator prompt and schema.",
+      "prompt": "Write implementation plan 4 of M8 for the claudio app. Spec: docs/superpowers/specs/2026-12-21-orchestrator-pipeline-gaps.md, gap 3 (all bullets except the writing-plans skill edit, which is plan 10), gap 1 'The orchestrator places every new task' (prompt side only), gap 5 'every project ends with one integrate, deploy, notify task', and Decisions. Use the contract field names from docs/superpowers/plans/2026-12-21-m8-projects-schema.md (kind, plan_path, plan_client_id, placement, project).\n\nScope:\n- internal/runner/orchestrator.go and orchestrator_test.go: rewrite orchestratorSystemPrompt. It is a job with a document_path is an approved spec. Decide 1..N plans, where one is fine when it fits and you split when a plan or its execution would exceed one session. Emit a plan/execute pair per plan with a chosen docs/superpowers/plans/<date>-<feature>-<K>.md path. Keep each task <=50% context, use minimal edges with reasons, place every new task (independent / dependency / follow_up), never add edges into running or done tasks, end each project with exactly one deploy task, and give self-contained prompts. Extend orchestratorJSONSchema accordingly and parse it into the plan 3 model types.\n- Replace `--tools \"\"` with read-only tools (Read,Grep,Glob, for example `--tools Read,Grep,Glob`; verify the flag with `claude --help`). Run with cmd.Dir = the app repo.\n- Update docs/ROADMAP.md sections 4 and 5 to the new prompt and rules.\n\nTests: go vet ./... && go test -race ./... with parsing tests for the new schema.\n\nUse the writing-plans skill to write the plan, save it to docs/superpowers/plans/2026-12-21-m8-orchestrator-spec-to-plans.md, commit it, and do not execute it.\n\nRUNNER RULES: commit and leave a clean tree. Do not call orchestrate_project or orchestrate_app. Skip the Execution Handoff. Do not merge or deploy.\n\nHandoff: call complete_task with a summary of the prompt rules, schema fields and tool flags."
+    },
+    {
+      "client_id": "exec-4",
+      "kind": "execute",
+      "plan_client_id": "plan-4",
+      "title": "Execute plan 4: orchestrator v2",
+      "estimated_context_pct": 25,
+      "standalone_value": "Orchestrator turns an approved spec into plan/execute/deploy tasks with placement, looking at code read-only.",
+      "prompt": "Execute docs/superpowers/plans/2026-12-21-m8-orchestrator-spec-to-plans.md using the subagent-driven-development skill. You own internal/runner/orchestrator.go, internal/runner/orchestrator_test.go and docs/ROADMAP.md sections 4 and 5 only. Do NOT edit internal/runner/runner.go; plans 5 and 9 own it.\n\nMain must stay green: go vet ./... && go test -race ./... The server ignores placement until plan 6 lands, so the new fields must not break today's POST /suggestions.\n\nRUNNER RULES: you run inside today's claudio-runner worktree, and the runner merges into main after complete_task. Do NOT run finishing-a-development-branch. Do not merge, push, deploy or call orchestrate_project or orchestrate_app. Commit everything and leave git status clean.\n\nHandoff: call complete_task with a summary of the final prompt and schema, the tools flag used, and the test results."
+    },
+    {
+      "client_id": "plan-5",
+      "kind": "plan",
+      "plan_client_id": "plan-5",
+      "title": "Write plan 5: server-enforced cap and leased orchestrator queue",
+      "estimated_context_pct": 35,
+      "standalone_value": "Plan for moving the cap and the single orchestrator to the server.",
+      "prompt": "Write implementation plan 5 of M8 for the claudio app. Spec: docs/superpowers/specs/2026-12-21-orchestrator-pipeline-gaps.md, gap 6 in full. It is written against plan 3 (docs/superpowers/plans/2026-12-21-m8-projects-schema.md, which changes CreateTask and the tasks schema) and plan 9 (docs/superpowers/plans/2026-12-21-m8-runner-hardening.md, which changes internal/runner/runner.go); build on both.\n\nScope:\n- New internal/store/orchestrate.go: move QueueOrchestrate and NextOrchestrateJob here. orchestrate_jobs gains status queued|running|done|failed, claimed_by, claimed_at, lease_until, error and finished_at via idempotent ALTERs. Add ClaimOrchestrateJob (oldest queued, only when none is running with a live lease), FinishOrchestrateJob(id, err) and lease expiry back to queued. CreateTask enqueues a job for its app, or joins an existing queued job for that app. Remove the id-less synthesized fallback. Replace the DELETE FROM orchestrate_jobs lines in ApplySuggestions with FinishOrchestrateJob; that is the ONLY change to ApplySuggestions, because plan 6 rewrites the rest.\n- Server cap in cmd/claudio-server/main.go: env CLAUDIO_MAX_AGENTS, default 4.\n- internal/api/runner.go: count running tasks (including waiting_for_answer) plus 1 when a job is claimed. Priority is merge, then orchestrate (if none is claimed and a slot is free), then run (if under the cap). Still honor ?can_run=0 from the old runner, and accept an optional runner id for claims.\n- New internal/api/orchestrate.go: GET /api/orchestrate/jobs and POST /api/orchestrate/jobs/{id}/retry, plus WS events.\n- internal/runner/runner.go and client.go: run the orchestrator in a goroutine so merges keep flowing, and drop the local Slots cap; keep the flag as a no-op or a soft cap.\n\nTests: go vet ./... && go test -race ./... (concurrent-claim test, lease-expiry test, cap math test).\n\nUse the writing-plans skill to write the plan, save it to docs/superpowers/plans/2026-12-21-m8-server-cap-orchestrate-queue.md, commit it, and do not execute it.\n\nRUNNER RULES: commit and leave a clean tree. Do not call orchestrate_project or orchestrate_app. Skip the Execution Handoff. Do not merge or deploy.\n\nHandoff: call complete_task with a summary of the job statuses and columns, the store function names, the routes, the env var and the runner changes."
+    },
+    {
+      "client_id": "exec-5",
+      "kind": "execute",
+      "plan_client_id": "plan-5",
+      "title": "Execute plan 5: server cap and orchestrator queue",
+      "estimated_context_pct": 45,
+      "standalone_value": "Server enforces the agent cap with at most one leased orchestrator counted +1; the queue is listable and retryable.",
+      "prompt": "Execute docs/superpowers/plans/2026-12-21-m8-server-cap-orchestrate-queue.md using the subagent-driven-development skill. You own internal/store/orchestrate.go (new), the orchestrate_jobs schema, the CreateTask enqueue and the job-finalization lines in internal/store/tasks.go, internal/api/runner.go, internal/api/orchestrate.go (new), cmd/claudio-server/main.go, internal/runner/runner.go (background orchestrator), internal/runner/client.go and their tests. Reconcile with what plans 3 and 9 actually merged.\n\nMain must stay green: go vet ./... && go test -race ./...\n\nBOOTSTRAP: the PC runner is still the OLD binary until the deploy task. The new server must keep working with it: it honors can_run=0, claims a job when handing it out, and finishes the job when suggestions are posted with job_id.\n\nRUNNER RULES: you run inside today's claudio-runner worktree, and the runner merges into main after complete_task. Do NOT run finishing-a-development-branch. Do not merge, push, deploy, restart the runner or call orchestrate_project or orchestrate_app. Commit everything and leave git status clean.\n\nHandoff: call complete_task with a summary of the endpoints, the env var CLAUDIO_MAX_AGENTS and its default, the store API, the runner behavior change, and the test results."
+    },
+    {
+      "client_id": "plan-6",
+      "kind": "plan",
+      "plan_client_id": "plan-6",
+      "title": "Write plan 6: task placement, guard rails, deploy-task re-wire",
+      "estimated_context_pct": 30,
+      "standalone_value": "Plan for applying the orchestrator's placement decisions server-side.",
+      "prompt": "Write implementation plan 6 of M8 for the claudio app. Spec: docs/superpowers/specs/2026-12-21-orchestrator-pipeline-gaps.md, gap 1 ('The orchestrator places every new task' and 'Guard rails'), gap 5 (the final task is re-wired when a task joins) and the decision that follow-ups to finished projects start a new linked project. It is written against plan 3 (contract: docs/superpowers/plans/2026-12-21-m8-projects-schema.md) and plan 5 (FinishOrchestrateJob in ApplySuggestions: docs/superpowers/plans/2026-12-21-m8-server-cap-orchestrate-queue.md).\n\nScope:\n- internal/store/tasks.go ApplySuggestions, in one transaction: create the project from req.project when given; for each new task apply placement. Independent starts a new project. Dependency joins and adds edges into that project's not-started tasks. Follow-up joins and adds edges out of its tasks; if the project is done, create a new project linked via linked_project_id. Store kind, plan_path and project_id, and map plan_client_id to the plan task id. Guard rails: skip and record any edge into a running, completing, done or merged task. Re-wire: each project has exactly one kind=deploy task, which depends on every other non-cancelled task in the project. Create it if the orchestrator did not, and add edges whenever a task joins.\n- Helpers go in internal/store/projects.go; the handler change goes in internal/api/tasks.go applySuggestions.\n\nTests: go vet ./... && go test -race ./... (a table test per placement mode, guard-rail rejection, deploy re-wire, follow-up to a done project).\n\nUse the writing-plans skill to write the plan, save it to docs/superpowers/plans/2026-12-21-m8-task-placement.md, commit it, and do not execute it.\n\nRUNNER RULES: commit and leave a clean tree. Do not call orchestrate_project or orchestrate_app. Skip the Execution Handoff. Do not merge or deploy.\n\nHandoff: call complete_task with a summary of the placement semantics, the guard-rail behavior, the re-wire rules and the task count."
+    },
+    {
+      "client_id": "exec-6",
+      "kind": "execute",
+      "plan_client_id": "plan-6",
+      "title": "Execute plan 6: task placement and deploy-task re-wire",
+      "estimated_context_pct": 40,
+      "standalone_value": "Orchestrator output now groups tasks into projects with safe edges and an always-last deploy task.",
+      "prompt": "Execute docs/superpowers/plans/2026-12-21-m8-task-placement.md using the subagent-driven-development skill. You own ApplySuggestions in internal/store/tasks.go, the placement and re-wire helpers in internal/store/projects.go, the applySuggestions handler in internal/api/tasks.go, and their tests. Reconcile with the merged code from plans 3 and 5.\n\nMain must stay green: go vet ./... && go test -race ./... Old-format suggestions (no placement, no kind) must still apply, so the current runner keeps working.\n\nRUNNER RULES: you run inside today's claudio-runner worktree, and the runner merges into main after complete_task. Do NOT run finishing-a-development-branch. Do not merge, push, deploy or call orchestrate_project or orchestrate_app. Commit everything and leave git status clean.\n\nHandoff: call complete_task with a summary of the behavior per placement mode, the guard rails, the deploy re-wire, and the test results."
+    },
+    {
+      "client_id": "plan-7",
+      "kind": "plan",
+      "plan_client_id": "plan-7",
+      "title": "Write plan 7: task and project notifications",
+      "estimated_context_pct": 20,
+      "standalone_value": "Plan for push notifications on task outcomes and project completion.",
+      "prompt": "Write implementation plan 7 of M8 for the claudio app. Spec: docs/superpowers/specs/2026-12-21-orchestrator-pipeline-gaps.md, gap 5 'No notifications for tasks'. It is written against plan 3 (docs/superpowers/plans/2026-12-21-m8-projects-schema.md: projects, task kind).\n\nScope:\n- Extend the Notifier interface in internal/api/api.go with NotifyTask(ctx, task, event). Events: needs_review, merged failed, and project done, which fires when a kind=deploy task is merged and carries the deploy task's summary (what is new, how to try it).\n- Call it from the complete and merged handlers in internal/api/tasks.go.\n- Implement it in internal/push/apns.go with tests.\n- Add a task/project deep-link payload in ios/Sources/ClaudioCore/PushPayload.swift and PushPayloadTests.swift (Core only; no view changes).\n\nntfy is sent by the deploy task itself via the ntfy skill, so it is out of scope for the server.\n\nTests: go vet ./... && go test -race ./... and CLAUDIO_CORE_ONLY=1 swift test.\n\nUse the writing-plans skill to write the plan, save it to docs/superpowers/plans/2026-12-21-m8-task-notifications.md, commit it, and do not execute it.\n\nRUNNER RULES: commit and leave a clean tree. Do not call orchestrate_project or orchestrate_app. Skip the Execution Handoff. Do not merge or deploy.\n\nHandoff: call complete_task with a summary of the events, the payload shape and the task count."
+    },
+    {
+      "client_id": "exec-7",
+      "kind": "execute",
+      "plan_client_id": "plan-7",
+      "title": "Execute plan 7: task and project notifications",
+      "estimated_context_pct": 25,
+      "standalone_value": "Phone gets a push when a task needs review or a project finishes.",
+      "prompt": "Execute docs/superpowers/plans/2026-12-21-m8-task-notifications.md using the subagent-driven-development skill. You own internal/api/api.go (Notifier interface), the complete and merged handlers in internal/api/tasks.go, internal/push/apns.go, internal/api/api_test.go, internal/push/apns_test.go, ios/Sources/ClaudioCore/PushPayload.swift and ios/Tests/ClaudioCoreTests/PushPayloadTests.swift.\n\nMain must stay green: go vet ./... && go test -race ./... and cd ios && source ~/.local/share/swiftly/env.sh && CLAUDIO_CORE_ONLY=1 swift test.\n\nRUNNER RULES: you run inside today's claudio-runner worktree, and the runner merges into main after complete_task. Do NOT run finishing-a-development-branch. Do not merge, push, deploy or call orchestrate_project or orchestrate_app. Commit everything and leave git status clean.\n\nHandoff: call complete_task with a summary of the events wired, the payload fields and the test results."
+    },
+    {
+      "client_id": "plan-8",
+      "kind": "plan",
+      "plan_client_id": "plan-8",
+      "title": "Write plan 8: iOS project clusters and orchestrator queue view",
+      "estimated_context_pct": 30,
+      "standalone_value": "Plan for showing projects and the orchestrator queue in the app.",
+      "prompt": "Write implementation plan 8 of M8 for the claudio app. Spec: docs/superpowers/specs/2026-12-21-orchestrator-pipeline-gaps.md, gap 1 'App UI' (each project drawn as its own cluster with title and status) and gap 6 'The queue is visible in Claudio: waiting, running, failed, with a retry'. It is written against plan 2 (renamed Swift: docs/superpowers/plans/2026-12-21-m8-apps-rename-ios.md), plan 3 (projects and kind JSON: docs/superpowers/plans/2026-12-21-m8-projects-schema.md) and plan 5 (GET /api/orchestrate/jobs and POST retry: docs/superpowers/plans/2026-12-21-m8-server-cap-orchestrate-queue.md).\n\nScope:\n- ClaudioCore: GraphModels gains Project, task kind and plan_path. GraphLayout computes per-project cluster rects; vendored SwiftDagre has no compound graphs, so use bounding boxes of member nodes plus padding. Add unit tests.\n- Claudio: GraphView draws the clusters with a title and status pill. GraphNodeViews shows a kind badge (plan/execute/deploy). New OrchestratorQueueView reachable from AppsView, with retry. APIClient and InboxStore support the new endpoints and WS events.\n\nTests: CLAUDIO_CORE_ONLY=1 swift test and ./ios/build.sh.\n\nUse the writing-plans skill to write the plan, save it to docs/superpowers/plans/2026-12-21-m8-ios-projects-queue.md, commit it, and do not execute it.\n\nRUNNER RULES: commit and leave a clean tree. Do not call orchestrate_project or orchestrate_app. Skip the Execution Handoff. Do not merge or deploy.\n\nHandoff: call complete_task with a summary of the views and models added and the task count."
+    },
+    {
+      "client_id": "exec-8",
+      "kind": "execute",
+      "plan_client_id": "plan-8",
+      "title": "Execute plan 8: iOS project clusters and queue view",
+      "estimated_context_pct": 40,
+      "standalone_value": "App shows projects as clusters, task kinds, and the orchestrator queue with retry.",
+      "prompt": "Execute docs/superpowers/plans/2026-12-21-m8-ios-projects-queue.md using the subagent-driven-development skill. You own the ios/ files listed in the plan only. Reconcile with the merged Go JSON from plans 3 and 5; check internal/model/model.go.\n\nMain must stay green: cd ios && source ~/.local/share/swiftly/env.sh && CLAUDIO_CORE_ONLY=1 swift test, and ~/c/claudio/ios/build.sh. Do NOT run ./deploy or deploy-ios; the deploy task ships the app.\n\nRUNNER RULES: you run inside today's claudio-runner worktree, and the runner merges into main after complete_task. Do NOT run finishing-a-development-branch. Do not merge, push, deploy or call orchestrate_project or orchestrate_app. Commit everything and leave git status clean.\n\nHandoff: call complete_task with a summary of the UI added, how to reach the queue view, and the test counts."
+    },
+    {
+      "client_id": "plan-9",
+      "kind": "plan",
+      "plan_client_id": "plan-9",
+      "title": "Write plan 9: runner test gate and stuck-session detection",
+      "estimated_context_pct": 20,
+      "standalone_value": "Plan for keeping main green and freeing stuck slots.",
+      "prompt": "Write implementation plan 9 of M8 for the claudio app, against the renamed Go code. Spec: docs/superpowers/specs/2026-12-21-orchestrator-pipeline-gaps.md, gap 4: 'A session that stops without calling complete_task...' and 'The runner merges without running tests'. The skill edits are plan 10, not this one.\n\nScope:\n- internal/runner/git.go and runner.go: before merging, run the app's test gate. Proposal: an executable `.claudio/check` in the app repo, run in the task worktree after merging main into the task branch. If absent, merge as today. Add `.claudio/check` to the claudio repo running go vet ./... && go test ./... and, on hosts with swiftly, the core swift tests. A failing gate leaves needs_review with the output tail.\n- A reaper goroutine checks active tmux sessions every N minutes and flags needs_review when a session is gone, or idle beyond a configurable timeout (tmux #{session_activity}), freeing the slot.\n- Flags in cmd/claudio-runner/main.go.\n\nKeep the orchestrate path in runner.go untouched; plan 5 rewrites it next. Tests: go vet ./... && go test -race ./... using the existing fake git/tmux tests.\n\nUse the writing-plans skill to write the plan, save it to docs/superpowers/plans/2026-12-21-m8-runner-hardening.md, commit it, and do not execute it.\n\nRUNNER RULES: commit and leave a clean tree. Do not call orchestrate_project or orchestrate_app. Skip the Execution Handoff. Do not merge or deploy.\n\nHandoff: call complete_task with a summary of the gate contract (.claudio/check), the reaper rules, the flags and the task count."
+    },
+    {
+      "client_id": "exec-9",
+      "kind": "execute",
+      "plan_client_id": "plan-9",
+      "title": "Execute plan 9: runner test gate and stuck-session detection",
+      "estimated_context_pct": 30,
+      "standalone_value": "Runner refuses to merge red branches and frees slots held by dead or idle sessions.",
+      "prompt": "Execute docs/superpowers/plans/2026-12-21-m8-runner-hardening.md using the subagent-driven-development skill. You own internal/runner/git.go, the merge and reaper parts of internal/runner/runner.go, internal/runner/runner_test.go, internal/runner/git_test.go, cmd/claudio-runner/main.go and the new .claudio/check. Do not touch handleOrchestrate.\n\nMain must stay green: go vet ./... && go test -race ./..., and ./.claudio/check must pass on main.\n\nBOOTSTRAP: the running PC runner keeps its old binary until the deploy task, so this gate is not active for this project's own merges. Do not restart it.\n\nRUNNER RULES: you run inside today's claudio-runner worktree, and the runner merges into main after complete_task. Do NOT run finishing-a-development-branch. Do not merge, push, deploy or call orchestrate_project or orchestrate_app. Commit everything and leave git status clean.\n\nHandoff: call complete_task with a summary of the .claudio/check contract, the reaper behavior, the new flags and the test results."
+    },
+    {
+      "client_id": "plan-10",
+      "kind": "plan",
+      "plan_client_id": "plan-10",
+      "title": "Write plan 10: runner-aware skills and PC runner pane",
+      "estimated_context_pct": 15,
+      "standalone_value": "Plan for the skill guards and making the PC runner permanent.",
+      "prompt": "Write implementation plan 10 of M8. Spec: docs/superpowers/specs/2026-12-21-orchestrator-pipeline-gaps.md, gap 4 (skills conflict; fix via CLAUDIO_TASK_ID), gap 3 (orchestrator called only from brainstorming after Plannotator approval; writing-plans inside a task writes only its part, saves to the given path, commits, calls complete_task, with no orchestrate call and no Execution Handoff) and gap 2 (runner on the PC).\n\nFiles, all OUTSIDE the claudio repo:\n- ~/c/agents-configs/skills/brainstorming/SKILL.md: call orchestrate_app({app, document_path}) once the spec is approved; the job means an approved spec.\n- ~/c/agents-configs/skills/writing-plans/SKILL.md: remove the orchestrate_project call; add in-task mode when CLAUDIO_TASK_ID is set.\n- ~/c/agents-configs/skills/finishing-a-development-branch/SKILL.md: when CLAUDIO_TASK_ID is set, only verify tests and commit, then call complete_task; no merge, deploy or worktree cleanup.\n- ~/c/agents-configs/skills/subagent-driven-development/SKILL.md: final step defers to the above.\n- ~/c/server/after-reboot.linux.sh: replace the stale 'claudio / CloudCLI' block (127.0.0.1:3040, ./serve) with an idempotent claudio-runner pane in the GPU session, titled 'runner' and added to the awk keep-list; or give it its own session, and justify the choice.\n- Steps to stop the stray PC claudio-server on 127.0.0.1:4610 (pid 770600 at spec time; find it by port).\n\nUse the writing-plans skill to write the plan, save it to docs/superpowers/plans/2026-12-21-m8-unattended-skills-pc-runner.md in the claudio repo, commit it, and do not execute it.\n\nRUNNER RULES: commit and leave a clean tree. Do not call orchestrate_project or orchestrate_app. Skip the Execution Handoff. Do not merge or deploy.\n\nHandoff: call complete_task with a summary of each skill change, the pane design and the task count."
+    },
+    {
+      "client_id": "exec-10",
+      "kind": "execute",
+      "plan_client_id": "plan-10",
+      "title": "Execute plan 10: runner-aware skills and PC runner pane",
+      "estimated_context_pct": 20,
+      "standalone_value": "Skills stop racing the runner; the PC starts claudio-runner at boot; the stray PC server is gone.",
+      "prompt": "Execute docs/superpowers/plans/2026-12-21-m8-unattended-skills-pc-runner.md using the subagent-driven-development skill. This task edits OTHER repos directly: commit the skill edits on main in ~/c/agents-configs and the script edit on main in ~/c/server, where git-sync pushes them. Your claudio worktree may have no changes, or just a docs note; an empty branch is fine.\n\nVerify: bash -n ~/c/server/after-reboot.linux.sh; grep shows no orchestrate_project call left in writing-plans; the brainstorming skill calls orchestrate_app. Stop the stray PC claudio-server on 127.0.0.1:4610 (check with ss -ltnp). Do NOT kill or restart the claudio-runner that is running this task, and do not re-run after-reboot.linux.sh now; the deploy task does that.\n\nRUNNER RULES: you run inside today's claudio-runner worktree, and the runner merges into main after complete_task. Do NOT run finishing-a-development-branch. Do not call orchestrate_project or orchestrate_app. Leave every repo you touched clean.\n\nHandoff: call complete_task with a summary of the commits made in agents-configs and server (hashes), the stray server that was stopped, and how the runner pane starts."
+    },
+    {
+      "client_id": "deploy",
+      "kind": "deploy",
+      "plan_client_id": null,
+      "title": "Integrate, deploy, notify (M8)",
+      "estimated_context_pct": 20,
+      "standalone_value": "M8 is live: server on the macmini, new runner on the PC, new iOS build, user notified.",
+      "prompt": "Final integrate/deploy/notify task for M8 (spec docs/superpowers/specs/2026-12-21-orchestrator-pipeline-gaps.md). All execute tasks are merged into main.\n1) In the claudio repo on main: go vet ./... && go test -race ./... && ./.claudio/check; also cd ios && source ~/.local/share/swiftly/env.sh && CLAUDIO_CORE_ONLY=1 swift test && ~/c/claudio/ios/build.sh. Fix only trivial integration breaks, committed in this worktree; otherwise ask_question.\n2) PC: run ./activate in ~/c/claudio to rebuild claudio, claudio-proxy and claudio-runner. Re-run ~/c/server/after-reboot.linux.sh (or respawn the runner pane) so the NEW claudio-runner runs. Your own tmux session survives this, and Reconcile restores it.\n3) Macmini: confirm git-sync landed main (ssh macmini git -C ~/c/claudio log -1) and the server restarted. Set CLAUDIO_MAX_AGENTS if a non-default cap is wanted. Check curl -s http://192.168.1.1:4610/health, /api/apps, /api/orchestrate/jobs, and that legacy /api/projects still answers.\n4) The iOS app changed: run the deploy-ios skill to build on immunemac and install OTA.\n5) Mark Phase M8 done in docs/ROADMAP.md and list the follow-up of removing the legacy aliases (/api/projects, JSON `project`, orchestrate_project) once old clients are gone. Commit.\n6) Notify the user with the ntfy skill: what's new, and how to try it (add a task in an app; approve a spec in brainstorming and watch the plan/execute pairs appear; the queue view).\n\nRUNNER RULES: do NOT run finishing-a-development-branch or merge by hand; the runner merges this branch. Do not call orchestrate_project or orchestrate_app.\n\nHandoff: call complete_task with a summary of the versions deployed (commit hash, OTA tag), the check results, and the notification sent."
+    }
+  ],
+  "edges": [
+    {
+      "from_client_id": "plan-1",
+      "to_client_id": "exec-1",
+      "reason": "Executes plan 1."
+    },
+    {
+      "from_client_id": "plan-2",
+      "to_client_id": "exec-2",
+      "reason": "Executes plan 2."
+    },
+    {
+      "from_client_id": "plan-3",
+      "to_client_id": "exec-3",
+      "reason": "Executes plan 3."
+    },
+    {
+      "from_client_id": "plan-4",
+      "to_client_id": "exec-4",
+      "reason": "Executes plan 4."
+    },
+    {
+      "from_client_id": "plan-5",
+      "to_client_id": "exec-5",
+      "reason": "Executes plan 5."
+    },
+    {
+      "from_client_id": "plan-6",
+      "to_client_id": "exec-6",
+      "reason": "Executes plan 6."
+    },
+    {
+      "from_client_id": "plan-7",
+      "to_client_id": "exec-7",
+      "reason": "Executes plan 7."
+    },
+    {
+      "from_client_id": "plan-8",
+      "to_client_id": "exec-8",
+      "reason": "Executes plan 8."
+    },
+    {
+      "from_client_id": "plan-9",
+      "to_client_id": "exec-9",
+      "reason": "Executes plan 9."
+    },
+    {
+      "from_client_id": "plan-10",
+      "to_client_id": "exec-10",
+      "reason": "Executes plan 10."
+    },
+    {
+      "from_client_id": "plan-1",
+      "to_client_id": "plan-2",
+      "reason": "The Swift plan uses the route, JSON-field and type names that plan 1 decides."
+    },
+    {
+      "from_client_id": "exec-1",
+      "to_client_id": "plan-3",
+      "reason": "Plan 3's exact code targets the renamed (app) store, model and API."
+    },
+    {
+      "from_client_id": "exec-1",
+      "to_client_id": "plan-9",
+      "reason": "Plan 9's exact code targets the renamed runner.go and git.go."
+    },
+    {
+      "from_client_id": "exec-1",
+      "to_client_id": "exec-10",
+      "reason": "The skills call orchestrate_app, which exists only after exec-1's proxy lands."
+    },
+    {
+      "from_client_id": "plan-3",
+      "to_client_id": "plan-4",
+      "reason": "The orchestrator schema must emit plan 3's kind/plan_path/placement contract."
+    },
+    {
+      "from_client_id": "plan-3",
+      "to_client_id": "plan-5",
+      "reason": "Plan 5 changes CreateTask and the tasks schema, which plan 3 reshapes."
+    },
+    {
+      "from_client_id": "plan-9",
+      "to_client_id": "plan-5",
+      "reason": "Plan 5's background orchestrator edits runner.go on top of plan 9's changes."
+    },
+    {
+      "from_client_id": "plan-5",
+      "to_client_id": "plan-6",
+      "reason": "Placement is applied inside ApplySuggestions after plan 5's job lifecycle (FinishOrchestrateJob)."
+    },
+    {
+      "from_client_id": "plan-3",
+      "to_client_id": "plan-7",
+      "reason": "'Project done' notifications rely on plan 3's projects and the deploy kind."
+    },
+    {
+      "from_client_id": "plan-2",
+      "to_client_id": "plan-8",
+      "reason": "Written against the renamed Swift types and views."
+    },
+    {
+      "from_client_id": "plan-5",
+      "to_client_id": "plan-8",
+      "reason": "The queue view consumes plan 5's job endpoints; plan 3's projects JSON comes in through plan 5."
+    },
+    {
+      "from_client_id": "exec-3",
+      "to_client_id": "exec-4",
+      "reason": "Orchestrator parsing needs the merged model contract types."
+    },
+    {
+      "from_client_id": "exec-3",
+      "to_client_id": "exec-5",
+      "reason": "Both edit CreateTask and the schema in internal/store/tasks.go; running them in order avoids a needs_review merge conflict."
+    },
+    {
+      "from_client_id": "exec-9",
+      "to_client_id": "exec-5",
+      "reason": "Both edit internal/runner/runner.go; the background orchestrator builds on the hardened loop."
+    },
+    {
+      "from_client_id": "exec-5",
+      "to_client_id": "exec-6",
+      "reason": "Both edit ApplySuggestions; placement builds on the merged job finalization."
+    },
+    {
+      "from_client_id": "exec-3",
+      "to_client_id": "exec-7",
+      "reason": "Notifications read the project and kind fields from the merged schema."
+    },
+    {
+      "from_client_id": "exec-2",
+      "to_client_id": "exec-8",
+      "reason": "Edits the renamed Swift files (AppsView, AppGraph)."
+    },
+    {
+      "from_client_id": "exec-5",
+      "to_client_id": "exec-8",
+      "reason": "The queue view calls the merged /api/orchestrate/jobs endpoints."
+    },
+    {
+      "from_client_id": "exec-1",
+      "to_client_id": "deploy",
+      "reason": "The deploy ships all merged work."
+    },
+    {
+      "from_client_id": "exec-2",
+      "to_client_id": "deploy",
+      "reason": "The deploy ships all merged work."
+    },
+    {
+      "from_client_id": "exec-3",
+      "to_client_id": "deploy",
+      "reason": "The deploy ships all merged work."
+    },
+    {
+      "from_client_id": "exec-4",
+      "to_client_id": "deploy",
+      "reason": "The deploy ships all merged work."
+    },
+    {
+      "from_client_id": "exec-5",
+      "to_client_id": "deploy",
+      "reason": "The deploy ships all merged work."
+    },
+    {
+      "from_client_id": "exec-6",
+      "to_client_id": "deploy",
+      "reason": "The deploy ships all merged work."
+    },
+    {
+      "from_client_id": "exec-7",
+      "to_client_id": "deploy",
+      "reason": "The deploy ships all merged work."
+    },
+    {
+      "from_client_id": "exec-8",
+      "to_client_id": "deploy",
+      "reason": "The deploy ships all merged work."
+    },
+    {
+      "from_client_id": "exec-9",
+      "to_client_id": "deploy",
+      "reason": "The deploy ships all merged work."
+    },
+    {
+      "from_client_id": "exec-10",
+      "to_client_id": "deploy",
+      "reason": "The deploy restarts the runner through the new after-reboot pane."
+    }
+  ]
+}
