@@ -23,6 +23,9 @@ import (
 type Notifier interface {
 	NotifyCreated(ctx context.Context, created []model.Question, openCount int)
 	NotifyBadge(ctx context.Context, openCount int)
+	// NotifyTask reports a task event (model.TaskEvent*): a task that needs review, a merge
+	// that failed, or a merged deploy task, which means its project is live.
+	NotifyTask(ctx context.Context, task model.Task, event string)
 }
 
 // Server holds the handlers' dependencies.

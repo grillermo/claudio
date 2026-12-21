@@ -170,6 +170,12 @@ func TestListOpen(t *testing.T) {
 type fakeNotifier struct {
 	created chan int
 	badges  chan int
+	tasks   chan taskNote // nil: task pushes are dropped
+}
+
+type taskNote struct {
+	task  model.Task
+	event string
 }
 
 func (f *fakeNotifier) NotifyCreated(_ context.Context, created []model.Question, openCount int) {
@@ -178,6 +184,12 @@ func (f *fakeNotifier) NotifyCreated(_ context.Context, created []model.Question
 
 func (f *fakeNotifier) NotifyBadge(_ context.Context, openCount int) {
 	f.badges <- openCount
+}
+
+func (f *fakeNotifier) NotifyTask(_ context.Context, task model.Task, event string) {
+	if f.tasks != nil {
+		f.tasks <- taskNote{task, event}
+	}
 }
 
 func TestRegisterAndDeleteDevice(t *testing.T) {

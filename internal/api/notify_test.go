@@ -1,0 +1,123 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"claudio/internal/hub"
+	"claudio/internal/model"
+	"claudio/internal/store"
+)
+
+func TestTaskEvent(t *testing.T) {
+	task := func(status, kind string) model.Task { return model.Task{Status: status, Kind: kind} }
+	const (
+		running    = model.TaskStatusRunning
+		completing = model.TaskStatusCompleting
+		review     = model.TaskStatusNeedsReview
+		done       = model.TaskStatusDone
+		plain      = model.TaskKindTask
+		deploy     = model.TaskKindDeploy
+	)
+	cases := []struct {
+		name          string
+		before, after model.Task
+		want          string
+	}{
+		{"session gone or idle", task(running, plain), task(review, plain), model.TaskEventNeedsReview},
+		{"merge failed", task(completing, plain), task(review, plain), model.TaskEventMergeFailed},
+		{"deploy merged", task(completing, deploy), task(done, deploy), model.TaskEventProjectDone},
+		{"task merged", task(completing, plain), task(done, plain), ""},
+		{"completed", task(running, plain), task(completing, plain), ""},
+		{"completed after review", task(review, deploy), task(completing, deploy), ""},
+		{"already in review", task(review, plain), task(review, plain), ""},
+		{"already done", task(done, deploy), task(done, deploy), ""},
+	}
+	for _, c := range cases {
+		if got := taskEvent(c.before, c.after); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// startTask creates a task of the given kind and takes it to running, as the runner does.
+func startTask(t *testing.T, url, kind string) model.Task {
+	t.Helper()
+	r := post(t, url+"/api/tasks", model.CreateTaskRequest{App: "claudio", Kind: kind, Title: kind + " work", Prompt: "do it"})
+	var task model.Task
+	json.NewDecoder(r.Body).Decode(&task)
+	r.Body.Close()
+	queued := model.TaskStatusQueued
+	doReq(t, http.MethodPatch, fmt.Sprintf("%s/api/tasks/%d", url, task.ID), model.UpdateTaskRequest{Status: &queued}).Body.Close()
+	c := post(t, fmt.Sprintf("%s/api/tasks/%d/claim", url, task.ID), model.ClaimRequest{RunnerMachine: "pc", TmuxSession: "s"})
+	c.Body.Close()
+	if c.StatusCode != 200 {
+		t.Fatalf("claim: %d", c.StatusCode)
+	}
+	return task
+}
+
+func TestCompleteAndMergedNotifyTaskEvents(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "notify.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	n := &fakeNotifier{tasks: make(chan taskNote, 8)}
+	srv := httptest.NewServer((&Server{Store: st, Hub: hub.New(), Notifier: n, MaxWait: 5 * time.Second}).Handler())
+	t.Cleanup(srv.Close)
+	step := func(task model.Task, endpoint string, body any) {
+		t.Helper()
+		r := post(t, fmt.Sprintf("%s/api/tasks/%d/%s", srv.URL, task.ID, endpoint), body)
+		r.Body.Close()
+		if r.StatusCode != 200 {
+			t.Fatalf("%s #%d: %d", endpoint, task.ID, r.StatusCode)
+		}
+	}
+
+	// A session that dies: the runner flags the running task.
+	stuck := startTask(t, srv.URL, model.TaskKindTask)
+	step(stuck, "merged", model.MergedRequest{OK: false, Error: "tmux session gone"})
+	// A task whose merge fails, then is fixed and merges: only the failure is pushed.
+	conflict := startTask(t, srv.URL, model.TaskKindTask)
+	step(conflict, "complete", model.CompleteRequest{Summary: "built it"})
+	step(conflict, "merged", model.MergedRequest{OK: false, Error: "conflict"})
+	step(conflict, "complete", model.CompleteRequest{Summary: "fixed it"})
+	step(conflict, "merged", model.MergedRequest{OK: true})
+	// The deploy task merges: its project is live.
+	deploy := startTask(t, srv.URL, model.TaskKindDeploy)
+	step(deploy, "complete", model.CompleteRequest{Summary: "New: task pushes. Try: break a merge."})
+	step(deploy, "merged", model.MergedRequest{OK: true})
+
+	got := map[string]taskNote{}
+	for len(got) < 3 {
+		select {
+		case note := <-n.tasks:
+			if _, dup := got[note.event]; dup {
+				t.Fatalf("%s pushed twice", note.event)
+			}
+			got[note.event] = note
+		case <-time.After(time.Second):
+			t.Fatalf("want 3 task pushes, got %+v", got)
+		}
+	}
+	if note := got[model.TaskEventNeedsReview]; note.task.ID != stuck.ID || note.task.Error != "tmux session gone" {
+		t.Fatalf("needs_review: %+v", note)
+	}
+	if note := got[model.TaskEventMergeFailed]; note.task.ID != conflict.ID || note.task.Error != "conflict" {
+		t.Fatalf("merge_failed: %+v", note)
+	}
+	if note := got[model.TaskEventProjectDone]; note.task.ID != deploy.ID || note.task.Summary != "New: task pushes. Try: break a merge." {
+		t.Fatalf("project_done: %+v", note)
+	}
+	select {
+	case note := <-n.tasks:
+		t.Fatalf("unexpected push %+v", note)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
