@@ -52,15 +52,13 @@ struct APIClient: Sendable {
     }
 
     func apps() async throws -> [AppSummary] {
-        let (data, response) = try await URLSession.shared.data(from: baseURL.appending(path: "api/apps"))
+        let (data, response) = try await URLSession.shared.data(from: APIRoutes.apps(baseURL))
         try check(response, data)
         return try JSON.decoder.decode([AppSummary].self, from: data)
     }
 
     func appGraph(app: String) async throws -> AppGraph {
-        let (data, response) = try await URLSession.shared.data(
-            from: baseURL.appending(path: "api/apps").appending(component: app).appending(path: "graph")
-        )
+        let (data, response) = try await URLSession.shared.data(from: APIRoutes.appGraph(baseURL, app: app))
         try check(response, data)
         return try JSON.decoder.decode(AppGraph.self, from: data)
     }
@@ -96,7 +94,7 @@ struct APIClient: Sendable {
     }
 
     func orchestrate(app: String) async throws {
-        var req = URLRequest(url: baseURL.appending(path: "api/apps").appending(component: app).appending(path: "orchestrate"))
+        var req = URLRequest(url: APIRoutes.orchestrate(baseURL, app: app))
         req.httpMethod = "POST"
         let (data, response) = try await URLSession.shared.data(for: req)
         try check(response, data)

@@ -1,0 +1,21 @@
+import Foundation
+import Testing
+import ClaudioCore
+
+@Test func appRoutesLiveUnderApiApps() throws {
+    let base = try #require(URL(string: "http://192.168.1.1:4610"))
+    #expect(APIRoutes.apps(base).absoluteString == "http://192.168.1.1:4610/api/apps")
+    #expect(APIRoutes.appGraph(base, app: "claudio").absoluteString == "http://192.168.1.1:4610/api/apps/claudio/graph")
+    #expect(APIRoutes.orchestrate(base, app: "claudio").absoluteString == "http://192.168.1.1:4610/api/apps/claudio/orchestrate")
+}
+
+@Test func appRoutesIgnoreATrailingSlashOnTheServerURL() throws {
+    let base = try #require(URL(string: "http://192.168.1.1:4610/"))
+    #expect(APIRoutes.appGraph(base, app: "claudio").absoluteString == "http://192.168.1.1:4610/api/apps/claudio/graph")
+}
+
+@Test func appRoutesEscapeTheAppName() throws {
+    let base = try #require(URL(string: "http://192.168.1.1:4610"))
+    #expect(APIRoutes.appGraph(base, app: "my app").absoluteString == "http://192.168.1.1:4610/api/apps/my%20app/graph")
+    #expect(APIRoutes.orchestrate(base, app: "a/b").absoluteString == "http://192.168.1.1:4610/api/apps/a%2Fb/orchestrate")
+}
