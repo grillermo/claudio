@@ -186,17 +186,25 @@ func (s *Store) RetryOrchestrateJob(id int64) (model.OrchestrateJob, error) {
 	if err != nil {
 		return model.OrchestrateJob{}, err
 	}
-	if job.Status != model.OrchestrateFailed {
-		return job, ErrJobNotFailed
-	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return model.OrchestrateJob{}, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`UPDATE orchestrate_jobs SET status='queued', claimed_by='', claimed_at=NULL, lease_until=NULL,
-		error='', finished_at=NULL WHERE id=?`, id); err != nil {
+	res, err := tx.Exec(`UPDATE orchestrate_jobs SET status='queued', claimed_by='', claimed_at=NULL, lease_until=NULL,
+		error='', finished_at=NULL WHERE id=? AND status='failed'`, id)
+	if err != nil {
 		return model.OrchestrateJob{}, err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return model.OrchestrateJob{}, err
+	} else if n == 0 {
+		tx.Rollback()
+		current, gerr := s.GetOrchestrateJob(id)
+		if gerr != nil {
+			return model.OrchestrateJob{}, gerr
+		}
+		return current, ErrJobNotFailed
 	}
 	if _, err := tx.Exec(`UPDATE tasks SET orchestrator_needed=1, orchestrator_error=''
 		WHERE app=? AND status='draft' AND orchestrator_error != ''`, job.App); err != nil {
