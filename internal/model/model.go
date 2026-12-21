@@ -65,10 +65,12 @@ type AskRequest struct {
 
 // Event is pushed to app clients over the WebSocket.
 type Event struct {
-	Type       string      `json:"type"` // question.{created,updated}, task.{created,updated}, dependency.{created,deleted}
+	Type       string      `json:"type"` // question.{created,updated}, task.{created,updated}, dependency.{created,deleted}, orchestrate.{queued,updated}
 	Question   *Question   `json:"question,omitempty"`
 	Task       *Task       `json:"task,omitempty"`
 	Dependency *Dependency `json:"dependency,omitempty"`
+	// OrchestrateJob is set on orchestrate.queued and orchestrate.updated.
+	OrchestrateJob *OrchestrateJob `json:"orchestrate_job,omitempty"`
 }
 
 const (
@@ -251,14 +253,58 @@ type OrchestrateRequest struct {
 	Summary      string `json:"summary,omitempty"`
 }
 
-// OrchestrateJob is a queued orchestrator run for claudio-runner.
+// Orchestrate job statuses: queued, then running once a runner claims it (with a lease),
+// then done or failed.
+const (
+	OrchestrateQueued  = "queued"
+	OrchestrateRunning = "running"
+	OrchestrateDone    = "done"
+	OrchestrateFailed  = "failed"
+)
+
+// OrchestrateJob is one orchestrator pass in the server's queue, shared by every app.
 type OrchestrateJob struct {
-	ID            int64     `json:"id"`
-	App           string    `json:"app"`
-	LegacyProject string    `json:"project,omitempty"` // old name of App; see compat.go
-	DocumentPath  string    `json:"document_path,omitempty"`
-	Summary       string    `json:"summary,omitempty"`
-	CreatedAt     time.Time `json:"created_at"`
+	ID            int64      `json:"id"`
+	App           string     `json:"app"`
+	LegacyProject string     `json:"project,omitempty"` // old name of App; see compat.go
+	DocumentPath  string     `json:"document_path,omitempty"`
+	Summary       string     `json:"summary,omitempty"`
+	Status        string     `json:"status"`
+	ClaimedBy     string     `json:"claimed_by,omitempty"`
+	ClaimedAt     *time.Time `json:"claimed_at,omitempty"`
+	LeaseUntil    *time.Time `json:"lease_until,omitempty"`
+	Error         string     `json:"error,omitempty"`
+	FinishedAt    *time.Time `json:"finished_at,omitempty"`
+	CreatedAt     time.Time  `json:"created_at"`
+}
+
+// AgentLoad is what counts against the server's cap on running agents: every task session
+// that is running (waiting_for_answer included) plus 1 while an orchestrate job is claimed.
+type AgentLoad struct {
+	Running       int  `json:"running"`
+	Orchestrating bool `json:"orchestrating"`
+	Max           int  `json:"max"`
+}
+
+// Used is the number of agents counted against Max.
+func (l AgentLoad) Used() int {
+	if l.Orchestrating {
+		return l.Running + 1
+	}
+	return l.Running
+}
+
+// CanOrchestrate reports whether an orchestrate job may be handed out: none is claimed and
+// a slot is free.
+func (l AgentLoad) CanOrchestrate() bool { return !l.Orchestrating && l.Used() < l.Max }
+
+// CanRun reports whether another task session may start.
+func (l AgentLoad) CanRun() bool { return l.Used() < l.Max }
+
+// OrchestrateQueue is the body of GET /api/orchestrate/jobs.
+type OrchestrateQueue struct {
+	Jobs []OrchestrateJob `json:"jobs"`
+	Load AgentLoad        `json:"load"`
 }
 
 // SuggestedTask is a new draft task created by the orchestrator when splitting a plan/prompt.
