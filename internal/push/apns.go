@@ -181,7 +181,7 @@ func orDefault(s, def string) string {
 // truncate cuts s so that its JSON encoding takes at most max bytes, on a rune boundary,
 // ending in "…" when it cuts. Counting encoded bytes matters: json.Marshal writes <, >, &
 // and control characters as 6 bytes, and quotes, backslashes and newlines as 2. Invalid
-// UTF-8 is replaced with U+FFFD first. Work is linear in max, not in len(s).
+// UTF-8 is replaced with U+FFFD first.
 func truncate(s string, max int) string {
 	s = strings.ToValidUTF8(s, "\uFFFD")
 	budget := max - jsonLen('…') // where the cut must stop to leave room for the ellipsis
