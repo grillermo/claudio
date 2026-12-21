@@ -14,7 +14,7 @@ import (
 	"claudio/internal/model"
 )
 
-const orchestratorSystemPrompt = `You are Claudio's dependency orchestrator. Analyze the project's current task/question graph and any attached spec or implementation plan, then return structured JSON describing newly decomposed draft tasks, title improvements for untitled draft tasks, and minimal acyclic dependency edges.
+const orchestratorSystemPrompt = `You are Claudio's dependency orchestrator. Analyze the app's current task/question graph and any attached spec or implementation plan, then return structured JSON describing newly decomposed draft tasks, title improvements for untitled draft tasks, and minimal acyclic dependency edges.
 
 Rules:
 1. Primary responsibility — protect the context window (prevails when in doubt): Target <=50% of an implementing agent's context window per task. Split any oversized prompt, spec, or plan into smaller dependent draft tasks (set replace_task_id when subdividing an existing oversized draft task).
@@ -120,7 +120,7 @@ func buildOrchestratorPrompt(repoDir string, graph model.AppGraph, job model.Orc
 	if err != nil {
 		return "", err
 	}
-	b.WriteString("\n\n## Current Project Graph (JSON)\n```json\n")
+	b.WriteString("\n\n## Current App Graph (JSON)\n```json\n")
 	b.Write(gJSON)
 	b.WriteString("\n```\n")
 

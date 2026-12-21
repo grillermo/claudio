@@ -20,9 +20,9 @@ func TestClientEndpoints(t *testing.T) {
 			json.NewEncoder(w).Encode(model.RunnerWork{Kind: "none"})
 		case "/api/tasks":
 			json.NewEncoder(w).Encode([]model.Task{{ID: 3, Status: "running", TmuxSession: "claude-3"}})
-		case "/api/projects/claudio/graph":
+		case "/api/apps/claudio/graph":
 			json.NewEncoder(w).Encode(model.AppGraph{App: "claudio"})
-		case "/api/projects/claudio/suggestions":
+		case "/api/apps/claudio/suggestions":
 			json.NewEncoder(w).Encode(map[string]any{"tasks": []any{}, "dependencies": []any{}})
 		case "/api/tasks/3/claim":
 			json.NewEncoder(w).Encode(model.Task{ID: 3, Status: "running"})

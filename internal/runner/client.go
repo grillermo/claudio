@@ -56,14 +56,14 @@ func (c *Client) ListRunningTasks(ctx context.Context, runnerMachine string) ([]
 	return out, err
 }
 
-func (c *Client) AppGraph(ctx context.Context, project string) (model.AppGraph, error) {
+func (c *Client) AppGraph(ctx context.Context, app string) (model.AppGraph, error) {
 	var out model.AppGraph
-	err := c.doJSON(ctx, http.MethodGet, "/api/projects/"+url.PathEscape(project)+"/graph", nil, &out)
+	err := c.doJSON(ctx, http.MethodGet, "/api/apps/"+url.PathEscape(app)+"/graph", nil, &out)
 	return out, err
 }
 
-func (c *Client) PostSuggestions(ctx context.Context, project string, req model.SuggestionsRequest) error {
-	return c.doJSON(ctx, http.MethodPost, "/api/projects/"+url.PathEscape(project)+"/suggestions", req, nil)
+func (c *Client) PostSuggestions(ctx context.Context, app string, req model.SuggestionsRequest) error {
+	return c.doJSON(ctx, http.MethodPost, "/api/apps/"+url.PathEscape(app)+"/suggestions", req, nil)
 }
 
 func (c *Client) ClaimTask(ctx context.Context, id int64, req model.ClaimRequest) (model.Task, error) {

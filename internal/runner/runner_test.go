@@ -30,13 +30,13 @@ func newTestAPI(t *testing.T) (*store.Store, *httptest.Server) {
 
 func TestComposeTaskPromptIncludesUpstreamContext(t *testing.T) {
 	task := model.Task{ID: 5, Title: "Frontend", Prompt: "Build the view."}
-	upTasks := []model.Task{{ID: 2, Title: "Backend", Summary: "Added /api/projects"}}
+	upTasks := []model.Task{{ID: 2, Title: "Backend", Summary: "Added /api/apps"}}
 	upQs := []model.Question{{
 		ID: 9, Header: "Theme", Question: "Light or dark?",
 		Answer: &model.Answer{Selected: []string{"Dark"}, Note: "OLED"},
 	}}
 	p := ComposeTaskPrompt(task, upTasks, upQs)
-	for _, want := range []string{"Build the view.", "Upstream Context", "Backend", "Added /api/projects", "Light or dark?", "Dark", "OLED"} {
+	for _, want := range []string{"Build the view.", "Upstream Context", "Backend", "Added /api/apps", "Light or dark?", "Dark", "OLED"} {
 		if !strings.Contains(p, want) {
 			t.Fatalf("missing %q in prompt:\n%s", want, p)
 		}

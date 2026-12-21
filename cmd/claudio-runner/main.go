@@ -2,6 +2,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"flag"
 	"log"
@@ -25,16 +26,12 @@ func main() {
 			defaultSlots = n
 		}
 	}
-	defaultAppsDir := os.Getenv("CLAUDIO_PROJECTS_DIR")
-	if defaultAppsDir == "" {
-		home, _ := os.UserHomeDir()
-		defaultAppsDir = filepath.Join(home, "c")
-	}
+	home, _ := os.UserHomeDir()
 	host, _ := os.Hostname()
 
 	serverURL := flag.String("url", defaultURL, "claudio-server base URL")
 	slots := flag.Int("slots", defaultSlots, "maximum concurrent running tasks")
-	appsDir := flag.String("projects-dir", defaultAppsDir, "directory containing <project> repos")
+	appsDir := appsDirFlag(flag.CommandLine, os.Getenv, home)
 	machine := flag.String("machine", host, "runner machine name")
 	clautoBin := flag.String("clauto", "clauto", "path to clauto executable")
 	clautonBin := flag.String("clauton", "clauton", "path to clauton executable")
@@ -52,8 +49,17 @@ func main() {
 		Slots:        *slots,
 		ClautonBin:   *clautonBin,
 	}
-	log.Printf("claudio-runner starting: machine=%s slots=%d projects=%s server=%s", *machine, *slots, *appsDir, *serverURL)
+	log.Printf("claudio-runner starting: machine=%s slots=%d apps=%s server=%s", *machine, *slots, *appsDir, *serverURL)
 	if err := r.Run(ctx); err != nil && ctx.Err() == nil {
 		log.Fatalf("claudio-runner exited: %v", err)
 	}
+}
+
+// appsDirFlag defines -apps-dir and its old name -projects-dir on fs, both setting the
+// returned value. The default is $CLAUDIO_APPS_DIR, then its old name, then <home>/c.
+func appsDirFlag(fs *flag.FlagSet, getenv func(string) string, home string) *string {
+	def := cmp.Or(getenv("CLAUDIO_APPS_DIR"), getenv("CLAUDIO_PROJECTS_DIR"), filepath.Join(home, "c"))
+	dir := fs.String("apps-dir", def, "directory containing <app> repos")
+	fs.StringVar(dir, "projects-dir", def, "deprecated: old name of -apps-dir")
+	return dir
 }
