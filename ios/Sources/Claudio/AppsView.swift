@@ -33,6 +33,13 @@ struct AppsView: View {
             try? await store.refresh()
         }
         .toolbar {
+            ToolbarItem(placement: .navigation) {
+                NavigationLink {
+                    OrchestratorQueueView()
+                } label: {
+                    Label("Orchestrator Queue", systemImage: "list.bullet.rectangle")
+                }
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     showingAddTask = true
