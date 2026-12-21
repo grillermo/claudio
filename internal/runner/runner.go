@@ -1,0 +1,271 @@
+package runner
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"claudio/internal/model"
+)
+
+// Runner polls claudio-server and executes orchestrate, run, and merge jobs.
+type Runner struct {
+	Client       *Client
+	Orchestrator *Orchestrator
+	ProjectsDir  string // e.g. ~/c
+	Machine      string
+	Slots        int
+	ClautonBin   string
+	TmuxBin      string
+	PollTimeoutS int
+
+	mu     sync.Mutex
+	active map[int64]string // taskID -> tmux_session
+}
+
+func (r *Runner) init() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.active == nil {
+		r.active = map[int64]string{}
+	}
+	if r.Slots <= 0 {
+		r.Slots = 3
+	}
+	if r.PollTimeoutS <= 0 {
+		r.PollTimeoutS = 30
+	}
+	if r.ClautonBin == "" {
+		r.ClautonBin = "clauton"
+	}
+	if r.TmuxBin == "" {
+		r.TmuxBin = "tmux"
+	}
+	if r.Orchestrator == nil {
+		r.Orchestrator = &Orchestrator{}
+	}
+}
+
+// ActiveSlots returns the current number of occupied execution slots.
+func (r *Runner) ActiveSlots() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.active)
+}
+
+// Reconcile checks tmux for all running tasks owned by this runner machine.
+// Live sessions are restored into the slot map; missing sessions are flagged needs_review.
+func (r *Runner) Reconcile(ctx context.Context) error {
+	r.init()
+	tasks, err := r.Client.ListRunningTasks(ctx, r.Machine)
+	if err != nil {
+		return err
+	}
+	for _, t := range tasks {
+		if t.TmuxSession != "" && r.tmuxHasSession(ctx, t.TmuxSession) {
+			r.mu.Lock()
+			r.active[t.ID] = t.TmuxSession
+			r.mu.Unlock()
+			continue
+		}
+		log.Printf("reconcile: task #%d (%s) tmux session %q missing -> needs_review", t.ID, t.Title, t.TmuxSession)
+		_, _ = r.Client.MarkMerged(ctx, t.ID, model.MergedRequest{
+			OK:    false,
+			Error: fmt.Sprintf("tmux session %q not found on runner startup", t.TmuxSession),
+		})
+	}
+	return nil
+}
+
+// Run loops until ctx is cancelled.
+func (r *Runner) Run(ctx context.Context) error {
+	r.init()
+	if err := r.Reconcile(ctx); err != nil {
+		log.Printf("reconcile warning: %v", err)
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := r.Step(ctx); err != nil {
+			log.Printf("runner step error: %v", err)
+			select {
+			case <-time.After(3 * time.Second):
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+	}
+}
+
+// Step fetches one work item from /api/runner/next and handles it.
+func (r *Runner) Step(ctx context.Context) error {
+	r.init()
+	canRun := r.ActiveSlots() < r.Slots
+	work, err := r.Client.NextWork(ctx, canRun, r.PollTimeoutS)
+	if err != nil {
+		return err
+	}
+	switch work.Kind {
+	case "none", "":
+		return nil
+	case "merge":
+		if work.Task != nil {
+			return r.handleMerge(ctx, *work.Task)
+		}
+	case "orchestrate":
+		if work.OrchestrateJob != nil {
+			return r.handleOrchestrate(ctx, *work.OrchestrateJob)
+		}
+	case "run":
+		if work.Task != nil {
+			return r.handleRun(ctx, *work.Task, work.UpstreamTasks, work.UpstreamQs)
+		}
+	}
+	return nil
+}
+
+func (r *Runner) handleOrchestrate(ctx context.Context, job model.OrchestrateJob) error {
+	graph, err := r.Client.ProjectGraph(ctx, job.Project)
+	if err != nil {
+		return err
+	}
+	repoDir := filepath.Join(r.ProjectsDir, job.Project)
+	suggestions, err := r.Orchestrator.Run(ctx, repoDir, graph, job)
+	if err != nil {
+		log.Printf("orchestrate %s failed: %v", job.Project, err)
+		return r.Client.PostSuggestions(ctx, job.Project, model.SuggestionsRequest{
+			JobID: job.ID,
+			Error: err.Error(),
+		})
+	}
+	return r.Client.PostSuggestions(ctx, job.Project, suggestions)
+}
+
+func (r *Runner) handleRun(ctx context.Context, task model.Task, upTasks []model.Task, upQs []model.Question) error {
+	repoDir := filepath.Join(r.ProjectsDir, task.Project)
+	wtPath, branch, err := PrepareWorktree(ctx, repoDir, task.ID)
+	if err != nil {
+		_, _ = r.Client.MarkMerged(ctx, task.ID, model.MergedRequest{OK: false, Error: err.Error()})
+		return err
+	}
+	prompt := ComposeTaskPrompt(task, upTasks, upQs)
+	session, err := r.launchClauton(ctx, wtPath, task.ID, prompt)
+	if err != nil {
+		_, _ = r.Client.MarkMerged(ctx, task.ID, model.MergedRequest{OK: false, Error: err.Error()})
+		return err
+	}
+	_, err = r.Client.ClaimTask(ctx, task.ID, model.ClaimRequest{
+		RunnerMachine: r.Machine,
+		WorktreePath:  wtPath,
+		Branch:        branch,
+		TmuxSession:   session,
+	})
+	if errors.Is(err, ErrConflict) {
+		r.tmuxKillSession(ctx, session)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	r.active[task.ID] = session
+	r.mu.Unlock()
+	return nil
+}
+
+func (r *Runner) handleMerge(ctx context.Context, task model.Task) error {
+	repoDir := filepath.Join(r.ProjectsDir, task.Project)
+	err := MergeAndCleanup(ctx, repoDir, task.WorktreePath, task.Branch)
+	if err != nil {
+		_, merr := r.Client.MarkMerged(ctx, task.ID, model.MergedRequest{OK: false, Error: err.Error()})
+		r.freeSlot(task.ID)
+		return merr
+	}
+	if task.TmuxSession != "" {
+		r.tmuxKillSession(ctx, task.TmuxSession)
+	}
+	_, merr := r.Client.MarkMerged(ctx, task.ID, model.MergedRequest{OK: true})
+	r.freeSlot(task.ID)
+	return merr
+}
+
+func (r *Runner) freeSlot(taskID int64) {
+	r.mu.Lock()
+	delete(r.active, taskID)
+	r.mu.Unlock()
+}
+
+func (r *Runner) launchClauton(ctx context.Context, worktreePath string, taskID int64, prompt string) (string, error) {
+	cmd := exec.CommandContext(ctx, r.ClautonBin,
+		"--unattended", "--detached",
+		"-e", fmt.Sprintf("CLAUDIO_TASK_ID=%d", taskID),
+		"--", prompt,
+	)
+	cmd.Dir = worktreePath
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("clauton failed: %v (stderr: %s)", err, strings.TrimSpace(stderr.String()))
+	}
+	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+	session := strings.TrimSpace(lines[len(lines)-1])
+	if session == "" {
+		return "", fmt.Errorf("clauton did not print a tmux session name")
+	}
+	return session, nil
+}
+
+func (r *Runner) tmuxHasSession(ctx context.Context, session string) bool {
+	return exec.CommandContext(ctx, r.TmuxBin, "has-session", "-t", "="+session).Run() == nil
+}
+
+func (r *Runner) tmuxKillSession(ctx context.Context, session string) {
+	_ = exec.CommandContext(ctx, r.TmuxBin, "kill-session", "-t", "="+session).Run()
+}
+
+// ComposeTaskPrompt appends an Upstream Context section with all upstream task summaries
+// and upstream question answers so the launched agent inherits prior decisions.
+func ComposeTaskPrompt(task model.Task, upTasks []model.Task, upQs []model.Question) string {
+	var b strings.Builder
+	b.WriteString(strings.TrimSpace(task.Prompt))
+	if len(upTasks) > 0 || len(upQs) > 0 {
+		b.WriteString("\n\n## Upstream Context\n")
+		for _, ut := range upTasks {
+			b.WriteString(fmt.Sprintf("- **Task #%d (%s):** ", ut.ID, ut.Title))
+			if ut.Summary != "" {
+				b.WriteString(ut.Summary)
+			} else {
+				b.WriteString("completed")
+			}
+			b.WriteString("\n")
+		}
+		for _, q := range upQs {
+			b.WriteString(fmt.Sprintf("- **Question #%d (%s):** %s → ", q.ID, q.Header, q.Question))
+			if q.Answer != nil {
+				var parts []string
+				if len(q.Answer.Selected) > 0 {
+					parts = append(parts, strings.Join(q.Answer.Selected, ", "))
+				}
+				if q.Answer.Text != "" {
+					parts = append(parts, q.Answer.Text)
+				}
+				if q.Answer.Note != "" {
+					parts = append(parts, "note: "+q.Answer.Note)
+				}
+				b.WriteString(strings.Join(parts, " — "))
+			}
+			b.WriteString("\n")
+		}
+	}
+	b.WriteString(fmt.Sprintf("\n\nWhen finished and all changes are committed, call `complete_task` (or run `claudio done --summary \"...\" %d`).\n", task.ID))
+	return b.String()
+}
