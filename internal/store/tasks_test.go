@@ -298,14 +298,14 @@ func TestApplySuggestionsDecomposesPlanAtomically(t *testing.T) {
 func TestOrchestrateSynthesisReplaceErrorAndListApps(t *testing.T) {
 	s, _ := newStore(t)
 
-	// Synthesized orchestrate job from draft task with orchestrator_needed=1.
+	// A new draft task queues a real job for its app.
 	orig, err := s.CreateTask(model.CreateTaskRequest{App: "claudio", Title: "Big task", Prompt: "split me"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	synth, err := s.NextOrchestrateJob()
-	if err != nil || synth == nil || synth.ID != 0 || synth.App != "claudio" {
-		t.Fatalf("expected synthesized job for claudio, got %+v, %v", synth, err)
+	job, err := s.NextOrchestrateJob()
+	if err != nil || job == nil || job.ID == 0 || job.App != "claudio" || job.Summary != placeTasksSummary {
+		t.Fatalf("expected a queued job for claudio, got %+v, %v", job, err)
 	}
 
 	// ApplySuggestions with ReplaceTaskID cancels original and creates replacements.

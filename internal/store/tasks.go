@@ -79,7 +79,10 @@ func (s *Store) migrateTasks() error {
 			return fmt.Errorf("add questions.task_id: %w", err)
 		}
 	}
-	return s.addTaskColumns()
+	if err := s.addTaskColumns(); err != nil {
+		return err
+	}
+	return s.addOrchestrateColumns()
 }
 
 // addTaskColumns adds the columns tasks gained with projects. New databases get them here
@@ -189,6 +192,9 @@ func (s *Store) CreateTask(req model.CreateTaskRequest) (model.Task, error) {
 		return model.Task{}, err
 	}
 	id, _ := res.LastInsertId()
+	if err := s.queueForApp(req.App); err != nil {
+		return model.Task{}, fmt.Errorf("queue orchestrator for task %d: %w", id, err)
+	}
 	return s.GetTask(id)
 }
 
@@ -536,49 +542,6 @@ func (s *Store) MarkMerged(id int64, req model.MergedRequest) (model.Task, error
 	return s.GetTask(id)
 }
 
-// QueueOrchestrate enqueues an explicit orchestrator run (e.g. from writing-plans or brainstorming).
-func (s *Store) QueueOrchestrate(app string, req model.OrchestrateRequest) (model.OrchestrateJob, error) {
-	app = strings.TrimSpace(app)
-	if app == "" {
-		return model.OrchestrateJob{}, fmt.Errorf("%w: app required", ErrInvalidTask)
-	}
-	now := s.Now().UnixMilli()
-	res, err := s.db.Exec(`INSERT INTO orchestrate_jobs(app, document_path, summary, created_at) VALUES(?,?,?,?)`,
-		app, req.DocumentPath, req.Summary, now)
-	if err != nil {
-		return model.OrchestrateJob{}, err
-	}
-	id, _ := res.LastInsertId()
-	return model.OrchestrateJob{
-		ID: id, App: app, DocumentPath: req.DocumentPath, Summary: req.Summary, CreatedAt: time.UnixMilli(now),
-	}, nil
-}
-
-// NextOrchestrateJob returns the oldest queued orchestrate_job, or synthesizes one for any app
-// with draft tasks that have orchestrator_needed=1.
-func (s *Store) NextOrchestrateJob() (*model.OrchestrateJob, error) {
-	var job model.OrchestrateJob
-	var created int64
-	err := s.db.QueryRow(`SELECT id, app, document_path, summary, created_at FROM orchestrate_jobs ORDER BY id ASC LIMIT 1`).
-		Scan(&job.ID, &job.App, &job.DocumentPath, &job.Summary, &created)
-	if err == nil {
-		job.CreatedAt = time.UnixMilli(created)
-		return &job, nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
-	}
-	var app string
-	err = s.db.QueryRow(`SELECT app FROM tasks WHERE status='draft' AND orchestrator_needed=1 ORDER BY id ASC LIMIT 1`).Scan(&app)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &model.OrchestrateJob{App: app, CreatedAt: s.Now()}, nil
-}
-
 // ApplySuggestions atomically saves newly decomposed draft tasks, optional title updates,
 // and non-cyclic orchestrator edges, then clears the orchestrator job/flag.
 func (s *Store) ApplySuggestions(app string, req model.SuggestionsRequest) ([]model.Task, []model.Dependency, error) {
@@ -586,7 +549,7 @@ func (s *Store) ApplySuggestions(app string, req model.SuggestionsRequest) ([]mo
 		_, _ = s.db.Exec(`UPDATE tasks SET orchestrator_needed=0, orchestrator_error=? WHERE app=? AND status='draft' AND orchestrator_needed=1`,
 			req.Error, app)
 		if req.JobID > 0 {
-			_, _ = s.db.Exec(`DELETE FROM orchestrate_jobs WHERE id=?`, req.JobID)
+			_, _ = s.FinishOrchestrateJob(req.JobID, req.Error)
 		}
 		return nil, nil, nil
 	}
@@ -638,7 +601,7 @@ func (s *Store) ApplySuggestions(app string, req model.SuggestionsRequest) ([]mo
 	}
 	_, _ = s.db.Exec(`UPDATE tasks SET orchestrator_needed=0, orchestrator_error='' WHERE app=? AND status='draft' AND orchestrator_needed=1`, app)
 	if req.JobID > 0 {
-		_, _ = s.db.Exec(`DELETE FROM orchestrate_jobs WHERE id=?`, req.JobID)
+		_, _ = s.FinishOrchestrateJob(req.JobID, "")
 	}
 	return createdTasks, createdEdges, nil
 }
