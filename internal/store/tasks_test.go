@@ -59,7 +59,7 @@ func TestDeleteDependencyAndValidation(t *testing.T) {
 
 	// Invalid CreateTask inputs.
 	if _, err := s.CreateTask(model.CreateTaskRequest{App: " ", Prompt: "x"}); !errors.Is(err, ErrInvalidTask) {
-		t.Fatalf("want ErrInvalidTask for empty project, got %v", err)
+		t.Fatalf("want ErrInvalidTask for empty app, got %v", err)
 	}
 	if _, err := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: ""}); !errors.Is(err, ErrInvalidTask) {
 		t.Fatalf("want ErrInvalidTask for empty prompt, got %v", err)
@@ -335,7 +335,7 @@ func TestOrchestrateSynthesisReplaceErrorAndListApps(t *testing.T) {
 		t.Fatalf("unexpected task after error suggestion: %+v", errTaskAfter)
 	}
 
-	// ListApps summarizes tasks and open questions per project.
+	// ListApps summarizes tasks and open questions per app.
 	queued := model.TaskStatusQueued
 	s.UpdateTask(created[0].ID, model.UpdateTaskRequest{Status: &queued})
 	s.ClaimTask(created[0].ID, model.ClaimRequest{RunnerMachine: "pc"})
@@ -345,12 +345,12 @@ func TestOrchestrateSynthesisReplaceErrorAndListApps(t *testing.T) {
 		Questions: []model.QuestionInput{{Question: "Wait?", Header: "W", Options: []model.Option{{Label: "Yes"}, {Label: "No"}}}},
 	})
 
-	projs, err := s.ListApps()
+	apps, err := s.ListApps()
 	if err != nil {
 		t.Fatal(err)
 	}
 	byName := map[string]model.AppSummary{}
-	for _, p := range projs {
+	for _, p := range apps {
 		byName[p.App] = p
 	}
 	if got := byName["claudio"]; got.Running != 1 || got.WaitingForAnswer != 1 || got.OpenQuestions != 1 {

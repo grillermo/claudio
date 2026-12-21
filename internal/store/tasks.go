@@ -20,7 +20,7 @@ var (
 const taskSchema = `
 CREATE TABLE IF NOT EXISTS tasks (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
-	project TEXT NOT NULL,
+	app TEXT NOT NULL,
 	title TEXT NOT NULL,
 	prompt TEXT NOT NULL,
 	status TEXT NOT NULL,
@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS tasks (
 	started_at INTEGER,
 	completed_at INTEGER
 );
-CREATE INDEX IF NOT EXISTS tasks_project_status ON tasks(project, status);
+CREATE INDEX IF NOT EXISTS tasks_app_status ON tasks(app, status);
 
 CREATE TABLE IF NOT EXISTS task_dependencies (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -52,7 +52,7 @@ CREATE INDEX IF NOT EXISTS task_deps_task ON task_dependencies(task_id);
 
 CREATE TABLE IF NOT EXISTS orchestrate_jobs (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
-	project TEXT NOT NULL,
+	app TEXT NOT NULL,
 	document_path TEXT NOT NULL DEFAULT '',
 	summary TEXT NOT NULL DEFAULT '',
 	created_at INTEGER NOT NULL
@@ -60,37 +60,73 @@ CREATE TABLE IF NOT EXISTS orchestrate_jobs (
 `
 
 func (s *Store) migrateTasks() error {
+	// First: taskSchema indexes tasks.app, which an old database does not have yet.
+	if err := s.renameProjectToApp(); err != nil {
+		return err
+	}
 	if _, err := s.db.Exec(taskSchema); err != nil {
 		return fmt.Errorf("task schema: %w", err)
 	}
-	var hasTaskID bool
-	rows, err := s.db.Query(`PRAGMA table_info(questions)`)
+	cols, err := s.columns("questions")
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var cid int
-		var name, typ string
-		var notnull int
-		var dflt sql.NullString
-		var pk int
-		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
-			return err
-		}
-		if name == "task_id" {
-			hasTaskID = true
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	if !hasTaskID {
+	if !cols["task_id"] {
 		if _, err := s.db.Exec(`ALTER TABLE questions ADD COLUMN task_id INTEGER`); err != nil {
 			return fmt.Errorf("add questions.task_id: %w", err)
 		}
 	}
 	return nil
+}
+
+// renameProjectToApp moves a database from before M8 to the name `app` for a repo. It does
+// nothing on a new database (no tables yet) or on one that is already renamed.
+func (s *Store) renameProjectToApp() error {
+	var old []string
+	for _, table := range []string{"tasks", "orchestrate_jobs"} {
+		cols, err := s.columns(table)
+		if err != nil {
+			return err
+		}
+		if cols["project"] {
+			old = append(old, table)
+		}
+	}
+	if len(old) == 0 {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, table := range old {
+		if _, err := tx.Exec(`ALTER TABLE ` + table + ` RENAME COLUMN project TO app`); err != nil {
+			return fmt.Errorf("rename %s.project: %w", table, err)
+		}
+	}
+	if _, err := tx.Exec(`DROP INDEX IF EXISTS tasks_project_status`); err != nil { // taskSchema creates tasks_app_status
+		return fmt.Errorf("drop tasks_project_status: %w", err)
+	}
+	return tx.Commit()
+}
+
+// columns returns the column names of table; none when the table does not exist.
+func (s *Store) columns(table string) (map[string]bool, error) {
+	rows, err := s.db.Query(`SELECT name FROM pragma_table_info(?)`, table)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	cols := map[string]bool{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		cols[name] = true
+	}
+	return cols, rows.Err()
 }
 
 // CreateTask inserts a draft task and flags it for orchestrator review.
@@ -99,13 +135,13 @@ func (s *Store) CreateTask(req model.CreateTaskRequest) (model.Task, error) {
 	req.Prompt = strings.TrimSpace(req.Prompt)
 	req.Title = strings.TrimSpace(req.Title)
 	if req.App == "" || req.Prompt == "" {
-		return model.Task{}, fmt.Errorf("%w: project and prompt required", ErrInvalidTask)
+		return model.Task{}, fmt.Errorf("%w: app and prompt required", ErrInvalidTask)
 	}
 	if req.Title == "" {
 		req.Title = defaultTitle(req.Prompt)
 	}
 	now := s.Now().UnixMilli()
-	res, err := s.db.Exec(`INSERT INTO tasks(project, title, prompt, status, orchestrator_needed, created_at)
+	res, err := s.db.Exec(`INSERT INTO tasks(app, title, prompt, status, orchestrator_needed, created_at)
 		VALUES(?,?,?,?,1,?)`, req.App, req.Title, req.Prompt, model.TaskStatusDraft, now)
 	if err != nil {
 		return model.Task{}, err
@@ -329,7 +365,7 @@ func (s *Store) DeleteDependency(id int64) (model.Dependency, error) {
 }
 
 func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
-	rows, err := s.db.Query(`SELECT t.id, t.project, t.title, t.prompt, t.status, t.orchestrator_needed,
+	rows, err := s.db.Query(`SELECT t.id, t.app, t.title, t.prompt, t.status, t.orchestrator_needed,
 		t.orchestrator_error, t.runner_machine, t.worktree_path, t.branch, t.tmux_session,
 		t.summary, t.error, t.created_at, t.started_at, t.completed_at,
 		EXISTS(SELECT 1 FROM questions q WHERE q.task_id=t.id AND q.status='open')
@@ -456,29 +492,29 @@ func (s *Store) MarkMerged(id int64, req model.MergedRequest) (model.Task, error
 }
 
 // QueueOrchestrate enqueues an explicit orchestrator run (e.g. from writing-plans or brainstorming).
-func (s *Store) QueueOrchestrate(project string, req model.OrchestrateRequest) (model.OrchestrateJob, error) {
-	project = strings.TrimSpace(project)
-	if project == "" {
-		return model.OrchestrateJob{}, fmt.Errorf("%w: project required", ErrInvalidTask)
+func (s *Store) QueueOrchestrate(app string, req model.OrchestrateRequest) (model.OrchestrateJob, error) {
+	app = strings.TrimSpace(app)
+	if app == "" {
+		return model.OrchestrateJob{}, fmt.Errorf("%w: app required", ErrInvalidTask)
 	}
 	now := s.Now().UnixMilli()
-	res, err := s.db.Exec(`INSERT INTO orchestrate_jobs(project, document_path, summary, created_at) VALUES(?,?,?,?)`,
-		project, req.DocumentPath, req.Summary, now)
+	res, err := s.db.Exec(`INSERT INTO orchestrate_jobs(app, document_path, summary, created_at) VALUES(?,?,?,?)`,
+		app, req.DocumentPath, req.Summary, now)
 	if err != nil {
 		return model.OrchestrateJob{}, err
 	}
 	id, _ := res.LastInsertId()
 	return model.OrchestrateJob{
-		ID: id, App: project, DocumentPath: req.DocumentPath, Summary: req.Summary, CreatedAt: time.UnixMilli(now),
+		ID: id, App: app, DocumentPath: req.DocumentPath, Summary: req.Summary, CreatedAt: time.UnixMilli(now),
 	}, nil
 }
 
-// NextOrchestrateJob returns the oldest queued orchestrate_job, or synthesizes one for any project
+// NextOrchestrateJob returns the oldest queued orchestrate_job, or synthesizes one for any app
 // with draft tasks that have orchestrator_needed=1.
 func (s *Store) NextOrchestrateJob() (*model.OrchestrateJob, error) {
 	var job model.OrchestrateJob
 	var created int64
-	err := s.db.QueryRow(`SELECT id, project, document_path, summary, created_at FROM orchestrate_jobs ORDER BY id ASC LIMIT 1`).
+	err := s.db.QueryRow(`SELECT id, app, document_path, summary, created_at FROM orchestrate_jobs ORDER BY id ASC LIMIT 1`).
 		Scan(&job.ID, &job.App, &job.DocumentPath, &job.Summary, &created)
 	if err == nil {
 		job.CreatedAt = time.UnixMilli(created)
@@ -487,23 +523,23 @@ func (s *Store) NextOrchestrateJob() (*model.OrchestrateJob, error) {
 	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	var project string
-	err = s.db.QueryRow(`SELECT project FROM tasks WHERE status='draft' AND orchestrator_needed=1 ORDER BY id ASC LIMIT 1`).Scan(&project)
+	var app string
+	err = s.db.QueryRow(`SELECT app FROM tasks WHERE status='draft' AND orchestrator_needed=1 ORDER BY id ASC LIMIT 1`).Scan(&app)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return &model.OrchestrateJob{App: project, CreatedAt: s.Now()}, nil
+	return &model.OrchestrateJob{App: app, CreatedAt: s.Now()}, nil
 }
 
 // ApplySuggestions atomically saves newly decomposed draft tasks, optional title updates,
 // and non-cyclic orchestrator edges, then clears the orchestrator job/flag.
-func (s *Store) ApplySuggestions(project string, req model.SuggestionsRequest) ([]model.Task, []model.Dependency, error) {
+func (s *Store) ApplySuggestions(app string, req model.SuggestionsRequest) ([]model.Task, []model.Dependency, error) {
 	if req.Error != "" {
-		_, _ = s.db.Exec(`UPDATE tasks SET orchestrator_needed=0, orchestrator_error=? WHERE project=? AND status='draft' AND orchestrator_needed=1`,
-			req.Error, project)
+		_, _ = s.db.Exec(`UPDATE tasks SET orchestrator_needed=0, orchestrator_error=? WHERE app=? AND status='draft' AND orchestrator_needed=1`,
+			req.Error, app)
 		if req.JobID > 0 {
 			_, _ = s.db.Exec(`DELETE FROM orchestrate_jobs WHERE id=?`, req.JobID)
 		}
@@ -512,7 +548,7 @@ func (s *Store) ApplySuggestions(project string, req model.SuggestionsRequest) (
 	clientMap := map[string]int64{}
 	var createdTasks []model.Task
 	for _, st := range req.NewTasks {
-		t, err := s.CreateTask(model.CreateTaskRequest{App: project, Title: st.Title, Prompt: st.Prompt})
+		t, err := s.CreateTask(model.CreateTaskRequest{App: app, Title: st.Title, Prompt: st.Prompt})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -555,22 +591,22 @@ func (s *Store) ApplySuggestions(project string, req model.SuggestionsRequest) (
 		}
 		createdEdges = append(createdEdges, dep)
 	}
-	_, _ = s.db.Exec(`UPDATE tasks SET orchestrator_needed=0, orchestrator_error='' WHERE project=? AND status='draft' AND orchestrator_needed=1`, project)
+	_, _ = s.db.Exec(`UPDATE tasks SET orchestrator_needed=0, orchestrator_error='' WHERE app=? AND status='draft' AND orchestrator_needed=1`, app)
 	if req.JobID > 0 {
 		_, _ = s.db.Exec(`DELETE FROM orchestrate_jobs WHERE id=?`, req.JobID)
 	}
 	return createdTasks, createdEdges, nil
 }
 
-// ListApps returns every project that has tasks or questions, with status counts.
+// ListApps returns every app that has tasks or questions, with status counts.
 func (s *Store) ListApps() ([]model.AppSummary, error) {
-	byProj := map[string]*model.AppSummary{}
+	byApp := map[string]*model.AppSummary{}
 	get := func(p string) *model.AppSummary {
-		if ps, ok := byProj[p]; ok {
+		if ps, ok := byApp[p]; ok {
 			return ps
 		}
 		ps := &model.AppSummary{App: p}
-		byProj[p] = ps
+		byApp[p] = ps
 		return ps
 	}
 	ts, err := s.queryTasks(`WHERE t.status != 'cancelled' ORDER BY t.id ASC`)
@@ -600,17 +636,17 @@ func (s *Store) ListApps() ([]model.AppSummary, error) {
 	for _, q := range qs {
 		get(q.App).OpenQuestions++
 	}
-	out := make([]model.AppSummary, 0, len(byProj))
-	for _, ps := range byProj {
+	out := make([]model.AppSummary, 0, len(byApp))
+	for _, ps := range byApp {
 		out = append(out, *ps)
 	}
 	return out, nil
 }
 
-// AppGraph returns all non-cancelled tasks and open/recent (24 h) questions for a project,
+// AppGraph returns all non-cancelled tasks and open/recent (24 h) questions for an app,
 // along with both explicit dependency edges and asking_task -> question links.
-func (s *Store) AppGraph(project string) (model.AppGraph, error) {
-	ts, err := s.queryTasks(`WHERE t.project=? AND t.status != 'cancelled' ORDER BY t.id ASC`, project)
+func (s *Store) AppGraph(app string) (model.AppGraph, error) {
+	ts, err := s.queryTasks(`WHERE t.app=? AND t.status != 'cancelled' ORDER BY t.id ASC`, app)
 	if err != nil {
 		return model.AppGraph{}, err
 	}
@@ -619,7 +655,7 @@ func (s *Store) AppGraph(project string) (model.AppGraph, error) {
 	if err != nil {
 		return model.AppGraph{}, err
 	}
-	g := model.AppGraph{App: project, Nodes: []model.GraphNode{}, Edges: []model.GraphEdge{}}
+	g := model.AppGraph{App: app, Nodes: []model.GraphNode{}, Edges: []model.GraphEdge{}}
 	taskIDs := map[int64]bool{}
 	for i := range ts {
 		taskIDs[ts[i].ID] = true
@@ -627,7 +663,7 @@ func (s *Store) AppGraph(project string) (model.AppGraph, error) {
 		g.Nodes = append(g.Nodes, model.GraphNode{Kind: "task", ID: t.ID, Task: &t})
 	}
 	for i := range allQs {
-		if filepath.Base(allQs[i].Cwd) != project {
+		if filepath.Base(allQs[i].Cwd) != app {
 			continue
 		}
 		q := allQs[i]
@@ -640,7 +676,7 @@ func (s *Store) AppGraph(project string) (model.AppGraph, error) {
 	}
 	rows, err := s.db.Query(`SELECT d.id, d.task_id, d.dep_kind, d.dep_id, d.source, d.reason
 		FROM task_dependencies d JOIN tasks t ON t.id=d.task_id
-		WHERE t.project=? AND t.status != 'cancelled' ORDER BY d.id ASC`, project)
+		WHERE t.app=? AND t.status != 'cancelled' ORDER BY d.id ASC`, app)
 	if err != nil {
 		return model.AppGraph{}, err
 	}
