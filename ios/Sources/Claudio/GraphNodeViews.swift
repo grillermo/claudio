@@ -120,6 +120,12 @@ struct ProjectClusterHeader: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
             StatusPill(text: project.status, color: projectStatusColor(project.status))
+            if project.isApproved {
+                Image(systemName: "checkmark.seal.fill")
+                    .font(.caption)
+                    .foregroundStyle(.green)
+                    .accessibilityLabel("Approved: new tasks run without asking")
+            }
             if draftCount > 0, let onApprove {
                 Button("Approve \(draftCount)") {
                     onApprove()

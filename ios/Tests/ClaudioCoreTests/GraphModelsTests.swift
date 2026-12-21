@@ -197,3 +197,10 @@ import ClaudioCore
     #expect(g.draftTaskIDs(inProject: 5) == [1, 5])
     #expect(g.draftTaskIDs(inProject: 9).isEmpty)
 }
+
+@Test func projectApprovedDecodesAndDefaultsToFalse() throws {
+    let approved = #"{"id":1,"app":"claudio","title":"M9","status":"active","approved":true,"created_at":"2026-12-21T12:00:00Z"}"#
+    let old = #"{"id":2,"app":"claudio","title":"M8","status":"done","created_at":"2026-12-21T12:00:00Z"}"#
+    #expect(try JSON.decoder.decode(Project.self, from: Data(approved.utf8)).isApproved)
+    #expect(try !JSON.decoder.decode(Project.self, from: Data(old.utf8)).isApproved)
+}

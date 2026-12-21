@@ -209,7 +209,12 @@ public struct Project: Codable, Identifiable, Hashable, Sendable {
     public var status: String
     /// The finished project this one follows up.
     public var linkedProjectId: Int64?
+    /// Set once the user approved the whole project: tasks added to it later run without
+    /// asking. Optional so an older server still decodes; read it through isApproved.
+    public var approved: Bool?
     public var createdAt: Date
+
+    public var isApproved: Bool { approved ?? false }
 
     public init(
         id: Int64,
@@ -218,6 +223,7 @@ public struct Project: Codable, Identifiable, Hashable, Sendable {
         specPath: String? = nil,
         status: String = "draft",
         linkedProjectId: Int64? = nil,
+        approved: Bool? = nil,
         createdAt: Date = .now
     ) {
         self.id = id
@@ -226,6 +232,7 @@ public struct Project: Codable, Identifiable, Hashable, Sendable {
         self.specPath = specPath
         self.status = status
         self.linkedProjectId = linkedProjectId
+        self.approved = approved
         self.createdAt = createdAt
     }
 }
