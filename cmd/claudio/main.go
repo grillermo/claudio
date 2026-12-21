@@ -2,7 +2,7 @@
 // Subcommands:
 //
 //	claudio done [--summary "..."] [task-id]
-//	claudio add [--title "..."] <project> "<prompt>"
+//	claudio add [--title "..."] <app> "<prompt>"
 package main
 
 import (
@@ -64,12 +64,12 @@ func run(baseURL string, client *http.Client, args []string, envTaskID string) e
 			return err
 		}
 		if fs.NArg() < 2 {
-			return fmt.Errorf("usage: claudio add [--title ...] <project> <prompt>")
+			return fmt.Errorf("usage: claudio add [--title ...] <app> <prompt>")
 		}
-		project := fs.Arg(0)
+		app := fs.Arg(0)
 		prompt := strings.Join(fs.Args()[1:], " ")
 		var out model.Task
-		if err := postJSON(client, baseURL+"/api/tasks", model.CreateTaskRequest{App: project, Title: *title, Prompt: prompt}, &out); err != nil {
+		if err := postJSON(client, baseURL+"/api/tasks", model.CreateTaskRequest{App: app, Title: *title, Prompt: prompt}, &out); err != nil {
 			return err
 		}
 		fmt.Printf("task #%d (%s) queued for orchestrator in %s\n", out.ID, out.Title, out.App)

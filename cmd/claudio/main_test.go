@@ -26,7 +26,7 @@ func TestCLIDoneAndAdd(t *testing.T) {
 	if err := run(srv.URL, srv.Client(), []string{"add", "--title", "My task", "claudio", "do", "thing"}, ""); err != nil {
 		t.Fatal(err)
 	}
-	if gotPath != "/api/tasks" || gotBody["project"] != "claudio" || gotBody["title"] != "My task" || gotBody["prompt"] != "do thing" {
+	if gotPath != "/api/tasks" || gotBody["app"] != "claudio" || gotBody["project"] != "claudio" || gotBody["title"] != "My task" || gotBody["prompt"] != "do thing" {
 		t.Fatalf("unexpected add request: %s %+v", gotPath, gotBody)
 	}
 
