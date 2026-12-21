@@ -159,7 +159,13 @@ const orchestrateTimeout = 15 * time.Minute
 func (r *Runner) handleOrchestrate(ctx context.Context, job model.OrchestrateJob) error {
 	graph, err := r.Client.AppGraph(ctx, job.App)
 	if err != nil {
-		return err
+		// Fail the job so it doesn't hold the one orchestrator slot until its lease runs out.
+		// If the server itself is down this post fails too, and the lease is the fallback.
+		postErr := r.Client.PostSuggestions(ctx, job.App, model.SuggestionsRequest{
+			JobID: job.ID,
+			Error: "read the app graph: " + err.Error(),
+		})
+		return errors.Join(err, postErr)
 	}
 	repoDir := filepath.Join(r.AppsDir, job.App)
 	octx, cancel := context.WithTimeout(ctx, orchestrateTimeout)
