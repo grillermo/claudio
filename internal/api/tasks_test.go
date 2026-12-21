@@ -1,0 +1,330 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"claudio/internal/model"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+)
+
+func doReq(t *testing.T, method, url string, body any) *http.Response {
+	t.Helper()
+	var buf bytes.Buffer
+	if body != nil {
+		if err := json.NewEncoder(&buf).Encode(body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	req, err := http.NewRequest(method, url, &buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp
+}
+
+func TestTaskGraphAndCycleRejection(t *testing.T) {
+	srv := newServer(t)
+	r1 := post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{Project: "claudio", Title: "T1", Prompt: "one"})
+	if r1.StatusCode != 200 {
+		t.Fatalf("create T1: %d", r1.StatusCode)
+	}
+	var t1 model.Task
+	json.NewDecoder(r1.Body).Decode(&t1)
+	r1.Body.Close()
+
+	r2 := post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{Project: "claudio", Title: "T2", Prompt: "two"})
+	if r2.StatusCode != 200 {
+		t.Fatalf("create T2: %d", r2.StatusCode)
+	}
+	var t2 model.Task
+	json.NewDecoder(r2.Body).Decode(&t2)
+	r2.Body.Close()
+
+	depResp := post(t, fmt.Sprintf("%s/api/tasks/%d/dependencies", srv.URL, t2.ID),
+		model.AddDependencyRequest{DepKind: "task", DepID: t1.ID, Reason: "t1 first"})
+	if depResp.StatusCode != 200 {
+		t.Fatalf("add dep: %d", depResp.StatusCode)
+	}
+	depResp.Body.Close()
+
+	cycResp := post(t, fmt.Sprintf("%s/api/tasks/%d/dependencies", srv.URL, t1.ID),
+		model.AddDependencyRequest{DepKind: "task", DepID: t2.ID})
+	if cycResp.StatusCode != 422 {
+		t.Fatalf("want 422 on cycle, got %d", cycResp.StatusCode)
+	}
+	cycResp.Body.Close()
+
+	gResp, err := http.Get(srv.URL + "/api/projects/claudio/graph")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gResp.Body.Close()
+	if gResp.StatusCode != 200 {
+		t.Fatalf("graph: %d", gResp.StatusCode)
+	}
+	var g model.ProjectGraph
+	json.NewDecoder(gResp.Body).Decode(&g)
+	if len(g.Nodes) != 2 || len(g.Edges) != 1 {
+		t.Fatalf("got %d nodes, %d edges", len(g.Nodes), len(g.Edges))
+	}
+}
+
+func TestWebSocketStreamsTaskCreated(t *testing.T) {
+	srv := newServer(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/ws", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+	time.Sleep(50 * time.Millisecond)
+	resp := post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{Project: "claudio", Title: "T1", Prompt: "go"})
+	resp.Body.Close()
+	var e model.Event
+	if err := wsjson.Read(ctx, c, &e); err != nil {
+		t.Fatal(err)
+	}
+	if e.Type != "task.created" || e.Task == nil || e.Task.Title != "T1" {
+		t.Fatalf("got %+v", e)
+	}
+}
+
+func TestListProjects(t *testing.T) {
+	srv := newServer(t)
+	post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{Project: "alpha", Title: "A1", Prompt: "do a"}).Body.Close()
+	askOne(t, srv) // adds open question in project "claudio"
+
+	resp, err := http.Get(srv.URL + "/api/projects")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("want 200, got %d", resp.StatusCode)
+	}
+	var ps []model.ProjectSummary
+	if err := json.NewDecoder(resp.Body).Decode(&ps); err != nil {
+		t.Fatal(err)
+	}
+	byProj := map[string]model.ProjectSummary{}
+	for _, p := range ps {
+		byProj[p.Project] = p
+	}
+	if byProj["alpha"].Draft != 1 {
+		t.Fatalf("alpha summary: %+v", byProj["alpha"])
+	}
+	if byProj["claudio"].OpenQuestions != 1 {
+		t.Fatalf("claudio summary: %+v", byProj["claudio"])
+	}
+}
+
+func TestCreateAndUpdateTaskAndDeleteDependency(t *testing.T) {
+	srv := newServer(t)
+
+	// Invalid task creation -> 422
+	bad := post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{Project: "", Prompt: ""})
+	bad.Body.Close()
+	if bad.StatusCode != 422 {
+		t.Fatalf("want 422 on invalid task, got %d", bad.StatusCode)
+	}
+
+	r1 := post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{Project: "claudio", Title: "T1", Prompt: "one"})
+	var t1 model.Task
+	json.NewDecoder(r1.Body).Decode(&t1)
+	r1.Body.Close()
+
+	r2 := post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{Project: "claudio", Title: "T2", Prompt: "two"})
+	var t2 model.Task
+	json.NewDecoder(r2.Body).Decode(&t2)
+	r2.Body.Close()
+
+	// PATCH task -> 200
+	newTitle := "T1 Updated"
+	queued := model.TaskStatusQueued
+	upd := doReq(t, http.MethodPatch, fmt.Sprintf("%s/api/tasks/%d", srv.URL, t1.ID),
+		model.UpdateTaskRequest{Title: &newTitle, Status: &queued})
+	var updated model.Task
+	json.NewDecoder(upd.Body).Decode(&updated)
+	upd.Body.Close()
+	if upd.StatusCode != 200 || updated.Title != "T1 Updated" || updated.Status != model.TaskStatusQueued {
+		t.Fatalf("patch: status=%d task=%+v", upd.StatusCode, updated)
+	}
+
+	// PATCH invalid status -> 422
+	bogus := "bogus"
+	badUpd := doReq(t, http.MethodPatch, fmt.Sprintf("%s/api/tasks/%d", srv.URL, t1.ID),
+		model.UpdateTaskRequest{Status: &bogus})
+	badUpd.Body.Close()
+	if badUpd.StatusCode != 422 {
+		t.Fatalf("want 422 on invalid status, got %d", badUpd.StatusCode)
+	}
+
+	// PATCH not found -> 404
+	nf := doReq(t, http.MethodPatch, fmt.Sprintf("%s/api/tasks/%d", srv.URL, 99999),
+		model.UpdateTaskRequest{Title: &newTitle})
+	nf.Body.Close()
+	if nf.StatusCode != 404 {
+		t.Fatalf("want 404 on missing task, got %d", nf.StatusCode)
+	}
+
+	// Add and delete dependency
+	depResp := post(t, fmt.Sprintf("%s/api/tasks/%d/dependencies", srv.URL, t2.ID),
+		model.AddDependencyRequest{DepKind: "task", DepID: t1.ID, Reason: "order"})
+	var dep model.Dependency
+	json.NewDecoder(depResp.Body).Decode(&dep)
+	depResp.Body.Close()
+	if depResp.StatusCode != 200 || dep.ID == 0 {
+		t.Fatalf("add dep: status=%d dep=%+v", depResp.StatusCode, dep)
+	}
+
+	delResp := doReq(t, http.MethodDelete, fmt.Sprintf("%s/api/dependencies/%d", srv.URL, dep.ID), nil)
+	delResp.Body.Close()
+	if delResp.StatusCode != 204 {
+		t.Fatalf("want 204 on delete dep, got %d", delResp.StatusCode)
+	}
+
+	// Second delete -> 404
+	delAgain := doReq(t, http.MethodDelete, fmt.Sprintf("%s/api/dependencies/%d", srv.URL, dep.ID), nil)
+	delAgain.Body.Close()
+	if delAgain.StatusCode != 404 {
+		t.Fatalf("want 404 on missing dep, got %d", delAgain.StatusCode)
+	}
+}
+
+func TestOrchestrateAndSuggestions(t *testing.T) {
+	srv := newServer(t)
+
+	// Orchestrate with empty body
+	emptyOrch := doReq(t, http.MethodPost, srv.URL+"/api/projects/claudio/orchestrate", nil)
+	var job1 model.OrchestrateJob
+	json.NewDecoder(emptyOrch.Body).Decode(&job1)
+	emptyOrch.Body.Close()
+	if emptyOrch.StatusCode != 200 || job1.ID == 0 || job1.Project != "claudio" {
+		t.Fatalf("orchestrate empty: status=%d job=%+v", emptyOrch.StatusCode, job1)
+	}
+
+	// Orchestrate with body
+	orch := post(t, srv.URL+"/api/projects/claudio/orchestrate",
+		model.OrchestrateRequest{DocumentPath: "docs/plan.md", Summary: "split plan"})
+	var job2 model.OrchestrateJob
+	json.NewDecoder(orch.Body).Decode(&job2)
+	orch.Body.Close()
+	if orch.StatusCode != 200 || job2.DocumentPath != "docs/plan.md" {
+		t.Fatalf("orchestrate body: status=%d job=%+v", orch.StatusCode, job2)
+	}
+
+	// Apply suggestions
+	sugResp := post(t, srv.URL+"/api/projects/claudio/suggestions", model.SuggestionsRequest{
+		JobID: job2.ID,
+		NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Title: "Step A", Prompt: "do A"},
+			{ClientID: "b", Title: "Step B", Prompt: "do B"},
+		},
+		Edges: []model.SuggestedEdge{
+			{FromKind: "task", FromClientID: "a", ToClientID: "b", Reason: "B needs A"},
+		},
+	})
+	defer sugResp.Body.Close()
+	if sugResp.StatusCode != 200 {
+		t.Fatalf("suggestions: %d", sugResp.StatusCode)
+	}
+	var sugOut struct {
+		Tasks        []model.Task       `json:"tasks"`
+		Dependencies []model.Dependency `json:"dependencies"`
+	}
+	if err := json.NewDecoder(sugResp.Body).Decode(&sugOut); err != nil {
+		t.Fatal(err)
+	}
+	if len(sugOut.Tasks) != 2 || len(sugOut.Dependencies) != 1 {
+		t.Fatalf("suggestions output: %d tasks, %d deps", len(sugOut.Tasks), len(sugOut.Dependencies))
+	}
+}
+
+func TestTaskLifecycleClaimCompleteMerged(t *testing.T) {
+	srv := newServer(t)
+
+	// Create and queue a task
+	r1 := post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{Project: "claudio", Title: "Work", Prompt: "build it"})
+	var task model.Task
+	json.NewDecoder(r1.Body).Decode(&task)
+	r1.Body.Close()
+
+	queued := model.TaskStatusQueued
+	doReq(t, http.MethodPatch, fmt.Sprintf("%s/api/tasks/%d", srv.URL, task.ID),
+		model.UpdateTaskRequest{Status: &queued}).Body.Close()
+
+	// Claim -> 200
+	claimReq := model.ClaimRequest{
+		RunnerMachine: "macmini",
+		WorktreePath:  "/tmp/wt",
+		Branch:        "task/1",
+		TmuxSession:   "claudio-1",
+	}
+	c1 := post(t, fmt.Sprintf("%s/api/tasks/%d/claim", srv.URL, task.ID), claimReq)
+	var claimed model.Task
+	json.NewDecoder(c1.Body).Decode(&claimed)
+	c1.Body.Close()
+	if c1.StatusCode != 200 || claimed.Status != model.TaskStatusRunning || claimed.RunnerMachine != "macmini" {
+		t.Fatalf("claim 1: status=%d task=%+v", c1.StatusCode, claimed)
+	}
+
+	// Second claim -> 409 Conflict
+	c2 := post(t, fmt.Sprintf("%s/api/tasks/%d/claim", srv.URL, task.ID), claimReq)
+	c2.Body.Close()
+	if c2.StatusCode != 409 {
+		t.Fatalf("want 409 on second claim, got %d", c2.StatusCode)
+	}
+
+	// Complete -> 200
+	comp := post(t, fmt.Sprintf("%s/api/tasks/%d/complete", srv.URL, task.ID), model.CompleteRequest{Summary: "all green"})
+	var completed model.Task
+	json.NewDecoder(comp.Body).Decode(&completed)
+	comp.Body.Close()
+	if comp.StatusCode != 200 || completed.Status != model.TaskStatusCompleting || completed.Summary != "all green" {
+		t.Fatalf("complete: status=%d task=%+v", comp.StatusCode, completed)
+	}
+
+	// Merged (ok=false -> needs_review)
+	mFail := post(t, fmt.Sprintf("%s/api/tasks/%d/merged", srv.URL, task.ID), model.MergedRequest{OK: false, Error: "conflict"})
+	var failed model.Task
+	json.NewDecoder(mFail.Body).Decode(&failed)
+	mFail.Body.Close()
+	if mFail.StatusCode != 200 || failed.Status != model.TaskStatusNeedsReview || failed.Error != "conflict" {
+		t.Fatalf("merged fail: status=%d task=%+v", mFail.StatusCode, failed)
+	}
+
+	// Merged (ok=true -> done)
+	mOK := post(t, fmt.Sprintf("%s/api/tasks/%d/merged", srv.URL, task.ID), model.MergedRequest{OK: true})
+	var done model.Task
+	json.NewDecoder(mOK.Body).Decode(&done)
+	mOK.Body.Close()
+	if mOK.StatusCode != 200 || done.Status != model.TaskStatusDone || done.CompletedAt == nil {
+		t.Fatalf("merged ok: status=%d task=%+v", mOK.StatusCode, done)
+	}
+
+	// 404s on missing task ID
+	for _, ep := range []string{"claim", "complete", "merged"} {
+		resp := post(t, fmt.Sprintf("%s/api/tasks/99999/%s", srv.URL, ep), map[string]any{})
+		resp.Body.Close()
+		if resp.StatusCode != 404 {
+			t.Fatalf("want 404 on missing task %s, got %d", ep, resp.StatusCode)
+		}
+	}
+}
