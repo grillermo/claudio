@@ -37,8 +37,8 @@ func TestClientEndpoints(t *testing.T) {
 	c := NewClient(srv.URL, srv.Client())
 	ctx := context.Background()
 
-	w, err := c.NextWork(ctx, false, 10)
-	if err != nil || w.Kind != "none" || lastQuery != "can_run=0&timeout=10" {
+	w, err := c.NextWork(ctx, "pc", false, 10)
+	if err != nil || w.Kind != "none" || lastQuery != "can_run=0&runner=pc&timeout=10" {
 		t.Fatalf("NextWork: %+v %v query=%q", w, err, lastQuery)
 	}
 	running, err := c.ListRunningTasks(ctx, "pc")

@@ -21,7 +21,7 @@ func main() {
 	if defaultURL == "" {
 		defaultURL = "http://192.168.1.1:4610"
 	}
-	defaultSlots := 3
+	defaultSlots := 0 // the server caps running agents (CLAUDIO_MAX_AGENTS)
 	if s := os.Getenv("CLAUDIO_SLOTS"); s != "" {
 		if n, err := strconv.Atoi(s); err == nil && n > 0 {
 			defaultSlots = n
@@ -31,7 +31,7 @@ func main() {
 	host, _ := os.Hostname()
 
 	serverURL := flag.String("url", defaultURL, "claudio-server base URL")
-	slots := flag.Int("slots", defaultSlots, "maximum concurrent running tasks")
+	slots := flag.Int("slots", defaultSlots, "soft cap on this runner's running tasks (0 = only the server's CLAUDIO_MAX_AGENTS)")
 	appsDir := appsDirFlag(flag.CommandLine, os.Getenv, home)
 	machine := flag.String("machine", host, "runner machine name")
 	clautoBin := flag.String("clauto", "clauto", "path to clauto executable")

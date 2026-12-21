@@ -32,8 +32,13 @@ func NewClient(baseURL string, httpClient *http.Client) *Client {
 	return &Client{BaseURL: strings.TrimRight(baseURL, "/"), HTTP: httpClient}
 }
 
-func (c *Client) NextWork(ctx context.Context, canRun bool, timeoutSec int) (model.RunnerWork, error) {
+// NextWork long-polls /api/runner/next. runner names this runner when it claims an
+// orchestrate job; canRun=false asks for no run work.
+func (c *Client) NextWork(ctx context.Context, runner string, canRun bool, timeoutSec int) (model.RunnerWork, error) {
 	q := url.Values{}
+	if runner != "" {
+		q.Set("runner", runner)
+	}
 	if !canRun {
 		q.Set("can_run", "0")
 	}

@@ -21,7 +21,7 @@ type Runner struct {
 	Orchestrator *Orchestrator
 	AppsDir      string // e.g. ~/c
 	Machine      string
-	Slots        int
+	Slots        int // soft cap on this runner's tasks; <= 0 leaves the cap to the server (CLAUDIO_MAX_AGENTS)
 	ClautonBin   string
 	TmuxBin      string
 	PollTimeoutS int
@@ -31,6 +31,7 @@ type Runner struct {
 
 	mu     sync.Mutex
 	active map[int64]string // taskID -> tmux_session
+	orch   sync.WaitGroup   // the orchestrator pass running in the background, if any
 }
 
 func (r *Runner) init() {
@@ -38,9 +39,6 @@ func (r *Runner) init() {
 	defer r.mu.Unlock()
 	if r.active == nil {
 		r.active = map[int64]string{}
-	}
-	if r.Slots <= 0 {
-		r.Slots = 3
 	}
 	if r.PollTimeoutS <= 0 {
 		r.PollTimeoutS = 30
@@ -96,6 +94,7 @@ func (r *Runner) Run(ctx context.Context) error {
 	if r.ReapInterval > 0 {
 		go r.reapLoop(ctx)
 	}
+	defer r.WaitOrchestrator()
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -111,11 +110,13 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 }
 
-// Step fetches one work item from /api/runner/next and handles it.
+// Step fetches one work item from /api/runner/next and handles it. An orchestrate job runs in
+// the background, so merges and launches keep flowing during a pass; the server hands out
+// one job at a time.
 func (r *Runner) Step(ctx context.Context) error {
 	r.init()
-	canRun := r.ActiveSlots() < r.Slots
-	work, err := r.Client.NextWork(ctx, canRun, r.PollTimeoutS)
+	canRun := r.Slots <= 0 || r.ActiveSlots() < r.Slots
+	work, err := r.Client.NextWork(ctx, r.Machine, canRun, r.PollTimeoutS)
 	if err != nil {
 		return err
 	}
@@ -128,7 +129,14 @@ func (r *Runner) Step(ctx context.Context) error {
 		}
 	case "orchestrate":
 		if work.OrchestrateJob != nil {
-			return r.handleOrchestrate(ctx, *work.OrchestrateJob)
+			job := *work.OrchestrateJob
+			r.orch.Add(1)
+			go func() {
+				defer r.orch.Done()
+				if err := r.handleOrchestrate(ctx, job); err != nil {
+					log.Printf("orchestrate job #%d (%s): %v", job.ID, job.App, err)
+				}
+			}()
 		}
 	case "run":
 		if work.Task != nil {
@@ -138,13 +146,25 @@ func (r *Runner) Step(ctx context.Context) error {
 	return nil
 }
 
+// WaitOrchestrator waits for the background orchestrator pass, if one is running.
+func (r *Runner) WaitOrchestrator() { r.orch.Wait() }
+
+// orchestrateTimeout bounds one orchestrator pass. It is shorter than the server's lease
+// (api.DefaultOrchestrateLease), so a hung pass is reported failed before its job is handed
+// to another runner.
+const orchestrateTimeout = 15 * time.Minute
+
+// handleOrchestrate runs one pass and posts its result. If it can't post (the server is
+// down, or the runner is stopping), the job's lease runs out and the server queues it again.
 func (r *Runner) handleOrchestrate(ctx context.Context, job model.OrchestrateJob) error {
 	graph, err := r.Client.AppGraph(ctx, job.App)
 	if err != nil {
 		return err
 	}
 	repoDir := filepath.Join(r.AppsDir, job.App)
-	suggestions, err := r.Orchestrator.Run(ctx, repoDir, graph, job)
+	octx, cancel := context.WithTimeout(ctx, orchestrateTimeout)
+	defer cancel()
+	suggestions, err := r.Orchestrator.Run(octx, repoDir, graph, job)
 	if err != nil {
 		log.Printf("orchestrate %s failed: %v", job.App, err)
 		return r.Client.PostSuggestions(ctx, job.App, model.SuggestionsRequest{

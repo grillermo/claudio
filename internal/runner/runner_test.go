@@ -184,3 +184,51 @@ func TestFailingCheckFlagsNeedsReviewAndAFixMerges(t *testing.T) {
 		t.Fatalf("want done, got %s %q", got.Status, got.Error)
 	}
 }
+
+// A pass runs in the background: while it runs, Step keeps handing out merges.
+func TestStepRunsTheOrchestratorInTheBackground(t *testing.T) {
+	st, ts := newTestAPI(t)
+	tmp := t.TempDir()
+	release := filepath.Join(tmp, "release")
+	fakeClauto := filepath.Join(tmp, "clauto")
+	script := "#!/bin/sh\nwhile [ ! -e " + release + " ]; do sleep 0.05; done\n" +
+		`echo '{"structured_output":{"summary":"ok","new_tasks":[],"edges":[]}}'` + "\n"
+	os.WriteFile(fakeClauto, []byte(script), 0755)
+	os.Mkdir(filepath.Join(tmp, "demo"), 0755) // the orchestrator refuses a missing app repo
+
+	job, _ := st.QueueOrchestrate("demo", model.OrchestrateRequest{Summary: "spec approved"})
+	r := &Runner{
+		Client:       NewClient(ts.URL, ts.Client()),
+		Orchestrator: &Orchestrator{ClautoBin: fakeClauto},
+		AppsDir:      tmp,
+		Machine:      "pc",
+		PollTimeoutS: 1,
+	}
+	if err := r.Step(context.Background()); err != nil {
+		t.Fatalf("Step (orchestrate): %v", err)
+	}
+	running, _ := st.GetOrchestrateJob(job.ID)
+	if running.Status != model.OrchestrateRunning || running.ClaimedBy != "pc" {
+		t.Fatalf("want the job running for pc while clauto waits, got %+v", running)
+	}
+
+	// A task finishes during the pass. Its worktree does not exist, so the merge fails fast,
+	// which is enough to show the runner handled it.
+	task, _ := st.CreateTask(model.CreateTaskRequest{App: "demo", Prompt: "go"})
+	queued := model.TaskStatusQueued
+	st.UpdateTask(task.ID, model.UpdateTaskRequest{Status: &queued})
+	st.ClaimTask(task.ID, model.ClaimRequest{RunnerMachine: "pc", WorktreePath: filepath.Join(tmp, "gone"), Branch: "claudio/task-1"})
+	st.CompleteTask(task.ID, "done")
+	if err := r.Step(context.Background()); err != nil {
+		t.Fatalf("Step (merge): %v", err)
+	}
+	if got, _ := st.GetTask(task.ID); got.Status != model.TaskStatusNeedsReview {
+		t.Fatalf("want the merge handled during the pass, got %s", got.Status)
+	}
+
+	os.WriteFile(release, nil, 0644)
+	r.WaitOrchestrator()
+	if done, _ := st.GetOrchestrateJob(job.ID); done.Status != model.OrchestrateDone {
+		t.Fatalf("want the job done after the pass, got %+v", done)
+	}
+}
