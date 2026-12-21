@@ -79,7 +79,12 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("schema: %w", err)
 	}
-	return &Store{db: db, Now: time.Now}, nil
+	s := &Store{db: db, Now: time.Now}
+	if err := s.migrateTasks(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return s, nil
 }
 
 // Close closes the database.
@@ -123,9 +128,9 @@ func (s *Store) Ask(req model.AskRequest) (all []model.Question, created []model
 			}
 		case errors.Is(err, sql.ErrNoRows):
 			opts, _ := json.Marshal(nonNil(q.Options))
-			res, err := tx.Exec(`INSERT INTO questions(session_id, machine, cwd, question, header, options_json,
-				multi_select, summary, attention, status, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-				req.Session.ID, req.Session.Machine, req.Session.Cwd, q.Question, q.Header, string(opts),
+			res, err := tx.Exec(`INSERT INTO questions(session_id, task_id, machine, cwd, question, header, options_json,
+				multi_select, summary, attention, status, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+				req.Session.ID, req.TaskID, req.Session.Machine, req.Session.Cwd, q.Question, q.Header, string(opts),
 				q.MultiSelect, req.Summary, attentionOrSilent(req.Attention), model.StatusOpen, now.UnixMilli())
 			if err != nil {
 				return nil, nil, err
@@ -262,7 +267,7 @@ func (s *Store) OpenCount() (int, error) {
 }
 
 func (s *Store) query(where string, args ...any) ([]model.Question, error) {
-	rows, err := s.db.Query(`SELECT q.id, q.session_id, q.machine, q.cwd, q.question, q.header, q.options_json,
+	rows, err := s.db.Query(`SELECT q.id, q.session_id, q.task_id, q.machine, q.cwd, q.question, q.header, q.options_json,
 		q.multi_select, q.summary, q.attention, q.status, q.answer_json, q.created_at, q.answered_at,
 		COALESCE(se.last_heartbeat, 0)
 		FROM questions q LEFT JOIN sessions se ON se.id = q.session_id `+where, args...)
@@ -274,14 +279,19 @@ func (s *Store) query(where string, args ...any) ([]model.Question, error) {
 	staleBefore := s.Now().Add(-model.StaleAfter).UnixMilli()
 	for rows.Next() {
 		var q model.Question
+		var taskID sql.NullInt64
 		var opts string
 		var answer sql.NullString
 		var created int64
 		var answered sql.NullInt64
 		var heartbeat int64
-		if err := rows.Scan(&q.ID, &q.SessionID, &q.Machine, &q.Cwd, &q.Question, &q.Header, &opts,
+		if err := rows.Scan(&q.ID, &q.SessionID, &taskID, &q.Machine, &q.Cwd, &q.Question, &q.Header, &opts,
 			&q.MultiSelect, &q.Summary, &q.Attention, &q.Status, &answer, &created, &answered, &heartbeat); err != nil {
 			return nil, err
+		}
+		if taskID.Valid {
+			id := taskID.Int64
+			q.TaskID = &id
 		}
 		if err := json.Unmarshal([]byte(opts), &q.Options); err != nil {
 			return nil, err
