@@ -75,14 +75,21 @@ type CompleteTaskOutput struct {
 	Task model.Task `json:"task"`
 }
 
-// OrchestrateInput is the orchestrate_project argument.
+// OrchestrateInput is the orchestrate_app argument.
 type OrchestrateInput struct {
-	App          string `json:"project" jsonschema:"project name to orchestrate"`
+	App          string `json:"app" jsonschema:"app to orchestrate: the name of its repo folder in ~/c"`
 	DocumentPath string `json:"document_path,omitempty" jsonschema:"optional path to a plan or design document to split into draft tasks"`
 	Summary      string `json:"summary,omitempty" jsonschema:"optional summary or context for the orchestrator"`
 }
 
-// OrchestrateOutput is the orchestrate_project result.
+// OrchestrateProjectInput is the argument of orchestrate_project, the old name of orchestrate_app.
+type OrchestrateProjectInput struct {
+	Project      string `json:"project" jsonschema:"app to orchestrate: the name of its repo folder in ~/c"`
+	DocumentPath string `json:"document_path,omitempty" jsonschema:"optional path to a plan or design document to split into draft tasks"`
+	Summary      string `json:"summary,omitempty" jsonschema:"optional summary or context for the orchestrator"`
+}
+
+// OrchestrateOutput is the orchestrate_app result.
 type OrchestrateOutput struct {
 	Job model.OrchestrateJob `json:"job"`
 }
@@ -94,7 +101,7 @@ Each answer has selected option labels, an optional note, or free text instead o
 If the result has pending=true, call ask_question again with exactly the same questions: it reattaches to the same cards.
 After a restart or resume, if an earlier ask_question has no result, call it again with the same questions: answered cards come back at once.`
 
-// Register adds ask_question, record_answer and open_questions to s.
+// Register adds the Claudio tools to s.
 func Register(s *mcp.Server, c *Client, opt Options) {
 	mcp.AddTool(s, &mcp.Tool{Name: "ask_question", Description: askDescription}, func(ctx context.Context, req *mcp.CallToolRequest, in AskInput) (*mcp.CallToolResult, AskOutput, error) {
 		out, err := ask(ctx, req, c, opt, in)
@@ -112,7 +119,7 @@ func Register(s *mcp.Server, c *Client, opt Options) {
 			}
 			return nil, out, nil
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "open_questions", Description: "List this project's open inbox cards and those answered in the last 24 hours, for this machine. Use after a resume to find questions you were waiting on."},
+	mcp.AddTool(s, &mcp.Tool{Name: "open_questions", Description: "List this app's open inbox cards and those answered in the last 24 hours, for this machine. Use after a resume to find questions you were waiting on."},
 		func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, OpenOutput, error) {
 			qs, err := c.Mine(ctx)
 			if qs == nil {
@@ -135,17 +142,24 @@ func Register(s *mcp.Server, c *Client, opt Options) {
 			}
 			return nil, CompleteTaskOutput{Task: task}, nil
 		})
-	mcp.AddTool(s, &mcp.Tool{Name: "orchestrate_project", Description: "Queue an orchestrator pass for a Claudio project (optionally pointing at a plan/document path) so claudio-runner generates draft tasks and dependencies."},
+	mcp.AddTool(s, &mcp.Tool{Name: "orchestrate_app", Description: "Queue an orchestrator pass for a Claudio app (optionally pointing at a plan/document path) so claudio-runner generates draft tasks and dependencies."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in OrchestrateInput) (*mcp.CallToolResult, OrchestrateOutput, error) {
-			if in.App == "" {
-				return nil, OrchestrateOutput{}, fmt.Errorf("project is required")
-			}
-			job, err := c.OrchestrateApp(ctx, in.App, in.DocumentPath, in.Summary)
-			if err != nil {
-				return nil, OrchestrateOutput{}, err
-			}
-			return nil, OrchestrateOutput{Job: job}, nil
+			out, err := orchestrate(ctx, c, in)
+			return nil, out, err
 		})
+	mcp.AddTool(s, &mcp.Tool{Name: "orchestrate_project", Description: "Deprecated: old name of orchestrate_app. Use orchestrate_app."},
+		func(ctx context.Context, req *mcp.CallToolRequest, in OrchestrateProjectInput) (*mcp.CallToolResult, OrchestrateOutput, error) {
+			out, err := orchestrate(ctx, c, OrchestrateInput{App: in.Project, DocumentPath: in.DocumentPath, Summary: in.Summary})
+			return nil, out, err
+		})
+}
+
+func orchestrate(ctx context.Context, c *Client, in OrchestrateInput) (OrchestrateOutput, error) {
+	if in.App == "" {
+		return OrchestrateOutput{}, fmt.Errorf("app is required")
+	}
+	job, err := c.OrchestrateApp(ctx, in.App, in.DocumentPath, in.Summary)
+	return OrchestrateOutput{Job: job}, err
 }
 
 func ask(ctx context.Context, req *mcp.CallToolRequest, c *Client, opt Options, in AskInput) (AskOutput, error) {

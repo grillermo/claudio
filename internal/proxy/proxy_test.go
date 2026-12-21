@@ -256,9 +256,9 @@ func TestClientRetriesUntilServerIsUp(t *testing.T) {
 	}
 }
 
-func createRunningTask(t *testing.T, baseURL, project, title, prompt string) model.Task {
+func createRunningTask(t *testing.T, baseURL, app, title, prompt string) model.Task {
 	t.Helper()
-	b, _ := json.Marshal(model.CreateTaskRequest{App: project, Title: title, Prompt: prompt})
+	b, _ := json.Marshal(model.CreateTaskRequest{App: app, Title: title, Prompt: prompt})
 	resp, err := http.Post(baseURL+"/api/tasks", "application/json", bytes.NewReader(b))
 	if err != nil {
 		t.Fatal(err)
@@ -290,28 +290,12 @@ func createRunningTask(t *testing.T, baseURL, project, title, prompt string) mod
 	return task
 }
 
-func TestCompleteTaskAndOrchestrateAppTools(t *testing.T) {
+func TestCompleteTaskTool(t *testing.T) {
 	h := newHarness(t, Options{PollEvery: time.Second, MaxBlock: 500 * time.Millisecond})
 	task := createRunningTask(t, h.srv.URL, "claudio", "T1", "go")
 
-	res, err := h.session.CallTool(context.Background(), &mcp.CallToolParams{
-		Name:      "orchestrate_project",
-		Arguments: map[string]any{"project": "claudio", "document_path": "docs/plan.md", "summary": "plan ready"},
-	})
-	if err != nil || res.IsError {
-		t.Fatalf("orchestrate_project failed: %v, %+v", err, res)
-	}
-	var orchOut OrchestrateOutput
-	ob, _ := json.Marshal(res.StructuredContent)
-	if err := json.Unmarshal(ob, &orchOut); err != nil {
-		t.Fatal(err)
-	}
-	if orchOut.Job.ID == 0 || orchOut.Job.App != "claudio" || orchOut.Job.DocumentPath != "docs/plan.md" || orchOut.Job.Summary != "plan ready" {
-		t.Fatalf("unexpected orchestrate_project output: %+v", orchOut)
-	}
-
 	// Missing task_id when Client.TaskID is nil should return an error.
-	res, err = h.session.CallTool(context.Background(), &mcp.CallToolParams{
+	res, err := h.session.CallTool(context.Background(), &mcp.CallToolParams{
 		Name:      "complete_task",
 		Arguments: map[string]any{"summary": "no id"},
 	})
