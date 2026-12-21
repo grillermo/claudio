@@ -314,6 +314,44 @@ func TestCheckSuggestionsRejectsBrokenRules(t *testing.T) {
 		{"edge into a done task", model.SuggestionsRequest{Edges: []model.SuggestedEdge{
 			{FromKind: "task", FromID: 12, ToID: 20, Reason: "r"}}},
 			"edge into task 20, which is done"},
+		{"blank new_project_title", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Kind: model.TaskKindTask, Placement: &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "  ", Reason: "r"}}}},
+			"independent needs new_project_title and nothing else"},
+		{"edge to an unknown client_id", model.SuggestionsRequest{NewTasks: withDeploy(
+			model.SuggestedTask{ClientID: "a", Kind: model.TaskKindTask, Placement: placed}),
+			Edges: []model.SuggestedEdge{{FromKind: "task", FromClientID: "a", ToClientID: "b", Reason: "r"}}},
+			`"b" is not a new task`},
+		{"edge from an unknown client_id", model.SuggestionsRequest{NewTasks: withDeploy(),
+			Edges: []model.SuggestedEdge{{FromKind: "task", FromClientID: "z", ToID: 12, Reason: "r"}}},
+			`"z" is not a new task`},
+		{"execute without an edge from its plan", model.SuggestionsRequest{NewTasks: withDeploy(
+			model.SuggestedTask{ClientID: "plan-1", Kind: model.TaskKindPlan, PlanPath: "p.md", Placement: placed},
+			model.SuggestedTask{ClientID: "exec-1", Kind: model.TaskKindExecute, PlanPath: "p.md", PlanClientID: "plan-1", Placement: placed})},
+			`no edge from its plan task "plan-1"`},
+		{"execute names a non-plan task", model.SuggestionsRequest{NewTasks: withDeploy(
+			model.SuggestedTask{ClientID: "a", Kind: model.TaskKindTask, Placement: placed},
+			model.SuggestedTask{ClientID: "exec-1", Kind: model.TaskKindExecute, PlanPath: "p.md", PlanClientID: "a", Placement: placed})},
+			`plan_client_id "a" is a "task" task, not a plan task`},
+		{"independent with a project_id", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Kind: model.TaskKindTask, Placement: &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "New", ProjectID: ptr(1), Reason: "r"}}}},
+			"independent needs new_project_title and nothing else"},
+		{"independent with a linked project", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Kind: model.TaskKindTask, Placement: &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "New", LinkedProjectID: ptr(2), Reason: "r"}}}},
+			"independent needs new_project_title and nothing else"},
+		{"follow_up with nothing", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Kind: model.TaskKindTask, Placement: &model.Placement{Mode: model.PlacementFollowUp, Reason: "r"}}}},
+			"follow_up needs project_id, or new_project_title with linked_project_id"},
+		{"follow_up new project without a link", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Kind: model.TaskKindTask, Placement: &model.Placement{Mode: model.PlacementFollowUp, NewProjectTitle: "X", Reason: "r"}}}},
+			"follow_up needs project_id, or new_project_title with linked_project_id"},
+		{"unknown linked project", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Kind: model.TaskKindTask, Placement: &model.Placement{Mode: model.PlacementFollowUp, NewProjectTitle: "X", LinkedProjectID: ptr(9), Reason: "r"}}}},
+			"linked project 9 is not one of this app's projects"},
+		{"edge between new tasks without reason", model.SuggestionsRequest{NewTasks: withDeploy(
+			model.SuggestedTask{ClientID: "a", Kind: model.TaskKindTask, Placement: placed},
+			model.SuggestedTask{ClientID: "b", Kind: model.TaskKindTask, Placement: placed}),
+			Edges: []model.SuggestedEdge{{FromKind: "task", FromClientID: "a", ToClientID: "b"}}},
+			"edge a -> b has no reason"},
 		{"edge without reason", model.SuggestionsRequest{Edges: []model.SuggestedEdge{
 			{FromKind: "task", FromID: 10, ToID: 12}}},
 			"edge #10 -> #12 has no reason"},
@@ -325,5 +363,71 @@ func TestCheckSuggestionsRejectsBrokenRules(t *testing.T) {
 				t.Fatalf("error = %v, want it to contain %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestCheckSuggestionsAcceptsAnExecuteTaskWithItsPlanEdge(t *testing.T) {
+	placed := &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "New", Reason: "new"}
+	req := model.SuggestionsRequest{
+		NewTasks: []model.SuggestedTask{
+			{ClientID: "plan-1", Kind: model.TaskKindPlan, PlanPath: "p.md", Placement: placed},
+			{ClientID: "exec-1", Kind: model.TaskKindExecute, PlanPath: "p.md", PlanClientID: "plan-1", Placement: placed},
+			{ClientID: "deploy", Kind: model.TaskKindDeploy, Placement: placed},
+		},
+		Edges: []model.SuggestedEdge{{FromKind: "task", FromClientID: "plan-1", ToClientID: "exec-1", Reason: "plan first"}},
+	}
+	if err := CheckSuggestions(req, checkGraph()); err != nil {
+		t.Fatalf("CheckSuggestions: %v", err)
+	}
+}
+
+func TestCheckSuggestionsCountsAReplacedDeployTaskOnce(t *testing.T) {
+	g := checkGraph() // project 1's deploy task 11 is queued
+	req := model.SuggestionsRequest{
+		ReplaceTaskID: ptr(11),
+		NewTasks: []model.SuggestedTask{
+			{ClientID: "d", Kind: model.TaskKindDeploy,
+				Placement: &model.Placement{Mode: model.PlacementDependency, ProjectID: ptr(1), Reason: "replaces 11"}}},
+	}
+	if err := CheckSuggestions(req, g); err != nil {
+		t.Fatalf("CheckSuggestions: %v", err)
+	}
+	req.ReplaceTaskID = nil
+	if err := CheckSuggestions(req, g); err == nil {
+		t.Fatal("a second deploy task without replacing the first was accepted")
+	}
+}
+
+func TestCheckSuggestionsIgnoresACancelledDeployTask(t *testing.T) {
+	g := checkGraph()
+	for _, n := range g.Nodes {
+		if n.ID == 11 {
+			n.Task.Status = model.TaskStatusCancelled
+		}
+	}
+	req := model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+		{ClientID: "d", Kind: model.TaskKindDeploy,
+			Placement: &model.Placement{Mode: model.PlacementDependency, ProjectID: ptr(1), Reason: "r"}}}}
+	if err := CheckSuggestions(req, g); err != nil {
+		t.Fatalf("CheckSuggestions: %v", err)
+	}
+}
+
+func TestCheckSuggestionsReportsEveryProblem(t *testing.T) {
+	req := model.SuggestionsRequest{
+		NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Kind: "review"},
+			{ClientID: "b", Kind: model.TaskKindTask, Placement: &model.Placement{Mode: "orphan"}},
+		},
+		Edges: []model.SuggestedEdge{{FromKind: "task", FromID: 12, ToID: 10}},
+	}
+	err := CheckSuggestions(req, checkGraph())
+	if err == nil {
+		t.Fatal("want errors")
+	}
+	for _, want := range []string{`unknown kind "review"`, `task "a": no placement`, `unknown placement mode "orphan"`, "placement has no reason", "edge #12 -> #10 has no reason", "edge into task 10, which is running"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q lacks %q", err, want)
+		}
 	}
 }

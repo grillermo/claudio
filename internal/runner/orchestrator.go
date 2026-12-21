@@ -243,7 +243,8 @@ func CheckSuggestions(req model.SuggestionsRequest, graph model.AppGraph) error 
 			continue
 		}
 		tasks[n.Task.ID] = *n.Task
-		if n.Task.ProjectID != nil && n.Task.Kind == model.TaskKindDeploy && n.Task.Status != model.TaskStatusCancelled {
+		replaced := req.ReplaceTaskID != nil && *req.ReplaceTaskID == n.Task.ID // ApplySuggestions cancels it
+		if n.Task.ProjectID != nil && n.Task.Kind == model.TaskKindDeploy && n.Task.Status != model.TaskStatusCancelled && !replaced {
 			liveDeploys[*n.Task.ProjectID]++
 		}
 	}
@@ -263,12 +264,12 @@ func CheckSuggestions(req model.SuggestionsRequest, graph model.AppGraph) error 
 	newDeploys := map[string]int{} // project key -> deploy tasks in this output
 	var newProjects []string       // titles of the projects this output starts, in order
 	for _, t := range req.NewTasks {
-		errs = append(errs, checkTask(t, byClientID, projects)...)
+		errs = append(errs, checkTask(t, byClientID, projects, req.Edges)...)
 		if t.Placement == nil {
 			continue
 		}
 		key := projectKey(t.Placement)
-		if t.Placement.ProjectID == nil && t.Placement.NewProjectTitle != "" && !slices.Contains(newProjects, t.Placement.NewProjectTitle) {
+		if t.Placement.ProjectID == nil && strings.TrimSpace(t.Placement.NewProjectTitle) != "" && !slices.Contains(newProjects, t.Placement.NewProjectTitle) {
 			newProjects = append(newProjects, t.Placement.NewProjectTitle)
 		}
 		if t.Kind == model.TaskKindDeploy {
@@ -280,10 +281,10 @@ func CheckSuggestions(req model.SuggestionsRequest, graph model.AppGraph) error 
 			fail("new project %q has %d deploy tasks, want exactly 1", title, n)
 		}
 	}
-	for id, p := range projects {
-		added := newDeploys[fmt.Sprintf("id:%d", id)]
-		if added > 0 && liveDeploys[id]+added > 1 {
-			fail("project %d (%s) would have %d deploy tasks, want exactly 1", id, p.Title, liveDeploys[id]+added)
+	for _, p := range graph.Projects {
+		added := newDeploys[fmt.Sprintf("id:%d", p.ID)]
+		if added > 0 && liveDeploys[p.ID]+added > 1 {
+			fail("project %d (%s) would have %d deploy tasks, want exactly 1", p.ID, p.Title, liveDeploys[p.ID]+added)
 		}
 	}
 	if req.Project != nil && !slices.Contains(newProjects, req.Project.Title) {
@@ -293,6 +294,11 @@ func CheckSuggestions(req model.SuggestionsRequest, graph model.AppGraph) error 
 	for _, e := range req.Edges {
 		if strings.TrimSpace(e.Reason) == "" {
 			fail("edge %s -> %s has no reason", edgeEnd(e.FromID, e.FromClientID), edgeEnd(e.ToID, e.ToClientID))
+		}
+		for _, id := range []string{e.FromClientID, e.ToClientID} {
+			if _, ok := byClientID[id]; id != "" && !ok {
+				fail("edge %s -> %s: %q is not a new task (the edge would be dropped)", edgeEnd(e.FromID, e.FromClientID), edgeEnd(e.ToID, e.ToClientID), id)
+			}
 		}
 		if e.ToID == 0 {
 			continue
@@ -305,7 +311,7 @@ func CheckSuggestions(req model.SuggestionsRequest, graph model.AppGraph) error 
 }
 
 // checkTask checks one new task's kind, plan fields and placement.
-func checkTask(t model.SuggestedTask, byClientID map[string]model.SuggestedTask, projects map[int64]model.Project) []error {
+func checkTask(t model.SuggestedTask, byClientID map[string]model.SuggestedTask, projects map[int64]model.Project, edges []model.SuggestedEdge) []error {
 	var errs []error
 	fail := func(format string, a ...any) {
 		errs = append(errs, fmt.Errorf("task %q: "+format, append([]any{t.ClientID}, a...)...))
@@ -326,6 +332,10 @@ func checkTask(t model.SuggestedTask, byClientID map[string]model.SuggestedTask,
 			fail("plan_client_id %q is a %q task, not a plan task", t.PlanClientID, plan.Kind)
 		case plan.PlanPath != t.PlanPath:
 			fail("plan_path %q is not its plan task's %q", t.PlanPath, plan.PlanPath)
+		case !slices.ContainsFunc(edges, func(e model.SuggestedEdge) bool {
+			return (e.FromKind == "task" || e.FromKind == "") && e.FromClientID == t.PlanClientID && e.ToClientID == t.ClientID
+		}):
+			fail("no edge from its plan task %q", t.PlanClientID)
 		}
 	default:
 		fail("unknown kind %q", t.Kind)
@@ -339,8 +349,8 @@ func checkTask(t model.SuggestedTask, byClientID map[string]model.SuggestedTask,
 	if strings.TrimSpace(p.Reason) == "" {
 		fail("placement has no reason")
 	}
-	joins := p.ProjectID != nil && p.NewProjectTitle == "" && p.LinkedProjectID == nil
-	starts := p.ProjectID == nil && p.NewProjectTitle != ""
+	joins := p.ProjectID != nil && strings.TrimSpace(p.NewProjectTitle) == "" && p.LinkedProjectID == nil
+	starts := p.ProjectID == nil && strings.TrimSpace(p.NewProjectTitle) != ""
 	switch p.Mode {
 	case model.PlacementIndependent:
 		if !starts || p.LinkedProjectID != nil {
