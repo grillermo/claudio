@@ -69,9 +69,10 @@ Execute wave by wave (tasks in the same wave can run in parallel in isolated wor
 
 ---
 
-### Phase M6 — `claudio-runner`, Dependency Orchestrator & Superpowers Skill Integration `[NEEDS PLAN → EXECUTE]`
+### Phase M6 — `claudio-runner`, Dependency Orchestrator & Superpowers Skill Integration `[READY TO EXECUTE]`
 - **Spec:** `docs/superpowers/specs/2026-12-20-task-queue-dependency-graph-design.md`
-- **Prerequisite:** M5 complete and deployed.
+- **Plan:** `docs/superpowers/plans/2026-12-20-task-queue-m6.md` (8-task, 5-wave DAG; every task ≤40% context window)
+- **Prerequisite:** M5 complete.
 - **What to build (write `docs/superpowers/plans/YYYY-MM-DD-task-queue-m6.md` first via `writing-plans`):**
   - [ ] **`cmd/claudio-runner` + `internal/runner/`**:
     - Global slot cap via `-slots 3` (configurable via flag / `CLAUDIO_SLOTS`). Tracks active running tasks; sends `?can_run=0` to `/api/runner/next` when full (`waiting_for_answer` holds a slot; `needs_review` frees the slot).
