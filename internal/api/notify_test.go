@@ -17,6 +17,7 @@ import (
 func TestTaskEvent(t *testing.T) {
 	task := func(status, kind string) model.Task { return model.Task{Status: status, Kind: kind} }
 	const (
+		queued     = model.TaskStatusQueued
 		running    = model.TaskStatusRunning
 		completing = model.TaskStatusCompleting
 		review     = model.TaskStatusNeedsReview
@@ -29,6 +30,7 @@ func TestTaskEvent(t *testing.T) {
 		before, after model.Task
 		want          string
 	}{
+		{"could not start", task(queued, plain), task(review, plain), model.TaskEventNeedsReview},
 		{"session gone or idle", task(running, plain), task(review, plain), model.TaskEventNeedsReview},
 		{"merge failed", task(completing, plain), task(review, plain), model.TaskEventMergeFailed},
 		{"deploy merged", task(completing, deploy), task(done, deploy), model.TaskEventProjectDone},
@@ -49,11 +51,20 @@ func TestTaskEvent(t *testing.T) {
 func startTask(t *testing.T, url, kind string) model.Task {
 	t.Helper()
 	r := post(t, url+"/api/tasks", model.CreateTaskRequest{App: "claudio", Kind: kind, Title: kind + " work", Prompt: "do it"})
+	defer r.Body.Close()
+	if r.StatusCode != 201 && r.StatusCode != 200 {
+		t.Fatalf("create %s task: %d", kind, r.StatusCode)
+	}
 	var task model.Task
-	json.NewDecoder(r.Body).Decode(&task)
-	r.Body.Close()
+	if err := json.NewDecoder(r.Body).Decode(&task); err != nil {
+		t.Fatalf("decode created %s task: %v", kind, err)
+	}
 	queued := model.TaskStatusQueued
-	doReq(t, http.MethodPatch, fmt.Sprintf("%s/api/tasks/%d", url, task.ID), model.UpdateTaskRequest{Status: &queued}).Body.Close()
+	p := doReq(t, http.MethodPatch, fmt.Sprintf("%s/api/tasks/%d", url, task.ID), model.UpdateTaskRequest{Status: &queued})
+	p.Body.Close()
+	if p.StatusCode != 200 {
+		t.Fatalf("queue task #%d: %d", task.ID, p.StatusCode)
+	}
 	c := post(t, fmt.Sprintf("%s/api/tasks/%d/claim", url, task.ID), model.ClaimRequest{RunnerMachine: "pc", TmuxSession: "s"})
 	c.Body.Close()
 	if c.StatusCode != 200 {
