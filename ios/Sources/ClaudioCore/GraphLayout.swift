@@ -86,19 +86,44 @@ public struct PositionedEdge: Identifiable, Equatable, Hashable, Sendable {
     }
 }
 
+/// A project drawn around its tasks on the graph.
+public struct ProjectCluster: Identifiable, Equatable, Hashable, Sendable {
+    public var id: Int64 { project.id }
+    public let project: Project
+    /// The whole cluster, title band included.
+    public let frame: GraphRect
+    /// The band along the top of frame that holds the title and status.
+    public let titleFrame: GraphRect
+    /// Node keys ("task:12") of the project's tasks on the graph, sorted.
+    public let memberKeys: [String]
+
+    public init(project: Project, frame: GraphRect, titleFrame: GraphRect, memberKeys: [String]) {
+        self.project = project
+        self.frame = frame
+        self.titleFrame = titleFrame
+        self.memberKeys = memberKeys
+    }
+}
+
 public struct GraphLayout: Hashable, Sendable {
     public static let taskNodeSize = GraphSize(width: 210, height: 88)
     public static let questionNodeSize = GraphSize(width: 200, height: 76)
+    /// Space between a cluster's border and its outermost task nodes.
+    public static let clusterPadding: Double = 14
+    /// Height of the title band along the top of a cluster.
+    public static let clusterTitleHeight: Double = 26
 
     public let size: GraphSize
     public let nodes: [PositionedNode]
     public let edges: [PositionedEdge]
+    public let clusters: [ProjectCluster]
     private let nodesByKey: [String: PositionedNode]
 
-    public init(size: GraphSize, nodes: [PositionedNode], edges: [PositionedEdge]) {
+    public init(size: GraphSize, nodes: [PositionedNode], edges: [PositionedEdge], clusters: [ProjectCluster] = []) {
         self.size = size
         self.nodes = nodes
         self.edges = edges
+        self.clusters = clusters
         self.nodesByKey = Dictionary(
             nodes.map { ($0.node.nodeKey, $0) },
             uniquingKeysWith: { _, latest in latest }
@@ -114,11 +139,17 @@ public struct GraphLayout: Hashable, Sendable {
         direction: GraphDirection = .topBottom,
         nodeSep: Double = 36,
         rankSep: Double = 64,
-        margin: Double = 32
+        margin requestedMargin: Double = 32
     ) throws -> GraphLayout {
         guard !graph.nodes.isEmpty else {
             return GraphLayout(size: GraphSize(width: 0, height: 0), nodes: [], edges: [])
         }
+
+        // Leave room above the top row for a cluster's padding and title band.
+        let clustered = graph.nodes.contains { $0.task?.projectId != nil }
+        let margin = clustered
+            ? max(requestedMargin, clusterPadding + clusterTitleHeight + 8)
+            : requestedMargin
 
         let nodeByKey = Dictionary(
             graph.nodes.map { ($0.nodeKey, $0) },
@@ -202,11 +233,51 @@ public struct GraphLayout: Hashable, Sendable {
             positionedEdges.append(PositionedEdge(edge: edge, points: points, satisfied: satisfied))
         }
 
+        let clusters = projectClusters(projects: graph.projects, nodes: positionedNodes)
+        for cluster in clusters {
+            maxX = max(maxX, cluster.frame.maxX + clusterPadding)
+            maxY = max(maxY, cluster.frame.maxY + clusterPadding)
+        }
+
         return GraphLayout(
             size: GraphSize(width: maxX, height: maxY),
             nodes: positionedNodes,
-            edges: positionedEdges
+            edges: positionedEdges,
+            clusters: clusters
         )
+    }
+
+    /// One cluster per project that has tasks on the graph, ordered by project id. SwiftDagre has
+    /// no compound graphs, so a cluster is the bounding box of its task nodes, padded by
+    /// clusterPadding, with a title band of clusterTitleHeight on top. Projects whose tasks
+    /// interleave on the graph get overlapping clusters.
+    static func projectClusters(projects: [Project], nodes: [PositionedNode]) -> [ProjectCluster] {
+        var members: [Int64: [PositionedNode]] = [:]
+        for positioned in nodes {
+            guard let projectID = positioned.node.task?.projectId else { continue }
+            members[projectID, default: []].append(positioned)
+        }
+        let uniqueProjects = Dictionary(
+            projects.map { ($0.id, $0) },
+            uniquingKeysWith: { _, latest in latest }
+        )
+        return uniqueProjects.values.sorted { $0.id < $1.id }.compactMap { project in
+            guard let mine = members[project.id],
+                  let minX = mine.map(\.frame.minX).min(),
+                  let minY = mine.map(\.frame.minY).min(),
+                  let maxX = mine.map(\.frame.maxX).max(),
+                  let maxY = mine.map(\.frame.maxY).max()
+            else { return nil }
+            let left = minX - clusterPadding
+            let top = minY - clusterPadding - clusterTitleHeight
+            let width = maxX + clusterPadding - left
+            return ProjectCluster(
+                project: project,
+                frame: GraphRect(x: left, y: top, width: width, height: maxY + clusterPadding - top),
+                titleFrame: GraphRect(x: left, y: top, width: width, height: clusterTitleHeight),
+                memberKeys: mine.map(\.node.nodeKey).sorted()
+            )
+        }
     }
 
     public static func isSatisfied(edge: GraphEdge, nodesByKey: [String: GraphNode]) -> Bool {
