@@ -258,7 +258,6 @@ private func projectGraph() -> AppGraph {
     #expect(try GraphLayout.compute(for: original) == GraphLayout.compute(for: reversed))
 }
 
-
 /// Project 3 owns tasks 1, 2 and 5 (1 -> 2); task 4 has no project. Without compound layout,
 /// dagre put task 4 between tasks 1 and 5 in the top rank, inside project 3's cluster.
 private func looseTaskBesideProjectGraph() -> AppGraph {
@@ -307,44 +306,96 @@ private func intersects(_ a: GraphRect, _ b: GraphRect) -> Bool {
     a.minX < b.maxX && b.minX < a.maxX && a.minY < b.maxY && b.minY < a.maxY
 }
 
-@Test func nodesOutsideAProjectStayOutOfItsCluster() throws {
+/// Spacings to lay each graph out with: the defaults, and spacings too tight for the cluster
+/// padding and title band, which compute raises.
+private let clusterSpacings: [(nodeSep: Double, rankSep: Double)] = [(36, 64), (4, 4)]
+
+/// Compound layout keeps other nodes beside a project's tasks within each rank, so in these
+/// graphs, where no project skips a rank, nothing else lands in a cluster's frame.
+@Test func outsideNodesMissClustersWhenNoProjectSkipsARank() throws {
     let graphs = [looseTaskBesideProjectGraph(), projectGraph(), twoProjectsSharingRanksGraph()]
     for graph in graphs {
         for direction in GraphDirection.allCases {
-          // The defaults, and spacings too tight for a title band, which compute widens.
-          for (nodeSep, rankSep) in [(36.0, 64.0), (4.0, 4.0)] {
-            let layout = try GraphLayout.compute(
-                for: graph, direction: direction, nodeSep: nodeSep, rankSep: rankSep)
-            #expect(!layout.clusters.isEmpty)
-            #expect(layout.nodes.count == graph.nodes.count)
-            #expect(layout.edges.count == graph.edges.count)
-            for cluster in layout.clusters {
-                let members = Set(cluster.memberKeys)
-                for node in layout.nodes where !members.contains(node.id) {
-                    #expect(!intersects(node.frame, cluster.frame),
-                            "\(node.id) lies in project \(cluster.project.id)'s cluster (\(direction), \(nodeSep))")
+            for (nodeSep, rankSep) in clusterSpacings {
+                let layout = try GraphLayout.compute(
+                    for: graph, direction: direction, nodeSep: nodeSep, rankSep: rankSep)
+                #expect(!layout.clusters.isEmpty)
+                #expect(layout.nodes.count == graph.nodes.count)
+                #expect(layout.edges.count == graph.edges.count)
+                for cluster in layout.clusters {
+                    let members = Set(cluster.memberKeys)
+                    for node in layout.nodes where !members.contains(node.id) {
+                        #expect(!intersects(node.frame, cluster.frame),
+                                "\(node.id) lies in project \(cluster.project.id)'s cluster (\(direction), \(nodeSep))")
+                    }
                 }
             }
-          }
         }
     }
 }
 
-@Test func clustersDoNotOverlapEachOther() throws {
+@Test func clustersMissEachOtherWhenNoProjectSkipsARank() throws {
     for graph in [projectGraph(), twoProjectsSharingRanksGraph()] {
         for direction in GraphDirection.allCases {
-          for (nodeSep, rankSep) in [(36.0, 64.0), (4.0, 4.0)] {
-            let layout = try GraphLayout.compute(
-                for: graph, direction: direction, nodeSep: nodeSep, rankSep: rankSep)
-            #expect(layout.clusters.count == 2)
-            for (i, a) in layout.clusters.enumerated() {
-                for b in layout.clusters[(i + 1)...] {
-                    #expect(!intersects(a.frame, b.frame),
-                            "projects \(a.project.id) and \(b.project.id) overlap (\(direction), \(nodeSep))")
+            for (nodeSep, rankSep) in clusterSpacings {
+                let layout = try GraphLayout.compute(
+                    for: graph, direction: direction, nodeSep: nodeSep, rankSep: rankSep)
+                #expect(layout.clusters.count == 2)
+                for (i, a) in layout.clusters.enumerated() {
+                    for b in layout.clusters[(i + 1)...] {
+                        #expect(!intersects(a.frame, b.frame),
+                                "projects \(a.project.id) and \(b.project.id) overlap (\(direction), \(nodeSep))")
+                    }
                 }
             }
-          }
         }
+    }
+}
+
+/// Project 2 owns tasks 1, 4 and 5 and project 1 owns task 2; task 3 has none. Project 2 skips a
+/// rank: task 1 feeds tasks 2 and 3, which both feed tasks 4 and 5. Found by a seeded fuzz
+/// (seed 117).
+private func projectSkippingARankGraph() -> AppGraph {
+    let task = { (id: Int64, project: Int64?) in
+        GraphNode(kind: "task", id: id, task: ClaudioTask(
+            id: id, app: "claudio", projectId: project, title: "T\(id)", prompt: "p", status: "draft"))
+    }
+    let q100 = Question(id: 100, sessionId: "s1", machine: "pc", cwd: "/c/claudio", app: "claudio",
+                        question: "Which?", header: "Pick", options: [], multiSelect: false,
+                        summary: "", attention: "silent", status: "open", stale: false,
+                        answer: nil, createdAt: .now, answeredAt: nil)
+    let edge = { (id: Int64, fromKind: String, from: Int64, to: Int64) in
+        GraphEdge(id: id, fromKind: fromKind, fromId: from, toKind: "task", toId: to, source: "user")
+    }
+    return AppGraph(
+        app: "claudio",
+        projects: [
+            Project(id: 1, app: "claudio", title: "One"),
+            Project(id: 2, app: "claudio", title: "Two"),
+        ],
+        nodes: [task(1, 2), task(2, 1), task(3, nil), task(4, 2), task(5, 2),
+                GraphNode(kind: "question", id: 100, question: q100)],
+        edges: [
+            edge(1, "question", 100, 1), edge(2, "task", 1, 2), edge(3, "task", 1, 3),
+            edge(4, "task", 2, 4), edge(5, "task", 2, 5), edge(6, "task", 3, 4), edge(7, "task", 3, 5),
+        ]
+    )
+}
+
+/// The known limit of clusters. Compound layout keeps outsiders beside a project's tasks only
+/// within each rank, and the project's border columns bend between ranks. Project 2 has no task
+/// in the middle rank, so its members' box spans that whole rank and covers task 3 there (top to
+/// bottom). The no-intrusion check is therefore not asserted here; the layout must still be
+/// complete and the clusters must still list the right tasks.
+@Test func projectSkippingARankStillLaysOutEverything() throws {
+    let graph = projectSkippingARankGraph()
+    for direction in GraphDirection.allCases {
+        let layout = try GraphLayout.compute(for: graph, direction: direction)
+        #expect(Set(layout.nodes.map(\.id)) == Set(graph.nodes.map(\.nodeKey)))
+        #expect(layout.edges.count == graph.edges.count)
+        #expect(layout.edges.allSatisfy { $0.points.count >= 2 })
+        #expect(layout.clusters.map(\.project.id) == [1, 2])
+        #expect(layout.clusters.map(\.memberKeys) == [["task:2"], ["task:1", "task:4", "task:5"]])
     }
 }
 

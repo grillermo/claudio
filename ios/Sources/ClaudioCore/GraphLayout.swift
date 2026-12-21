@@ -176,27 +176,36 @@ public struct GraphLayout: Hashable, Sendable {
             ? max(requestedMargin, clusterPadding + clusterTitleHeight + clusterMarginSlack)
             : requestedMargin
 
-        // A graph with clusters is laid out as a compound graph: one parent node per project, so
-        // dagre keeps each project's tasks together and every other node out of their box. A
-        // graph without clusters keeps the plain layout.
+        // A graph with clusters is laid out as a compound graph, with one parent node per
+        // project, so dagre keeps other nodes beside each project's tasks within every rank (see
+        // projectClusters for what that does not cover). A graph without clusters keeps the
+        // plain layout.
         let dagre = DagreGraph(options: GraphOptions(directed: true, multigraph: true, compound: clustered))
         let opts = LayoutOptions()
         opts.rankdir = direction.dagreRankDir
         let edgeSep: Double = 20
         opts.edgesep = edgeSep
+        opts.nodesep = nodeSep
+        opts.ranksep = rankSep
         if clustered {
-            // Dagre keeps other nodes out of a project's rows and puts its own border nodes (zero
-            // size dummies) between the project's tasks and its neighbours, so a task is at least
-            // rankSep from a node in another rank and nodeSep + edgeSep from one beside it in its
-            // rank. The cluster frame reaches clusterTitleHeight + clusterPadding past its tasks
-            // on the title side, so two clusters facing each other need clusterGap between their
-            // tasks; floor the spacings at that (the defaults already clear it).
-            let clusterGap = 2 * clusterPadding + clusterTitleHeight
-            opts.nodesep = max(nodeSep, clusterGap - edgeSep)
-            opts.ranksep = max(rankSep, clusterGap)
-        } else {
-            opts.nodesep = nodeSep
-            opts.ranksep = rankSep
+            // Dagre puts a project's border nodes (zero-size dummies) between its tasks and their
+            // neighbours in a rank, so two tasks beside each other across one border are
+            // nodeSep + edgeSep apart, and across two facing borders nodeSep + 2 * edgeSep; tasks in
+            // different ranks are at least rankSep apart. A cluster frame reaches clusterPadding
+            // past its tasks on three sides and clusterPadding + clusterTitleHeight on top. Top to
+            // bottom, the top is across ranks: two stacked clusters need 2 * padding + title
+            // between ranks, while padding alone fits beside them. Left to right, the top is
+            // within a rank: two clusters need 2 * padding + title (nodeSep + 2 * edgeSep) and a
+            // task above a cluster needs padding + title (nodeSep + edgeSep), while 2 * padding
+            // fits between ranks. Floor the spacings at that; the defaults already clear it.
+            let band = clusterPadding + clusterTitleHeight
+            switch direction {
+            case .topBottom:
+                opts.ranksep = max(rankSep, clusterPadding + band)
+            case .leftRight:
+                opts.ranksep = max(rankSep, 2 * clusterPadding)
+                opts.nodesep = max(nodeSep, band - edgeSep, clusterPadding + band - 2 * edgeSep)
+            }
         }
         opts.marginx = margin
         opts.marginy = margin
@@ -275,11 +284,9 @@ public struct GraphLayout: Hashable, Sendable {
             positionedEdges.append(PositionedEdge(edge: edge, points: points, satisfied: satisfied))
         }
 
+        // No need to grow the size for clusters: a cluster reaches at most
+        // clusterPadding + clusterTitleHeight past its tasks, and the margin around them is wider.
         let clusters = projectClusters(projects: graph.projects, nodes: positionedNodes)
-        for cluster in clusters {
-            maxX = max(maxX, cluster.frame.maxX + clusterPadding)
-            maxY = max(maxY, cluster.frame.maxY + clusterPadding)
-        }
 
         return GraphLayout(
             size: GraphSize(width: maxX, height: maxY),
@@ -292,8 +299,11 @@ public struct GraphLayout: Hashable, Sendable {
     /// One cluster per project that has tasks on the graph, ordered by project id. A cluster is
     /// the bounding box of its task nodes, padded by clusterPadding, with a title band of
     /// clusterTitleHeight on top. compute lays such graphs out as compound graphs (a dagre parent
-    /// node per project), which keeps every other node, and every other cluster, out of that box.
-    /// The box is built from the members rather than read from the parent node: SwiftDagre's
+    /// node per project), which keeps other nodes beside a project's tasks within each rank and
+    /// so makes a node inside another project's box, or two overlapping boxes, rare. It is not
+    /// ruled out: dagre's border columns bend between ranks, so a project whose tasks skip a rank
+    /// (it depends on an outside task between its own) can get a box that covers an outside node
+    /// in that rank or touches another cluster. The box is built from the members rather than read from the parent node: SwiftDagre's
     /// parent sizes are unreliable (it measures them from the border nodes of the last rank only,
     /// so a parent can come out narrower or shorter than its own tasks).
     static func projectClusters(projects: [Project], nodes: [PositionedNode]) -> [ProjectCluster] {
