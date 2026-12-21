@@ -69,19 +69,20 @@ Execute wave by wave (tasks in the same wave can run in parallel in isolated wor
 
 ---
 
-### Phase M6 — `claudio-runner`, Dependency Orchestrator & Superpowers Skill Integration `[READY TO EXECUTE]`
+### Phase M6 — `claudio-runner`, Dependency Orchestrator & Superpowers Skill Integration `[DONE]`
 - **Spec:** `docs/superpowers/specs/2026-12-20-task-queue-dependency-graph-design.md`
 - **Plan:** `docs/superpowers/plans/2026-12-20-task-queue-m6.md` (8-task, 5-wave DAG; every task ≤40% context window)
 - **Prerequisite:** M5 complete.
-- **What to build (write `docs/superpowers/plans/YYYY-MM-DD-task-queue-m6.md` first via `writing-plans`):**
-  - [ ] **`cmd/claudio-runner` + `internal/runner/`**:
+- **Completed:**
+  - [x] `GET /api/tasks` filtering by `status` and `runner_machine` (`internal/store/tasks.go`, `internal/api/tasks.go`)
+  - [x] **`cmd/claudio-runner` + `internal/runner/`** (`client.go`, `git.go`, `orchestrator.go`, `runner.go`, built atomically by `./activate`):
     - Global slot cap via `-slots 3` (configurable via flag / `CLAUDIO_SLOTS`). Tracks active running tasks; sends `?can_run=0` to `/api/runner/next` when full (`waiting_for_answer` holds a slot; `needs_review` frees the slot).
     - Startup reconciliation: checks `tmux has-session` for its `running` tasks so crashed/closed sessions are flagged `needs_review` instead of leaking slots.
     - **Orchestrator execution:** fetches project graph (`GET /api/projects/{project}/graph`) + optional `document_path`, invokes `clauto --unattended -p --model sonnet --output-format json --json-schema <schema> --tools ""` with the embedded orchestrator prompt (Section 4 below), strips `cswap`'s leading stdout banner (parse from first `{`), and posts results to `POST /api/projects/{project}/suggestions` (or posts `error` on failure).
     - **Task launch:** maps `project` → `~/c/<project>`, updates `main` if clean, creates worktree `git worktree add .worktrees/task-<id> -b claudio/task-<id> main` (applying WAL-checkpointed SQLite copy if it's a Rails+SQLite repo), composes prompt + **Upstream Context** (all upstream task summaries + upstream question answers), runs `clauton --unattended --detached -e CLAUDIO_TASK_ID=<id> -- "<prompt>"`, and claims/records `tmux_session`.
     - **Auto-merge on `completing`:** checks `git status --porcelain` (dirty → `needs_review`), merges `claudio/task-<id>` into `main` (clean → removes worktree & branch, closes tmux session, posts `merged ok=true`; conflict → `git merge --abort`, preserves branch/worktree/tmux, posts `merged ok=false` with conflict details).
     - Fake git repo + fake `clauto`/`clauton` unit tests.
-  - [ ] **Superpowers skill updates in `~/c/agents-configs`:**
+  - [x] **Superpowers skill updates in `~/c/agents-configs`:**
     - `skills/writing-plans/SKILL.md`: after an implementation plan is written and saved, call `orchestrate_project({ project, document_path })` so the orchestrator breaks it into `draft` tasks and dependency edges.
     - `skills/brainstorming/SKILL.md`: after a spec is finalized and approved, call `orchestrate_project({ project, document_path })` so the orchestrator breaks it into `draft` tasks and dependency edges.
     - **Rule:** Only the orchestrator decomposes plans/specs into tasks; skills only hand the finished document to `orchestrate_project`.
