@@ -112,6 +112,13 @@ public struct GraphLayout: Hashable, Sendable {
     public static let clusterPadding: Double = 14
     /// Height of the title band along the top of a cluster.
     public static let clusterTitleHeight: Double = 26
+    /// Extra margin beyond a cluster's padding and title band, so the band does not touch the
+    /// edge of the canvas.
+    static let clusterMarginSlack: Double = 8
+
+    /// Key of the dagre parent node standing for a project; it cannot clash with "task:" or
+    /// "question:" node keys.
+    static func clusterNodeKey(_ projectID: Int64) -> String { "project:\(projectID)" }
 
     public let size: GraphSize
     public let nodes: [PositionedNode]
@@ -145,30 +152,65 @@ public struct GraphLayout: Hashable, Sendable {
             return GraphLayout(size: GraphSize(width: 0, height: 0), nodes: [], edges: [])
         }
 
-        // Leave room above the top row for a cluster's padding and title band.
-        let clustered = graph.nodes.contains { $0.task?.projectId != nil }
-        let margin = clustered
-            ? max(requestedMargin, clusterPadding + clusterTitleHeight + 8)
-            : requestedMargin
-
         let nodeByKey = Dictionary(
             graph.nodes.map { ($0.nodeKey, $0) },
             uniquingKeysWith: { _, latest in latest }
         )
         let sortedNodes = nodeByKey.values.sorted { $0.nodeKey < $1.nodeKey }
 
-        let dagre = DagreGraph(options: GraphOptions(directed: true, multigraph: true, compound: false))
+        // Only tasks whose project the graph lists get a cluster; a task naming an unlisted
+        // project is laid out like a task with none.
+        let listedProjects = Set(graph.projects.map(\.id))
+        let projectOfNode: [String: Int64] = Dictionary(
+            sortedNodes.compactMap { node in
+                guard let id = node.task?.projectId, listedProjects.contains(id) else { return nil }
+                return (node.nodeKey, id)
+            },
+            uniquingKeysWith: { _, latest in latest }
+        )
+        let clustered = !projectOfNode.isEmpty
+
+        // Leave room above the top row for a cluster's padding and title band, plus a little
+        // air (clusterMarginSlack) between the band and the edge of the canvas.
+        let margin = clustered
+            ? max(requestedMargin, clusterPadding + clusterTitleHeight + clusterMarginSlack)
+            : requestedMargin
+
+        // A graph with clusters is laid out as a compound graph: one parent node per project, so
+        // dagre keeps each project's tasks together and every other node out of their box. A
+        // graph without clusters keeps the plain layout.
+        let dagre = DagreGraph(options: GraphOptions(directed: true, multigraph: true, compound: clustered))
         let opts = LayoutOptions()
         opts.rankdir = direction.dagreRankDir
-        opts.nodesep = nodeSep
-        opts.ranksep = rankSep
-        opts.edgesep = 20
+        let edgeSep: Double = 20
+        opts.edgesep = edgeSep
+        if clustered {
+            // Dagre keeps other nodes out of a project's rows and puts its own border nodes (zero
+            // size dummies) between the project's tasks and its neighbours, so a task is at least
+            // rankSep from a node in another rank and nodeSep + edgeSep from one beside it in its
+            // rank. The cluster frame reaches clusterTitleHeight + clusterPadding past its tasks
+            // on the title side, so two clusters facing each other need clusterGap between their
+            // tasks; floor the spacings at that (the defaults already clear it).
+            let clusterGap = 2 * clusterPadding + clusterTitleHeight
+            opts.nodesep = max(nodeSep, clusterGap - edgeSep)
+            opts.ranksep = max(rankSep, clusterGap)
+        } else {
+            opts.nodesep = nodeSep
+            opts.ranksep = rankSep
+        }
         opts.marginx = margin
         opts.marginy = margin
 
         for node in sortedNodes {
             let nodeSize = node.kind == "task" ? taskNodeSize : questionNodeSize
             dagre.setNode(node.nodeKey, label: DagreNodeLabel(width: nodeSize.width, height: nodeSize.height))
+        }
+        for (key, projectID) in projectOfNode.sorted(by: { $0.key < $1.key }) {
+            let parent = clusterNodeKey(projectID)
+            if !dagre.hasNode(parent) {
+                dagre.setNode(parent, label: DagreNodeLabel(width: 0, height: 0))
+            }
+            try dagre.setParent(key, parent: parent)
         }
 
         let edgeByKey = Dictionary(
@@ -247,10 +289,13 @@ public struct GraphLayout: Hashable, Sendable {
         )
     }
 
-    /// One cluster per project that has tasks on the graph, ordered by project id. SwiftDagre has
-    /// no compound graphs, so a cluster is the bounding box of its task nodes, padded by
-    /// clusterPadding, with a title band of clusterTitleHeight on top. Projects whose tasks
-    /// interleave on the graph get overlapping clusters.
+    /// One cluster per project that has tasks on the graph, ordered by project id. A cluster is
+    /// the bounding box of its task nodes, padded by clusterPadding, with a title band of
+    /// clusterTitleHeight on top. compute lays such graphs out as compound graphs (a dagre parent
+    /// node per project), which keeps every other node, and every other cluster, out of that box.
+    /// The box is built from the members rather than read from the parent node: SwiftDagre's
+    /// parent sizes are unreliable (it measures them from the border nodes of the last rank only,
+    /// so a parent can come out narrower or shorter than its own tasks).
     static func projectClusters(projects: [Project], nodes: [PositionedNode]) -> [ProjectCluster] {
         var members: [Int64: [PositionedNode]] = [:]
         for positioned in nodes {

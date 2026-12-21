@@ -257,3 +257,105 @@ private func projectGraph() -> AppGraph {
     )
     #expect(try GraphLayout.compute(for: original) == GraphLayout.compute(for: reversed))
 }
+
+
+/// Project 3 owns tasks 1, 2 and 5 (1 -> 2); task 4 has no project. Without compound layout,
+/// dagre put task 4 between tasks 1 and 5 in the top rank, inside project 3's cluster.
+private func looseTaskBesideProjectGraph() -> AppGraph {
+    let task = { (id: Int64, project: Int64?) in
+        GraphNode(kind: "task", id: id, task: ClaudioTask(
+            id: id, app: "claudio", projectId: project, title: "T\(id)", prompt: "p", status: "draft"))
+    }
+    return AppGraph(
+        app: "claudio",
+        projects: [Project(id: 3, app: "claudio", title: "M8")],
+        nodes: [task(1, 3), task(2, 3), task(4, nil), task(5, 3)],
+        edges: [GraphEdge(id: 1, fromKind: "task", fromId: 1, toKind: "task", toId: 2, source: "user")]
+    )
+}
+
+/// Projects 10 (tasks 1 -> 2) and 20 (tasks 3 -> 4) share both ranks; loose task 5 feeds tasks
+/// 2 and 4, loose task 6 hangs off task 1, and question 7 feeds task 4.
+private func twoProjectsSharingRanksGraph() -> AppGraph {
+    let task = { (id: Int64, project: Int64?) in
+        GraphNode(kind: "task", id: id, task: ClaudioTask(
+            id: id, app: "claudio", projectId: project, title: "T\(id)", prompt: "p", status: "draft"))
+    }
+    let q7 = Question(id: 7, sessionId: "s1", machine: "pc", cwd: "/c/claudio", app: "claudio",
+                      question: "Which?", header: "Pick", options: [], multiSelect: false,
+                      summary: "", attention: "silent", status: "open", stale: false,
+                      answer: nil, createdAt: .now, answeredAt: nil)
+    let edge = { (id: Int64, fromKind: String, from: Int64, to: Int64) in
+        GraphEdge(id: id, fromKind: fromKind, fromId: from, toKind: "task", toId: to, source: "user")
+    }
+    return AppGraph(
+        app: "claudio",
+        projects: [
+            Project(id: 10, app: "claudio", title: "Left"),
+            Project(id: 20, app: "claudio", title: "Right"),
+        ],
+        nodes: [task(1, 10), task(2, 10), task(3, 20), task(4, 20), task(5, nil), task(6, nil),
+                GraphNode(kind: "question", id: 7, question: q7)],
+        edges: [
+            edge(1, "task", 1, 2), edge(2, "task", 3, 4), edge(3, "task", 5, 2),
+            edge(4, "task", 5, 4), edge(5, "task", 1, 6), edge(6, "question", 7, 4),
+        ]
+    )
+}
+
+private func intersects(_ a: GraphRect, _ b: GraphRect) -> Bool {
+    a.minX < b.maxX && b.minX < a.maxX && a.minY < b.maxY && b.minY < a.maxY
+}
+
+@Test func nodesOutsideAProjectStayOutOfItsCluster() throws {
+    let graphs = [looseTaskBesideProjectGraph(), projectGraph(), twoProjectsSharingRanksGraph()]
+    for graph in graphs {
+        for direction in GraphDirection.allCases {
+          // The defaults, and spacings too tight for a title band, which compute widens.
+          for (nodeSep, rankSep) in [(36.0, 64.0), (4.0, 4.0)] {
+            let layout = try GraphLayout.compute(
+                for: graph, direction: direction, nodeSep: nodeSep, rankSep: rankSep)
+            #expect(!layout.clusters.isEmpty)
+            #expect(layout.nodes.count == graph.nodes.count)
+            #expect(layout.edges.count == graph.edges.count)
+            for cluster in layout.clusters {
+                let members = Set(cluster.memberKeys)
+                for node in layout.nodes where !members.contains(node.id) {
+                    #expect(!intersects(node.frame, cluster.frame),
+                            "\(node.id) lies in project \(cluster.project.id)'s cluster (\(direction), \(nodeSep))")
+                }
+            }
+          }
+        }
+    }
+}
+
+@Test func clustersDoNotOverlapEachOther() throws {
+    for graph in [projectGraph(), twoProjectsSharingRanksGraph()] {
+        for direction in GraphDirection.allCases {
+          for (nodeSep, rankSep) in [(36.0, 64.0), (4.0, 4.0)] {
+            let layout = try GraphLayout.compute(
+                for: graph, direction: direction, nodeSep: nodeSep, rankSep: rankSep)
+            #expect(layout.clusters.count == 2)
+            for (i, a) in layout.clusters.enumerated() {
+                for b in layout.clusters[(i + 1)...] {
+                    #expect(!intersects(a.frame, b.frame),
+                            "projects \(a.project.id) and \(b.project.id) overlap (\(direction), \(nodeSep))")
+                }
+            }
+          }
+        }
+    }
+}
+
+@Test func taskOfAnUnlistedProjectDrawsNoClusterAndKeepsTheMargin() throws {
+    let plainTask = { (project: Int64?) in
+        AppGraph(app: "claudio", nodes: [GraphNode(kind: "task", id: 1, task: ClaudioTask(
+            id: 1, app: "claudio", projectId: project, title: "T1", prompt: "p", status: "draft"))])
+    }
+    let unlisted = try GraphLayout.compute(for: plainTask(99))
+    let plain = try GraphLayout.compute(for: plainTask(nil))
+    #expect(unlisted.clusters.isEmpty)
+    #expect(unlisted.size == plain.size)
+    #expect(unlisted.nodes.map(\.frame) == plain.nodes.map(\.frame))
+}
