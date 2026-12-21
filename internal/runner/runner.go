@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -235,11 +236,42 @@ func (r *Runner) freeSlot(taskID int64) {
 	r.mu.Unlock()
 }
 
+// maxInlinePrompt is the largest prompt passed to clauton as an argument. clauton hands
+// it to tmux new-session, which refuses commands over about 16 KB ("command too long"),
+// so longer prompts (a task with many upstream summaries) go through a file instead.
+const maxInlinePrompt = 8 * 1024
+
+// promptFileName is the file, inside the worktree's own git dir, that holds a prompt too
+// long to pass inline. Living under .git keeps the worktree clean for the merge, and it
+// is removed with the worktree.
+const promptFileName = "claudio-task-prompt.md"
+
+// launchPrompt returns the prompt to pass to clauton: the prompt itself when it is short,
+// or a short pointer to a file holding it.
+func launchPrompt(ctx context.Context, worktreePath string, taskID int64, prompt string) (string, error) {
+	if len(prompt) <= maxInlinePrompt {
+		return prompt, nil
+	}
+	gitPath, err := gitCmd(ctx, worktreePath, "rev-parse", "--path-format=absolute", "--git-path", promptFileName)
+	if err != nil {
+		return "", fmt.Errorf("locate prompt file: %v (%s)", err, strings.TrimSpace(gitPath))
+	}
+	path := strings.TrimSpace(gitPath)
+	if err := os.WriteFile(path, []byte(prompt), 0o600); err != nil {
+		return "", fmt.Errorf("write prompt file: %w", err)
+	}
+	return fmt.Sprintf("You are Claudio task #%d. Your full task prompt is too long to pass inline, so it is in %s. Read that whole file first and follow it exactly: it is your task, including its upstream context and how to finish (complete_task).", taskID, path), nil
+}
+
 func (r *Runner) launchClauton(ctx context.Context, worktreePath string, taskID int64, prompt string) (string, error) {
+	arg, err := launchPrompt(ctx, worktreePath, taskID, prompt)
+	if err != nil {
+		return "", err
+	}
 	cmd := exec.CommandContext(ctx, r.ClautonBin,
 		"--unattended", "--detached",
 		"-e", fmt.Sprintf("CLAUDIO_TASK_ID=%d", taskID),
-		"--", prompt,
+		"--", arg,
 	)
 	cmd.Dir = worktreePath
 	var stdout, stderr bytes.Buffer

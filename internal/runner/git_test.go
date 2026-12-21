@@ -103,3 +103,26 @@ func TestMergeAbortsOnConflictAndPreservesWorktree(t *testing.T) {
 		t.Fatalf("conflicted worktree must be preserved: %v", statErr)
 	}
 }
+
+func TestPrepareWorktreeReusesALeftoverWorktreeOrBranch(t *testing.T) {
+	ctx := context.Background()
+	repo := initTestRepo(t)
+	wtPath, branch, err := PrepareWorktree(ctx, repo, 23)
+	if err != nil {
+		t.Fatalf("first PrepareWorktree: %v", err)
+	}
+	// A failed launch leaves the worktree behind: preparing again reuses it.
+	again, againBranch, err := PrepareWorktree(ctx, repo, 23)
+	if err != nil || again != wtPath || againBranch != branch {
+		t.Fatalf("reuse worktree: path=%q branch=%q err=%v", again, againBranch, err)
+	}
+	// The worktree is gone but the branch survived: preparing again checks it out.
+	runGit(t, repo, "worktree", "remove", wtPath)
+	again, _, err = PrepareWorktree(ctx, repo, 23)
+	if err != nil || again != wtPath {
+		t.Fatalf("re-add from branch: path=%q err=%v", again, err)
+	}
+	if _, err := os.Stat(filepath.Join(wtPath, ".git")); err != nil {
+		t.Fatalf("worktree not checked out again: %v", err)
+	}
+}

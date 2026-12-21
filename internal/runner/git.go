@@ -29,8 +29,19 @@ func PrepareWorktree(ctx context.Context, repoDir string, taskID int64) (worktre
 	if err := os.MkdirAll(filepath.Dir(worktreePath), 0755); err != nil {
 		return "", "", err
 	}
-	if out, err := gitCmd(ctx, repoDir, "worktree", "add", worktreePath, "-b", branch, "main"); err != nil {
-		return "", "", fmt.Errorf("git worktree add: %v (%s)", err, strings.TrimSpace(out))
+	switch {
+	case isDir(worktreePath) && fileExists(filepath.Join(worktreePath, ".git")):
+		// A previous launch of this task got as far as the worktree (for example, clauton
+		// failed afterwards). Reuse it, with whatever it already holds.
+	case branchExists(ctx, repoDir, branch):
+		// The branch survived but its worktree did not: check it out again.
+		if out, err := gitCmd(ctx, repoDir, "worktree", "add", worktreePath, branch); err != nil {
+			return "", "", fmt.Errorf("git worktree add: %v (%s)", err, strings.TrimSpace(out))
+		}
+	default:
+		if out, err := gitCmd(ctx, repoDir, "worktree", "add", worktreePath, "-b", branch, "main"); err != nil {
+			return "", "", fmt.Errorf("git worktree add: %v (%s)", err, strings.TrimSpace(out))
+		}
 	}
 
 	// Copy WAL-checkpointed SQLite dev DBs for Rails+SQLite repos when helper is present.
@@ -125,4 +136,19 @@ func gitCmd(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
+}
+
+func isDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+func branchExists(ctx context.Context, repoDir, branch string) bool {
+	_, err := gitCmd(ctx, repoDir, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	return err == nil
 }

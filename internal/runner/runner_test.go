@@ -232,3 +232,34 @@ func TestStepRunsTheOrchestratorInTheBackground(t *testing.T) {
 		t.Fatalf("want the job done after the pass, got %+v", done)
 	}
 }
+
+func TestLaunchPromptPassesShortPromptsInlineAndLongOnesByFile(t *testing.T) {
+	ctx := context.Background()
+	repo := initTestRepo(t)
+	wtPath, _, err := PrepareWorktree(ctx, repo, 5)
+	if err != nil {
+		t.Fatalf("PrepareWorktree: %v", err)
+	}
+	short := "do the thing"
+	if got, err := launchPrompt(ctx, wtPath, 5, short); err != nil || got != short {
+		t.Fatalf("short prompt: got %q err %v", got, err)
+	}
+
+	long := strings.Repeat("upstream summary line\n", 2000) // ~44 KB, past tmux's ~16 KB limit
+	got, err := launchPrompt(ctx, wtPath, 5, long)
+	if err != nil {
+		t.Fatalf("long prompt: %v", err)
+	}
+	if len(got) > maxInlinePrompt || !strings.Contains(got, promptFileName) {
+		t.Fatalf("long prompt was not replaced by a pointer: %d bytes: %q", len(got), got)
+	}
+	path := got[strings.Index(got, "/") : strings.Index(got, promptFileName)+len(promptFileName)]
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != long {
+		t.Fatalf("prompt file %s: err=%v, same=%v", path, err, string(data) == long)
+	}
+	// The file lives in the worktree's git dir, so the worktree stays clean for the merge.
+	if out := runGit(t, wtPath, "status", "--porcelain"); strings.TrimSpace(out) != "" {
+		t.Fatalf("worktree dirty after writing the prompt file: %q", out)
+	}
+}
