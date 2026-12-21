@@ -108,7 +108,13 @@ func TestParseOrchestratorOutputPlacesIntoExistingProjects(t *testing.T) {
 	if req.Project != nil {
 		t.Fatalf("project = %+v, want none", req.Project)
 	}
+	if len(req.NewTasks) != 2 {
+		t.Fatalf("got %d new tasks, want 2", len(req.NewTasks))
+	}
 	a, b := req.NewTasks[0].Placement, req.NewTasks[1].Placement
+	if a == nil || b == nil {
+		t.Fatalf("placements = %+v, %+v, want both set", a, b)
+	}
 	if a.Mode != model.PlacementDependency || a.ProjectID == nil || *a.ProjectID != 3 || a.Reason != "3 needs it" {
 		t.Fatalf("a placement = %+v", a)
 	}
@@ -161,7 +167,7 @@ func TestOrchestratorSchemaAsksForTheContract(t *testing.T) {
 		t.Errorf("placement requires %v, want [mode reason]", placement.Required)
 	}
 	project := s.Properties["project"]
-	if _, ok := project.Properties["title"]; !ok || !slices.Contains(project.Required, "spec_path") {
-		t.Errorf("project = %+v, want title and a required spec_path", project)
+	if _, ok := project.Properties["title"]; !ok || !slices.Equal(project.Required, []string{"title", "spec_path"}) {
+		t.Errorf("project = %+v, want title and required [title spec_path]", project)
 	}
 }
