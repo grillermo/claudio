@@ -405,8 +405,10 @@ func (p *pass) place(st model.SuggestedTask) (*int64, error) {
 // joinOrFollowUp returns the project when it can still take a task, else a new project linked
 // to it, titled title or "Follow-up to <its title>".
 func (p *pass) joinOrFollowUp(target int64, title string) (*int64, error) {
-	open := p.replaced != nil && sameProject(p.replaced.ProjectID, &target) && p.replacedOpen
-	if !open && !(p.replaced != nil && sameProject(p.replaced.ProjectID, &target)) {
+	var open bool
+	if p.replaced != nil && sameProject(p.replaced.ProjectID, &target) {
+		open = p.replacedOpen // asked before the draft was cancelled
+	} else {
 		var err error
 		if open, err = p.s.canStillJoin(target); err != nil {
 			return nil, err

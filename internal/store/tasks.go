@@ -619,7 +619,8 @@ func (s *Store) MarkMerged(id int64, req model.MergedRequest) (model.Task, error
 // job. A pass that reports an error, or that fails for any reason (invalid suggestions
 // included), changes nothing else but fails the job and settles the app's waiting drafts
 // with the error. Invalid suggestions also return ErrInvalidTask or ErrInvalidProject. A pass
-// whose job has already ended is stale: it changes nothing and returns ErrStalePass.
+// whose job is not running (ended, or back in the queue after its lease ran out) is stale: it
+// changes nothing and returns ErrStalePass.
 func (s *Store) ApplySuggestions(app string, req model.SuggestionsRequest) (model.SuggestionsResult, error) {
 	var res model.SuggestionsResult
 	err := s.inTx(func(tx *Store) error {
@@ -670,10 +671,10 @@ func (s *Store) jobStale(jobID int64) (bool, error) {
 }
 
 // failPass fails the pass's job and records why on the drafts that waited for it. When the
-// job had already ended meanwhile it does nothing: those drafts belong to a newer job.
+// job is no longer running it does nothing: those drafts belong to a newer job.
 func (s *Store) failPass(app string, jobID int64, errText string) error {
 	return s.inTx(func(tx *Store) error {
-		if ended, err := tx.jobStale(jobID); err != nil || ended {
+		if stale, err := tx.jobStale(jobID); err != nil || stale {
 			return err
 		}
 		job, err := tx.passJob(jobID)

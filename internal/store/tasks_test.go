@@ -271,12 +271,10 @@ func TestAppGraphLinksAskedQuestionsAndWaitingState(t *testing.T) {
 func TestApplySuggestionsDecomposesPlanAtomically(t *testing.T) {
 	s, _ := newStore(t)
 	job, err := s.QueueOrchestrate("claudio", model.OrchestrateRequest{DocumentPath: "docs/plan.md"})
-	if err == nil {
-		startJob(t, s, job.ID)
-	}
 	if err != nil {
 		t.Fatal(err)
 	}
+	startJob(t, s, job.ID)
 	res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
 		JobID: job.ID,
 		NewTasks: []model.SuggestedTask{
