@@ -97,6 +97,19 @@ const (
 	TaskStatusNeedsReview = "needs_review"
 	TaskStatusCancelled   = "cancelled"
 
+	TaskKindTask    = "task"    // a plain prompt
+	TaskKindPlan    = "plan"    // writes the plan at PlanPath
+	TaskKindExecute = "execute" // carries out the plan at PlanPath
+	TaskKindDeploy  = "deploy"  // the project's final task: integrate, deploy, notify
+
+	ProjectStatusDraft  = "draft"  // nothing approved yet
+	ProjectStatusActive = "active" // work left before the final task
+	ProjectStatusDone   = "done"   // the final task can run, or has run
+
+	PlacementIndependent = "independent" // starts a new project
+	PlacementDependency  = "dependency"  // joins a project; some of its unstarted tasks wait on it
+	PlacementFollowUp    = "follow_up"   // joins a project and waits on some of its tasks
+
 	DepKindTask     = "task"
 	DepKindQuestion = "question"
 
@@ -109,6 +122,9 @@ type Task struct {
 	ID                 int64      `json:"id"`
 	App                string     `json:"app"`
 	LegacyProject      string     `json:"project,omitempty"` // old name of App; see compat.go
+	ProjectID          *int64     `json:"project_id,omitempty"`
+	Kind               string     `json:"kind"`                // TaskKind*
+	PlanPath           string     `json:"plan_path,omitempty"` // the plan a plan task writes or an execute task reads
 	Title              string     `json:"title"`
 	Prompt             string     `json:"prompt"`
 	Status             string     `json:"status"`
@@ -124,6 +140,17 @@ type Task struct {
 	CreatedAt          time.Time  `json:"created_at"`
 	StartedAt          *time.Time `json:"started_at,omitempty"`
 	CompletedAt        *time.Time `json:"completed_at,omitempty"`
+}
+
+// Project is a group of interdependent tasks inside an app, such as one feature.
+type Project struct {
+	ID              int64     `json:"id"`
+	App             string    `json:"app"`
+	Title           string    `json:"title"`
+	SpecPath        string    `json:"spec_path,omitempty"`
+	Status          string    `json:"status"`                      // ProjectStatus*, derived from its tasks
+	LinkedProjectID *int64    `json:"linked_project_id,omitempty"` // the finished project this one follows up
+	CreatedAt       time.Time `json:"created_at"`
 }
 
 // Dependency is a directed edge (dep_kind, dep_id) -> task_id.
@@ -171,6 +198,7 @@ type AppSummary struct {
 type AppGraph struct {
 	App           string      `json:"app"`
 	LegacyProject string      `json:"project,omitempty"` // old name of App; see compat.go
+	Projects      []Project   `json:"projects"`
 	Nodes         []GraphNode `json:"nodes"`
 	Edges         []GraphEdge `json:"edges"`
 }
@@ -181,6 +209,25 @@ type CreateTaskRequest struct {
 	LegacyProject string `json:"project,omitempty"` // old name of App; see compat.go
 	Title         string `json:"title,omitempty"`
 	Prompt        string `json:"prompt"`
+	ProjectID     *int64 `json:"project_id,omitempty"`
+	Kind          string `json:"kind,omitempty"` // TaskKind*; empty means task
+	PlanPath      string `json:"plan_path,omitempty"`
+}
+
+// CreateProjectRequest is what the store needs to start a project.
+type CreateProjectRequest struct {
+	App             string `json:"app"`
+	Title           string `json:"title"`
+	SpecPath        string `json:"spec_path,omitempty"`
+	LinkedProjectID *int64 `json:"linked_project_id,omitempty"`
+}
+
+// UpdateProjectRequest changes the fields that are set. Status only shows while the project
+// has no live tasks; otherwise it is derived from them.
+type UpdateProjectRequest struct {
+	Title    *string `json:"title,omitempty"`
+	SpecPath *string `json:"spec_path,omitempty"`
+	Status   *string `json:"status,omitempty"`
 }
 
 // UpdateTaskRequest is the body of PATCH /api/tasks/{id}.
@@ -216,9 +263,28 @@ type OrchestrateJob struct {
 
 // SuggestedTask is a new draft task created by the orchestrator when splitting a plan/prompt.
 type SuggestedTask struct {
-	ClientID string `json:"client_id"`
+	ClientID     string     `json:"client_id"`
+	Title        string     `json:"title"`
+	Prompt       string     `json:"prompt"`
+	Kind         string     `json:"kind,omitempty"` // TaskKind*; empty means task
+	PlanPath     string     `json:"plan_path,omitempty"`
+	PlanClientID string     `json:"plan_client_id,omitempty"` // on an execute task: client_id of the task that writes its plan
+	Placement    *Placement `json:"placement,omitempty"`
+}
+
+// Placement says which project a new task belongs to, and why.
+type Placement struct {
+	Mode            string `json:"mode"`                        // Placement*
+	ProjectID       *int64 `json:"project_id,omitempty"`        // the existing project it joins
+	NewProjectTitle string `json:"new_project_title,omitempty"` // the project it starts
+	LinkedProjectID *int64 `json:"linked_project_id,omitempty"` // the finished project a new one follows up
+	Reason          string `json:"reason"`
+}
+
+// SuggestedProject is the project an approved spec turns into.
+type SuggestedProject struct {
 	Title    string `json:"title"`
-	Prompt   string `json:"prompt"`
+	SpecPath string `json:"spec_path,omitempty"`
 }
 
 // SuggestedEdge connects either new client_ids or existing task/question IDs.
@@ -233,12 +299,13 @@ type SuggestedEdge struct {
 
 // SuggestionsRequest is the body of POST /api/apps/{app}/suggestions.
 type SuggestionsRequest struct {
-	JobID         int64            `json:"job_id,omitempty"`
-	ReplaceTaskID *int64           `json:"replace_task_id,omitempty"`
-	NewTasks      []SuggestedTask  `json:"new_tasks,omitempty"`
-	Edges         []SuggestedEdge  `json:"edges,omitempty"`
-	Titles        map[int64]string `json:"titles,omitempty"`
-	Error         string           `json:"error,omitempty"`
+	JobID         int64             `json:"job_id,omitempty"`
+	Project       *SuggestedProject `json:"project,omitempty"`
+	ReplaceTaskID *int64            `json:"replace_task_id,omitempty"`
+	NewTasks      []SuggestedTask   `json:"new_tasks,omitempty"`
+	Edges         []SuggestedEdge   `json:"edges,omitempty"`
+	Titles        map[int64]string  `json:"titles,omitempty"`
+	Error         string            `json:"error,omitempty"`
 }
 
 // ClaimRequest is the body of POST /api/tasks/{id}/claim.

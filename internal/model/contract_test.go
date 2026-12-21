@@ -1,0 +1,108 @@
+package model
+
+import (
+	"encoding/json"
+	"reflect"
+	"testing"
+)
+
+// The orchestrator's output, as plan 4's prompt will produce it and plan 6 will apply it.
+// Raw JSON on purpose: these names are the contract.
+const suggestionsJSON = `{
+	"job_id": 12,
+	"project": {"title": "M8", "spec_path": "docs/specs/m8.md"},
+	"new_tasks": [
+		{"client_id": "plan-1", "title": "Write plan 1", "prompt": "write it", "kind": "plan",
+		 "plan_path": "docs/plans/m8-1.md",
+		 "placement": {"mode": "independent", "new_project_title": "M8", "reason": "new feature"}},
+		{"client_id": "exec-1", "title": "Execute plan 1", "prompt": "run it", "kind": "execute",
+		 "plan_path": "docs/plans/m8-1.md", "plan_client_id": "plan-1",
+		 "placement": {"mode": "dependency", "project_id": 3, "reason": "project 3 needs it"}},
+		{"client_id": "fix", "title": "Fix", "prompt": "fix it", "kind": "task",
+		 "placement": {"mode": "follow_up", "linked_project_id": 2, "new_project_title": "M7 fixes", "reason": "M7 is done"}}
+	]
+}`
+
+func TestSuggestionsContractRoundTrips(t *testing.T) {
+	var req SuggestionsRequest
+	if err := json.Unmarshal([]byte(suggestionsJSON), &req); err != nil {
+		t.Fatal(err)
+	}
+	three, two := int64(3), int64(2)
+	want := SuggestionsRequest{
+		JobID:   12,
+		Project: &SuggestedProject{Title: "M8", SpecPath: "docs/specs/m8.md"},
+		NewTasks: []SuggestedTask{
+			{ClientID: "plan-1", Title: "Write plan 1", Prompt: "write it", Kind: TaskKindPlan, PlanPath: "docs/plans/m8-1.md",
+				Placement: &Placement{Mode: PlacementIndependent, NewProjectTitle: "M8", Reason: "new feature"}},
+			{ClientID: "exec-1", Title: "Execute plan 1", Prompt: "run it", Kind: TaskKindExecute, PlanPath: "docs/plans/m8-1.md", PlanClientID: "plan-1",
+				Placement: &Placement{Mode: PlacementDependency, ProjectID: &three, Reason: "project 3 needs it"}},
+			{ClientID: "fix", Title: "Fix", Prompt: "fix it", Kind: TaskKindTask,
+				Placement: &Placement{Mode: PlacementFollowUp, LinkedProjectID: &two, NewProjectTitle: "M7 fixes", Reason: "M7 is done"}},
+		},
+	}
+	if !reflect.DeepEqual(req, want) {
+		t.Fatalf("decoded:\n got %+v\nwant %+v", req, want)
+	}
+
+	b, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got, sent any
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(suggestionsJSON), &sent); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, sent) {
+		t.Fatalf("encoded:\n got %s\nwant %s", b, suggestionsJSON)
+	}
+}
+
+// What the runner built before M8 posts: none of the new fields.
+func TestOldSuggestionsStillDecode(t *testing.T) {
+	var req SuggestionsRequest
+	if err := json.Unmarshal([]byte(`{"job_id":1,"new_tasks":[{"client_id":"a","title":"A","prompt":"do a"}]}`), &req); err != nil {
+		t.Fatal(err)
+	}
+	if req.Project != nil || len(req.NewTasks) != 1 || req.NewTasks[0] != (SuggestedTask{ClientID: "a", Title: "A", Prompt: "do a"}) {
+		t.Fatalf("got %+v", req)
+	}
+}
+
+func TestTaskAndProjectFieldNames(t *testing.T) {
+	three := int64(3)
+	cases := []struct {
+		name string
+		in   any
+		want map[string]any
+	}{
+		{"task", Task{App: "claudio", ProjectID: &three, Kind: TaskKindPlan, PlanPath: "docs/p.md"},
+			map[string]any{"app": "claudio", "project": "claudio", "project_id": 3.0, "kind": "plan", "plan_path": "docs/p.md"}},
+		{"create task", CreateTaskRequest{App: "claudio", ProjectID: &three, Kind: TaskKindDeploy, PlanPath: "docs/p.md"},
+			map[string]any{"app": "claudio", "project": "claudio", "project_id": 3.0, "kind": "deploy", "plan_path": "docs/p.md"}},
+		{"project", Project{ID: 4, App: "claudio", Title: "M8", SpecPath: "docs/s.md", Status: ProjectStatusActive, LinkedProjectID: &three},
+			map[string]any{"id": 4.0, "app": "claudio", "title": "M8", "spec_path": "docs/s.md", "status": "active", "linked_project_id": 3.0}},
+		{"graph", AppGraph{App: "claudio", Projects: []Project{}},
+			map[string]any{"app": "claudio", "project": "claudio", "projects": []any{}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			b, err := json.Marshal(tc.in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got map[string]any
+			if err := json.Unmarshal(b, &got); err != nil {
+				t.Fatal(err)
+			}
+			for k, v := range tc.want {
+				if !reflect.DeepEqual(got[k], v) {
+					t.Errorf("%s = %v, want %v in %s", k, got[k], v, b)
+				}
+			}
+		})
+	}
+}
