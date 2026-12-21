@@ -63,12 +63,21 @@ public struct ServerEvent: Codable, Sendable {
     public var question: Question?
     public var task: ClaudioTask?
     public var dependency: TaskDependency?
+    /// Set on orchestrate.queued and orchestrate.updated.
+    public var orchestrateJob: OrchestrateJob?
 
-    public init(type: String, question: Question? = nil, task: ClaudioTask? = nil, dependency: TaskDependency? = nil) {
+    public init(
+        type: String,
+        question: Question? = nil,
+        task: ClaudioTask? = nil,
+        dependency: TaskDependency? = nil,
+        orchestrateJob: OrchestrateJob? = nil
+    ) {
         self.type = type
         self.question = question
         self.task = task
         self.dependency = dependency
+        self.orchestrateJob = orchestrateJob
     }
 }
 

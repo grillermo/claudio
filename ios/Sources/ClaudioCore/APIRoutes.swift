@@ -17,4 +17,14 @@ public enum APIRoutes {
     public static func orchestrate(_ base: URL, app: String) -> URL {
         apps(base).appending(component: app).appending(path: "orchestrate")
     }
+
+    /// GET: the orchestrator queue across every app, with the agent load (OrchestrateQueue).
+    public static func orchestrateJobs(_ base: URL) -> URL {
+        base.appending(path: "api/orchestrate/jobs")
+    }
+
+    /// POST: put a failed job back in the queue.
+    public static func retryOrchestrateJob(_ base: URL, id: Int64) -> URL {
+        orchestrateJobs(base).appending(component: String(id)).appending(path: "retry")
+    }
 }

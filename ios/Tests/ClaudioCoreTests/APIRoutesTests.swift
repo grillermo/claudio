@@ -19,3 +19,9 @@ import ClaudioCore
     #expect(APIRoutes.appGraph(base, app: "my app").absoluteString == "http://192.168.1.1:4610/api/apps/my%20app/graph")
     #expect(APIRoutes.orchestrate(base, app: "a/b").absoluteString == "http://192.168.1.1:4610/api/apps/a%2Fb/orchestrate")
 }
+
+@Test func orchestrateQueueRoutes() throws {
+    let base = try #require(URL(string: "http://192.168.1.1:4610"))
+    #expect(APIRoutes.orchestrateJobs(base).absoluteString == "http://192.168.1.1:4610/api/orchestrate/jobs")
+    #expect(APIRoutes.retryOrchestrateJob(base, id: 42).absoluteString == "http://192.168.1.1:4610/api/orchestrate/jobs/42/retry")
+}
