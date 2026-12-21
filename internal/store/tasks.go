@@ -275,6 +275,18 @@ func (s *Store) ListTasks(status, runnerMachine string) ([]model.Task, error) {
 
 // UpdateTask edits title, prompt, or status on a task.
 func (s *Store) UpdateTask(id int64, req model.UpdateTaskRequest) (model.Task, error) {
+	var out model.Task
+	err := s.inTx(func(tx *Store) error {
+		var err error
+		out, err = tx.updateTask(id, req, true)
+		return err
+	})
+	return out, err
+}
+
+// updateTask does the work of UpdateTask. wire is false for a pass, which re-wires its
+// projects itself once it has placed every task.
+func (s *Store) updateTask(id int64, req model.UpdateTaskRequest, wire bool) (model.Task, error) {
 	cur, err := s.GetTask(id)
 	if err != nil {
 		return model.Task{}, err
@@ -296,6 +308,15 @@ func (s *Store) UpdateTask(id int64, req model.UpdateTaskRequest) (model.Task, e
 			return model.Task{}, fmt.Errorf("%w: invalid status %q", ErrInvalidTask, status)
 		}
 	}
+	if cur.Kind == model.TaskKindDeploy && cur.Status == model.TaskStatusCancelled && status != cur.Status && cur.ProjectID != nil {
+		final, err := s.finalTask(*cur.ProjectID)
+		if err != nil {
+			return model.Task{}, err
+		}
+		if final != nil && final.ID != id {
+			return model.Task{}, fmt.Errorf("%w: project %d already has a deploy task, %d", ErrInvalidTask, *cur.ProjectID, final.ID)
+		}
+	}
 	var completedAt any
 	if status == model.TaskStatusDone && cur.CompletedAt == nil {
 		completedAt = s.Now().UnixMilli()
@@ -307,7 +328,7 @@ func (s *Store) UpdateTask(id int64, req model.UpdateTaskRequest) (model.Task, e
 	if err != nil {
 		return model.Task{}, err
 	}
-	if cur.ProjectID != nil && (status == model.TaskStatusCancelled) != (cur.Status == model.TaskStatusCancelled) {
+	if wire && cur.ProjectID != nil && (status == model.TaskStatusCancelled) != (cur.Status == model.TaskStatusCancelled) {
 		// The project's final task waits for everything that is not cancelled.
 		if _, _, err := s.wireFinalTask(*cur.ProjectID, nil); err != nil {
 			return model.Task{}, err
@@ -682,7 +703,10 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 	}
 	if req.ReplaceTaskID != nil && len(p.res.Tasks) > 0 {
 		cancelled := model.TaskStatusCancelled
-		if _, err := s.UpdateTask(*req.ReplaceTaskID, model.UpdateTaskRequest{Status: &cancelled}); err != nil && !errors.Is(err, ErrNotFound) {
+		if old, err := s.GetTask(*req.ReplaceTaskID); err == nil && old.ProjectID != nil {
+			p.rewire = append(p.rewire, *old.ProjectID)
+		}
+		if _, err := s.updateTask(*req.ReplaceTaskID, model.UpdateTaskRequest{Status: &cancelled}, false); err != nil && !errors.Is(err, ErrNotFound) {
 			return p.res, err
 		}
 	}

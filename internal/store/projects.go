@@ -297,6 +297,7 @@ type pass struct {
 	links       map[int64]int64  // project this pass started -> linked_project_id, 0 when none
 	specProject *int64           // the project the request's spec turned into, if it has one
 	joined      []int64          // projects that got a task, in order
+	rewire      []int64          // projects that lost a replaced draft: re-wired, but given no deploy task
 	reasons     map[int64]string // new task -> why it was placed where it is
 	res         model.SuggestionsResult
 }
@@ -481,6 +482,17 @@ func (p *pass) wireFinalTasks() error {
 				return err
 			}
 			p.res.Tasks = append(p.res.Tasks, t)
+		}
+		added, cyclic, err := p.s.wireFinalTask(id, p.reasons)
+		if err != nil {
+			return err
+		}
+		p.res.Dependencies = append(p.res.Dependencies, added...)
+		p.res.SkippedEdges = append(p.res.SkippedEdges, cyclic...)
+	}
+	for _, id := range p.rewire {
+		if slices.Contains(p.joined, id) {
+			continue
 		}
 		added, cyclic, err := p.s.wireFinalTask(id, p.reasons)
 		if err != nil {

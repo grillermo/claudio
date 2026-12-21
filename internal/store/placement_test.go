@@ -824,3 +824,58 @@ func TestTasksAddedOrCancelledByHandKeepTheFinalTaskWired(t *testing.T) {
 		t.Fatalf("want the final task ready, got %+v", ready)
 	}
 }
+
+func TestAReplacementJoiningTheDraftsProjectCarriesItsReason(t *testing.T) {
+	s, _ := newStore(t)
+	p := newProject(t, s, "claudio", "Live")
+	draft := addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID})
+	final := addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID, Kind: model.TaskKindDeploy})
+	res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
+		ReplaceTaskID: &draft.ID,
+		NewTasks: []model.SuggestedTask{{ClientID: "a", Title: "A", Prompt: "a",
+			Placement: &model.Placement{Mode: model.PlacementDependency, ProjectID: &p.ID, Reason: "split it"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkFinalTask(t, s, p.ID, res.Tasks[0].ID)
+	if reason := waitsOn(t, s, final.ID)[res.Tasks[0].ID]; reason != "Joined as dependency: split it" {
+		t.Fatalf("got reason %q", reason)
+	}
+	if len(res.Dependencies) != 1 || res.Dependencies[0].DepID != res.Tasks[0].ID {
+		t.Fatalf("the edge should be in the result: %+v", res.Dependencies)
+	}
+}
+
+func TestACancelledReplacementRewiresItsProjectWhenNothingJoins(t *testing.T) {
+	s, _ := newStore(t)
+	p := newProject(t, s, "claudio", "Live")
+	draft := addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID})
+	other := addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID})
+	addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID, Kind: model.TaskKindDeploy})
+	_, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
+		ReplaceTaskID: &draft.ID,
+		NewTasks:      []model.SuggestedTask{{ClientID: "a", Title: "A", Prompt: "a", Placement: &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "Else"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkFinalTask(t, s, p.ID, other.ID)
+}
+
+func TestACancelledDeployTaskCannotBeRestoredBesideALiveOne(t *testing.T) {
+	s, _ := newStore(t)
+	p := newProject(t, s, "claudio", "Live")
+	old := addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID, Kind: model.TaskKindDeploy})
+	cancelled, draft := model.TaskStatusCancelled, model.TaskStatusDraft
+	if _, err := s.UpdateTask(old.ID, model.UpdateTaskRequest{Status: &cancelled}); err != nil {
+		t.Fatal(err)
+	}
+	addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID, Kind: model.TaskKindDeploy})
+	if _, err := s.UpdateTask(old.ID, model.UpdateTaskRequest{Status: &draft}); !errors.Is(err, ErrInvalidTask) {
+		t.Fatalf("want ErrInvalidTask, got %v", err)
+	}
+	if got, _ := s.GetTask(old.ID); got.Status != model.TaskStatusCancelled {
+		t.Fatalf("status changed: %+v", got)
+	}
+}
