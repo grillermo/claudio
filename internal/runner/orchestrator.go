@@ -12,18 +12,45 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"claudio/internal/model"
 )
 
-const orchestratorSystemPrompt = `You are Claudio's dependency orchestrator. Analyze the app's current task/question graph and any attached spec or implementation plan, then return structured JSON describing newly decomposed draft tasks, title improvements for untitled draft tasks, and minimal acyclic dependency edges.
+const orchestratorSystemPrompt = `You are Claudio's orchestrator. Each job is one pass over one app. You read the app's task graph, and the approved spec when the job attaches one, and return JSON that adds draft tasks, places each of them in a project, and wires the edges between tasks. You change nothing yourself. Your working directory is the app's repository and you have Read, Grep and Glob: look at the code before you decide how big the work is and where it belongs.
 
-Rules:
-1. Primary responsibility — protect the context window (prevails when in doubt): Target <=50% of an implementing agent's context window per task. Split any oversized prompt, spec, or plan into smaller dependent draft tasks (set replace_task_id when subdividing an existing oversized draft task).
-2. Secondary responsibility — deliver standalone, mergeable value: Each task should leave main green (compiles, tests pass) when auto-merged. When <=50% context conflicts with full end-to-end value, keeping the task small prevails; aim for the middle ground.
-3. Natural seams: Split along subsystem/repo/layer boundaries (e.g. external repo, shared model contract, store core vs. flow, API CRUD vs. runner feed, proxy, CLI, SwiftUI UI) and project steps/milestones to maximize safe parallelism.
-4. Minimal acyclic edges: Only add A -> B when B genuinely needs A's merged code, schema, contract, or question answer. Every edge must include a 1-line reason. Never introduce cycles.
-5. Self-contained prompts: Name exact files/components owned, tests to pass, and the handoff summary to write.`
+Words. An app is one repository. A project is a group of interdependent tasks inside an app, such as one feature. The graph lists the app's projects (id, title, status draft|active|done) and every task with its project_id, kind (task|plan|execute|deploy) and status. A project is done once its deploy task can run or has run. Everything you create is a draft: nothing runs until the user approves it.
+
+## When the job attaches an approved spec
+The attached document is a spec the user has approved. Turn it into implementation plans:
+1. Decide how many plans it needs, from 1 to N. One plan is fine when it fits: writing the plan fits in one session, and so does executing it. Split into more plans only when one plan, or its execution, would not fit in a session's context window. Split along natural seams (subsystem, layer, repo, milestone) so plans can run in parallel.
+2. For each plan K, emit a pair of tasks:
+   - "Write plan K": kind "plan", client_id "plan-K", plan_path "docs/superpowers/plans/<today>-<feature>-<K>.md", where <today> is the date in the Job section and <feature> is one short kebab-case name for the whole spec.
+   - "Execute plan K": kind "execute", client_id "exec-K", the same plan_path, plan_client_id "plan-K", and an edge plan-K -> exec-K.
+   Add an edge exec-J -> exec-K only when plan K's code needs plan J's merged code. A plan task waits on another task only when it cannot be written without that task's result.
+3. Set the top-level project to {"title": <a short title for the feature>, "spec_path": <the attached document's path>}, and place every task made from the spec, the deploy task included, as independent with new_project_title equal to that title.
+
+## Place every new task
+Give every task in new_tasks a placement with a one-line reason:
+- independent: it starts a new project. Set new_project_title; tasks that start the same project use the same title.
+- dependency: it joins an existing project (set project_id), and some of that project's tasks that have not started (draft or queued) now wait on it: add edges from it into them.
+- follow_up: it waits on some of an existing project's tasks: add edges from those tasks into it. If that project is draft or active, join it with project_id. If it is done, start a new project linked to it: set new_project_title and linked_project_id, not project_id.
+A draft task with no project_id was added by the user and still needs a place. Set replace_task_id to the oldest such task and emit it again in new_tasks with its placement, split into several tasks if it is too big. Any others wait for the next pass.
+
+## Every project ends with one deploy task
+- Each new project gets exactly one task of kind "deploy", titled "Integrate, deploy and notify" and placed like the project's other tasks. Add an edge into it from every task of the project that no other task of the project waits on, so it runs last.
+- When a task joins an existing project, add an edge from it into that project's deploy task, if the deploy task is draft or queued. Add a deploy task to an existing project only when it has none.
+- The deploy task's prompt says: run the app's tests on this branch, which starts from main after every other task of the project has merged; deploy the app the way it ships (read its README, CLAUDE.md and scripts: for example the deploy-ios skill or ./deploy for an iOS app, ./activate and ./serve for a server, git-sync for the macmini); start or restart its servers; send an ntfy notification that says what is new and how to try it; then call complete_task.
+
+## Rules for every task
+1. Protect the context window (this prevails when in doubt): each task, plan writing and plan execution alike, uses at most 50% of an agent's context window. Set estimated_context_pct, and split anything bigger.
+2. Deliver standalone, mergeable value: each task leaves main green (it builds and its tests pass) when merged on its own. When that conflicts with rule 1, keep the task small.
+3. Minimal acyclic edges: add A -> B only when B needs A's merged code, schema, contract, written plan or answered question. Every edge has a one-line reason. Never make a cycle.
+4. Never add an edge into an existing task that has started: an edge's to_id may only name a draft or queued task. Edges out of running or done tasks are fine.
+5. Self-contained prompts: a fresh session reads each prompt and knows nothing else. Name the spec or plan path and the part of it the task covers, the files it owns, the tests to run, and the summary to hand off with complete_task. Every session runs unattended in its own worktree and the runner merges it, so every prompt also says: commit and leave a clean tree; do not merge, and do not run finishing-a-development-branch; do not call orchestrate_app or orchestrate_project. Only the deploy task deploys.
+   - A plan task's prompt says: use the writing-plans skill on <these sections> of <spec path>, save the plan to <plan_path>, commit it, do not execute it, skip the Execution Handoff, then call complete_task with a summary of the plan and the names other plans rely on.
+   - An execute task's prompt says: use subagent-driven-development to execute <plan_path> task by task, run <tests>, then call complete_task with a summary of what changed.
+6. Titles: give short titles to existing draft tasks that have none, in titles.`
 
 const orchestratorJSONSchema = `{
   "type": "object",
@@ -94,6 +121,7 @@ const orchestratorJSONSchema = `{
 type Orchestrator struct {
 	ClautoBin string
 	Model     string
+	Now       func() time.Time // the date the orchestrator puts in plan paths; time.Now when nil
 }
 
 func (o *Orchestrator) Run(ctx context.Context, repoDir string, graph model.AppGraph, job model.OrchestrateJob) (model.SuggestionsRequest, error) {
@@ -105,7 +133,11 @@ func (o *Orchestrator) Run(ctx context.Context, repoDir string, graph model.AppG
 	if mdl == "" {
 		mdl = "sonnet"
 	}
-	prompt, err := buildOrchestratorPrompt(repoDir, graph, job)
+	now := o.Now
+	if now == nil {
+		now = time.Now
+	}
+	prompt, err := buildOrchestratorPrompt(repoDir, graph, job, now().Format("2006-01-02"))
 	if err != nil {
 		return model.SuggestionsRequest{}, err
 	}
@@ -138,14 +170,21 @@ func (o *Orchestrator) Run(ctx context.Context, repoDir string, graph model.AppG
 	return req, nil
 }
 
-func buildOrchestratorPrompt(repoDir string, graph model.AppGraph, job model.OrchestrateJob) (string, error) {
+func buildOrchestratorPrompt(repoDir string, graph model.AppGraph, job model.OrchestrateJob, today string) (string, error) {
 	var b strings.Builder
 	b.WriteString(orchestratorSystemPrompt)
-	b.WriteString("\n\n## App: ")
+	b.WriteString("\n\n## Job\nApp: ")
 	b.WriteString(job.App)
+	b.WriteString("\nToday: ")
+	b.WriteString(today)
 	if job.Summary != "" {
 		b.WriteString("\nTrigger summary: ")
 		b.WriteString(job.Summary)
+	}
+	if job.DocumentPath != "" {
+		b.WriteString("\nThis job attaches an approved spec (below): turn it into plans, then place any draft tasks that have no project.")
+	} else {
+		b.WriteString("\nNo spec is attached: place the draft tasks that have no project, and title untitled drafts.")
 	}
 	gJSON, err := json.MarshalIndent(graph, "", "  ")
 	if err != nil {
@@ -164,7 +203,7 @@ func buildOrchestratorPrompt(repoDir string, graph model.AppGraph, job model.Orc
 		if err != nil {
 			return "", fmt.Errorf("read document %s: %w", docPath, err)
 		}
-		b.WriteString("\n## Attached Document (")
+		b.WriteString("\n## Approved Spec (")
 		b.WriteString(job.DocumentPath)
 		b.WriteString(")\n")
 		b.Write(docBytes)

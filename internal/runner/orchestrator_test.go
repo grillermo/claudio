@@ -437,3 +437,64 @@ func TestCheckSuggestionsReportsEveryProblem(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildOrchestratorPromptForAnApprovedSpec(t *testing.T) {
+	repo := t.TempDir()
+	spec := filepath.Join(repo, "docs", "spec.md")
+	if err := os.MkdirAll(filepath.Dir(spec), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(spec, []byte("# Dark mode\nEvery screen gets a dark theme."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	job := model.OrchestrateJob{ID: 3, App: "claudio", DocumentPath: "docs/spec.md", Summary: "spec approved"}
+	got, err := buildOrchestratorPrompt(repo, model.AppGraph{App: "claudio", Projects: []model.Project{}}, job, "2026-12-21")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"## Job\nApp: claudio\nToday: 2026-12-21\nTrigger summary: spec approved",
+		"This job attaches an approved spec",
+		`"projects": []`,
+		"## Approved Spec (docs/spec.md)\n# Dark mode\nEvery screen gets a dark theme.",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("prompt is missing %q", want)
+		}
+	}
+}
+
+func TestBuildOrchestratorPromptWithoutASpec(t *testing.T) {
+	got, err := buildOrchestratorPrompt(t.TempDir(), model.AppGraph{App: "claudio"}, model.OrchestrateJob{App: "claudio"}, "2026-12-21")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "No spec is attached") || strings.Contains(got, "## Approved Spec") {
+		t.Fatalf("prompt without a spec:\n%s", got)
+	}
+}
+
+// The rules the rest of M8 relies on. If one of these changes, update docs/ROADMAP.md section 4 too.
+func TestOrchestratorSystemPromptStatesTheRules(t *testing.T) {
+	for _, want := range []string{
+		"you have Read, Grep and Glob",
+		"Decide how many plans it needs, from 1 to N. One plan is fine when it fits",
+		`plan_path "docs/superpowers/plans/<today>-<feature>-<K>.md"`,
+		`plan_client_id "plan-K", and an edge plan-K -> exec-K`,
+		"- independent: it starts a new project.",
+		"- dependency: it joins an existing project",
+		"- follow_up: it waits on some of an existing project's tasks",
+		"If it is done, start a new project linked to it",
+		`exactly one task of kind "deploy"`,
+		"at most 50% of an agent's context window",
+		"Every edge has a one-line reason. Never make a cycle.",
+		"an edge's to_id may only name a draft or queued task",
+		"skip the Execution Handoff",
+		"do not call orchestrate_app or orchestrate_project",
+		"use subagent-driven-development to execute <plan_path>",
+	} {
+		if !strings.Contains(orchestratorSystemPrompt, want) {
+			t.Errorf("system prompt is missing %q", want)
+		}
+	}
+}
