@@ -112,6 +112,7 @@ Execute wave by wave (tasks in the same wave can run in parallel in isolated wor
 
 ### Phase M8 — Apps, Projects & Hands-Free Orchestrator Pipeline `[TODO]`
 - **Gap analysis (approved):** `docs/superpowers/specs/2026-12-21-orchestrator-pipeline-gaps.md`
+- [x] **Plan 1, project → app in Go:** `docs/superpowers/plans/2026-12-21-m8-apps-rename-go.md`. The old names (`/api/projects/{app}/…`, JSON `project`, `orchestrate_project`, `-projects-dir`) stay as aliases until the M8 deploy.
 - Next: write the implementation plan(s) from its build order: apps vs projects, runner on the PC, single orchestrator call, server-enforced cap with one queued orchestrator, runner-aware skills, final integrate/deploy/notify task.
 
 ---
@@ -148,9 +149,9 @@ Validated in a live Sonnet PoC (2026-12-20: 36.1 s, $0.32, decomposed M5 cleanly
 1. **No React / web graph UI:** Native SwiftUI (`Custom SwiftUI Canvas` + `lukilabs/dagre-swift`) inside the Claudio iOS/macOS app.
 2. **Questions are first-class graph nodes:** A task can be blocked by **multiple** questions (and/or tasks) and only unblocks when **all** of them are `answered`/`done`, receiving all answers/summaries in its upstream context.
 3. **Human approval gate:** Orchestrator always creates/wires `draft` tasks; nothing executes until approved (`queued`) on the graph.
-4. **Orchestrator owns decomposition:** `writing-plans` and `brainstorming` call `orchestrate_project`; they do not manually slice tasks.
+4. **Orchestrator owns decomposition:** `writing-plans` and `brainstorming` call `orchestrate_app` (old name: `orchestrate_project`); they do not manually slice tasks.
 5. **Runner uses `clauto -p` & `clauton --detached`:** Strip `cswap`'s leading stdout banner (parse JSON from first `{`); signal completion manually via `complete_task` MCP tool, `claudio done`, or app button; auto-merge cleanly into `main` or flag `needs_review` on conflict.
-6. **Free-form project mapping:** Project name `<name>` maps directly to `~/c/<name>` on the runner machine; global concurrency cap (`-slots N`).
+6. **Free-form app mapping:** App name `<name>` maps directly to `~/c/<name>` on the runner machine; global concurrency cap (`-slots N`).
 
 ---
 
@@ -169,6 +170,6 @@ cd ~/c/claudio/ios && source ~/.local/share/swiftly/env.sh && CLAUDIO_CORE_ONLY=
 # iOS build check on Linux (PC)
 ~/c/claudio/ios/build.sh
 
-# Live Mac Mini health & projects check
-curl -s http://192.168.1.1:4610/health && curl -s http://192.168.1.1:4610/api/projects
+# Live Mac Mini health & apps check
+curl -s http://192.168.1.1:4610/health && curl -s http://192.168.1.1:4610/api/apps
 ```
