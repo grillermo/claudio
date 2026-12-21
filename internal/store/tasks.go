@@ -688,7 +688,7 @@ func (s *Store) ListApps() ([]model.AppSummary, error) {
 	return out, nil
 }
 
-// AppGraph returns all non-cancelled tasks and open/recent (24 h) questions for an app,
+// AppGraph returns the app's projects, all non-cancelled tasks and open/recent (24 h) questions for an app,
 // along with both explicit dependency edges and asking_task -> question links.
 func (s *Store) AppGraph(app string) (model.AppGraph, error) {
 	ts, err := s.queryTasks(`WHERE t.app=? AND t.status != 'cancelled' ORDER BY t.id ASC`, app)
@@ -700,7 +700,11 @@ func (s *Store) AppGraph(app string) (model.AppGraph, error) {
 	if err != nil {
 		return model.AppGraph{}, err
 	}
-	g := model.AppGraph{App: app, Nodes: []model.GraphNode{}, Edges: []model.GraphEdge{}}
+	projects, err := s.ListProjects(app)
+	if err != nil {
+		return model.AppGraph{}, err
+	}
+	g := model.AppGraph{App: app, Projects: projects, Nodes: []model.GraphNode{}, Edges: []model.GraphEdge{}}
 	taskIDs := map[int64]bool{}
 	for i := range ts {
 		taskIDs[ts[i].ID] = true

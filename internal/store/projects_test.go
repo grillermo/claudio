@@ -185,3 +185,29 @@ func TestProjectStatusFollowsItsTasks(t *testing.T) {
 		})
 	}
 }
+
+func TestListProjectsDerivesEachStatusSeparately(t *testing.T) {
+	s, _ := newStore(t)
+	drafts := newProject(t, s, "claudio", "Drafts")
+	busy := newProject(t, s, "claudio", "Busy")
+	for _, c := range []struct {
+		id     int64
+		status string
+	}{{drafts.ID, model.TaskStatusDraft}, {drafts.ID, model.TaskStatusDraft}, {busy.ID, model.TaskStatusDraft}, {busy.ID, model.TaskStatusQueued}} {
+		id := c.id
+		created, err := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "go", ProjectID: &id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.db.Exec(`UPDATE tasks SET status=? WHERE id=?`, c.status, created.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.ListProjects("claudio")
+	if err != nil || len(got) != 2 {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	if got[0].ID != drafts.ID || got[0].Status != model.ProjectStatusDraft || got[1].ID != busy.ID || got[1].Status != model.ProjectStatusActive {
+		t.Fatalf("statuses: %+v", got)
+	}
+}
