@@ -15,6 +15,10 @@ final class InboxStore {
     var lastError: String?
     var serverURL: URL
 
+    @ObservationIgnored private var projectSyncTask: Task<Void, Never>?
+    @ObservationIgnored private var projectsGen: UInt64 = 0
+    @ObservationIgnored private var graphGen: [String: UInt64] = [:]
+
     init(serverURL: URL) {
         self.serverURL = serverURL
     }
@@ -23,12 +27,13 @@ final class InboxStore {
 
     /// Runs until the task is cancelled: fetch everything, follow events, reconnect after 2 s.
     func run() async {
+        defer { projectSyncTask?.cancel() }
         while !Task.isCancelled {
             do {
                 try await refresh()
                 connected = true
                 for try await event in client.events() {
-                    await apply(event)
+                    apply(event)
                 }
             } catch {
                 lastError = error.localizedDescription
@@ -39,15 +44,20 @@ final class InboxStore {
     }
 
     func refresh() async throws {
+        projectSyncTask?.cancel()
+        let pGen = nextProjectsGen()
         async let o = client.questions(status: "open")
         async let a = client.questions(status: "answered")
         async let p = client.projects()
         let (openList, answeredList, projectList) = try await (o, a, p)
         open = openList
         answered = answeredList
-        projects = projectList.sorted { $0.project.localizedCaseInsensitiveCompare($1.project) == .orderedAscending }
+        setProjects(projectList, generation: pGen)
         if let proj = activeProject {
-            graphs[proj] = try await client.projectGraph(project: proj)
+            let gGen = nextGraphGen(for: proj)
+            if let g = try? await client.projectGraph(project: proj) {
+                setGraph(g, for: proj, generation: gGen)
+            }
         }
         lastError = nil
         #if canImport(UIKit)
@@ -83,26 +93,21 @@ final class InboxStore {
         return result
     }
 
-    func apply(_ event: ServerEvent) async {
+    func apply(_ event: ServerEvent) {
         if let q = event.question {
             apply(q)
         }
         // Any task, dependency, or question event may affect project counts and the open graph.
         if event.task != nil || event.dependency != nil || event.question != nil {
-            if let refreshed = try? await client.projects() {
-                projects = refreshed.sorted { $0.project.localizedCaseInsensitiveCompare($1.project) == .orderedAscending }
-            }
-            if let proj = activeProject {
-                if let g = try? await client.projectGraph(project: proj) {
-                    graphs[proj] = g
-                }
-            }
+            scheduleProjectSync()
         }
     }
 
     func loadGraph(project: String) async throws {
         activeProject = project
-        graphs[project] = try await client.projectGraph(project: project)
+        let gGen = nextGraphGen(for: project)
+        let graph = try await client.projectGraph(project: project)
+        setGraph(graph, for: project, generation: gGen)
     }
 
     func createTask(project: String, title: String?, prompt: String) async throws -> ClaudioTask {
@@ -135,12 +140,62 @@ final class InboxStore {
         try await client.orchestrate(project: project)
     }
 
+    private func scheduleProjectSync() {
+        projectSyncTask?.cancel()
+        projectSyncTask = Task { [weak self] in
+            // Coalesce rapid event bursts into a single parallel refresh.
+            try? await Task.sleep(for: .milliseconds(100))
+            guard let self, !Task.isCancelled else { return }
+            let c = self.client
+            let proj = self.activeProject
+            let pGen = self.nextProjectsGen()
+            let gGen = proj.map { self.nextGraphGen(for: $0) }
+            async let refreshedProjects: [ProjectSummary]? = try? c.projects()
+            async let refreshedGraph: ProjectGraph? = {
+                guard let proj else { return nil }
+                return try? await c.projectGraph(project: proj)
+            }()
+            let (list, graph) = await (refreshedProjects, refreshedGraph)
+            guard !Task.isCancelled else { return }
+            if let list {
+                self.setProjects(list, generation: pGen)
+            }
+            if let proj, let graph, let gGen {
+                self.setGraph(graph, for: proj, generation: gGen)
+            }
+        }
+    }
+
     private func refreshProject(_ project: String) async throws {
+        projectSyncTask?.cancel()
+        let pGen = nextProjectsGen()
+        let gGen = nextGraphGen(for: project)
         async let ps = client.projects()
         async let g = client.projectGraph(project: project)
         let (list, graph) = try await (ps, g)
+        setProjects(list, generation: pGen)
+        setGraph(graph, for: project, generation: gGen)
+    }
+
+    private func setProjects(_ list: [ProjectSummary], generation: UInt64) {
+        guard generation == projectsGen else { return }
         projects = list.sorted { $0.project.localizedCaseInsensitiveCompare($1.project) == .orderedAscending }
+    }
+
+    private func setGraph(_ graph: ProjectGraph, for project: String, generation: UInt64) {
+        guard generation == graphGen[project] else { return }
         graphs[project] = graph
+    }
+
+    private func nextProjectsGen() -> UInt64 {
+        projectsGen &+= 1
+        return projectsGen
+    }
+
+    private func nextGraphGen(for project: String) -> UInt64 {
+        let next = (graphGen[project] ?? 0) &+ 1
+        graphGen[project] = next
+        return next
     }
 
     /// Puts a card in the right list.
