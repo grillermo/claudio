@@ -1,10 +1,25 @@
 import Foundation
 
+/// What a task does (model.TaskKind* in internal/model/model.go). "task" is a plain prompt.
+public enum TaskKind: String, Codable, CaseIterable, Hashable, Sendable {
+    case task
+    case plan    // writes the plan at planPath
+    case execute // carries out the plan at planPath
+    case deploy  // the project's final task: integrate, deploy, notify
+}
+
 /// Mirrors claudio-server's task and dependency graph JSON (internal/model/model.go).
 /// Keys are snake_case on the wire.
 public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
     public var id: Int64
     public var app: String
+    /// The project (group of tasks inside the app) this task belongs to, if any.
+    public var projectId: Int64?
+    /// "task", "plan", "execute" or "deploy". Optional so a server from before M8 still decodes;
+    /// read it through taskKind.
+    public var kind: String?
+    /// The plan a plan task writes or an execute task reads.
+    public var planPath: String?
     public var title: String
     public var prompt: String
     public var status: String
@@ -24,6 +39,9 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
     public init(
         id: Int64,
         app: String,
+        projectId: Int64? = nil,
+        kind: String? = nil,
+        planPath: String? = nil,
         title: String = "",
         prompt: String,
         status: String = "draft",
@@ -42,6 +60,9 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
     ) {
         self.id = id
         self.app = app
+        self.projectId = projectId
+        self.kind = kind
+        self.planPath = planPath
         self.title = title
         self.prompt = prompt
         self.status = status
@@ -62,6 +83,11 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
     public var displayStatus: String {
         if status == "running" && waitingForAnswer { return "waiting" }
         return status
+    }
+
+    /// The kind, with a missing or unknown value read as a plain task.
+    public var taskKind: TaskKind {
+        kind.flatMap(TaskKind.init(rawValue:)) ?? .task
     }
 }
 
@@ -173,15 +199,61 @@ public struct AppSummary: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
+/// A group of interdependent tasks inside an app, such as one feature (model.Project).
+/// The server derives status from the project's tasks: "draft", "active" or "done".
+public struct Project: Codable, Identifiable, Hashable, Sendable {
+    public var id: Int64
+    public var app: String
+    public var title: String
+    public var specPath: String?
+    public var status: String
+    /// The finished project this one follows up.
+    public var linkedProjectId: Int64?
+    public var createdAt: Date
+
+    public init(
+        id: Int64,
+        app: String,
+        title: String,
+        specPath: String? = nil,
+        status: String = "draft",
+        linkedProjectId: Int64? = nil,
+        createdAt: Date = .now
+    ) {
+        self.id = id
+        self.app = app
+        self.title = title
+        self.specPath = specPath
+        self.status = status
+        self.linkedProjectId = linkedProjectId
+        self.createdAt = createdAt
+    }
+}
+
 public struct AppGraph: Codable, Hashable, Sendable {
     public var app: String
+    public var projects: [Project]
     public var nodes: [GraphNode]
     public var edges: [GraphEdge]
 
-    public init(app: String, nodes: [GraphNode] = [], edges: [GraphEdge] = []) {
+    public init(app: String, projects: [Project] = [], nodes: [GraphNode] = [], edges: [GraphEdge] = []) {
         self.app = app
+        self.projects = projects
         self.nodes = nodes
         self.edges = edges
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case app, projects, nodes, edges
+    }
+
+    /// A server from before M8 sends no "projects"; that reads as none.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        app = try c.decode(String.self, forKey: .app)
+        projects = try c.decodeIfPresent([Project].self, forKey: .projects) ?? []
+        nodes = try c.decode([GraphNode].self, forKey: .nodes)
+        edges = try c.decode([GraphEdge].self, forKey: .edges)
     }
 }
 

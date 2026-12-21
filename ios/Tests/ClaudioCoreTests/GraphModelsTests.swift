@@ -131,3 +131,52 @@ import ClaudioCore
         try JSON.decoder.decode(ClaudioTask.self, from: Data(json.utf8))
     }
 }
+
+@Test func decodesProjectsTaskKindsAndPlanPaths() throws {
+    let json = """
+    {
+      "app": "claudio",
+      "projects": [
+        {"id": 3, "app": "claudio", "title": "M8", "spec_path": "docs/specs/m8.md", "status": "active", "created_at": "2026-12-21T12:00:00Z"},
+        {"id": 4, "app": "claudio", "title": "M8 fixes", "status": "draft", "linked_project_id": 3, "created_at": "2026-12-21T13:00:00Z"}
+      ],
+      "nodes": [
+        {"kind": "task", "id": 10, "task": {
+          "id": 10, "app": "claudio", "project_id": 3, "kind": "plan", "plan_path": "docs/plans/m8-1.md",
+          "title": "Write plan 1", "prompt": "write it", "status": "done",
+          "waiting_for_answer": false, "orchestrator_needed": false, "created_at": "2026-12-21T12:00:00Z"}},
+        {"kind": "task", "id": 11, "task": {
+          "id": 11, "app": "claudio", "kind": "task", "title": "Loose", "prompt": "do it", "status": "draft",
+          "waiting_for_answer": false, "orchestrator_needed": false, "created_at": "2026-12-21T12:00:00Z"}}
+      ],
+      "edges": []
+    }
+    """
+    let g = try JSON.decoder.decode(AppGraph.self, from: Data(json.utf8))
+    #expect(g.projects.map(\.id) == [3, 4])
+    #expect(g.projects[0].title == "M8" && g.projects[0].status == "active")
+    #expect(g.projects[0].specPath == "docs/specs/m8.md" && g.projects[0].linkedProjectId == nil)
+    #expect(g.projects[1].specPath == nil && g.projects[1].linkedProjectId == 3)
+
+    let plan = try #require(g.nodes[0].task)
+    #expect(plan.projectId == 3)
+    #expect(plan.taskKind == .plan)
+    #expect(plan.planPath == "docs/plans/m8-1.md")
+
+    let loose = try #require(g.nodes[1].task)
+    #expect(loose.projectId == nil && loose.taskKind == .task && loose.planPath == nil)
+}
+
+@Test func graphWithoutProjectsKeyDecodesWithNone() throws {
+    let json = """
+    {"app":"claudio","nodes":[],"edges":[]}
+    """
+    let g = try JSON.decoder.decode(AppGraph.self, from: Data(json.utf8))
+    #expect(g.projects.isEmpty)
+}
+
+@Test func taskKindReadsMissingOrUnknownAsTask() {
+    #expect(ClaudioTask(id: 1, app: "a", prompt: "p").taskKind == .task)
+    #expect(ClaudioTask(id: 1, app: "a", kind: "deploy", prompt: "p").taskKind == .deploy)
+    #expect(ClaudioTask(id: 1, app: "a", kind: "review", prompt: "p").taskKind == .task)
+}
