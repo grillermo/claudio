@@ -21,6 +21,7 @@ func TestAppRoutes(t *testing.T) {
 		t.Fatalf("orchestrate: status=%d job=%+v", orch.StatusCode, job)
 	}
 
+	claimJob(t, srv, job.ID)
 	sug := post(t, srv.URL+"/api/apps/claudio/suggestions", model.SuggestionsRequest{
 		JobID: job.ID, NewTasks: []model.SuggestedTask{{ClientID: "a", Title: "A", Prompt: "do a"}},
 	})

@@ -132,6 +132,7 @@ func TestSuggestionsPlaceTasksAndReportSkippedEdges(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	claimJob(t, srv, job.ID)
 	resp := post(t, srv.URL+"/api/apps/claudio/suggestions", model.SuggestionsRequest{
 		JobID: job.ID,
 		NewTasks: []model.SuggestedTask{{ClientID: "fix", Title: "Fix", Prompt: "fix it",

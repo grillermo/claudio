@@ -88,6 +88,7 @@ func TestInTxCommitsWhenFnReturnsNil(t *testing.T) {
 func TestApplySuggestionsStoresKindAndPlanPathWithoutQueueingAnotherPass(t *testing.T) {
 	s, _ := newStore(t)
 	job, _ := s.QueueOrchestrate("claudio", model.OrchestrateRequest{DocumentPath: "docs/spec.md"})
+	startJob(t, s, job.ID)
 	res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{JobID: job.ID, NewTasks: []model.SuggestedTask{
 		{ClientID: "a", Title: "Write plan 1", Prompt: "write", Kind: model.TaskKindPlan, PlanPath: "docs/p1.md"},
 		{ClientID: "b", Title: "Old format", Prompt: "do b"},
@@ -112,6 +113,7 @@ func TestARejectedPassChangesNothingAndFailsItsJob(t *testing.T) {
 	s, _ := newStore(t)
 	draft := addTask(t, s, model.CreateTaskRequest{Title: "mine"})
 	job, _ := s.NextOrchestrateJob()
+	startJob(t, s, job.ID)
 	res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{JobID: job.ID, NewTasks: []model.SuggestedTask{
 		{ClientID: "a", Title: "Fine", Prompt: "do a"},
 		{ClientID: "b", Title: "Bad", Prompt: "do b", Kind: "nonsense"},
@@ -133,6 +135,7 @@ func TestAnyErrorInAPassFailsItsJob(t *testing.T) {
 	s, _ := newStore(t)
 	draft := addTask(t, s, model.CreateTaskRequest{Title: "mine"})
 	job, _ := s.NextOrchestrateJob()
+	startJob(t, s, job.ID)
 	// A missing target is now a skipped edge, so break the database instead: this is an error
 	// no suggestion caused.
 	if _, err := s.db.Exec("DROP TABLE task_dependencies"); err != nil {
@@ -161,6 +164,7 @@ func staleSetup(t *testing.T, s *Store) (done model.OrchestrateJob, draft model.
 	t.Helper()
 	addTask(t, s, model.CreateTaskRequest{Title: "first"})
 	first, _ := s.NextOrchestrateJob()
+	startJob(t, s, first.ID)
 	done = *first
 	if _, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{JobID: done.ID}); err != nil {
 		t.Fatal(err)
@@ -213,6 +217,16 @@ func TestALatePostForAnEndedJobChangesNothing(t *testing.T) {
 	}
 }
 
+// startJob puts a queued job in the running state, as a runner claiming it would.
+func startJob(t *testing.T, s *Store, id int64) {
+	t.Helper()
+	now := s.Now().UnixMilli()
+	if _, err := s.db.Exec(`UPDATE orchestrate_jobs SET status='running', claimed_by='pc', claimed_at=?, lease_until=? WHERE id=? AND status='queued'`,
+		now, now+time.Hour.Milliseconds(), id); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func setStatus(t *testing.T, s *Store, id int64, status string) {
 	t.Helper()
 	if _, err := s.db.Exec(`UPDATE tasks SET status=? WHERE id=?`, status, id); err != nil {
@@ -255,6 +269,7 @@ func TestEdgesOnlyGoIntoTasksThatHaveNotStarted(t *testing.T) {
 			target := addTask(t, s, model.CreateTaskRequest{})
 			setStatus(t, s, target.ID, status)
 			job, _ := s.QueueOrchestrate("claudio", model.OrchestrateRequest{Summary: "place"})
+			startJob(t, s, job.ID)
 			res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
 				JobID:    job.ID,
 				NewTasks: []model.SuggestedTask{{ClientID: "a", Title: "A", Prompt: "do a"}},
@@ -292,6 +307,7 @@ func TestUnusableEdgesAreSkippedAndRecorded(t *testing.T) {
 	setStatus(t, s, gone.ID, model.TaskStatusCancelled)
 	other := addTask(t, s, model.CreateTaskRequest{App: "mema"})
 	job, _ := s.QueueOrchestrate("claudio", model.OrchestrateRequest{Summary: "place"})
+	startJob(t, s, job.ID)
 	res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{JobID: job.ID, Edges: []model.SuggestedEdge{
 		{FromKind: "task", FromID: x.ID, ToID: y.ID, Reason: "good"},
 		{FromKind: "task", FromID: y.ID, ToID: x.ID, Reason: "cycle"},
@@ -1264,5 +1280,70 @@ func TestARejectedPassFailsTheJobButKeepsLateDraftsWaiting(t *testing.T) {
 	}
 	if got, _ := s.GetTask(during.ID); !got.OrchestratorNeeded || got.OrchestratorError != "" {
 		t.Fatalf("the draft added during the pass: %+v", got)
+	}
+}
+
+func TestReplacingTheLastOpenDraftKeepsTheReplacementInTheProject(t *testing.T) {
+	for name, place := range map[string]func(p model.Project) *model.Placement{
+		"placed": func(p model.Project) *model.Placement {
+			return &model.Placement{Mode: model.PlacementDependency, ProjectID: &p.ID, Reason: "same"}
+		},
+		"unplaced": func(model.Project) *model.Placement { return nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := newStore(t)
+			p := newProject(t, s, "claudio", "Live")
+			done := addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID})
+			setStatus(t, s, done.ID, model.TaskStatusDone)
+			addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID, Kind: model.TaskKindDeploy})
+			x := addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID})
+			res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{ReplaceTaskID: &x.ID,
+				NewTasks: []model.SuggestedTask{{ClientID: "y", Title: "Y", Prompt: "y", Placement: place(p)}}})
+			if err != nil || len(res.Projects) != 0 || len(res.Tasks) != 1 {
+				t.Fatalf("%+v, %v", res, err)
+			}
+			if got := res.Tasks[0].ProjectID; got == nil || *got != p.ID {
+				t.Fatalf("the replacement left the project: %+v", res.Tasks[0])
+			}
+			checkFinalTask(t, s, p.ID, done.ID, res.Tasks[0].ID)
+		})
+	}
+}
+
+func TestAPostForAJobThatIsNotRunningIsStale(t *testing.T) {
+	s, _ := newStore(t)
+	addTask(t, s, model.CreateTaskRequest{})
+	job, err := s.NextOrchestrateJob()
+	if err != nil || job == nil {
+		t.Fatalf("%+v, %v", job, err)
+	}
+	_, err = s.ApplySuggestions("claudio", model.SuggestionsRequest{JobID: job.ID,
+		NewTasks: []model.SuggestedTask{{ClientID: "a", Title: "A", Prompt: "a"}}})
+	if !errors.Is(err, ErrStalePass) {
+		t.Fatalf("want ErrStalePass, got %v", err)
+	}
+	if ts, _ := s.ListTasks("", ""); len(ts) != 1 {
+		t.Fatalf("tasks changed: %+v", ts)
+	}
+	if got, _ := s.GetOrchestrateJob(job.ID); got.Status != model.OrchestrateQueued {
+		t.Fatalf("job: %+v", got)
+	}
+}
+
+func TestAFailingJobDoesNotTurnAServerErrorIntoAnInvalidOne(t *testing.T) {
+	s, _ := newStore(t)
+	addTask(t, s, model.CreateTaskRequest{})
+	job, err := s.ClaimOrchestrateJob("pc", time.Hour)
+	if err != nil || job == nil {
+		t.Fatalf("%+v, %v", job, err)
+	}
+	if _, err := s.db.Exec(`CREATE TRIGGER no_finish BEFORE UPDATE ON orchestrate_jobs BEGIN SELECT RAISE(ABORT, 'disk full'); END`); err != nil {
+		t.Fatal(err)
+	}
+	gone := int64(999)
+	_, err = s.ApplySuggestions("claudio", model.SuggestionsRequest{JobID: job.ID, ReplaceTaskID: &gone,
+		NewTasks: []model.SuggestedTask{{ClientID: "a", Title: "A", Prompt: "a"}}})
+	if err == nil || errors.Is(err, ErrInvalidTask) {
+		t.Fatalf("want a plain error, got %v", err)
 	}
 }

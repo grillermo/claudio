@@ -271,6 +271,9 @@ func TestAppGraphLinksAskedQuestionsAndWaitingState(t *testing.T) {
 func TestApplySuggestionsDecomposesPlanAtomically(t *testing.T) {
 	s, _ := newStore(t)
 	job, err := s.QueueOrchestrate("claudio", model.OrchestrateRequest{DocumentPath: "docs/plan.md"})
+	if err == nil {
+		startJob(t, s, job.ID)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -327,6 +330,7 @@ func TestOrchestrateSynthesisReplaceErrorAndListApps(t *testing.T) {
 	// ApplySuggestions with Error clears orchestrator_needed and records orchestrator_error.
 	errTask, _ := s.CreateTask(model.CreateTaskRequest{App: "other", Title: "Draft", Prompt: "p"})
 	errJob, _ := s.QueueOrchestrate("other", model.OrchestrateRequest{Summary: "plan"})
+	startJob(t, s, errJob.ID)
 	if _, err := s.ApplySuggestions("other", model.SuggestionsRequest{JobID: errJob.ID, Error: "llm timeout"}); err != nil {
 		t.Fatal(err)
 	}

@@ -243,6 +243,9 @@ func TestOrchestrateAndSuggestions(t *testing.T) {
 	}
 
 	// Apply suggestions
+	claimJob(t, srv, job1.ID) // the runner takes jobs in order: finish the first
+	post(t, srv.URL+"/api/apps/claudio/suggestions", model.SuggestionsRequest{JobID: job1.ID}).Body.Close()
+	claimJob(t, srv, job2.ID)
 	sugResp := post(t, srv.URL+"/api/apps/claudio/suggestions", model.SuggestionsRequest{
 		JobID: job2.ID,
 		NewTasks: []model.SuggestedTask{

@@ -623,9 +623,9 @@ func (s *Store) MarkMerged(id int64, req model.MergedRequest) (model.Task, error
 func (s *Store) ApplySuggestions(app string, req model.SuggestionsRequest) (model.SuggestionsResult, error) {
 	var res model.SuggestionsResult
 	err := s.inTx(func(tx *Store) error {
-		if ended, err := tx.jobEnded(req.JobID); err != nil {
+		if stale, err := tx.jobStale(req.JobID); err != nil {
 			return err
-		} else if ended {
+		} else if stale {
 			return ErrStalePass
 		}
 		if req.Error != "" {
@@ -637,7 +637,10 @@ func (s *Store) ApplySuggestions(app string, req model.SuggestionsRequest) (mode
 	})
 	if err != nil && !errors.Is(err, ErrStalePass) && req.Error == "" {
 		// The transaction rolled back. Without this the job would run again when its lease expires.
-		err = errors.Join(err, s.failPass(app, req.JobID, err.Error()))
+		if failErr := s.failPass(app, req.JobID, err.Error()); failErr != nil {
+			// Not wrapped: the client must not read an invalid-suggestions error (422) when the job did not fail.
+			err = fmt.Errorf("%v; and failing the job: %v", err, failErr)
+		}
 	}
 	if err != nil {
 		return emptyResult(), err
@@ -649,9 +652,10 @@ func emptyResult() model.SuggestionsResult {
 	return model.SuggestionsResult{Projects: []model.Project{}, Tasks: []model.Task{}, Dependencies: []model.Dependency{}, SkippedEdges: []model.SkippedEdge{}}
 }
 
-// jobEnded reports whether the job exists and is done or failed. A zero id (an old runner
-// that sends no job_id) or an unknown one is not ended.
-func (s *Store) jobEnded(jobID int64) (bool, error) {
+// jobStale reports whether the job exists and is not running: it is done or failed, or its
+// lease ran out and it went back to the queue, to be run again. A zero id (an old runner that
+// sends no job_id) or an unknown one is not stale.
+func (s *Store) jobStale(jobID int64) (bool, error) {
 	if jobID == 0 {
 		return false, nil
 	}
@@ -662,14 +666,14 @@ func (s *Store) jobEnded(jobID int64) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return job.Status == model.OrchestrateDone || job.Status == model.OrchestrateFailed, nil
+	return job.Status != model.OrchestrateRunning, nil
 }
 
 // failPass fails the pass's job and records why on the drafts that waited for it. When the
 // job had already ended meanwhile it does nothing: those drafts belong to a newer job.
 func (s *Store) failPass(app string, jobID int64, errText string) error {
 	return s.inTx(func(tx *Store) error {
-		if ended, err := tx.jobEnded(jobID); err != nil || ended {
+		if ended, err := tx.jobStale(jobID); err != nil || ended {
 			return err
 		}
 		job, err := tx.passJob(jobID)

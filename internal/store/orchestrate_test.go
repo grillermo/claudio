@@ -59,6 +59,7 @@ func TestApplySuggestionsFinishesTheJob(t *testing.T) {
 	s, _ := newStore(t)
 	s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "go"})
 	job, _ := s.NextOrchestrateJob()
+	startJob(t, s, job.ID)
 	_, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
 		JobID:    job.ID,
 		NewTasks: []model.SuggestedTask{{ClientID: "a", Title: "A", Prompt: "do a"}},
@@ -75,6 +76,7 @@ func TestApplySuggestionsFinishesTheJob(t *testing.T) {
 	}
 
 	failing, _ := s.QueueOrchestrate("claudio", model.OrchestrateRequest{Summary: "spec"})
+	startJob(t, s, failing.ID)
 	s.ApplySuggestions("claudio", model.SuggestionsRequest{JobID: failing.ID, Error: "clauto failed"})
 	failed, _ := s.GetOrchestrateJob(failing.ID)
 	if failed.Status != model.OrchestrateFailed || failed.Error != "clauto failed" {

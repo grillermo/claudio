@@ -290,18 +290,19 @@ func (s *Store) canStillJoin(projectID int64) (bool, error) {
 
 // pass is one orchestrator pass being applied. Its Store is bound to the pass's transaction.
 type pass struct {
-	s           *Store
-	app         string
-	taskIDs     map[string]int64   // client_id of a suggested task -> its id
-	started     map[string]int64   // title of a project this pass started -> its id
-	links       map[int64]int64    // project this pass started -> linked_project_id, 0 when none
-	specProject *int64             // the project the request's spec turned into, if it has one
-	replaced    *model.Task        // the draft that the new tasks replace, if any
-	orphans     []model.Dependency // edges of tasks that waited for a replaced deploy draft
-	joined      []int64            // projects that got a task, in order
-	rewire      []int64            // projects that lost a replaced draft: re-wired, but given no deploy task
-	reasons     map[int64]string   // new task -> why it was placed where it is
-	res         model.SuggestionsResult
+	s            *Store
+	app          string
+	taskIDs      map[string]int64   // client_id of a suggested task -> its id
+	started      map[string]int64   // title of a project this pass started -> its id
+	links        map[int64]int64    // project this pass started -> linked_project_id, 0 when none
+	specProject  *int64             // the project the request's spec turned into, if it has one
+	replacedOpen bool               // whether the replaced draft's project could still be joined before the draft was cancelled
+	replaced     *model.Task        // the draft that the new tasks replace, if any
+	orphans      []model.Dependency // edges of tasks that waited for a replaced deploy draft
+	joined       []int64            // projects that got a task, in order
+	rewire       []int64            // projects that lost a replaced draft: re-wired, but given no deploy task
+	reasons      map[int64]string   // new task -> why it was placed where it is
+	res          model.SuggestionsResult
 }
 
 func newPass(s *Store, app string) *pass {
@@ -404,9 +405,12 @@ func (p *pass) place(st model.SuggestedTask) (*int64, error) {
 // joinOrFollowUp returns the project when it can still take a task, else a new project linked
 // to it, titled title or "Follow-up to <its title>".
 func (p *pass) joinOrFollowUp(target int64, title string) (*int64, error) {
-	open, err := p.s.canStillJoin(target)
-	if err != nil {
-		return nil, err
+	open := p.replaced != nil && sameProject(p.replaced.ProjectID, &target) && p.replacedOpen
+	if !open && !(p.replaced != nil && sameProject(p.replaced.ProjectID, &target)) {
+		var err error
+		if open, err = p.s.canStillJoin(target); err != nil {
+			return nil, err
+		}
 	}
 	if open {
 		return &target, nil
@@ -486,6 +490,13 @@ func (p *pass) loadReplaced(id int64) error {
 	}
 	if t.App != p.app || t.Status != model.TaskStatusDraft {
 		return fmt.Errorf("%w: replace_task_id: task %d of %s is %s, not a draft of %s", ErrInvalidTask, id, t.App, t.Status, p.app)
+	}
+	if t.ProjectID != nil {
+		// Asked before the draft is cancelled: without it, a project whose other tasks are done
+		// looks finished, and its replacement would be moved to a follow-up project.
+		if p.replacedOpen, err = p.s.canStillJoin(*t.ProjectID); err != nil {
+			return err
+		}
 	}
 	p.replaced = &t
 	return nil
