@@ -11,6 +11,11 @@ struct GraphView: View {
     var project: String
 
     @State private var direction: GraphDirection = .topBottom
+    @State private var cachedLayout = GraphLayout(
+        size: GraphSize(width: 0, height: 0),
+        nodes: [],
+        edges: []
+    )
     @State private var scale: CGFloat = 1.0
     @State private var lastScale: CGFloat = 1.0
     @State private var offset: CGSize = .zero
@@ -21,6 +26,7 @@ struct GraphView: View {
     @State private var selectedEdge: PositionedEdge?
     @State private var connectingForTaskID: Int64?
     @State private var showingAddTask = false
+    @State private var loading = false
     @State private var orchestrating = false
     @State private var errorAlert: String?
 
@@ -28,14 +34,12 @@ struct GraphView: View {
         store.graphs[project] ?? ProjectGraph(project: project)
     }
 
-    private var layout: GraphLayout {
-        (try? GraphLayout.compute(for: graph, direction: direction))
-            ?? GraphLayout(size: GraphSize(width: 0, height: 0), nodes: [], edges: [])
-    }
-
     var body: some View {
         Group {
-            if graph.nodes.isEmpty {
+            if loading && store.graphs[project] == nil {
+                ProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if graph.nodes.isEmpty {
                 ContentUnavailableView {
                     Label("No tasks yet", systemImage: "point.3.connected.trianglepath.dotted")
                 } description: {
@@ -90,8 +94,28 @@ struct GraphView: View {
                 }
             }
         }
+        .onAppear {
+            recomputeLayout()
+        }
+        .onChange(of: graph) {
+            recomputeLayout()
+        }
+        .onChange(of: direction) {
+            recomputeLayout()
+        }
         .task(id: project) {
-            try? await store.loadGraph(project: project)
+            let needsSpinner = store.graphs[project] == nil
+            if needsSpinner { loading = true }
+            defer { if needsSpinner { loading = false } }
+            do {
+                try await store.loadGraph(project: project)
+            } catch is CancellationError {
+                return
+            } catch let urlError as URLError where urlError.code == .cancelled {
+                return
+            } catch {
+                errorAlert = error.localizedDescription
+            }
         }
         .onDisappear {
             if store.activeProject == project {
@@ -135,7 +159,7 @@ struct GraphView: View {
     }
 
     private var graphCanvas: some View {
-        let currentLayout = layout
+        let currentLayout = cachedLayout
         let contentWidth = max(CGFloat(currentLayout.size.width), 1)
         let contentHeight = max(CGFloat(currentLayout.size.height), 1)
 
@@ -148,7 +172,10 @@ struct GraphView: View {
                 .contentShape(Rectangle())
                 .onTapGesture { location in
                     guard connectingForTaskID == nil else { return }
-                    if let hit = currentLayout.edge(near: GraphPoint(x: location.x, y: location.y)) {
+                    if let hit = currentLayout.edge(
+                        near: GraphPoint(x: location.x, y: location.y),
+                        maxDistance: 18 / Double(scale)
+                    ) {
                         selectedEdge = hit
                     }
                 }
@@ -168,7 +195,7 @@ struct GraphView: View {
             .contentShape(Rectangle())
             .clipped()
             .gesture(panGesture)
-            .simultaneousGesture(zoomGesture)
+            .simultaneousGesture(zoomGesture(viewportSize: proxy.size))
         }
     }
 
@@ -185,14 +212,28 @@ struct GraphView: View {
             }
     }
 
-    private var zoomGesture: some Gesture {
+    private func zoomGesture(viewportSize: CGSize) -> some Gesture {
         MagnifyGesture()
             .onChanged { value in
-                scale = min(max(lastScale * value.magnification, 0.4), 2.0)
+                let newScale = min(max(lastScale * value.magnification, 0.4), 2.0)
+                let ratio = newScale / lastScale
+                let centerX = viewportSize.width / 2
+                let centerY = viewportSize.height / 2
+                scale = newScale
+                offset = CGSize(
+                    width: centerX - ratio * (centerX - lastOffset.width),
+                    height: centerY - ratio * (centerY - lastOffset.height)
+                )
             }
             .onEnded { _ in
                 lastScale = scale
+                lastOffset = offset
             }
+    }
+
+    private func recomputeLayout() {
+        cachedLayout = (try? GraphLayout.compute(for: graph, direction: direction))
+            ?? GraphLayout(size: GraphSize(width: 0, height: 0), nodes: [], edges: [])
     }
 
     private func approveHandler(for taskID: Int64) -> (@MainActor () -> Void)? {
