@@ -1,0 +1,203 @@
+import SwiftUI
+import ClaudioCore
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
+
+func taskStatusColor(_ status: String) -> Color {
+    switch status {
+    case "draft": return .gray
+    case "queued": return .blue
+    case "running": return .indigo
+    case "waiting": return .orange
+    case "completing": return .teal
+    case "done": return .green
+    case "needs_review": return .red
+    case "cancelled": return .secondary
+    default: return .secondary
+    }
+}
+
+func taskStatusLabel(_ status: String) -> String {
+    status.replacingOccurrences(of: "_", with: " ")
+}
+
+private var nodeCardBackground: Color {
+    #if canImport(UIKit)
+    Color(uiColor: .secondarySystemBackground)
+    #elseif canImport(AppKit)
+    Color(nsColor: .controlBackgroundColor)
+    #else
+    Color.gray.opacity(0.12)
+    #endif
+}
+
+struct StatusPill: View {
+    var text: String
+    var color: Color
+
+    var body: some View {
+        Text(text)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(color)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(color.opacity(0.16), in: Capsule())
+            .lineLimit(1)
+    }
+}
+
+struct TaskNodeCard: View {
+    var task: ClaudioTask
+    var isSelected: Bool = false
+    var isConnectTarget: Bool = false
+    var onApprove: (() -> Void)? = nil
+
+    private var statusColor: Color {
+        taskStatusColor(task.displayStatus)
+    }
+
+    private var hasError: Bool {
+        !(task.error ?? "").isEmpty || !(task.orchestratorError ?? "").isEmpty
+    }
+
+    private var displayTitle: String {
+        let trimmedTitle = task.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedTitle.isEmpty { return trimmedTitle }
+        let trimmedPrompt = task.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmedPrompt.isEmpty ? "Untitled task" : trimmedPrompt
+    }
+
+    private var borderColor: Color {
+        if isConnectTarget || isSelected { return .accentColor }
+        return statusColor.opacity(0.35)
+    }
+
+    private var borderWidth: CGFloat {
+        if isConnectTarget { return 2.5 }
+        if isSelected { return 2 }
+        return 1
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Text("#\(task.id)")
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+
+                StatusPill(text: taskStatusLabel(task.displayStatus), color: statusColor)
+
+                if hasError {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption2)
+                        .foregroundStyle(!(task.error ?? "").isEmpty ? .red : .orange)
+                        .accessibilityLabel("Error")
+                }
+
+                Spacer(minLength: 2)
+
+                if task.status == "draft", let onApprove {
+                    Button("Approve") {
+                        onApprove()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.mini)
+                }
+            }
+
+            Text(displayTitle)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(
+            width: CGFloat(GraphLayout.taskNodeSize.width),
+            height: CGFloat(GraphLayout.taskNodeSize.height),
+            alignment: .topLeading
+        )
+        .background(nodeCardBackground, in: shape)
+        .overlay(shape.strokeBorder(borderColor, lineWidth: borderWidth))
+        .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
+    }
+}
+
+struct QuestionNodeCard: View {
+    var question: Question
+    var isSelected: Bool = false
+    var isConnectTarget: Bool = false
+
+    private var tintColor: Color {
+        question.isOpen ? .orange : .green
+    }
+
+    private var headerText: String {
+        let trimmed = question.header.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "Question" : trimmed
+    }
+
+    private var snippetText: String {
+        if !question.isOpen, let answer = question.answer {
+            let summary = AnswerSummary.text(answer)
+            if !summary.isEmpty { return summary }
+        }
+        return question.question
+    }
+
+    private var borderColor: Color {
+        if isConnectTarget || isSelected { return .accentColor }
+        return tintColor.opacity(0.45)
+    }
+
+    private var borderWidth: CGFloat {
+        if isConnectTarget { return 2.5 }
+        if isSelected { return 2 }
+        return 1.25
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5) {
+                Image(systemName: question.isOpen ? "questionmark.circle.fill" : "checkmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(tintColor)
+
+                Text(headerText)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                StatusPill(text: question.isOpen ? "open" : "answered", color: tintColor)
+            }
+
+            Text(snippetText)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(
+            width: CGFloat(GraphLayout.questionNodeSize.width),
+            height: CGFloat(GraphLayout.questionNodeSize.height),
+            alignment: .topLeading
+        )
+        .background(nodeCardBackground, in: shape)
+        .background(tintColor.opacity(0.10), in: shape)
+        .overlay(shape.strokeBorder(borderColor, lineWidth: borderWidth))
+        .shadow(color: .black.opacity(0.06), radius: 2, y: 1)
+    }
+}
