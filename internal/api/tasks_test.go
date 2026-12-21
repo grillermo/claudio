@@ -206,6 +206,18 @@ func TestCreateAndUpdateTaskAndDeleteDependency(t *testing.T) {
 	if delAgain.StatusCode != 404 {
 		t.Fatalf("want 404 on missing dep, got %d", delAgain.StatusCode)
 	}
+
+	// Delete task -> 204, second delete -> 404
+	delTask := doReq(t, http.MethodDelete, fmt.Sprintf("%s/api/tasks/%d", srv.URL, t2.ID), nil)
+	delTask.Body.Close()
+	if delTask.StatusCode != 204 {
+		t.Fatalf("want 204 on delete task, got %d", delTask.StatusCode)
+	}
+	delTaskAgain := doReq(t, http.MethodDelete, fmt.Sprintf("%s/api/tasks/%d", srv.URL, t2.ID), nil)
+	delTaskAgain.Body.Close()
+	if delTaskAgain.StatusCode != 404 {
+		t.Fatalf("want 404 on missing task delete, got %d", delTaskAgain.StatusCode)
+	}
 }
 
 func TestOrchestrateAndSuggestions(t *testing.T) {

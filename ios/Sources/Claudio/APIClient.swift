@@ -73,6 +73,13 @@ struct APIClient: Sendable {
         try await sendJSON(method: "PATCH", path: "api/tasks/\(id)", body: body)
     }
 
+    func deleteTask(_ id: Int64) async throws {
+        var req = URLRequest(url: baseURL.appending(path: "api/tasks/\(id)"))
+        req.httpMethod = "DELETE"
+        let (data, response) = try await URLSession.shared.data(for: req)
+        try check(response, data)
+    }
+
     func completeTask(_ id: Int64, summary: String? = nil) async throws -> ClaudioTask {
         try await sendJSON(method: "POST", path: "api/tasks/\(id)/complete", body: CompleteTaskRequest(summary: summary))
     }

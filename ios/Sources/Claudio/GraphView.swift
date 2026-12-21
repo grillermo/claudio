@@ -256,6 +256,13 @@ struct GraphView: View {
             .onTapGesture {
                 handleNodeTap(kind: "task", id: task.id, question: nil)
             }
+            .contextMenu {
+                Button(role: .destructive) {
+                    Task { await deleteTask(task.id) }
+                } label: {
+                    Label("Delete", systemImage: "trash")
+                }
+            }
         case ("question", _, let question?):
             QuestionNodeCard(
                 question: question,
@@ -321,6 +328,20 @@ struct GraphView: View {
     private func approveTask(_ taskID: Int64) async {
         do {
             try await store.updateTask(taskID, project: project, status: "queued")
+        } catch {
+            errorAlert = error.localizedDescription
+        }
+    }
+
+    private func deleteTask(_ taskID: Int64) async {
+        if connectingForTaskID == taskID {
+            connectingForTaskID = nil
+        }
+        if selectedTask?.id == taskID {
+            selectedTask = nil
+        }
+        do {
+            try await store.deleteTask(taskID, project: project)
         } catch {
             errorAlert = error.localizedDescription
         }

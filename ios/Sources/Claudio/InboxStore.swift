@@ -121,6 +121,11 @@ final class InboxStore {
         try? await refreshProject(project)
     }
 
+    func deleteTask(_ id: Int64, project: String) async throws {
+        try await client.deleteTask(id)
+        try? await refreshProject(project)
+    }
+
     func completeTask(_ id: Int64, project: String, summary: String? = nil) async throws {
         _ = try await client.completeTask(id, summary: summary)
         try? await refreshProject(project)

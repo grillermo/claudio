@@ -379,3 +379,43 @@ func TestListTasksFiltersByStatusAndRunnerMachine(t *testing.T) {
 		t.Fatalf("want [t1], got %+v", got)
 	}
 }
+
+func TestDeleteTaskCleansDependenciesAndQuestions(t *testing.T) {
+	s, _ := newStore(t)
+	t1, _ := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Title: "T1", Prompt: "one"})
+	t2, _ := s.CreateTask(model.CreateTaskRequest{Project: "claudio", Title: "T2", Prompt: "two"})
+	if _, err := s.AddDependency(t2.ID, model.AddDependencyRequest{DepKind: "task", DepID: t1.ID}); err != nil {
+		t.Fatal(err)
+	}
+	qs, _, err := s.Ask(model.AskRequest{
+		Session:   model.Session{ID: "s1", Machine: "pc", Cwd: "/home/u/c/claudio"},
+		TaskID:    &t1.ID,
+		Questions: []model.QuestionInput{{Question: "Q?", Header: "H", Options: []model.Option{{Label: "A"}, {Label: "B"}}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	deleted, err := s.DeleteTask(t1.ID)
+	if err != nil || deleted.ID != t1.ID {
+		t.Fatalf("DeleteTask failed: %+v, %v", deleted, err)
+	}
+	if _, err := s.GetTask(t1.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("want ErrNotFound after delete, got %v", err)
+	}
+	if _, err := s.DeleteTask(t1.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("want ErrNotFound on second delete, got %v", err)
+	}
+
+	g, err := s.ProjectGraph("claudio")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(g.Edges) != 0 {
+		t.Fatalf("expected all edges for deleted task removed, got %+v", g.Edges)
+	}
+	gotQs, err := s.Get([]int64{qs[0].ID})
+	if err != nil || len(gotQs) != 1 || gotQs[0].TaskID != nil {
+		t.Fatalf("expected question.task_id cleared, got %+v, %v", gotQs, err)
+	}
+}

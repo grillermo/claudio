@@ -78,6 +78,24 @@ func (s *Server) updateTask(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (s *Server) deleteTask(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, 400, "bad id")
+		return
+	}
+	task, err := s.Store.DeleteTask(id)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeErr(w, 404, err.Error())
+	case err != nil:
+		writeErr(w, 500, err.Error())
+	default:
+		s.Hub.Publish(model.Event{Type: "task.deleted", Task: &task})
+		w.WriteHeader(204)
+	}
+}
+
 func (s *Server) addDependency(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {

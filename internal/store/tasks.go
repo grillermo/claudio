@@ -283,6 +283,32 @@ func (s *Store) wouldCycle(taskID, depID int64) (bool, error) {
 	return false, nil
 }
 
+// DeleteTask removes a task, its dependency edges, and clears any question.task_id references.
+func (s *Store) DeleteTask(id int64) (model.Task, error) {
+	task, err := s.GetTask(id)
+	if err != nil {
+		return model.Task{}, err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return model.Task{}, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM task_dependencies WHERE task_id=? OR (dep_kind='task' AND dep_id=?)`, id, id); err != nil {
+		return model.Task{}, err
+	}
+	if _, err := tx.Exec(`UPDATE questions SET task_id=NULL WHERE task_id=?`, id); err != nil {
+		return model.Task{}, err
+	}
+	if _, err := tx.Exec(`DELETE FROM tasks WHERE id=?`, id); err != nil {
+		return model.Task{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return model.Task{}, err
+	}
+	return task, nil
+}
+
 // DeleteDependency removes one edge by id and returns it.
 func (s *Store) DeleteDependency(id int64) (model.Dependency, error) {
 	var d model.Dependency
