@@ -162,6 +162,9 @@ struct TaskQuestionsView: View {
                             }
                         }
                     }
+                    if let task = group.task {
+                        OpenInVVTermButton(task: task)
+                    }
                 }
             }
             Section("Open questions") {

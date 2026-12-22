@@ -44,3 +44,15 @@ Required gitignored config on the Mac running `./deploy`:
 Set `CLAUDIO_UNSIGNED=1` to build an unsigned `Payload/` zip without signing.
 
 The server URL is set on the app's Settings tab (default `http://192.168.1.1:4610`).
+
+## Open in VVTerm
+
+Tasks that have a runner machine and a tmux session show an **Open in VVTerm** button
+(task inspector sheet on the graph, and a task's screen in the Inbox). VVTerm has no
+URL scheme for sessions, so the button runs a Shortcut you create once, named
+`Claudio Open in VVTerm`, through
+`shortcuts://run-shortcut?name=Claudio%20Open%20in%20VVTerm&input=text&text=<json>`.
+The input is `{"command":"tmux attach -t '<session>'","machine":"<runner>","session":"<session>"}`
+(built by `VVTermLink` in ClaudioCore). In the Shortcut: Get Dictionary from Shortcut
+Input; for each machine, If `machine` is its name, run VVTerm's **Send Text to Session**
+with that Machine, Session Name = `session`, Text = `command`, Press Return on.

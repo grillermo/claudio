@@ -213,6 +213,7 @@ struct TaskInspectorSheet: View {
                 if let tmux = task.tmuxSession, !tmux.isEmpty {
                     LabeledContent("tmux", value: tmux)
                 }
+                OpenInVVTermButton(task: task)
             }
             Section("Actions") {
                 Button("Retry Merge (Mark Done)") {
@@ -275,6 +276,7 @@ struct TaskInspectorSheet: View {
                 if let tmux = task.tmuxSession, !tmux.isEmpty {
                     LabeledContent("tmux", value: tmux)
                 }
+                OpenInVVTermButton(task: task)
             }
         }
     }

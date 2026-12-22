@@ -17,6 +17,10 @@
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>vvterm-cfaccess</string>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict/>
 </dict>
