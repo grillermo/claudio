@@ -48,12 +48,22 @@ public enum APIRoutes {
     /// GET: one TaskPage of done tasks, newest first, older than `before` (a TaskPage's
     /// next_cursor) when given. A server from before paging ignores limit and before and
     /// answers the plain list of done tasks.
-    public static func doneTasksPage(_ base: URL, limit: Int, before: String?) -> URL {
+    ///
+    /// A non-blank `query` (trimmed) makes it a fuzzy search, best match first, whose
+    /// next_cursor is a search cursor; a blank or nil one is the plain newest-first page.
+    public static func doneTasksPage(_ base: URL, limit: Int, before: String?, query: String? = nil) -> URL {
         var items = [URLQueryItem(name: "status", value: "done"), URLQueryItem(name: "limit", value: String(limit))]
+        if let q = query.flatMap(CompletedSearch.normalizedQuery) {
+            items.append(URLQueryItem(name: "q", value: q))
+        }
         if let before {
             items.append(URLQueryItem(name: "before", value: before))
         }
-        return tasks(base).appending(queryItems: items)
+        var components = URLComponents(url: tasks(base), resolvingAgainstBaseURL: false)!
+        components.queryItems = items
+        // URLComponents leaves "+" alone, which a Go server reads as a space.
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        return components.url!
     }
 
     /// DELETE: remove an answered question (409 while it is still open).

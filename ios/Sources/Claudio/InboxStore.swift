@@ -13,6 +13,8 @@ final class InboxStore {
     var tasks: [ClaudioTask] = []
     /// The Completed tab: done tasks loaded a page at a time, newest first.
     var completed = CompletedFeed()
+    /// The Completed tab's search: its query and ranked results, apart from `completed`.
+    var completedSearch = CompletedSearchState()
     /// Done tasks whose details were opened on this phone; the Completed list mutes them.
     private(set) var seenTaskIDs: Set<Int64> = []
     var graphs: [String: AppGraph] = [:]
@@ -36,6 +38,10 @@ final class InboxStore {
     @ObservationIgnored private var tasksGen: UInt64 = 0
     /// Bumped by a first-page reload, so a page that was in flight is dropped.
     @ObservationIgnored private var completedGen: UInt64 = 0
+    /// Bumped by every new search query, so results of an older one are dropped.
+    @ObservationIgnored private var searchGen: UInt64 = 0
+    /// The debounce sleep and first-page request of the latest query; cancelled by the next.
+    @ObservationIgnored private var searchTask: Task<Void, Never>?
     /// seenTaskIDs in the order they were seen, oldest first, as stored in UserDefaults.
     @ObservationIgnored private var seenOrder: [Int64] = []
     @ObservationIgnored private var graphGen: [String: UInt64] = [:]
@@ -73,7 +79,7 @@ final class InboxStore {
     /// known yet. Failures are silent: the row falls back to the title in the prompt.
     private func loadMissingProjectTitles() {
         var apps: Set<String> = []
-        for task in tasks + completed.tasks where task.taskKind == .deploy {
+        for task in tasks + completed.tasks + completedSearch.results.tasks where task.taskKind == .deploy {
             guard let pid = task.projectId, projectTitles[pid] == nil, !projectIDsTried.contains(pid),
                   !projectAppsLoading.contains(task.app) else { continue }
             projectIDsTried.insert(pid)
@@ -146,6 +152,87 @@ final class InboxStore {
             completed.isLoading = false
             if !(error is CancellationError), (error as? URLError)?.code != .cancelled {
                 completed.error = error.localizedDescription
+            }
+        }
+    }
+
+    /// The search field changed: after the debounce, a non-blank query loads its first page of
+    /// ranked results (cancelling the request in flight); a blank one goes back to the normal list.
+    func setCompletedSearchText(_ text: String) {
+        switch CompletedSearch.action(forText: text, activeQuery: completedSearch.query) {
+        case .none:
+            return
+        case .clear:
+            searchTask?.cancel()
+            searchGen &+= 1
+            completedSearch = CompletedSearchState()
+        case .search(let query):
+            startSearch(query, debounce: true)
+        }
+    }
+
+    /// Pull to refresh while searching: the current query's first page again, at once.
+    func reloadCompletedSearch() async {
+        guard completedSearch.isActive else { return }
+        startSearch(completedSearch.query, debounce: false)
+        await searchTask?.value
+    }
+
+    /// A search result row appeared: the last one loads the next page of results.
+    func completedSearchRowAppeared(_ id: Int64) {
+        guard CompletedPaging.shouldLoadMore(appeared: id, feed: completedSearch.results) else { return }
+        let gen = searchGen, query = completedSearch.query, cursor = completedSearch.results.cursor
+        Task { await loadSearchPage(query, before: cursor, generation: gen) }
+    }
+
+    /// The search retry row: the failed page again (the first one when none loaded).
+    func retryCompletedSearch() async {
+        guard completedSearch.isActive else { return }
+        let results = completedSearch.results
+        if results.loaded, results.hasMore, let cursor = results.cursor {
+            completedSearch.results.error = nil
+            await loadSearchPage(completedSearch.query, before: cursor, generation: searchGen)
+        } else {
+            startSearch(completedSearch.query, debounce: false)
+            await searchTask?.value
+        }
+    }
+
+    private func startSearch(_ query: String, debounce: Bool) {
+        searchTask?.cancel()
+        searchGen &+= 1
+        let gen = searchGen
+        if completedSearch.query != query {
+            // A new query: its results start empty, the old ones are for another query.
+            completedSearch.results = CompletedFeed()
+        }
+        completedSearch.query = query
+        completedSearch.results.isLoading = true
+        completedSearch.results.error = nil
+        searchTask = Task { [weak self] in
+            if debounce {
+                do { try await Task.sleep(for: CompletedSearch.debounce) } catch { return }
+            }
+            await self?.loadSearchPage(query, before: nil, generation: gen)
+        }
+    }
+
+    private func loadSearchPage(_ query: String, before: String?, generation: UInt64) async {
+        guard generation == searchGen else { return }
+        completedSearch.results.isLoading = true
+        do {
+            let response = try await client.doneTasksPage(limit: CompletedPaging.pageSize, before: before, query: query)
+            guard generation == searchGen else { return }
+            completedSearch = CompletedSearch.apply(
+                response, query: query, to: completedSearch, replacing: before == nil,
+                loaded: completed.tasks, projectTitle: { [projectTitles] in $0.projectId.flatMap { projectTitles[$0] } }
+            )
+            loadMissingProjectTitles()
+        } catch {
+            guard generation == searchGen else { return }
+            completedSearch.results.isLoading = false
+            if !(error is CancellationError), (error as? URLError)?.code != .cancelled {
+                completedSearch.results.error = error.localizedDescription
             }
         }
     }
@@ -249,6 +336,7 @@ final class InboxStore {
         }
         if let t = event.task {
             completed = CompletedPaging.apply(event: t, deleted: event.type == "task.deleted", to: completed)
+            completedSearch = CompletedSearch.apply(event: t, deleted: event.type == "task.deleted", to: completedSearch)
         }
         // Any task, dependency, or question event may affect app counts and the open graph.
         if event.task != nil || event.dependency != nil || event.question != nil {
