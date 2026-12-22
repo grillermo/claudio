@@ -26,12 +26,16 @@ private func question(_ id: Int64, task: Int64? = nil, status: String = "open", 
 
 @Test func tasksWithoutOpenQuestionsAreNotListed() {
     let tasks = [
-        ClaudioTask(id: 10, app: "claudio", title: "Has none", prompt: "p", status: "running"),
+        ClaudioTask(id: 10, app: "claudio", title: "Has none", prompt: "p", status: "done"),
         ClaudioTask(id: 11, app: "claudio", title: "Only answered", prompt: "p", status: "queued"),
+        ClaudioTask(id: 12, app: "claudio", title: "Needs review", prompt: "p", status: "needs_review"),
+        ClaudioTask(id: 13, app: "claudio", title: "Cancelled", prompt: "p", status: "cancelled"),
     ]
     let s = InboxSections.group(open: [question(1, task: 11, status: "answered")], tasks: tasks)
     #expect(s.taskGroups.isEmpty)
     #expect(s.taskless.isEmpty)
+    #expect(s.running.isEmpty)
+    #expect(s.drafts.isEmpty)
     #expect(s.isEmpty)
 }
 
@@ -75,9 +79,63 @@ private func question(_ id: Int64, task: Int64? = nil, status: String = "open", 
     #expect(InboxSegment.next.title == "Next")
 }
 
-private func task(_ id: Int64, status: String, created: Double) -> ClaudioTask {
+private func task(_ id: Int64, status: String, created: Double, started: Double? = nil) -> ClaudioTask {
     ClaudioTask(id: id, app: "claudio", title: "T\(id)", prompt: "p", status: status,
-                createdAt: Date(timeIntervalSince1970: created))
+                createdAt: Date(timeIntervalSince1970: created),
+                startedAt: started.map { Date(timeIntervalSince1970: $0) })
+}
+
+@Test func nextRunningKeepsOnlyRunningAndCompletingOldestStartedFirst() {
+    let tasks = [
+        task(1, status: "running", created: 1, started: 30),
+        task(2, status: "queued", created: 1, started: 5),
+        task(3, status: "cancelled", created: 1, started: 1),
+        task(4, status: "completing", created: 100, started: 10),
+        task(5, status: "draft", created: 1, started: 2),
+        task(6, status: "done", created: 1, started: 3),
+        task(7, status: "needs_review", created: 1, started: 4),
+        task(8, status: "on_hold", created: 1, started: 6),
+        task(9, status: "running", created: 50, started: 10),
+        task(10, status: "running", created: 15, started: nil),
+    ]
+    // 4 (started 10, id 4), 9 (started 10, id 9), 10 (fallback created 15), 1 (started 30)
+    #expect(NextRunningTasks.select(from: tasks).map(\.id) == [4, 9, 10, 1])
+}
+
+@Test func nextRunningSkipsExcludedTasksAndDeduplicatesById() {
+    let tasks = [
+        task(1, status: "running", created: 1, started: 10),
+        task(2, status: "running", created: 2, started: 20),
+        task(2, status: "running", created: 2, started: 20),
+        task(3, status: "completing", created: 3, started: 15),
+        task(3, status: "completing", created: 3, started: 15),
+    ]
+    #expect(NextRunningTasks.select(from: tasks, excluding: [1]).map(\.id) == [3, 2])
+    #expect(NextRunningTasks.select(from: []).isEmpty)
+}
+
+@Test func groupListsARunningTaskWithOpenQuestionsOnlyInItsTaskGroup() {
+    let tasks = [
+        task(10, status: "running", created: 1, started: 10),
+        task(11, status: "running", created: 2, started: 20),
+        task(12, status: "completing", created: 3, started: 15),
+        task(13, status: "cancelled", created: 0, started: 1),
+        task(14, status: "done", created: 0, started: 2),
+        task(15, status: "needs_review", created: 0, started: 3),
+    ]
+    let s = InboxSections.group(open: [question(1, task: 10)], tasks: tasks)
+    #expect(s.taskGroups.map(\.taskId) == [10])
+    #expect(s.running.map(\.id) == [12, 11])
+    #expect(!s.isEmpty)
+}
+
+@Test func sectionsWithOnlyRunningAreNotEmpty() {
+    let onlyRunning = InboxSections.group(open: [], tasks: [task(1, status: "running", created: 1, started: 5)])
+    #expect(onlyRunning.running.map(\.id) == [1])
+    #expect(onlyRunning.taskGroups.isEmpty)
+    #expect(onlyRunning.taskless.isEmpty)
+    #expect(onlyRunning.drafts.isEmpty)
+    #expect(!onlyRunning.isEmpty)
 }
 
 @Test func nextDraftsKeepOnlyDraftTasksOldestFirst() {

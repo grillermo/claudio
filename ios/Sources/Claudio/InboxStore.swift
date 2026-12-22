@@ -96,7 +96,7 @@ final class InboxStore {
         }
     }
 
-    /// The Next segment: tasks with open questions, questions with no task, then draft tasks.
+    /// The Next segment: tasks with open questions, questions with no task, running tasks, then draft tasks.
     var inboxSections: InboxSections {
         InboxSections.group(open: open, tasks: tasks)
     }
