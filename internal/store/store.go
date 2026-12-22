@@ -342,10 +342,12 @@ func (s *Store) DeleteDevice(token string) error {
 	return err
 }
 
-// OpenCount returns the number of currently open questions.
+// OpenCount returns what waits on the user: open questions plus open reviews. It is the app
+// icon badge.
 func (s *Store) OpenCount() (int, error) {
 	var n int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM questions WHERE status='open'`).Scan(&n)
+	err := s.db.QueryRow(`SELECT (SELECT COUNT(*) FROM questions WHERE status='open')
+		+ (SELECT COUNT(*) FROM reviews WHERE status='open')`).Scan(&n)
 	return n, err
 }
 

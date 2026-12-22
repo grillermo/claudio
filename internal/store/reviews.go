@@ -330,3 +330,21 @@ func (s *Store) ReopenReview(id int64) (model.Review, error) {
 	}
 	return s.GetReview(id)
 }
+
+// PruneReviews deletes decided reviews decided, and superseded reviews superseded, more than
+// model.ReviewRetention ago, and returns how many it removed. Their annotations go with them
+// (ON DELETE CASCADE); newer versions that pointed at them lose the link. A superseded review's
+// age is the created_at of the version that replaced it. Open and revising reviews are never
+// pruned. The caller (claudio-server, P3) runs it daily.
+func (s *Store) PruneReviews() (int, error) {
+	cutoff := s.Now().Add(-model.ReviewRetention).UnixMilli()
+	res, err := s.db.Exec(`DELETE FROM reviews WHERE
+		(status=? AND COALESCE(decided_at, created_at) < ?)
+		OR (status=? AND COALESCE((SELECT n.created_at FROM reviews n WHERE n.previous_review_id=reviews.id ORDER BY n.id LIMIT 1), created_at) < ?)`,
+		model.ReviewStatusDecided, cutoff, model.ReviewStatusSuperseded, cutoff)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
+}
