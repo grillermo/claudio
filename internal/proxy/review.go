@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
 	"claudio/internal/model"
+	"claudio/internal/review"
 	"claudio/internal/reviewfile"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -123,5 +125,57 @@ func createReview(ctx context.Context, c *Client, in CreateReviewInput) (CreateR
 	return CreateReviewOutput{ReviewID: rv.ID, Version: rv.Version, URL: url, Status: rv.Status, Message: msg}, nil
 }
 
-// TEMP: replaced in Task 4.
-func registerGetReview(s *mcp.Server, c *Client) {}
+// GetReviewInput is the get_review argument.
+type GetReviewInput struct {
+	ReviewID int64 `json:"review_id" jsonschema:"id returned by create_review"`
+}
+
+// GetReviewOutput is the get_review result.
+type GetReviewOutput struct {
+	Review   model.Review `json:"review"`
+	Feedback string       `json:"feedback"`
+}
+
+const getReviewDescription = `Read the state of a review made with create_review: its status (open, revising, decided, superseded), the user's decision and note, its annotations, and "feedback", the same markdown the revision task is given (comments and deletions in document order, with line numbers and quotes). Use it to find out what the user decided after a resume, or to read the annotations of a review you are revising. It returns at once and never waits for the user.`
+
+func registerGetReview(s *mcp.Server, c *Client) {
+	mcp.AddTool(s, &mcp.Tool{Name: "get_review", Description: getReviewDescription},
+		func(ctx context.Context, req *mcp.CallToolRequest, in GetReviewInput) (*mcp.CallToolResult, GetReviewOutput, error) {
+			out, err := getReview(ctx, c, in)
+			return nil, out, err
+		})
+}
+
+func getReview(ctx context.Context, c *Client, in GetReviewInput) (GetReviewOutput, error) {
+	if in.ReviewID <= 0 {
+		return GetReviewOutput{}, errors.New("review_id is required")
+	}
+	rv, err := c.GetReview(ctx, in.ReviewID)
+	if err != nil {
+		return GetReviewOutput{}, err
+	}
+	rv.Content, rv.Blocks = "", nil
+	rv.URL = reviewfile.AbsURL(c.BaseURL, rv.URL)
+
+	sorted := append([]model.ReviewAnnotation(nil), rv.Annotations...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		bi, bj := review.BlockNumber(sorted[i].StartBlock), review.BlockNumber(sorted[j].StartBlock)
+		if bi != bj {
+			return bi < bj
+		}
+		if sorted[i].StartOffset != sorted[j].StartOffset {
+			return sorted[i].StartOffset < sorted[j].StartOffset
+		}
+		return sorted[i].ID < sorted[j].ID
+	})
+	anns := make([]review.Annotation, len(sorted))
+	for i, a := range sorted {
+		anns[i] = review.Annotation{Kind: a.Kind, StartBlock: a.StartBlock, EndBlock: a.EndBlock, StartOffset: a.StartOffset,
+			EndOffset: a.EndOffset, Quote: a.Quote, Body: a.Body, LineStart: a.LineStart, LineEnd: a.LineEnd}
+	}
+	feedback := ""
+	if len(anns) > 0 || strings.TrimSpace(rv.Note) != "" {
+		feedback = review.Feedback(review.FeedbackInput{Path: rv.Path, Version: rv.Version, Decision: rv.Decision, Note: rv.Note, Annotations: anns})
+	}
+	return GetReviewOutput{Review: rv, Feedback: feedback}, nil
+}

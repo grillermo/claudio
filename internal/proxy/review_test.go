@@ -291,3 +291,61 @@ func TestCreateReviewRevisionNeedsNoApp(t *testing.T) {
 		t.Errorf("app must be omitted when it cannot be derived, got %q", h.posts[0].App)
 	}
 }
+
+func TestGetReviewReturnsDecisionAndFeedback(t *testing.T) {
+	h := newReviewHarness(t)
+	h.getBody = model.Review{
+		ID: 5, Version: 2, App: "claudio", Path: "docs/a.md", Title: "A", Status: model.ReviewStatusRevising,
+		Decision: model.ReviewDecisionChangesRequested, Note: "Tighten the intro", Content: "# A\n\nbody\n",
+		Blocks: []model.ReviewBlock{{ID: "b0"}},
+		Annotations: []model.ReviewAnnotation{
+			{ID: 2, Kind: model.AnnotationKindDeletion, StartBlock: "b3", EndBlock: "b3", StartOffset: 0, EndOffset: 9, Quote: "drop this sentence", LineStart: 20, LineEnd: 20, Body: "not needed"},
+			{ID: 1, Kind: model.AnnotationKindComment, StartBlock: "b1", EndBlock: "b1", StartOffset: 4, EndOffset: 12, Quote: "unclear wording", LineStart: 5, LineEnd: 5, Body: "what does this mean?"},
+		},
+	}
+	var out GetReviewOutput
+	if failed, text := h.call(t, "get_review", map[string]any{"review_id": 5}, &out); failed {
+		t.Fatalf("get_review failed: %s", text)
+	}
+	if out.Review.ID != 5 || out.Review.Status != model.ReviewStatusRevising || out.Review.Decision != model.ReviewDecisionChangesRequested || len(out.Review.Annotations) != 2 {
+		t.Fatalf("unexpected review: %+v", out.Review)
+	}
+	if out.Review.Content != "" || out.Review.Blocks != nil {
+		t.Error("content and blocks must be stripped from the result")
+	}
+	for _, want := range []string{"unclear wording", "what does this mean?", "drop this sentence", "Tighten the intro"} {
+		if !strings.Contains(out.Feedback, want) {
+			t.Errorf("feedback lacks %q:\n%s", want, out.Feedback)
+		}
+	}
+	// The fixture lists the b3 deletion first; the b1 comment must come out first (block order).
+	if strings.Index(out.Feedback, "unclear wording") > strings.Index(out.Feedback, "drop this sentence") {
+		t.Errorf("feedback must list annotations in document order:\n%s", out.Feedback)
+	}
+	if h.paths[len(h.paths)-1] != "GET /api/reviews/5" {
+		t.Errorf("unexpected request: %v", h.paths)
+	}
+}
+
+func TestGetReviewOpenWithoutAnnotationsHasNoFeedback(t *testing.T) {
+	h := newReviewHarness(t)
+	h.getBody = model.Review{ID: 6, Version: 1, Status: model.ReviewStatusOpen, URL: "/r/6"}
+	var out GetReviewOutput
+	if failed, text := h.call(t, "get_review", map[string]any{"review_id": 6}, &out); failed {
+		t.Fatal(text)
+	}
+	if out.Feedback != "" || out.Review.Status != "open" || out.Review.URL != h.srv.URL+"/r/6" {
+		t.Fatalf("unexpected output: %+v", out)
+	}
+}
+
+func TestGetReviewErrors(t *testing.T) {
+	h := newReviewHarness(t)
+	if failed, text := h.call(t, "get_review", map[string]any{"review_id": 0}, nil); !failed || !strings.Contains(text, "review_id") {
+		t.Errorf("review_id 0 must be refused, got failed=%v %q", failed, text)
+	}
+	h.getCode = 404
+	if failed, text := h.call(t, "get_review", map[string]any{"review_id": 99}, nil); !failed || !strings.Contains(text, "not found") {
+		t.Errorf("a 404 must reach the agent, got failed=%v %q", failed, text)
+	}
+}
