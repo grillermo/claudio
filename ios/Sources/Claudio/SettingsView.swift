@@ -23,6 +23,7 @@ struct SettingsView: View {
                     Text(e).font(.caption).foregroundStyle(.red)
                 }
             }
+            AgentsSection()
             ModelsSection()
             VoiceInputSection()
             #if canImport(UIKit)
@@ -269,6 +270,106 @@ private struct ModelsSection: View {
                 available = refreshed
             }
             message = "Saved. The next launched task uses these."
+        } catch {
+            saveError = "Couldn't save: \(error.localizedDescription)"
+        }
+    }
+}
+
+/// How many agents the server runs at once (max_agents), stored on the server.
+private struct AgentsSection: View {
+    @Environment(InboxStore.self) private var store
+
+    private enum Load { case loading, loaded, unsupported, failed(String) }
+
+    @State private var load = Load.loading
+    @State private var settings = AgentSettings()
+    @State private var value = AgentSettingsEdit.range.lowerBound
+    @State private var saving = false
+    @State private var message: String?
+    @State private var saveError: String?
+
+    var body: some View {
+        Section {
+            switch load {
+            case .loading:
+                ProgressView()
+            case .unsupported:
+                Text("This server doesn't support an agent limit yet. Update claudio-server to set it here.")
+                    .font(.caption).foregroundStyle(.secondary)
+            case .failed(let error):
+                Text(error).font(.caption).foregroundStyle(.red)
+                Button("Retry") { Task { await reload() } }
+            case .loaded:
+                fields
+            }
+        } header: {
+            Text("Agents")
+        } footer: {
+            Text("The server enforces this limit. Running agents keep running; a change applies to the next launch.")
+        }
+        .task(id: store.serverURL) { await reload() }
+    }
+
+    @ViewBuilder private var fields: some View {
+        Stepper(value: $value, in: AgentSettingsEdit.range) {
+            LabeledContent("Max active agents", value: "\(value)")
+        }
+        LabeledContent("Effective", value: settings.effectiveText)
+        Button(saving ? "Saving…" : "Save") {
+            Task { await save(AgentSettingsEdit.update(for: value)) }
+        }
+        .disabled(!AgentSettingsEdit.canSave(settings, value: value, saving: saving))
+        Button("Use server default") {
+            Task { await save(.success(.useServerDefault)) }
+        }
+        .disabled(!AgentSettingsEdit.canUseServerDefault(settings, saving: saving))
+        if let saveError {
+            Text(saveError).font(.caption).foregroundStyle(.red)
+        }
+        if let message {
+            Text(message).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func reload() async {
+        load = .loading
+        message = nil
+        saveError = nil
+        do {
+            guard let loaded = try await store.agentSettings() else {
+                load = .unsupported
+                return
+            }
+            apply(loaded)
+            load = .loaded
+        } catch {
+            load = .failed("Couldn't load the agent limit: \(error.localizedDescription)")
+        }
+    }
+
+    private func apply(_ s: AgentSettings) {
+        settings = s
+        value = AgentSettingsEdit.initialValue(s)
+    }
+
+    private func save(_ result: Result<AgentSettingsUpdate, AgentSettingsEdit.Failure>) async {
+        message = nil
+        saveError = nil
+        let update: AgentSettingsUpdate
+        switch result {
+        case .failure(let failure):
+            saveError = failure.localizedDescription
+            return
+        case .success(let u):
+            update = u
+        }
+        saving = true
+        defer { saving = false }
+        do {
+            let saved = try await store.updateAgentSettings(update)
+            apply(saved)
+            message = "Saved. The server now allows \(saved.effective) active agents; the next launch uses it."
         } catch {
             saveError = "Couldn't save: \(error.localizedDescription)"
         }
