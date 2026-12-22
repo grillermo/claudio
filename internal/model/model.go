@@ -294,8 +294,9 @@ type HoldRequest struct {
 	LeaseSeconds int `json:"lease_seconds,omitempty"`
 }
 
-// TaskPage is one page of GET /api/tasks?status=done&limit=N[&before=cursor]: done tasks
-// newest first. NextCursor, set when HasMore, is the before value of the next page.
+// TaskPage is one page of GET /api/tasks?status=done&limit=N[&before=cursor][&q=query]: done
+// tasks newest first, or best match first with q. NextCursor, set when HasMore, is the before
+// value of the next page: a TaskCursor without q, a SearchCursor with it.
 type TaskPage struct {
 	Tasks      []Task `json:"tasks"`
 	NextCursor string `json:"next_cursor,omitempty"`
@@ -335,6 +336,56 @@ func ParseTaskCursor(s string) (TaskCursor, error) {
 	}
 	if c.ID, err = strconv.ParseInt(id, 10, 64); err != nil {
 		return TaskCursor{}, fmt.Errorf("bad cursor %q", s)
+	}
+	return c, nil
+}
+
+// SearchCursor is a position in a ranked search of done tasks
+// (GET /api/tasks?status=done&q=...): a task's integer relevance score, its completed_at in
+// Unix ms (0 when it has none) and its id, sorted by each descending. On the wire it is
+// "s<score>:<completed_at ms>:<id>", which never parses as a TaskCursor.
+type SearchCursor struct {
+	Score       int
+	CompletedAt int64
+	ID          int64
+}
+
+// Before reports whether c sorts ahead of o: higher score, then newer, then higher id.
+func (c SearchCursor) Before(o SearchCursor) bool {
+	if c.Score != o.Score {
+		return c.Score > o.Score
+	}
+	if c.CompletedAt != o.CompletedAt {
+		return c.CompletedAt > o.CompletedAt
+	}
+	return c.ID > o.ID
+}
+
+func (c SearchCursor) String() string {
+	return "s" + strconv.Itoa(c.Score) + ":" + strconv.FormatInt(c.CompletedAt, 10) + ":" + strconv.FormatInt(c.ID, 10)
+}
+
+// ParseSearchCursor reads a cursor written by SearchCursor.String.
+func ParseSearchCursor(s string) (SearchCursor, error) {
+	bad := fmt.Errorf("bad search cursor %q", s)
+	rest, ok := strings.CutPrefix(s, "s")
+	if !ok {
+		return SearchCursor{}, bad
+	}
+	parts := strings.Split(rest, ":")
+	if len(parts) != 3 {
+		return SearchCursor{}, bad
+	}
+	var c SearchCursor
+	var err error
+	if c.Score, err = strconv.Atoi(parts[0]); err != nil {
+		return SearchCursor{}, bad
+	}
+	if c.CompletedAt, err = strconv.ParseInt(parts[1], 10, 64); err != nil {
+		return SearchCursor{}, bad
+	}
+	if c.ID, err = strconv.ParseInt(parts[2], 10, 64); err != nil {
+		return SearchCursor{}, bad
 	}
 	return c, nil
 }
