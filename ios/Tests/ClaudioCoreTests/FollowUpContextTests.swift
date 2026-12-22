@@ -92,3 +92,12 @@ import ClaudioCore
     #expect(!VoiceAppAutoPick.State(preselectedApp: nil).manual)
     #expect(!VoiceAppAutoPick.State(preselectedApp: "  ").manual)
 }
+
+@Test func offersFollowUpOnlyForDoneTasks() {
+    for status in ["draft", "queued", "running", "waiting", "needs_review", "cancelled", "failed"] {
+        let task = ClaudioTask(id: 1, app: "claudio", title: "", prompt: "p", status: status)
+        #expect(!FollowUpContext.offersFollowUp(for: task), "status \(status)")
+    }
+    let done = ClaudioTask(id: 2, app: "claudio", title: "", prompt: "p", status: "done")
+    #expect(FollowUpContext.offersFollowUp(for: done))
+}
