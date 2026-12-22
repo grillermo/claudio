@@ -169,3 +169,16 @@ private func question(id: Int64, taskId: Int64?, status: String = "open") -> Que
     #expect(TaskDetails.dependencyTaskID(for: onQuestion) == nil)
     #expect(TaskDetails.dependencyTaskID(for: unknownID) == nil)
 }
+
+@Test func deployTaskDependencyOnItsFeatureOpensTheFeature() {
+    // The screenshot case: a deploy task's details list the feature it waits on (an
+    // orchestrator edge, removable), and tapping that row opens the feature task.
+    let feature = GraphEdge(
+        id: 57, fromKind: "task", fromId: 241, toKind: "task", toId: 243,
+        source: "orchestrator", reason: "The deploy runs last, after the feature has merged."
+    )
+    let graph = AppGraph(app: "claudio", nodes: [], edges: [feature])
+    let edges = TaskDetails.dependencies(ofTask: 243, in: graph)
+    #expect(edges == [feature])
+    #expect(edges.map(TaskDetails.dependencyTaskID(for:)) == [241])
+}
