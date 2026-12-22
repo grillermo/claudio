@@ -26,7 +26,7 @@ struct InboxView: View {
             TabView(selection: $selectedTab) {
                 Tab("Inbox", systemImage: "tray", value: AppTab.inbox) {
                     NavigationStack(path: $openPath) {
-                        InboxSegmentsView(segment: $inboxSegment, onShowInGraph: showInGraph)
+                        InboxSegmentsView(segment: $inboxSegment, onCreated: showCreatedTask, onShowInGraph: showInGraph)
                             .newTaskButton(onCreated: showCreatedTask)
                             .navigationTitle("Inbox")
                             .toolbar { ConnectionBadge(connected: store.connected) }
@@ -121,6 +121,7 @@ struct InboxView: View {
 /// Both segments push InboxRoute values, so one destination here serves either of them.
 struct InboxSegmentsView: View {
     @Binding var segment: InboxSegment
+    var onCreated: (ClaudioTask) -> Void = { _ in }
     var onShowInGraph: (GraphFocusTarget) -> Void = { _ in }
     @Environment(InboxStore.self) private var store
 
@@ -141,9 +142,15 @@ struct InboxSegmentsView: View {
         }
         .navigationDestination(for: InboxRoute.self) { route in
             switch route {
-            case .task(let id): TaskQuestionsView(taskId: id)
+            // A task with open questions and a draft open the same task details screen.
+            case .task(let id), .taskDetail(let id):
+                TaskDetailsView(
+                    taskID: id,
+                    context: .list,
+                    onShowInGraph: onShowInGraph,
+                    onFollowUpCreated: onCreated
+                )
             case .question(let q): QuestionDetailView(question: q)
-            case .taskDetail(let id): TaskDetailView(taskId: id, onShowInGraph: onShowInGraph)
             }
         }
     }
@@ -240,7 +247,13 @@ struct CompletedTasksView: View {
         }
         .navigationDestination(for: CompletedRoute.self) { route in
             switch route {
-            case .taskDetail(let id): TaskDetailView(taskId: id, onCreated: onCreated, onShowInGraph: onShowInGraph)
+            case .taskDetail(let id):
+                TaskDetailsView(
+                    taskID: id,
+                    context: .list,
+                    onShowInGraph: onShowInGraph,
+                    onFollowUpCreated: onCreated
+                )
             }
         }
     }
@@ -293,93 +306,6 @@ struct CompletedTaskRow: View {
     }
 }
 
-/// Read-only details view for a task opened from the Completed tab or a task push notification.
-struct TaskDetailView: View {
-    var taskId: Int64
-    var onCreated: (ClaudioTask) -> Void = { _ in }
-    var onShowInGraph: (GraphFocusTarget) -> Void = { _ in }
-    @Environment(InboxStore.self) private var store
-
-    private var task: ClaudioTask? {
-        store.tasks.first { $0.id == taskId } ?? store.completed.tasks.first { $0.id == taskId }
-    }
-
-    var body: some View {
-        Group {
-            if let task {
-                Form {
-                    Section("Status") {
-                        LabeledContent("State") {
-                            StatusPill(
-                                text: taskStatusLabel(task.displayStatus),
-                                color: taskStatusColor(task.displayStatus)
-                            )
-                        }
-                        LabeledContent("App", value: task.app)
-                        LabeledContent("Kind", value: task.taskKind.rawValue)
-                        if let completedAt = task.completedAt {
-                            LabeledContent("Completed") {
-                                Text(completedAt, format: .relative(presentation: .named))
-                            }
-                        }
-                        if let branch = task.branch, !branch.isEmpty {
-                            LabeledContent("Branch", value: branch)
-                        }
-                    }
-
-                    if let summary = task.summary, !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Section("Summary") {
-                            Text(summary)
-                                .textSelection(.enabled)
-                        }
-                    }
-
-                    Section("Details") {
-                        let trimmedTitle = task.title.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !trimmedTitle.isEmpty {
-                            Text(trimmedTitle)
-                                .font(.headline)
-                                .textSelection(.enabled)
-                        }
-                        if !task.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            Text(task.prompt)
-                                .font(.body)
-                                .textSelection(.enabled)
-                        }
-                    }
-
-                    if let target = GraphFocusTarget(task: task) {
-                        Section {
-                            Button {
-                                onShowInGraph(target)
-                            } label: {
-                                Label("Show in app graph", systemImage: "point.3.connected.trianglepath.dotted")
-                            }
-                        }
-                    }
-
-                    if VVTermLink.url(for: task) != nil {
-                        Section {
-                            OpenInVVTermButton(task: task)
-                        }
-                    }
-
-                    FollowUpButton(task: task, onCreated: onCreated)
-                }
-            } else {
-                ContentUnavailableView("Task not found", systemImage: "exclamationmark.triangle")
-            }
-        }
-        .navigationTitle(task.flatMap {
-            let t = $0.title.trimmingCharacters(in: .whitespacesAndNewlines)
-            return t.isEmpty ? nil : t
-        } ?? "Task #\(taskId)")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
-    }
-}
-
 struct TaskGroupRow: View {
     var group: InboxTaskGroup
 
@@ -427,61 +353,6 @@ struct DraftTaskRow: View {
             }
         }
         .padding(.vertical, 2)
-    }
-}
-
-/// One task's open questions. Reads the store so answering one drops it from the list.
-struct TaskQuestionsView: View {
-    var taskId: Int64
-    @Environment(InboxStore.self) private var store
-
-    private var group: InboxTaskGroup? {
-        store.inboxSections.taskGroups.first { $0.taskId == taskId }
-    }
-
-    var body: some View {
-        let questions = group?.questions ?? []
-        List {
-            if let group {
-                Section {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(group.title).font(.title3.bold())
-                        HStack(spacing: 6) {
-                            Text(group.app).font(.subheadline).foregroundStyle(.secondary)
-                            if let task = group.task {
-                                StatusPill(text: taskStatusLabel(task.displayStatus), color: taskStatusColor(task.displayStatus))
-                            }
-                        }
-                        if let task = group.task, let session = task.resumeSessionLabel {
-                            HStack(spacing: 6) {
-                                TaskSessionLabel(task: task, selectable: true)
-                                Button {
-                                    copySessionName(session)
-                                } label: {
-                                    Image(systemName: "doc.on.doc")
-                                }
-                                .buttonStyle(.borderless)
-                                .font(.caption)
-                                .accessibilityLabel("Copy session name")
-                            }
-                        }
-                    }
-                    if let task = group.task {
-                        OpenInVVTermButton(task: task)
-                    }
-                }
-            }
-            Section("Open questions") {
-                ForEach(questions) { q in
-                    NavigationLink(value: InboxRoute.question(q)) { QuestionRow(question: q) }
-                }
-            }
-        }
-        .overlay { if questions.isEmpty { ContentUnavailableView("No open questions", systemImage: "checkmark.circle") } }
-        .navigationTitle(group?.title ?? "Task #\(taskId)")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
     }
 }
 

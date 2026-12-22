@@ -107,7 +107,7 @@ Execute wave by wave (tasks in the same wave can run in parallel in isolated wor
       - `Canvas` draws bezier edges with arrowheads: solid (user) vs dashed (orchestrator) vs dotted (`asked_by`), amber/gray (blocking) vs green (satisfied); tapping an edge opens `EdgeDetailSheet` with rationale + **Remove**.
       - Task nodes = `TaskNodeCard` (title, status pill, quick **Approve** button on `draft` cards).
       - Question nodes = `QuestionNodeCard` (`open`/`answered` pill); tapping opens `QuestionDetailView` directly.
-      - Phone-friendly **tap-to-connect** mode inside `TaskInspectorSheet` ("Depends on…" → tap any upstream task or question node on the graph).
+      - Phone-friendly **tap-to-connect** mode inside the graph's task details sheet (`TaskDetailsSheet`) ("Depends on…" → tap any upstream task or question node on the graph).
   - [x] Verified `CLAUDIO_CORE_ONLY=1 swift test` (26 passing) and `./ios/build.sh` (`xtool` builds `Claudio.app` cleanly). Optional Xcode / OTA `./deploy` on `immunemac` ready when desired.
 
 ---
