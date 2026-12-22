@@ -93,3 +93,36 @@ public struct Review: Codable, Identifiable, Hashable, Sendable {
         return "\(app) · \(machine)"
     }
 }
+
+/// The Inbox's rules for reviews, kept here so the Linux test run checks them.
+public enum ReviewGrouping {
+    /// Next segment: reviews waiting on the user (open) or on an agent (revising), newest first.
+    public static func pending(_ reviews: [Review]) -> [Review] {
+        reviews.filter { $0.status == .open || $0.status == .revising }.newestFirst()
+    }
+
+    /// Answered segment: decided and superseded reviews, newest first.
+    public static func answered(_ reviews: [Review]) -> [Review] {
+        reviews.filter { $0.status == .decided || $0.status == .superseded }.newestFirst()
+    }
+
+    public static func isDeletion(_ event: ServerEvent) -> Bool { event.type == "review.deleted" }
+
+    /// The server answers 409 for open and revising reviews.
+    public static func canDelete(_ review: Review) -> Bool {
+        review.status == .decided || review.status == .superseded
+    }
+
+    /// The list after one review.* event: replace by id, insert when new, drop when deleted.
+    public static func apply(_ review: Review, deleted: Bool, to list: [Review]) -> [Review] {
+        var next = list.filter { $0.id != review.id }
+        if !deleted { next.append(review) }
+        return next
+    }
+}
+
+private extension Array where Element == Review {
+    func newestFirst() -> [Review] {
+        sorted { $0.createdAt != $1.createdAt ? $0.createdAt > $1.createdAt : $0.id > $1.id }
+    }
+}

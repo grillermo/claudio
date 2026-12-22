@@ -47,4 +47,49 @@ import ClaudioCore
         #expect(r.status == .unknown)
         #expect(ReviewDecision(rawValue: "approved_with_note") == .approvedWithNote)
     }
+
+    private func review(_ id: Int64, _ status: ReviewStatus, at seconds: TimeInterval = 0) -> Review {
+        var r = try! JSON.decoder.decode(Review.self, from: Data(Self.listJSON.utf8))
+        r.id = id
+        r.status = status
+        r.createdAt = Date(timeIntervalSince1970: seconds)
+        return r
+    }
+
+    @Test func serverEventDecodesAReview() throws {
+        let json = "{\"type\":\"review.created\",\"review\":\(Self.listJSON)}"
+        let e = try JSON.decoder.decode(ServerEvent.self, from: Data(json.utf8))
+        #expect(e.type == "review.created")
+        #expect(e.review?.id == 42)
+        #expect(e.question == nil)
+    }
+
+    @Test func pendingHoldsOpenAndRevisingNewestFirst() {
+        let all = [review(1, .open, at: 10), review(2, .decided, at: 20), review(3, .revising, at: 30),
+                   review(4, .superseded, at: 40), review(5, .draft, at: 50)]
+        #expect(ReviewGrouping.pending(all).map(\.id) == [3, 1])
+        #expect(ReviewGrouping.answered(all).map(\.id) == [4, 2])
+    }
+
+    @Test func applyReplacesInsertsAndDeletes() {
+        var list = [review(1, .open), review(2, .open)]
+        list = ReviewGrouping.apply(review(1, .decided), deleted: false, to: list)
+        #expect(list.first { $0.id == 1 }?.status == .decided)
+        list = ReviewGrouping.apply(review(3, .open), deleted: false, to: list)
+        #expect(list.count == 3)
+        list = ReviewGrouping.apply(review(2, .open), deleted: true, to: list)
+        #expect(list.map(\.id).sorted() == [1, 3])
+    }
+
+    @Test func eventTypeDecidesDeletion() {
+        #expect(ReviewGrouping.isDeletion(ServerEvent(type: "review.deleted")))
+        #expect(!ReviewGrouping.isDeletion(ServerEvent(type: "review.updated")))
+    }
+
+    @Test func canDeleteOnlyDecidedAndSuperseded() {
+        #expect(ReviewGrouping.canDelete(review(1, .decided)))
+        #expect(ReviewGrouping.canDelete(review(1, .superseded)))
+        #expect(!ReviewGrouping.canDelete(review(1, .open)))
+        #expect(!ReviewGrouping.canDelete(review(1, .revising)))
+    }
 }
