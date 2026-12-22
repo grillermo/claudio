@@ -111,7 +111,7 @@ type AddToQueueOutput struct {
 
 const addToQueueDescription = `Add a prompt to an app's Claudio task queue, to be done later by a queued Claudio task, not now.
 Rule: after calling this, do not implement the task, start it, plan it, or change any code or files for it in this session. The queue runs it in its own session; doing it here would do the work twice. Report the task id and stop.
-Define the task before calling: the queued session runs unattended and cannot ask the user anything, so ask every clarifying question first (ask_question), wait for the answers, and put them in the prompt with the context it needs.
+Define the task before calling: the queued session runs unattended and cannot ask the user anything, so settle every open point first. Ask the user through this server's ask_question tool, never in plain text or with another question tool: one card per open point, with options when you can name them. Wait for its answers, then put them in the prompt with the context the task needs. Skip ask_question only when the request leaves nothing to guess.
 The prompt becomes a draft task with no project, and the orchestrator's next pass places it: as a dependency of an existing project's unstarted tasks, as a follow-up to one, or as a new project. A one-off (a new project with only this task, nothing it waits on and nothing waiting on it) is approved and queued at once; a task with dependencies or dependents waits for the user's approval, unless it lands in an approved project.`
 
 const askDescription = `Ask the user one or more questions through their Claudio inbox (phone and Mac app) and wait for the answers. Use this instead of AskUserQuestion for every question to the user.
