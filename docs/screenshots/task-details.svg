@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="390" height="780" viewBox="0 0 390 780" font-family="Inter, Helvetica, Arial, sans-serif">
+  <rect width="390" height="780" rx="36" fill="#0b0b0d"/>
+  <text x="28" y="36" fill="#f2f2f7" font-size="15" font-weight="600">9:41</text>
+  <text x="20" y="80" fill="#0a84ff" font-size="16">‹ Completed</text>
+  <text x="20" y="124" fill="#f2f2f7" font-size="24" font-weight="700">Add dark mode toggle</text>
+  <text x="20" y="148" fill="#8e8e93" font-size="13">pebble-notes · #388 · Theme polish</text>
+  <g font-size="11" font-weight="600" text-anchor="middle">
+    <rect x="20" y="160" width="58" height="22" rx="11" fill="#0a84ff" fill-opacity="0.25"/><text x="49" y="175" fill="#64a8ff">execute</text>
+    <rect x="84" y="160" width="46" height="22" rx="11" fill="#30d158" fill-opacity="0.25"/><text x="107" y="175" fill="#30d158">done</text>
+  </g>
+
+  <rect x="20" y="198" width="350" height="150" rx="14" fill="#1c1c1f"/>
+  <text x="36" y="222" fill="#8e8e93" font-size="12" font-weight="600">SUMMARY</text>
+  <g fill="#e5e5ea" font-size="13">
+    <text x="36" y="246">Added a Light / Dark / System picker in</text>
+    <text x="36" y="266">Settings, stored per device. Notes, editor and</text>
+    <text x="36" y="286">sidebar read the theme from one environment</text>
+    <text x="36" y="306">value. 14 new tests; check passed in 48 s.</text>
+  </g>
+  <text x="36" y="332" fill="#8e8e93" font-size="12">Merged into main · branch claudio/task-388</text>
+
+  <rect x="20" y="362" width="350" height="132" rx="14" fill="#1c1c1f"/>
+  <g font-size="14">
+    <text x="36" y="390" fill="#8e8e93">Created</text><text x="354" y="390" fill="#e5e5ea" text-anchor="end">Today 10:02</text>
+    <line x1="36" y1="402" x2="354" y2="402" stroke="#2c2c30"/>
+    <text x="36" y="426" fill="#8e8e93">Started</text><text x="354" y="426" fill="#e5e5ea" text-anchor="end">Today 10:05</text>
+    <line x1="36" y1="438" x2="354" y2="438" stroke="#2c2c30"/>
+    <text x="36" y="462" fill="#8e8e93">Completed</text><text x="354" y="462" fill="#e5e5ea" text-anchor="end">Today 10:41</text>
+    <text x="36" y="484" fill="#8e8e93" font-size="12">Runner: build-box · session task-388</text>
+  </g>
+
+  <rect x="20" y="508" width="350" height="48" rx="14" fill="#1c1c1f"/>
+  <text x="36" y="538" fill="#0a84ff" font-size="15">▶︎  Open in VVTerm</text>
+  <rect x="20" y="568" width="350" height="48" rx="14" fill="#1c1c1f"/>
+  <text x="36" y="598" fill="#0a84ff" font-size="15">＋  Add follow-up task</text>
+
+  <rect x="0" y="710" width="390" height="70" fill="#151517"/>
+  <g font-size="11" text-anchor="middle" fill="#8e8e93">
+    <text x="45" y="750">Inbox</text><text x="145" y="750" fill="#0a84ff">Completed</text>
+    <text x="240" y="750">Apps</text><text x="338" y="750">Settings</text>
+  </g>
+</svg>

@@ -1,0 +1,308 @@
+# Claudio
+
+**A dark factory for software.** You say what you want, from your phone, by voice or text.
+Claudio places the work in the right app, breaks it into plans and builds, runs coding agents
+on your own machines in isolated git worktrees, tests every change before it merges, and ships
+the result. The lights stay off: your part is to answer the questions the agents ask and to
+review the documents they write, from an inbox in your pocket.
+
+<p align="center">
+  <img src="docs/screenshots/inbox.png" width="220" alt="Inbox with questions from agents">
+  <img src="docs/screenshots/graph.png" width="220" alt="App graph with project clusters">
+  <img src="docs/screenshots/task-details.png" width="220" alt="Task details">
+  <img src="docs/screenshots/review.png" width="220" alt="Document review on the phone">
+</p>
+
+<sub>Mockups with invented apps and tasks.</sub>
+
+## The flow
+
+1. **Dictate a New Task.** Tap **+** in the iOS app and talk. Your words stream into the field
+   as you speak. Pick the app, or let the server guess it from what you said.
+2. **The orchestrator places it.** A planning agent reads the app's code and its task graph,
+   then puts the task in a project: a new one, a dependency of unfinished work, or a follow-up
+   to work that is done. An approved spec becomes **plan/execute task pairs**, plus one
+   **deploy** task per project. When two or more reasonable options compete (which project,
+   how to split the work, what order), it asks you first.
+3. **You approve the draft** on the app graph. Small projects (one or two tasks) are approved
+   and queued on their own.
+4. **The runner launches agents.** `claudio-runner` takes each ready task, creates a git
+   worktree on a `claudio/task-<id>` branch, and starts an agent (Claude Code or agy) in its
+   own detached tmux session. Plan tasks run on **Opus**, execute tasks on **Sonnet** by
+   default. A server-side cap limits how many agents run at once.
+5. **Agents ask, you answer.** When an agent needs a decision, it calls `ask_question`. The
+   card lands in your Inbox, your phone buzzes, and the agent waits, for hours if it has to,
+   until you answer in the app or in its terminal.
+6. **Tasks complete and merge behind a test gate.** An agent that finishes calls
+   `complete_task`. The runner merges `main` into the task branch and runs the app's
+   `.claudio/check`. If it passes, the branch merges into `main`. If it fails, the task goes to
+   *needs review* with the end of the output, and you get a push.
+7. **A deploy task ships it.** Once every task in a project is merged, its "Integrate, deploy
+   and notify" task runs the tests, deploys the app the way it ships, and tells you what is
+   new.
+8. **Review documents from your phone.** Specs and plans an agent publishes with
+   `create_review` show up in the Inbox. Select text to comment, delete whole sections, then
+   **Approve**, **Approve with note**, **Send feedback** or **Reject**. Feedback queues a
+   revision task, and the revised version (v2, v3, …) comes back to the same card.
+
+```mermaid
+flowchart LR
+    you([You, on the iOS app]) -- "voice / text task" --> server[(claudio-server<br/>SQLite)]
+    server -- orchestrate job --> orch[Orchestrator pass<br/>Claude or agy]
+    orch -- "drafts: plan / execute / deploy" --> server
+    orch -. ask_question .-> server
+    you -- approve draft --> server
+    server -- ready task --> runner[claudio-runner]
+    runner -- "worktree + tmux" --> agent[Agent<br/>plan: Opus, execute: Sonnet]
+    agent -. "ask_question / create_review" .-> server
+    server -. push .-> you
+    agent -- complete_task --> runner
+    runner -- ".claudio/check passes" --> main[(main)]
+    main --> deploy[Deploy task: ship and notify]
+    deploy -. push .-> you
+```
+
+## Features
+
+### iOS app
+
+- **Inbox** with **Next** and **Answered** sections: questions from agents and the
+  orchestrator (single or multiple choice, or free text), grouped by task, with swipe to
+  delete.
+- **Completed** tab with **fuzzy search** (title, project, session, app, branch) and
+  **infinite scroll** over every finished task.
+- **Apps** tab with each app's **graph**: every project drawn as a cluster, task cards with
+  plan, execute and deploy badges and status, question nodes, and edges you can inspect or
+  remove. Pan, pinch to zoom, switch between top-down and left-right layouts, connect tasks
+  with tap-to-connect, approve drafts, and re-run the orchestrator.
+- **Orchestrator queue** screen showing pending, leased and failed orchestrator jobs, with
+  retry.
+- **Task details** shared by the graph, the Inbox and the Completed tab: state, app, kind,
+  timestamps, summary, runner machine and tmux session, plus editing, dependencies, Mark Done,
+  Delete and *Show in app graph*. A task you are editing is put **on hold**, so the runner
+  doesn't start it under you.
+- **Add follow-up task** on a done task, and **Fix this problem** on a task that needs review
+  or failed, each opening a New Task with the context filled in.
+- **Open in VVTerm** jumps into the agent's tmux session from the phone (through a Shortcut).
+- **Voice dictation** everywhere: New Task records as soon as it opens and transcribes live,
+  and every free-text field has a mic. Speech-to-text runs on a mema server you point it at.
+- **Document review** screen with inline comments, section deletion, a diff between versions,
+  and the four decisions.
+- **Push notifications** with deep links, and a Home Screen badge with the open question
+  count.
+- **Update banner** when a newer over-the-air build is published.
+- **Settings**: server URL, the **max agents** cap, **models and effort** for plan, execute
+  and other tasks (per agent, picked from the models the runner discovered), voice input, and
+  notifications.
+
+### Server (`claudio-server`)
+
+- One Go binary with a **SQLite** store: questions, tasks, dependencies, apps, projects,
+  orchestrator jobs, reviews, devices and settings.
+- HTTP API plus a **WebSocket** feed, so the app updates live, and a long-poll endpoint that
+  agents block on while they wait for an answer.
+- **Apps and projects**: an app is one repo folder under the apps directory. A project is a
+  group of related tasks inside it. Every task is placed as *independent*, *dependency* or
+  *follow-up*, with a reason.
+- **App picker** that names the app a spoken request is about (optional; needs a jev API key).
+- **Orchestrator queue with leases**: one pass per app at a time. A lease that runs out makes
+  the job available again, and you can retry failed jobs from the phone.
+- **Agent cap**: running tasks plus the orchestrator are capped by the `max_agents` setting,
+  then `CLAUDIO_MAX_AGENTS`, then a default of 4.
+- **APNs push notifications** for open questions (silent, badge or buzz), document reviews,
+  finished deploys (`project_done`) and errors (`needs_review`, `merge_failed`). Ordinary task
+  completions stay quiet.
+- **Async document review**: versioned reviews with annotations, decisions and diffs, served
+  as a web page at `/r/{id}`. Old reviews are pruned daily.
+
+### Runner (`claudio-runner`)
+
+- Polls the server and **launches tasks in git worktrees and tmux sessions**, with the
+  upstream tasks' summaries and answers added to the prompt.
+- **Claude Code or agy** for each task: `-agent-cmd agent` picks the one with the most
+  headroom, or you pin everything to one of them.
+- **Per-kind models and effort**: plan tasks on Opus and execute tasks on Sonnet by default.
+  Flags, environment variables, and the phone's Settings all override them. Model lists are
+  discovered from the installed CLIs, and a model Claude refuses falls back with a warning.
+- **Test gate**: an executable `.claudio/check` in the app must pass before a branch merges.
+  Without one, tasks merge untested.
+- **Auto-merge** into `main`, and cleanup of the worktree, branch and tmux session. A merge
+  conflict keeps everything in place for you to look at.
+- **Reaper** for stuck sessions: a task whose tmux session is gone, or idle for 45 minutes
+  without waiting on a question, goes to *needs review* and frees its slot.
+
+### Agent tools (`claudio-proxy`, MCP)
+
+`ask_question`, `record_answer`, `open_questions`, `complete_task`, `add_to_queue`,
+`orchestrate_app`, `create_review` and `get_review`. There is also a small `claudio` CLI:
+`claudio done`, `claudio add <app> "<prompt>"` and `claudio review <file>`.
+
+## Installation
+
+### Prerequisites
+
+- **Go 1.27** or newer (see `go.mod`).
+- **git** and **tmux** on the runner machine.
+- **Claude Code** (`claude`) and/or **agy** on the runner machine. The runner starts Claude
+  through two wrapper commands it expects on `PATH`, `clauto` and `clauton` (point at others
+  with `-clauto` and `-clauton`):
+  - `clauto --unattended -p --model <m> … ` runs one headless orchestrator pass.
+  - `clauton --unattended --detached -e CLAUDIO_TASK_ID=<id> [--model <m>] [--effort <e>] -- "<prompt>"`
+    starts Claude in a new detached tmux session in the current directory and prints the
+    session's name as its last line of output.
+- **For the iOS app**: a Mac with Xcode and `xcodegen` to sign and publish the over-the-air
+  build, an Apple developer team with your iPhone registered for ad hoc builds, and a file
+  host to publish it to. On Linux you can build-check the app with
+  [xtool](https://github.com/xtool-org/xtool) and a Swift toolchain from swiftly, but not
+  install it.
+- **Optional**: an APNs key for push notifications, a jev API key for the app picker, and a
+  mema speech-to-text server for voice input.
+
+### 1. Build the binaries
+
+`./activate` builds `claudio-proxy`, `claudio` and `claudio-runner` into `~/.local/bin`.
+It restarts the server only if a tmux session named `claudio` is already running.
+
+```bash
+./activate
+```
+
+Build the server:
+
+```bash
+mkdir -p bin data && go build -o bin/claudio-server ./cmd/claudio-server
+```
+
+### 2. Run the server
+
+```bash
+CLAUDIO_PUBLIC_URL=http://<server-host>:4610 ./bin/claudio-server -addr 0.0.0.0:4610 -db data/claudio.db
+```
+
+It listens on `127.0.0.1:4610` unless you pass `-addr`. The API has no authentication: keep
+it on a private network or VPN. Check it with:
+
+```bash
+curl -s http://<server-host>:4610/health
+```
+
+`./serve` is the author's wrapper for this. It builds, loads `.env` and runs the server in
+the tmux session `claudio`, but it needs `serve-in-place.sh` from a separate server
+repository, so outside that setup run the binary as above.
+
+### 3. Register the MCP proxy with your agents
+
+Every agent session talks to the server through `claudio-proxy`. For Claude Code:
+
+```bash
+claude mcp add --scope user --env CLAUDIO_URL=http://<server-host>:4610 --transport stdio claudio -- "$HOME/.local/bin/claudio-proxy"
+```
+
+For agy (the runner refuses to use agy without this entry):
+
+```bash
+agy mcp add claudio "$HOME/.local/bin/claudio-proxy"
+```
+
+### 4. Start the runner
+
+On the machine that holds your repos, one folder per app under the apps directory
+(`~/c` by default):
+
+```bash
+CLAUDIO_URL=http://<server-host>:4610 CLAUDIO_APPS_DIR="$HOME/c" claudio-runner -agent-cmd clauto
+```
+
+Use `-agent-cmd agent` (the default) to split tasks between Claude and agy by headroom, or
+`-agent-cmd agy` for agy only. Run it inside tmux or a service manager so it keeps running.
+`claudio-runner -h` lists every flag.
+
+### 5. Install the iOS app
+
+On a Mac, from a clean `main`, create two gitignored files:
+
+- `.env` at the repo root, with `CLAUDIO_UPLOAD_BASE=https://<files-host>`. The publish
+  routes are in `scripts/deploy/uploader.rb`.
+- `ios/Config/Local.xcconfig`, with `DEVELOPMENT_TEAM = <team-id>` and
+  `CLAUDIO_BUNDLE_ID = <bundle-id>`.
+
+Then publish a build:
+
+```bash
+./deploy
+```
+
+It bumps the version, builds an ad hoc signed `.ipa`, publishes it with an install page, and
+commits, tags and pushes the release. Open the printed install page in Safari on the iPhone
+and add it to the Home Screen: it always installs the newest build.
+
+### 6. First run
+
+1. In the app, open **Settings** and set the **Server URL** to `http://<server-host>:4610`.
+   The status should read *Connected*. Allow notifications.
+2. Optionally set the mema URL and token under **Voice Input**, and pick models and the max
+   agents there too.
+3. Tap **+** on the Inbox, say *"In <app>, add a health check endpoint"*, and send it. The same
+   works from a terminal:
+
+   ```bash
+   claudio add <app> "Add a health check endpoint"
+   ```
+
+4. Watch the task appear on the app's graph under **Apps**. Approve the draft if it waits for
+   you, and answer any question that reaches the Inbox.
+5. Add an executable `.claudio/check` to the app's repo so nothing merges untested.
+
+## Configuration
+
+| Variable | Read by | Meaning |
+|---|---|---|
+| `CLAUDIO_URL` | runner, proxy, `claudio` CLI | Server base URL |
+| `CLAUDIO_PUBLIC_URL` | server | Base URL used in document review links (`/r/{id}`) |
+| `CLAUDIO_MAX_AGENTS` | server | Agent cap when the `max_agents` setting is unset (default 4) |
+| `CLAUDIO_APPS_DIR` | server, runner | Folder holding one repo per app (default `~/c`) |
+| `JEV_API_KEY`, `JEV_URL`, `PICK_MIN_CONFIDENCE` | server | App picker for spoken requests (off without a key) |
+| `APNS_KEY_PATH`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_TOPIC` | server | Push notifications (off without the first three; set the topic to your bundle id) |
+| `CLAUDIO_SLOTS` | runner | Per-runner cap on running tasks (0 leaves it to the server) |
+| `CLAUDIO_AGENT_CMD` | runner | `agent`, `agy` or `clauto` |
+| `CLAUDIO_PLAN_MODEL`, `CLAUDIO_EXECUTE_MODEL` | runner | Claude model per task kind (defaults `opus`, `sonnet`) |
+| `CLAUDIO_PLAN_EFFORT`, `CLAUDIO_EXECUTE_EFFORT` | runner | Claude effort per task kind |
+| `CLAUDIO_AGY_TASK_MODEL`, `CLAUDIO_AGY_PLAN_MODEL`, `CLAUDIO_AGY_EXECUTE_MODEL` | runner | agy models |
+| `CLAUDIO_AGY_PLAN_EFFORT`, `CLAUDIO_AGY_EXECUTE_EFFORT` | runner | agy effort per task kind |
+| `CLAUDIO_MACHINE` | proxy | Machine name shown on Inbox cards (default: hostname) |
+| `CLAUDIO_TASK_ID` | proxy, `claudio` CLI | Set by the runner in each task session |
+| `CLAUDIO_UPLOAD_BASE` | `./deploy` | Where the iOS build is published |
+
+Runner flags worth knowing: `-check-timeout` (10m), `-reap-interval` (5m), `-idle-timeout`
+(45m), `-orchestrator-model` (`sonnet`), `-machine` and `-apps-dir`. Models, effort and the
+agent cap set from the phone's Settings override the flags and environment for the next launch.
+
+## Architecture
+
+| Part | Where | Role |
+|---|---|---|
+| `claudio-server` | `cmd/claudio-server`, `internal/api`, `internal/store`, `internal/push`, `internal/review`, `internal/apppicker` | HTTP and WebSocket API, SQLite store, APNs, review pages |
+| `claudio-runner` | `cmd/claudio-runner`, `internal/runner` | Orchestrator passes, task launches, test gate, merges, reaper |
+| `claudio-proxy` | `cmd/claudio-proxy`, `internal/proxy` | stdio MCP server each agent session starts |
+| `claudio` CLI | `cmd/claudio` | `done`, `add`, `review` from any terminal |
+| iOS app | `ios/` (`ClaudioCore` + `Claudio`) | SwiftUI client; see [ios/README.md](ios/README.md) |
+
+Design notes live in [docs/ROADMAP.md](docs/ROADMAP.md) and `docs/superpowers/specs/`.
+
+## Testing
+
+```bash
+go vet ./... && go test -race ./... && ./.claudio/check
+```
+
+`.claudio/check` is also the merge gate. It checks that every iOS text field has a mic,
+runs the Go tests, and runs the Swift core tests where swiftly is installed. To run the Swift
+core tests alone, on any machine:
+
+```bash
+cd ios && CLAUDIO_CORE_ONLY=1 swift test
+```
+
+## License
+
+There is no license file yet. All rights reserved until one is added.
