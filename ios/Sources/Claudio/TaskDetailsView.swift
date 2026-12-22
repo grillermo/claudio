@@ -79,7 +79,7 @@ struct TaskDetailsView: View {
                 ContentUnavailableView("Task not found", systemImage: "exclamationmark.triangle")
             }
         }
-        .navigationTitle(TaskDetails.navigationTitle(for: task, id: taskID))
+        .navigationTitle(TaskDetails.navigationTitle(for: task, id: taskID, projectTitle: task.flatMap(store.projectTitle(for:))))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif

@@ -130,10 +130,11 @@ public enum TaskDetails {
         return times
     }
 
-    /// The screen's title: the task's title, or "Task #id" when it has none or is not loaded.
-    public static func navigationTitle(for task: ClaudioTask?, id: Int64) -> String {
-        let title = task?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return title.isEmpty ? "Task #\(id)" : title
+    /// The screen's title, the same as the task's row (TaskDisplay.title: "Deploy: <project>"
+    /// for a deploy task), or "Task #id" when the task is not loaded.
+    public static func navigationTitle(for task: ClaudioTask?, id: Int64, projectTitle: String? = nil) -> String {
+        guard let task else { return "Task #\(id)" }
+        return TaskDisplay.title(for: task, projectTitle: projectTitle)
     }
 
     /// Finds the task among the store's lists: the live task list first, then the app's graph
