@@ -72,6 +72,23 @@ struct APIClient: Sendable {
         return try JSON.decoder.decode([Project].self, from: data)
     }
 
+    /// Reviews of one status (open, revising or decided), newest first; nil lists them all.
+    /// A server from before async reviews answers 404: that is just "no reviews".
+    func reviews(status: String? = nil) async throws -> [Review] {
+        let (data, response) = try await URLSession.shared.data(from: APIRoutes.reviews(baseURL, status: status))
+        if (response as? HTTPURLResponse)?.statusCode == 404 { return [] }
+        try check(response, data)
+        return try JSON.decoder.decode([Review].self, from: data)
+    }
+
+    /// Removes a decided or superseded review from history (409 while open or revising).
+    func deleteReview(_ id: Int64) async throws {
+        var req = URLRequest(url: APIRoutes.review(baseURL, id: id))
+        req.httpMethod = "DELETE"
+        let (data, response) = try await URLSession.shared.data(for: req)
+        try check(response, data)
+    }
+
     /// Every task that is not cancelled; the Inbox uses it to title and label task groups.
     func tasks() async throws -> [ClaudioTask] {
         let (data, response) = try await URLSession.shared.data(from: APIRoutes.tasks(baseURL))
