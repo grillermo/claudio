@@ -1,0 +1,171 @@
+package reviewui
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os/exec"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+const wantCSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"
+
+func mux() *http.ServeMux {
+	m := http.NewServeMux()
+	Mount(m)
+	return m
+}
+
+func get(t *testing.T, path string) (*httptest.ResponseRecorder, string) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	mux().ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+	b, _ := io.ReadAll(rec.Body)
+	return rec, string(b)
+}
+
+func checkSecurityHeaders(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	h := rec.Header()
+	if got := h.Get("Content-Security-Policy"); got != wantCSP {
+		t.Errorf("CSP = %q, want %q", got, wantCSP)
+	}
+	if got := h.Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Errorf("X-Content-Type-Options = %q", got)
+	}
+	if got := h.Get("Referrer-Policy"); got != "no-referrer" {
+		t.Errorf("Referrer-Policy = %q", got)
+	}
+}
+
+func TestPagesServedWithSecurityHeaders(t *testing.T) {
+	for _, path := range []string{"/r/", "/r/42"} {
+		rec, body := get(t, path)
+		if rec.Code != 200 {
+			t.Fatalf("%s: status %d", path, rec.Code)
+		}
+		checkSecurityHeaders(t, rec)
+		if ct := rec.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" {
+			t.Errorf("%s: content type %q", path, ct)
+		}
+		if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+			t.Errorf("%s: cache control %q", path, cc)
+		}
+		if !strings.Contains(body, "<!doctype html>") {
+			t.Errorf("%s: not html: %.80q", path, body)
+		}
+	}
+}
+
+func TestReviewPageIsTheReviewShell(t *testing.T) {
+	_, review := get(t, "/r/7")
+	_, index := get(t, "/r/")
+	if !strings.Contains(review, `id="decide"`) || strings.Contains(index, `id="decide"`) {
+		t.Error("/r/{id} must be the review shell and /r/ the list shell")
+	}
+}
+
+func TestNonNumericIDIs404WithHeaders(t *testing.T) {
+	for _, path := range []string{"/r/abc", "/r/assets", "/r/12x", "/r/99999999999999999999"} {
+		rec, _ := get(t, path)
+		if rec.Code != 404 {
+			t.Errorf("%s: status %d, want 404", path, rec.Code)
+		}
+		checkSecurityHeaders(t, rec)
+	}
+}
+
+var assetRef = regexp.MustCompile(`/r/assets/([A-Za-z0-9._-]+)`)
+
+func TestAssetsAreHashedTypedAndImmutable(t *testing.T) {
+	_, page := get(t, "/r/1")
+	refs := assetRef.FindAllStringSubmatch(page, -1)
+	if len(refs) != 6 { // review.css + anchor, doc, select, panel, main
+		t.Fatalf("review shell references %d assets, want 6: %v", len(refs), refs)
+	}
+	hashed := regexp.MustCompile(`^[a-z]+\.[0-9a-f]{10}\.(js|css)$`)
+	for _, m := range refs {
+		name := m[1]
+		if !hashed.MatchString(name) {
+			t.Errorf("asset %q is not content-hashed", name)
+			continue
+		}
+		rec, body := get(t, "/r/assets/"+name)
+		if rec.Code != 200 || len(body) == 0 {
+			t.Errorf("%s: status %d, %d bytes", name, rec.Code, len(body))
+		}
+		checkSecurityHeaders(t, rec)
+		want := "text/javascript; charset=utf-8"
+		if strings.HasSuffix(name, ".css") {
+			want = "text/css; charset=utf-8"
+		}
+		if ct := rec.Header().Get("Content-Type"); ct != want {
+			t.Errorf("%s: content type %q, want %q", name, ct, want)
+		}
+		if cc := rec.Header().Get("Cache-Control"); cc != "public, max-age=31536000, immutable" {
+			t.Errorf("%s: cache control %q", name, cc)
+		}
+	}
+	for _, bad := range []string{"review.css", "review.0000000000.css", "nope.js"} {
+		if rec, _ := get(t, "/r/assets/"+bad); rec.Code != 404 {
+			t.Errorf("/r/assets/%s: status %d, want 404", bad, rec.Code)
+		}
+	}
+	// ServeMux cleans the path and redirects (307); the point is that nothing is served.
+	if rec, body := get(t, "/r/assets/../reviewui.go"); rec.Code == 200 || strings.Contains(body, "package reviewui") {
+		t.Errorf("path traversal served a file: status %d", rec.Code)
+	}
+}
+
+func TestListShellReferencesItsOwnScript(t *testing.T) {
+	_, page := get(t, "/r/")
+	if !regexp.MustCompile(`/r/assets/index\.[0-9a-f]{10}\.js`).MatchString(page) {
+		t.Errorf("list shell does not reference a hashed index.js: %s", page)
+	}
+}
+
+// The CSP forbids inline script and style; a shell that used either would silently break.
+func TestShellsHaveNoInlineScriptStyleOrHandlers(t *testing.T) {
+	script := regexp.MustCompile(`(?s)<script[^>]*>`)
+	for _, path := range []string{"/r/", "/r/1"} {
+		_, page := get(t, path)
+		for _, tag := range script.FindAllString(page, -1) {
+			if !strings.Contains(tag, "src=") {
+				t.Errorf("%s: inline script tag %q", path, tag)
+			}
+		}
+		for _, bad := range []string{"<style", ` style=`, ` onclick=`, ` onload=`, `javascript:`} {
+			if strings.Contains(page, bad) {
+				t.Errorf("%s: contains %q", path, bad)
+			}
+		}
+	}
+}
+
+func TestEmbeddedScriptsAvoidEvalAndDialogs(t *testing.T) {
+	for name, a := range site.assets {
+		if !strings.HasSuffix(name, ".js") {
+			continue
+		}
+		src := string(a.body)
+		for _, bad := range []string{"eval(", "new Function", "document.write", "confirm(", "alert(", "prompt("} {
+			if strings.Contains(src, bad) {
+				t.Errorf("%s uses %q", name, bad)
+			}
+		}
+	}
+}
+
+// Runs the DOM-free page logic under node when it is installed; skipped otherwise.
+func TestAnchorJS(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	out, err := exec.Command(node, "--test", "jstest/anchor.test.js").CombinedOutput()
+	if err != nil {
+		t.Fatalf("node --test failed: %v\n%s", err, out)
+	}
+}
