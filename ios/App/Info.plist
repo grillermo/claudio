@@ -31,6 +31,10 @@
 	<string>Claudio records what you say to turn it into a task or into text, transcribed by your mema server.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Claudio talks to your inbox server on the home network.</string>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>vvterm-cfaccess</string>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict/>
 </dict>
