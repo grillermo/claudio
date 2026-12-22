@@ -298,3 +298,73 @@ public enum VoiceAppAutoPick {
         return [selected] + folders
     }
 }
+
+/// Pause and Resume in the voice New Task sheet. Pause stops the microphone and the live stream
+/// but keeps everything said, so the user can type the rest; Resume dictates again on top of
+/// the field's text (the merge buffer keeps the typed edits). While paused, Send, Return and
+/// Cmd+Return send the field as it is, with no recording.
+public enum VoiceListening {
+    /// Where the sheet's listening is.
+    public enum Phase: Equatable, Sendable {
+        /// The microphone is opening (first start or Resume).
+        case starting
+        /// Dictating.
+        case recording
+        /// Pause was pressed: the last words are being finished.
+        case pausing
+        /// Not listening; the field is the user's to type in.
+        case paused
+        /// Anything else: sending, choosing an app, an error.
+        case other
+    }
+
+    public enum Event: Equatable, Sendable {
+        case pause
+        /// The transcript said before Pause is in the field.
+        case pauseFinished
+        case resume
+        /// The microphone is open again.
+        case resumeStarted
+    }
+
+    /// The phase after `event`, or nil when the event does nothing from `phase`.
+    public static func next(_ phase: Phase, on event: Event) -> Phase? {
+        switch (phase, event) {
+        case (.recording, .pause): .pausing
+        case (.pausing, .pauseFinished): .paused
+        case (.paused, .resume): .starting
+        case (.starting, .resumeStarted): .recording
+        default: nil
+        }
+    }
+
+    /// The Pause/Resume button's action in `phase`, or nil to hide it.
+    public static func toggle(in phase: Phase) -> Event? {
+        switch phase {
+        case .recording: .pause
+        case .paused: .resume
+        default: nil
+        }
+    }
+
+    /// What Return (and Send) means in `phase`: paused sends the text as it is.
+    public static func returnState(_ phase: Phase) -> VoiceReturnKey.State {
+        switch phase {
+        case .recording: .recording
+        case .paused: .stopped
+        default: .unavailable
+        }
+    }
+
+    /// Whether Send can go while paused or recording: recording always can (it finishes the
+    /// transcript first); paused only with a valid prompt, since there is nothing left to hear.
+    public static func canSend(_ phase: Phase, text: String) -> Bool {
+        switch phase {
+        case .recording: return true
+        case .paused:
+            if case .success = VoicePrompt.validate(text) { return true }
+            return false
+        default: return false
+        }
+    }
+}

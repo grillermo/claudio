@@ -3,7 +3,6 @@ import ClaudioCore
 
 struct AppsView: View {
     @Environment(InboxStore.self) private var store
-    @State private var showingAddTask = false
 
     var body: some View {
         List(store.apps) { summary in
@@ -16,12 +15,7 @@ struct AppsView: View {
                 ContentUnavailableView {
                     Label("No apps yet", systemImage: "point.3.connected.trianglepath.dotted")
                 } description: {
-                    Text("Add a task to an app to build its dependency graph.")
-                } actions: {
-                    Button("Add Task") {
-                        showingAddTask = true
-                    }
-                    .buttonStyle(.borderedProminent)
+                    Text("Create a task with New Task in the Inbox to build an app's dependency graph.")
                 }
             }
         }
@@ -40,16 +34,6 @@ struct AppsView: View {
                     Label("Orchestrator Queue", systemImage: "list.bullet.rectangle")
                 }
             }
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    showingAddTask = true
-                } label: {
-                    Label("Add Task", systemImage: "plus")
-                }
-            }
-        }
-        .sheet(isPresented: $showingAddTask) {
-            AddTaskSheet()
         }
     }
 }

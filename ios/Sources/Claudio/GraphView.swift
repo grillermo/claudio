@@ -27,7 +27,6 @@ struct GraphView: View {
     @State private var selectedQuestion: Question?
     @State private var selectedEdge: PositionedEdge?
     @State private var connectingForTaskID: Int64?
-    @State private var showingAddTask = false
     @State private var loading = false
     @State private var errorAlert: String?
 
@@ -49,12 +48,7 @@ struct GraphView: View {
                 ContentUnavailableView {
                     Label("No tasks yet", systemImage: "point.3.connected.trianglepath.dotted")
                 } description: {
-                    Text("Add a task to start building the graph for \(app).")
-                } actions: {
-                    Button("Add Task") {
-                        showingAddTask = true
-                    }
-                    .buttonStyle(.borderedProminent)
+                    Text("Create a task with New Task in the Inbox to start building the graph for \(app).")
                 }
             } else if visibleGraph.nodes.isEmpty {
                 ContentUnavailableView {
@@ -82,12 +76,6 @@ struct GraphView: View {
         #endif
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                Button {
-                    showingAddTask = true
-                } label: {
-                    Label("Add Task", systemImage: "plus")
-                }
-
                 Button {
                     direction = direction == .topBottom ? .leftRight : .topBottom
                 } label: {
@@ -165,9 +153,6 @@ struct GraphView: View {
         }
         .sheet(item: $selectedEdge) { edge in
             EdgeDetailSheet(app: app, positionedEdge: edge, graph: graph)
-        }
-        .sheet(isPresented: $showingAddTask) {
-            AddTaskSheet(initialApp: app)
         }
         .alert(
             "Error",

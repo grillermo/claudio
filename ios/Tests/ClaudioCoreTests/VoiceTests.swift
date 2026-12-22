@@ -98,3 +98,55 @@ import ClaudioCore
     #expect(Mema.transcript(status: 422, data: Data()) == .failure(.noSpeech))
     #expect(Mema.transcript(status: 503, data: Data()) == .failure(.unavailable(503)))
 }
+
+@Test func listeningPausesAndResumesThroughItsPhases() {
+    #expect(VoiceListening.next(.recording, on: .pause) == .pausing)
+    #expect(VoiceListening.next(.pausing, on: .pauseFinished) == .paused)
+    #expect(VoiceListening.next(.paused, on: .resume) == .starting)
+    #expect(VoiceListening.next(.starting, on: .resumeStarted) == .recording)
+    // Out of order: nothing happens.
+    #expect(VoiceListening.next(.paused, on: .pause) == nil)
+    #expect(VoiceListening.next(.recording, on: .resume) == nil)
+    #expect(VoiceListening.next(.starting, on: .pause) == nil)
+    #expect(VoiceListening.next(.pausing, on: .resume) == nil)
+    #expect(VoiceListening.next(.other, on: .pause) == nil)
+    #expect(VoiceListening.next(.other, on: .resume) == nil)
+}
+
+@Test func listeningToggleShowsPauseWhileRecordingAndResumeWhilePaused() {
+    #expect(VoiceListening.toggle(in: .recording) == .pause)
+    #expect(VoiceListening.toggle(in: .paused) == .resume)
+    #expect(VoiceListening.toggle(in: .starting) == nil)
+    #expect(VoiceListening.toggle(in: .pausing) == nil)
+    #expect(VoiceListening.toggle(in: .other) == nil)
+}
+
+@Test func pausedSendsTheTextWithoutARecording() {
+    #expect(VoiceListening.returnState(.recording) == .recording)
+    #expect(VoiceListening.returnState(.paused) == .stopped)
+    #expect(VoiceListening.returnState(.pausing) == .unavailable)
+    #expect(VoiceListening.returnState(.starting) == .unavailable)
+    // Return while paused sends the text as it is, not "finish the recording".
+    #expect(VoiceReturnKey.action(state: VoiceListening.returnState(.paused), text: "typed it all") == .send)
+    #expect(VoiceReturnKey.action(state: VoiceListening.returnState(.paused), text: "  ") == .ignore)
+
+    #expect(VoiceListening.canSend(.recording, text: ""))
+    #expect(VoiceListening.canSend(.paused, text: " typed it all "))
+    #expect(!VoiceListening.canSend(.paused, text: " \n "))
+    #expect(!VoiceListening.canSend(.paused, text: String(repeating: "a", count: VoicePrompt.maxCharacters + 1)))
+    #expect(!VoiceListening.canSend(.pausing, text: "x"))
+    #expect(!VoiceListening.canSend(.starting, text: "x"))
+    #expect(!VoiceListening.canSend(.other, text: "x"))
+}
+
+@Test func resumeKeepsTypedEditsAndAppendsNewSpeech() {
+    // What Pause leaves in the field, edited by hand, becomes Resume's draft.
+    var buffer = LiveDictationBuffer()
+    let draft = "fix the login, and also"
+    buffer.reconcile(withViewText: draft, selection: NSRange(location: (draft as NSString).length, length: 0))
+    var transcript = MemaLiveTranscript()
+    transcript.apply(.partial(segment: 0, text: "check the logout"))
+    buffer.apply(transcript)
+    #expect(buffer.text == "fix the login, and also check the logout")
+    #expect(buffer.finish(merging: "check the logout") == "fix the login, and also check the logout")
+}
