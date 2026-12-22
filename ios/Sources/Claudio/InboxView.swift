@@ -26,7 +26,7 @@ struct InboxView: View {
             TabView(selection: $selectedTab) {
                 Tab("Inbox", systemImage: "tray", value: AppTab.inbox) {
                     NavigationStack(path: $openPath) {
-                        InboxSegmentsView(segment: $inboxSegment)
+                        InboxSegmentsView(segment: $inboxSegment, onShowInGraph: showInGraph)
                             .newTaskButton(onCreated: showCreatedTask)
                             .navigationTitle("Inbox")
                             .toolbar { ConnectionBadge(connected: store.connected) }
@@ -35,7 +35,7 @@ struct InboxView: View {
                 .badge(store.open.count)
                 Tab("Completed", systemImage: "checkmark.circle", value: AppTab.completed) {
                     NavigationStack(path: $completedPath) {
-                        CompletedTasksView(onCreated: showCreatedTask)
+                        CompletedTasksView(onCreated: showCreatedTask, onShowInGraph: showInGraph)
                             .navigationTitle("Completed")
                             .toolbar { ConnectionBadge(connected: store.connected) }
                     }
@@ -74,7 +74,12 @@ struct InboxView: View {
     /// A task was just created from the New Task sheet: open its app's graph in the Apps tab,
     /// where GraphView refreshes the graph, then centers and highlights the new node.
     private func showCreatedTask(_ task: ClaudioTask) {
-        let target = GraphFocusTarget(createdTask: task)
+        showInGraph(GraphFocusTarget(createdTask: task))
+    }
+
+    /// Opens the target's app graph in the Apps tab; GraphView centers and highlights the node.
+    /// Used after creating a task and by a task's "Show in app graph" link.
+    private func showInGraph(_ target: GraphFocusTarget) {
         store.graphFocus = target
         selectedTab = .apps
         appsPath = [target.app]
@@ -116,6 +121,7 @@ struct InboxView: View {
 /// Both segments push InboxRoute values, so one destination here serves either of them.
 struct InboxSegmentsView: View {
     @Binding var segment: InboxSegment
+    var onShowInGraph: (GraphFocusTarget) -> Void = { _ in }
     @Environment(InboxStore.self) private var store
 
     var body: some View {
@@ -137,7 +143,7 @@ struct InboxSegmentsView: View {
             switch route {
             case .task(let id): TaskQuestionsView(taskId: id)
             case .question(let q): QuestionDetailView(question: q)
-            case .taskDetail(let id): TaskDetailView(taskId: id)
+            case .taskDetail(let id): TaskDetailView(taskId: id, onShowInGraph: onShowInGraph)
             }
         }
     }
@@ -197,6 +203,7 @@ struct OpenInboxList: View {
 /// last row scrolls into view.
 struct CompletedTasksView: View {
     var onCreated: (ClaudioTask) -> Void = { _ in }
+    var onShowInGraph: (GraphFocusTarget) -> Void = { _ in }
     @Environment(InboxStore.self) private var store
 
     var body: some View {
@@ -233,7 +240,7 @@ struct CompletedTasksView: View {
         }
         .navigationDestination(for: CompletedRoute.self) { route in
             switch route {
-            case .taskDetail(let id): TaskDetailView(taskId: id, onCreated: onCreated)
+            case .taskDetail(let id): TaskDetailView(taskId: id, onCreated: onCreated, onShowInGraph: onShowInGraph)
             }
         }
     }
@@ -290,6 +297,7 @@ struct CompletedTaskRow: View {
 struct TaskDetailView: View {
     var taskId: Int64
     var onCreated: (ClaudioTask) -> Void = { _ in }
+    var onShowInGraph: (GraphFocusTarget) -> Void = { _ in }
     @Environment(InboxStore.self) private var store
 
     private var task: ClaudioTask? {
@@ -337,6 +345,16 @@ struct TaskDetailView: View {
                             Text(task.prompt)
                                 .font(.body)
                                 .textSelection(.enabled)
+                        }
+                    }
+
+                    if let target = GraphFocusTarget(task: task) {
+                        Section {
+                            Button {
+                                onShowInGraph(target)
+                            } label: {
+                                Label("Show in app graph", systemImage: "point.3.connected.trianglepath.dotted")
+                            }
                         }
                     }
 
