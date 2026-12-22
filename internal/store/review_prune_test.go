@@ -85,3 +85,19 @@ func TestPruneKeepsRevisingAndRecentReviews(t *testing.T) {
 		t.Fatalf("prune = %d %v, want 0: a revising review waits on a task", n, err)
 	}
 }
+
+func TestPruneKeepsSurvivingChainTogether(t *testing.T) {
+	s, now := newStore(t)
+	v1 := mustCreate(t, s, reviewReq("c.md", "one"))
+	v2 := mustCreate(t, s, model.CreateReviewRequest{PreviousReviewID: &v1.ID, Content: "two"})
+	*now = now.Add(model.ReviewRetention - time.Hour)
+	v3 := mustCreate(t, s, model.CreateReviewRequest{PreviousReviewID: &v2.ID, Content: "three"})
+	*now = now.Add(2 * time.Hour) // v1 is past retention, v2 (superseded by v3 an hour+ ago) is not
+	if n, err := s.PruneReviews(); err != nil || n != 1 {
+		t.Fatalf("prune = %d %v, want 1", n, err)
+	}
+	vs, err := s.ReviewVersions(v3.ID)
+	if err != nil || len(vs) != 2 || vs[0].ID != v2.ID || vs[1].ID != v3.ID {
+		t.Fatalf("surviving chain = %+v %v, want v2,v3", vs, err)
+	}
+}

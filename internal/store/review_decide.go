@@ -20,6 +20,9 @@ import (
 //     to the review's). Its id is stored in revision_task_id. An error from revision rolls
 //     everything back.
 //
+// The revision callback runs inside the transaction on a single connection: it must only use the
+// review it is handed and must not call back into the Store, or it deadlocks.
+//
 // d.ApprovalNote, when set, is what the task stores instead of d.Note.
 func (s *Store) DecideReview(id int64, d model.ReviewDecision, revision func(model.Review) (model.CreateTaskRequest, error)) (model.Review, error) {
 	var stored model.Review

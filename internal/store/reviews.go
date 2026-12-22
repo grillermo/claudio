@@ -273,7 +273,7 @@ func (s *Store) GetReview(id int64) (model.Review, error) {
 	return r, nil
 }
 
-// ListReviews returns reviews newest first, without Content or Annotations. status "" means all.
+// ListReviews returns reviews newest first (callers must clamp limit to a positive value), without Content or Annotations. status "" means all.
 func (s *Store) ListReviews(status string, limit int) ([]model.Review, error) {
 	if status == "" {
 		return s.queryReviews(`ORDER BY r.id DESC LIMIT ?`, limit)
@@ -338,13 +338,33 @@ func (s *Store) ReopenReview(id int64) (model.Review, error) {
 // pruned. The caller (claudio-server, P3) runs it daily.
 func (s *Store) PruneReviews() (int, error) {
 	cutoff := s.Now().Add(-model.ReviewRetention).UnixMilli()
-	res, err := s.db.Exec(`DELETE FROM reviews WHERE
+	var n int
+	err := s.inTx(func(tx *Store) error {
+		res, err := tx.db.Exec(`DELETE FROM reviews WHERE
 		(status=? AND COALESCE(decided_at, created_at) < ?)
 		OR (status=? AND COALESCE((SELECT n.created_at FROM reviews n WHERE n.previous_review_id=reviews.id ORDER BY n.id LIMIT 1), created_at) < ?)`,
-		model.ReviewStatusDecided, cutoff, model.ReviewStatusSuperseded, cutoff)
-	if err != nil {
-		return 0, err
-	}
-	n, err := res.RowsAffected()
-	return int(n), err
+			model.ReviewStatusDecided, cutoff, model.ReviewStatusSuperseded, cutoff)
+		if err != nil {
+			return err
+		}
+		deleted, _ := res.RowsAffected()
+		n = int(deleted)
+		if n == 0 {
+			return nil
+		}
+		// ON DELETE SET NULL left the survivors of a longer chain with a NULL root. Point each at
+		// its predecessor's root (or the predecessor itself) until the whole chain agrees again.
+		for {
+			res, err := tx.db.Exec(`UPDATE reviews SET root_review_id =
+				(SELECT COALESCE(p.root_review_id, p.id) FROM reviews p WHERE p.id = reviews.previous_review_id)
+				WHERE previous_review_id IS NOT NULL AND root_review_id IS NULL`)
+			if err != nil {
+				return err
+			}
+			if c, _ := res.RowsAffected(); c == 0 {
+				return nil
+			}
+		}
+	})
+	return n, err
 }
