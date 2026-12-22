@@ -1,10 +1,10 @@
 import ClaudioCore
 import SwiftUI
 
-/// "Fix problem": a plain, typed sheet (no voice) over a stuck or failed task. It shows the
-/// task's title, status and error, takes optional instructions, and creates the fix task in
-/// the task's own app. Empty instructions are fine: the agent works the fix out from the
-/// context FixProblemContext appends.
+/// "Fix problem": a typed sheet over a stuck or failed task (no voice capture flow, but the
+/// instructions field has the usual mic). It shows the task's title, status and error, takes
+/// optional instructions, and creates the fix task in the task's own app. Empty instructions
+/// are fine: the agent works the fix out from the context FixProblemContext appends.
 struct FixProblemSheet: View {
     var task: ClaudioTask
     var onCreated: (ClaudioTask) -> Void
@@ -46,6 +46,7 @@ struct FixProblemSheet: View {
                             submit()
                             return .handled
                         }
+                        .dictation($instructions)
                         .disabled(creating)
                 } header: {
                     Text(FixProblemSheetModel.instructionsLabel)

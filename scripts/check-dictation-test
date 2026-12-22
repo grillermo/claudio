@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016 # the $ in the patterns below are literal Swift text
+# Self-test for scripts/check-dictation: runs it over small Swift fixtures and checks what it
+# flags. Run by .claudio/check.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/src/App"
+
+cat > "$tmp/src/App/Fields.swift" <<'SWIFT'
+struct Fields: View {
+    var body: some View {
+        TextField("Has mic", text: $a, axis: .vertical)
+            .lineLimit(3...10)
+            .onKeyPress(.return) { _ in
+                return .handled
+            }
+            #if os(iOS)
+            .textInputAutocapitalization(.never)
+            #endif
+            .dictation($a)
+        TextField("No mic", text: $b)
+            .padding()
+        TextEditor(text: $c)
+        Text("after").dictation($c)
+        TextField("Allowed URL", text: $d)
+        // TextField("commented out", text: $e)
+        SecureField("Token", text: $f)
+    }
+}
+SWIFT
+
+run() { scripts/check-dictation "$tmp/src" "$tmp/allow.txt" > "$tmp/out" 2>&1; }
+fail() { echo "check-dictation-test: $1"; cat "$tmp/out"; exit 1; }
+
+printf 'App/Fields.swift: TextField("Allowed URL"   # URL\n' > "$tmp/allow.txt"
+if run; then fail "expected a failure"; fi
+grep -q 'Fields.swift:12: text field without a mic: TextField("No mic"' "$tmp/out" || fail "missed the field without a mic"
+grep -q 'Fields.swift:14: text field without a mic: TextEditor(text: $c)' "$tmp/out" || fail "a mic on the next view counted for the TextEditor"
+[ "$(grep -c 'without a mic' "$tmp/out")" = 2 ] || fail "flagged the wrong number of fields"
+
+printf 'App/Fields.swift: TextField("No mic"\nApp/Fields.swift: TextEditor(text: $c)\nApp/Fields.swift: TextField("Allowed URL"\n' > "$tmp/allow.txt"
+run || fail "an allowlisted tree should pass"
+
+printf 'App/Fields.swift: TextField("No mic"\nApp/Fields.swift: TextEditor(text: $c)\nApp/Fields.swift: TextField("Allowed URL"\nApp/Fields.swift: TextField("Has mic"\n' > "$tmp/allow.txt"
+if run; then fail "a stale allowlist entry should fail"; fi
+grep -q 'stale entry.*TextField("Has mic"' "$tmp/out" || fail "missed the stale entry"
+
+echo "check-dictation-test: ok"

@@ -8,6 +8,10 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
+# Every free-text field in the iOS app has a mic unless ios/dictation-allowlist.txt says why not.
+scripts/check-dictation-test
+scripts/check-dictation
+
 go vet ./...
 go test ./...
 
