@@ -29,6 +29,11 @@ public enum APIRoutes {
         base.appending(path: "api/tasks")
     }
 
+    /// DELETE: remove an answered question (409 while it is still open).
+    public static func question(_ base: URL, id: Int64) -> URL {
+        base.appending(path: "api/questions").appending(component: String(id))
+    }
+
     /// POST: approve every draft task of a project (draft -> queued).
     public static func approveProject(_ base: URL, id: Int64) -> URL {
         base.appending(path: "api/projects").appending(component: String(id)).appending(path: "approve")
