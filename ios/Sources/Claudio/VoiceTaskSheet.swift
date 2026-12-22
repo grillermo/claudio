@@ -14,8 +14,7 @@ struct VoiceTaskSheet: View {
     init(followUpTo: ClaudioTask? = nil, onCreated: @escaping (ClaudioTask) -> Void) {
         self.followUpTo = followUpTo
         self.onCreated = onCreated
-        let trimmed = followUpTo?.app.trimmingCharacters(in: .whitespacesAndNewlines)
-        let preselected = (trimmed?.isEmpty == false) ? trimmed : nil
+        let preselected = VoiceAppAutoPick.normalizedApp(followUpTo?.app)
         _selectedApp = State(initialValue: preselected)
         _autoPick = State(initialValue: VoiceAppAutoPick.State(preselectedApp: preselected))
     }
@@ -91,8 +90,14 @@ struct VoiceTaskSheet: View {
         .presentationDetents([.medium, .large])
         .interactiveDismissDisabled(isBusy)
         .task {
+            if apps.isEmpty {
+                let cached = store.cachedAppFolders
+                if !cached.isEmpty { applyAppFolders(cached) }
+            }
             await startRecording()
-            if apps.isEmpty { apps = await store.appFolders() }
+            if case .recordError = phase {
+                applyAppFolders(await store.appFolders())
+            }
         }
         .onDisappear {
             dictation.cancel()
@@ -274,7 +279,19 @@ struct VoiceTaskSheet: View {
     private func pickFromDropdown(_ app: String?) {
         appPickerOpen = false
         appQuery = ""
+        if let app { store.rememberNewTaskApp(app) }
         chooseApp(app)
+    }
+
+    private func applyAppFolders(_ folders: [String]) {
+        apps = folders
+        if autoPick.canApplyDefault {
+            selectedApp = VoiceAppAutoPick.initialApp(
+                remembered: store.lastNewTaskApp,
+                folders: folders,
+                followUpApp: followUpTo?.app
+            )
+        }
     }
 
     /// A choice made in the dropdown: an app is kept whatever the text says next; Automatic
@@ -468,7 +485,7 @@ struct VoiceTaskSheet: View {
         do {
             try await dictation.start(draft: text) {
                 let folders = await store.appFolders()
-                apps = folders
+                applyAppFolders(folders)
                 return folders
             }
             phase = .recording
@@ -569,6 +586,7 @@ struct VoiceTaskSheet: View {
         do {
             let prompt = followUpTo.map { FollowUpContext.compose(userText: text, from: $0) } ?? text
             let task = try await store.createTask(app: app, title: nil, prompt: prompt)
+            store.rememberNewTaskApp(app)
             onCreated(task)
             dismiss()
         } catch {

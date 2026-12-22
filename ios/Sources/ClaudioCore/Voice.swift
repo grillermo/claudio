@@ -232,9 +232,31 @@ public enum Mema {
 /// asked which app it is about and the dropdown follows its answer, until the user picks an
 /// app by hand. One request at a time; answers that went stale are dropped.
 public enum VoiceAppAutoPick {
+    /// The UserDefaults key holding the last app used in the voice New Task sheet.
+    public static let lastAppStorageKey = "lastNewTaskApp"
     /// How long the text has to stay unchanged before it is (re)sent to the picker.
     public static let debounce: Duration = .milliseconds(700)
     public static let triggerWords: Set<String> = ["project", "app"]
+
+    /// Trims an app name, returning nil when it is nil or blank.
+    public static func normalizedApp(_ app: String?) -> String? {
+        guard let trimmed = app?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+
+    /// The app the New Task sheet starts with: a follow-up keeps its completed task's app,
+    /// otherwise the remembered app when it still exists in `folders`, otherwise nil (Automatic).
+    public static func initialApp(remembered: String?, folders: [String], followUpApp: String?) -> String? {
+        if let followUp = normalizedApp(followUpApp) {
+            return followUp
+        }
+        guard let remembered = normalizedApp(remembered), folders.contains(remembered) else {
+            return nil
+        }
+        return remembered
+    }
 
     /// True when `text` holds "project" or "app" as a whole word, in any case.
     public static func containsTrigger(_ text: String) -> Bool {
@@ -258,9 +280,15 @@ public enum VoiceAppAutoPick {
         public private(set) var generation = 0
 
         public init(preselectedApp: String? = nil) {
-            if let app = preselectedApp?.trimmingCharacters(in: .whitespacesAndNewlines), !app.isEmpty {
+            if VoiceAppAutoPick.normalizedApp(preselectedApp) != nil {
                 self.manual = true
             }
+        }
+
+        /// True while no manual pick, auto-pick request, or send has happened yet, so a remembered
+        /// default app can still be applied (or cleared when it is no longer in the folder list).
+        public var canApplyDefault: Bool {
+            !manual && generation == 0
         }
 
         /// Whether to ask the picker about `text` now: auto mode, nothing in flight, the text

@@ -88,3 +88,52 @@ import ClaudioCore
     #expect(VoiceAppAutoPick.showsAutomatic(query: "MATIC"))
     #expect(!VoiceAppAutoPick.showsAutomatic(query: "claudio"))
 }
+
+@Test func initialAppUsesRememberedWhenPresentInFolders() {
+    let folders = ["claudio", "yosubee", "patatube"]
+    #expect(VoiceAppAutoPick.initialApp(remembered: "yosubee", folders: folders, followUpApp: nil) == "yosubee")
+    #expect(VoiceAppAutoPick.initialApp(remembered: "  claudio \n", folders: folders, followUpApp: nil) == "claudio")
+}
+
+@Test func initialAppIgnoresStaleOrEmptyRememberedApp() {
+    let folders = ["claudio", "yosubee"]
+    #expect(VoiceAppAutoPick.initialApp(remembered: "deleted-app", folders: folders, followUpApp: nil) == nil)
+    #expect(VoiceAppAutoPick.initialApp(remembered: "claudio", folders: [], followUpApp: nil) == nil)
+    #expect(VoiceAppAutoPick.initialApp(remembered: nil, folders: folders, followUpApp: nil) == nil)
+    #expect(VoiceAppAutoPick.initialApp(remembered: "", folders: folders, followUpApp: nil) == nil)
+    #expect(VoiceAppAutoPick.initialApp(remembered: "   \n", folders: folders, followUpApp: nil) == nil)
+}
+
+@Test func initialAppGivesFollowUpPrecedenceOverRememberedAndFolders() {
+    let folders = ["claudio", "yosubee"]
+    #expect(VoiceAppAutoPick.initialApp(remembered: "claudio", folders: folders, followUpApp: "yosubee") == "yosubee")
+    // Follow-up keeps its app even if the folder list is empty or lacks it.
+    #expect(VoiceAppAutoPick.initialApp(remembered: "claudio", folders: folders, followUpApp: "other-app") == "other-app")
+    #expect(VoiceAppAutoPick.initialApp(remembered: "claudio", folders: [], followUpApp: "  patatube ") == "patatube")
+    // Blank follow-up app falls back to the remembered app.
+    #expect(VoiceAppAutoPick.initialApp(remembered: "claudio", folders: folders, followUpApp: "   ") == "claudio")
+}
+
+@Test func rememberedDefaultStillAllowsAutoPickUntilUserOrAutoPickActs() {
+    var s = VoiceAppAutoPick.State()
+    #expect(s.canApplyDefault)
+    #expect(!s.manual)
+    #expect(s.shouldAsk("fix the bug in the yosubee app"))
+
+    // Once auto-pick starts, applying defaults stops.
+    let ticket = s.begin("fix the bug in the yosubee app")
+    #expect(!s.canApplyDefault)
+    let ok = s.finish(ticket)
+    #expect(ok)
+
+    // A follow-up preselection starts manual and does not allow defaults.
+    let followUp = VoiceAppAutoPick.State(preselectedApp: "claudio")
+    #expect(!followUp.canApplyDefault)
+    #expect(followUp.manual)
+
+    // Manually choosing Automatic also stops applying the remembered default.
+    var pickedAuto = VoiceAppAutoPick.State()
+    pickedAuto.choose(nil)
+    #expect(!pickedAuto.canApplyDefault)
+    #expect(!pickedAuto.manual)
+}
