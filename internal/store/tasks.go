@@ -593,7 +593,8 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 		t.orchestrator_error, t.runner_machine, t.worktree_path, t.branch, t.tmux_session,
 		t.summary, t.error, t.created_at, t.started_at, t.completed_at,
 		t.approval_status, t.approval_note, t.approved_at,
-		EXISTS(SELECT 1 FROM questions q WHERE q.task_id=t.id AND q.status='open')
+		EXISTS(SELECT 1 FROM questions q WHERE q.task_id=t.id AND q.status='open'),
+		COALESCE(tp.approved, 0)
 		FROM tasks t LEFT JOIN projects tp ON tp.id=t.project_id `+where, args...)
 	if err != nil {
 		return nil, err
@@ -604,10 +605,10 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 		var t model.Task
 		var created int64
 		var projectID, started, completed, holdUntil, approved sql.NullInt64
-		var waiting bool
+		var waiting, projectApproved bool
 		if err := rows.Scan(&t.ID, &t.App, &projectID, &t.ProjectTitle, &t.Kind, &t.PlanPath, &t.Title, &t.Prompt, &t.Status, &t.PrevStatus, &holdUntil, &t.OrchestratorNeeded,
 			&t.OrchestratorError, &t.RunnerMachine, &t.WorktreePath, &t.Branch, &t.TmuxSession,
-			&t.Summary, &t.Error, &created, &started, &completed, &t.ApprovalStatus, &t.ApprovalNote, &approved, &waiting); err != nil {
+			&t.Summary, &t.Error, &created, &started, &completed, &t.ApprovalStatus, &t.ApprovalNote, &approved, &waiting, &projectApproved); err != nil {
 			return nil, err
 		}
 		if projectID.Valid {
@@ -625,6 +626,7 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 			t.CompletedAt = &tm
 		}
 		t.WaitingForAnswer = t.Status == model.TaskStatusRunning && waiting
+		t.NeedsApproval = t.AwaitsApproval(projectApproved)
 		out = append(out, t)
 	}
 	return out, rows.Err()

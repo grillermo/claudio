@@ -301,3 +301,52 @@ func TestTasksPlacedInAnApprovedProjectStartQueued(t *testing.T) {
 		t.Fatalf("failed pass: %+v", got)
 	}
 }
+
+func TestNeedsApprovalFollowsDraftsAndProjectApproval(t *testing.T) {
+	s, _ := newStore(t)
+	p := newProject(t, s, "claudio", "Feature")
+	needs := func(id int64) bool {
+		t.Helper()
+		got, err := s.GetTask(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.NeedsApproval
+	}
+	unplaced, _ := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "place me"})
+	if unplaced.NeedsApproval {
+		t.Fatalf("a draft the orchestrator has yet to place waits on the orchestrator: %+v", unplaced)
+	}
+	draft, _ := s.CreateTask(model.CreateTaskRequest{App: "claudio", ProjectID: &p.ID, Prompt: "a"})
+	if !draft.NeedsApproval || !needs(draft.ID) {
+		t.Fatalf("draft in an unapproved project: %+v", draft)
+	}
+	if _, err := s.HoldTask(draft.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	if !needs(draft.ID) {
+		t.Fatal("a held draft still needs approval")
+	}
+	if _, err := s.ReleaseTask(draft.ID); err != nil {
+		t.Fatal(err)
+	}
+	if ts, _ := s.ListTasks("", ""); len(ts) != 2 || ts[0].NeedsApproval == ts[1].NeedsApproval {
+		t.Fatalf("list: %+v", ts)
+	}
+	if _, err := s.ApproveProject(p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if needs(draft.ID) {
+		t.Fatal("approved project: its tasks are queued")
+	}
+	later, _ := s.CreateTask(model.CreateTaskRequest{App: "claudio", ProjectID: &p.ID, Prompt: "b"})
+	if later.Status != model.TaskStatusDraft || later.NeedsApproval {
+		t.Fatalf("a draft in an approved project is queued by its pass, not by the user: %+v", later)
+	}
+	if err := s.settleDrafts("claudio", model.OrchestrateJob{}, "boom", false); err != nil {
+		t.Fatal(err)
+	}
+	if !needs(later.ID) {
+		t.Fatal("a draft whose pass failed waits for the user")
+	}
+}

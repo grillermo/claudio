@@ -42,6 +42,10 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
     public var prevStatus: String?
     /// While on_hold: when the hold lapses by itself unless the app refreshes it.
     public var holdUntil: Date?
+    /// needs_approval: the server's verdict that the task won't run until the user approves it
+    /// (or its project). Absent from older servers and when false; read it through
+    /// TaskApproval.isNeeded, which falls back to the task's status.
+    public var needsApproval: Bool?
 
     public init(
         id: Int64,
@@ -66,7 +70,8 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         startedAt: Date? = nil,
         completedAt: Date? = nil,
         prevStatus: String? = nil,
-        holdUntil: Date? = nil
+        holdUntil: Date? = nil,
+        needsApproval: Bool? = nil
     ) {
         self.id = id
         self.app = app
@@ -91,6 +96,7 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         self.completedAt = completedAt
         self.prevStatus = prevStatus
         self.holdUntil = holdUntil
+        self.needsApproval = needsApproval
     }
 
     public var displayStatus: String {

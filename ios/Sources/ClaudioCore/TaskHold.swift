@@ -48,3 +48,20 @@ public enum TaskStatusText {
         status == TaskHold.onHoldStatus ? TaskHold.pillText : label(status)
     }
 }
+
+/// Whether a task waits on the user's approval to run (model.Task.AwaitsApproval on the
+/// server): a draft the orchestrator placed in a project the user has not approved, or one
+/// whose orchestrator pass failed. Rows in the Inbox's Next segment tag it "Needs approval".
+public enum TaskApproval {
+    /// The tag shown on a task that needs approval.
+    public static let tagText = "Needs approval"
+
+    /// True when the server says so (needs_approval). The server leaves the field out when
+    /// false, and an older server never sends it, so without it a draft (or a held draft) that
+    /// no orchestrator pass is waiting on counts: the server always reports those as needing
+    /// approval, so the fallback never contradicts it.
+    public static func isNeeded(_ task: ClaudioTask) -> Bool {
+        if task.needsApproval == true { return true }
+        return TaskHold.effectiveStatus(of: task) == "draft" && !task.orchestratorNeeded
+    }
+}
