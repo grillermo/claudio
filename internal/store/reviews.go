@@ -294,9 +294,6 @@ func (s *Store) FindLiveReview(app, path string) (*model.Review, error) {
 	return &rs[0], nil
 }
 
-// TEMP stub, replaced in review_annotations.go (Task 5).
-func (s *Store) ListAnnotations(reviewID int64) ([]model.ReviewAnnotation, error) { return nil, nil }
-
 // ReviewVersions returns every version in the chain of review id, oldest first, without
 // Content or Annotations. ErrNotFound when id does not exist.
 func (s *Store) ReviewVersions(id int64) ([]model.Review, error) {
