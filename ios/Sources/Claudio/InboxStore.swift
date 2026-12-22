@@ -283,6 +283,22 @@ final class InboxStore {
 
     private static let appFoldersKey = "voiceAppFolders"
 
+    /// The last app folders fetched from the server, cached on this device.
+    var cachedAppFolders: [String] {
+        UserDefaults.standard.stringArray(forKey: Self.appFoldersKey) ?? []
+    }
+
+    /// The last app used for a new task on this device, if any.
+    var lastNewTaskApp: String? {
+        VoiceAppAutoPick.normalizedApp(UserDefaults.standard.string(forKey: VoiceAppAutoPick.lastAppStorageKey))
+    }
+
+    /// Remembers the last app used for a new task on this device.
+    func rememberNewTaskApp(_ app: String) {
+        guard let normalized = VoiceAppAutoPick.normalizedApp(app) else { return }
+        UserDefaults.standard.set(normalized, forKey: VoiceAppAutoPick.lastAppStorageKey)
+    }
+
     /// The app folders, for voice vocabulary and the app list. The last good copy is kept on
     /// the phone, so dictation still gets its hint when the server is out of reach.
     func appFolders() async -> [String] {
@@ -290,7 +306,7 @@ final class InboxStore {
             UserDefaults.standard.set(apps, forKey: Self.appFoldersKey)
             return apps
         }
-        return UserDefaults.standard.stringArray(forKey: Self.appFoldersKey) ?? []
+        return cachedAppFolders
     }
 
     /// The app a spoken request is about. Any failure is no pick, with the reason.
