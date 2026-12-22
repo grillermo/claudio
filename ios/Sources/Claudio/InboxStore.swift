@@ -211,6 +211,14 @@ final class InboxStore {
         setGraph(graph, for: app, generation: gGen)
     }
 
+    /// Loads an app's graph for a screen outside the graph (task details in the Inbox or
+    /// Completed tab), without making it the active app the event sync keeps refreshing.
+    func loadGraphInBackground(app: String) async {
+        let gGen = nextGraphGen(for: app)
+        guard let graph = try? await client.appGraph(app: app) else { return }
+        setGraph(graph, for: app, generation: gGen)
+    }
+
     func createTask(app: String, title: String?, prompt: String) async throws -> ClaudioTask {
         let t = try await client.createTask(CreateTaskRequest(app: app, title: title, prompt: prompt))
         try? await refreshApp(app)

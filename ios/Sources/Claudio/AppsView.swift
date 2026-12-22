@@ -3,7 +3,7 @@ import ClaudioCore
 
 struct AppsView: View {
     @Environment(InboxStore.self) private var store
-    /// Gets a follow-up task created from a graph's task inspector, to land on its app's graph.
+    /// Gets a follow-up task created from a graph's task details sheet, to land on its app's graph.
     var onCreated: (ClaudioTask) -> Void = { _ in }
 
     var body: some View {
