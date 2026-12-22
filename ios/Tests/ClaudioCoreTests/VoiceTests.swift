@@ -42,6 +42,17 @@ import ClaudioCore
     #expect(VoiceReturnKey.action(state: .stopped, text: "", shift: true) == .insertNewline)
 }
 
+@Test func commandReturnOnlyEverSends() {
+    #expect(VoiceReturnKey.action(state: .recording, text: "fix the login", command: true) == .finishAndSend)
+    #expect(VoiceReturnKey.action(state: .stopped, text: " fix the login ", command: true) == .send)
+    #expect(VoiceReturnKey.action(state: .stopped, text: "fix the login", shift: true, command: true) == .send)
+    #expect(VoiceReturnKey.action(state: .recording, text: "", command: true) == .ignore)
+    #expect(VoiceReturnKey.action(state: .stopped, text: " \n ", command: true) == .ignore)
+    #expect(VoiceReturnKey.action(state: .stopped, text: String(repeating: "a", count: 4001), command: true) == .ignore)
+    #expect(VoiceReturnKey.action(state: .unavailable, text: "fix the login", command: true) == .ignore)
+    #expect(VoiceReturnKey.action(state: .unavailable, text: "", shift: true, command: true) == .ignore)
+}
+
 @Test func typedReturnFindsOneInsertedLineBreak() {
     #expect(VoiceReturnKey.typedReturn(old: "fix it", new: "fix it\n") == "fix it")
     #expect(VoiceReturnKey.typedReturn(old: "fix it", new: "fix\n it") == "fix it")

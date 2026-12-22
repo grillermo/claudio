@@ -56,6 +56,7 @@ struct VoiceTaskSheet: View {
                 bottom
             }
             .padding()
+            .background { commandReturnShortcut }
             .navigationTitle("New Task")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -128,10 +129,14 @@ struct VoiceTaskSheet: View {
             .onChange(of: dictation.text) { _, live in
                 if dictation.isRecording { text = live }
             }
-            // A hardware keyboard's Return sends; Shift+Return types a line break and
-            // Cmd+Return is left to the Send button's shortcut.
+            // A hardware keyboard's Return sends and Shift+Return types a line break. Cmd+Return
+            // is taken here too, since the focused field can keep it from the sheet's shortcut;
+            // both run commandReturn, which does nothing once a send has started.
             .onKeyPress(.return, phases: .down) { press in
-                if press.modifiers.contains(.command) { return .ignored }
+                if press.modifiers.contains(.command) {
+                    commandReturn()
+                    return .handled
+                }
                 if press.modifiers.contains(.shift) {
                     allowNewline = true
                     return .ignored
@@ -289,6 +294,41 @@ struct VoiceTaskSheet: View {
         return true
     }
 
+    /// Where the sheet is, as far as Cmd+Return cares: it sends from every phase that has text
+    /// to send, including the ones where plain Return types a line break.
+    private var commandState: VoiceReturnKey.State {
+        switch phase {
+        case .recording: .recording
+        case .paused, .recordError, .chooseApp, .failed: .stopped
+        default: .unavailable
+        }
+    }
+
+    private var commandAction: VoiceReturnKey.Action {
+        VoiceReturnKey.action(state: commandState, text: text, command: true)
+    }
+
+    /// Cmd+Return: the Send button's path in every phase (Retry's after a failed create).
+    private func commandReturn() {
+        switch commandAction {
+        case .finishAndSend: send()
+        case .send:
+            if case .failed = phase { retry() } else { sendText() }
+        case .ignore, .insertNewline: break
+        }
+    }
+
+    /// The sheet's one Cmd+Return shortcut, on an invisible button so it is there whatever bar
+    /// is showing. The bars' Send buttons carry no shortcut of their own.
+    private var commandReturnShortcut: some View {
+        Button("Send", action: commandReturn)
+            .keyboardShortcut(.return, modifiers: .command)
+            .disabled(commandAction == .ignore)
+            .opacity(0)
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+    }
+
     @ViewBuilder
     private var content: some View {
         switch phase {
@@ -328,15 +368,12 @@ struct VoiceTaskSheet: View {
         case .failed:
             HStack {
                 recordAgainButton
-                Button("Retry") {
-                    if let app = lastApp { Task { await create(app: app) } }
-                }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.return, modifiers: .command)
+                Button("Retry", action: retry)
+                    .buttonStyle(.borderedProminent)
             }
         case .recordError:
             HStack {
-                recordAgainButton.keyboardShortcut(.return, modifiers: .command)
+                recordAgainButton
                 if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Button("Send Text", action: sendText)
                         .buttonStyle(.borderedProminent)
@@ -456,6 +493,14 @@ struct VoiceTaskSheet: View {
         if phase == .paused, !VoiceListening.canSend(.paused, text: text) { return }
         phase = .picking
         Task { await submit(text) }
+    }
+
+    /// Creates the task again in the app that failed. The phase moves on at once, so a second
+    /// tap or Cmd+Return can't queue it twice.
+    private func retry() {
+        guard case .failed = phase, let app = lastApp else { return }
+        phase = .creating(app: app)
+        Task { await create(app: app) }
     }
 
     private func submit(_ raw: String) async {
