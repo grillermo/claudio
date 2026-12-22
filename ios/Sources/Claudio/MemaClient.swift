@@ -55,40 +55,49 @@ struct MemaClient: Sendable {
         return MemaClient(baseURL: base, token: token)
     }
 
-    func transcribe(fileURL: URL, prompt: String?) async throws -> String {
-        let audio = try Data(contentsOf: fileURL)
+    func transcribe(audio: Data, filename: String, prompt: String?) async throws -> String {
         let boundary = "claudio-\(UUID().uuidString)"
         var req = URLRequest(url: Mema.transcribeURL(baseURL), timeoutInterval: 120)
         req.httpMethod = "POST"
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        let body = Mema.multipartBody(boundary: boundary, audio: audio, filename: fileURL.lastPathComponent, prompt: prompt)
+        let body = Mema.multipartBody(boundary: boundary, audio: audio, filename: filename, prompt: prompt)
         let (data, response) = try await URLSession.shared.upload(for: req, from: body)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         return try Mema.transcript(status: status, data: data).get()
     }
 
-    /// The model mema transcribes with, for Settings' Test Connection.
-    func model() async throws -> String {
+    /// mema's /v1/health: the model it transcribes with and whether it can stream.
+    func health() async throws -> Mema.Health {
         var req = URLRequest(url: Mema.healthURL(baseURL), timeoutInterval: 10)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await URLSession.shared.data(for: req)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         switch status {
         case 200..<300:
-            struct Health: Decodable { var model: String? }
-            return (try? JSONDecoder().decode(Health.self, from: data))?.model ?? "mema"
+            guard let health = try? JSONDecoder().decode(Mema.Health.self, from: data) else {
+                throw Mema.Failure.badResponse
+            }
+            return health
         case 401, 403: throw Mema.Failure.unauthorized
         default: throw Mema.Failure.unavailable(status)
         }
     }
+
+    /// The model mema transcribes with, for Settings' Test Connection.
+    func model() async throws -> String {
+        let health = try await health()
+        let name = health.model ?? "mema"
+        return health.defaultModelStreams ? "\(name), live" : name
+    }
 }
 
-/// Turns a finished recording into text with mema, then deletes it.
+/// Uploads a whole recording to mema, for when the live stream could not give the text.
 enum VoiceTranscriber {
-    static func transcribe(_ fileURL: URL, vocabulary: [String]) async throws -> String {
-        defer { try? FileManager.default.removeItem(at: fileURL) }
+    static func transcribe(samples: [Float], prompt: String?) async throws -> String {
+        guard !samples.isEmpty else { throw Mema.Failure.noSpeech }
         let client = try MemaClient.configured()
-        return try await client.transcribe(fileURL: fileURL, prompt: Mema.vocabularyPrompt(apps: vocabulary))
+        let wav = PCM16Encoding.wav(samples, sampleRate: VoiceRecorder.sampleRate)
+        return try await client.transcribe(audio: wav, filename: "claudio-voice.wav", prompt: prompt)
     }
 }
