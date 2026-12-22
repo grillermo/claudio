@@ -331,3 +331,73 @@ echo claude-task-42
 		})
 	}
 }
+
+func TestMergeTaskModels(t *testing.T) {
+	base := TaskModels{Plan: "opus", PlanEffort: "medium", Execute: "sonnet", ExecuteEffort: "low"}
+	got := mergeTaskModels(base, model.ModelSettings{
+		PlanModel:     "claude-opus-4-6",
+		ExecuteEffort: "high",
+	})
+	want := TaskModels{Plan: "claude-opus-4-6", PlanEffort: "medium", Execute: "sonnet", ExecuteEffort: "high"}
+	if got != want {
+		t.Fatalf("mergeTaskModels = %+v, want %+v", got, want)
+	}
+	if same := mergeTaskModels(base, model.ModelSettings{}); same != base {
+		t.Fatalf("empty overrides changed base: %+v", same)
+	}
+}
+
+func TestLaunchClautonUsesDBOverridesAndFallsBackOnError(t *testing.T) {
+	st, ts := newTestAPI(t)
+	strPtr := func(s string) *string { return &s }
+	if _, err := st.SetSettings(model.UpdateModelSettingsRequest{
+		PlanModel:  strPtr("claude-opus-4-6"),
+		PlanEffort: strPtr("high"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	bin := t.TempDir()
+	clauton := writeScript(t, filepath.Join(bin, "clauton"), `dir=$(dirname "$0")
+printf '%s\0' "$@" > "$dir/args"
+echo claude-task-7
+`)
+	r := &Runner{
+		Client:     NewClient(ts.URL, ts.Client()),
+		AgentCmd:   AgentCmdClauto,
+		ClautonBin: clauton,
+		TaskModels: TaskModels{Plan: DefaultPlanModel, Execute: DefaultExecuteModel},
+	}
+	r.init()
+
+	// Plan task picks up DB plan_model and plan_effort.
+	if _, err := r.launchTask(context.Background(), t.TempDir(), "claudio/task-7", 7, model.TaskKindPlan, "plan it"); err != nil {
+		t.Fatalf("launchTask plan: %v", err)
+	}
+	got := readNUL(t, filepath.Join(bin, "args"))
+	want := []string{"--unattended", "--detached", "-e", "CLAUDIO_TASK_ID=7", "--model", "claude-opus-4-6", "--effort", "high", "--", "plan it"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("clauton plan args = %q, want %q", got, want)
+	}
+
+	// Execute task has empty DB overrides -> falls back to runner flags (sonnet, no --effort).
+	if _, err := r.launchTask(context.Background(), t.TempDir(), "claudio/task-8", 8, model.TaskKindExecute, "exec it"); err != nil {
+		t.Fatalf("launchTask execute: %v", err)
+	}
+	got = readNUL(t, filepath.Join(bin, "args"))
+	want = []string{"--unattended", "--detached", "-e", "CLAUDIO_TASK_ID=8", "--model", "sonnet", "--", "exec it"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("clauton execute args = %q, want %q", got, want)
+	}
+
+	// Server down -> fetch fails -> falls back to runner flags (opus, no --effort).
+	ts.Close()
+	if _, err := r.launchTask(context.Background(), t.TempDir(), "claudio/task-9", 9, model.TaskKindPlan, "plan offline"); err != nil {
+		t.Fatalf("launchTask offline: %v", err)
+	}
+	got = readNUL(t, filepath.Join(bin, "args"))
+	want = []string{"--unattended", "--detached", "-e", "CLAUDIO_TASK_ID=9", "--model", "opus", "--", "plan offline"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("clauton offline args = %q, want %q", got, want)
+	}
+}

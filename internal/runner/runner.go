@@ -2,6 +2,7 @@ package runner
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -22,24 +23,45 @@ const (
 	DefaultExecuteModel = "sonnet"
 )
 
-// TaskModels configures per-task-kind Claude model overrides for clauton.
+// TaskModels configures per-task-kind Claude model and effort overrides for clauton.
 // An empty field disables the override for that kind (falling back to clauton's default).
+// clauton forwards unknown flags directly to claude, which supports --effort <level>
+// (low, medium, high, xhigh, max) per `claude --help`.
 type TaskModels struct {
-	Plan    string
-	Execute string
+	Plan          string
+	PlanEffort    string
+	Execute       string
+	ExecuteEffort string
+}
+
+// mergeTaskModels applies non-empty DB overrides on top of the runner's flag/env defaults.
+func mergeTaskModels(base TaskModels, overrides model.ModelSettings) TaskModels {
+	return TaskModels{
+		Plan:          cmp.Or(overrides.PlanModel, base.Plan),
+		PlanEffort:    cmp.Or(overrides.PlanEffort, base.PlanEffort),
+		Execute:       cmp.Or(overrides.ExecuteModel, base.Execute),
+		ExecuteEffort: cmp.Or(overrides.ExecuteEffort, base.ExecuteEffort),
+	}
+}
+
+// claudeConfigForKind returns the Claude --model and --effort values to pass to clauton
+// for a task of the given kind, or "" to omit each flag.
+func claudeConfigForKind(kind string, cfg TaskModels) (mdl, effort string) {
+	switch kind {
+	case model.TaskKindPlan:
+		return cfg.Plan, cfg.PlanEffort
+	case model.TaskKindExecute:
+		return cfg.Execute, cfg.ExecuteEffort
+	default:
+		return "", ""
+	}
 }
 
 // modelForKind returns the Claude model to pass to clauton for a task of the given kind,
 // or "" to use clauton's default.
 func modelForKind(kind string, cfg TaskModels) string {
-	switch kind {
-	case model.TaskKindPlan:
-		return cfg.Plan
-	case model.TaskKindExecute:
-		return cfg.Execute
-	default:
-		return ""
-	}
+	mdl, _ := claudeConfigForKind(kind, cfg)
+	return mdl
 }
 
 // Runner polls claudio-server and executes orchestrate, run, and merge jobs.
@@ -308,15 +330,28 @@ func launchPrompt(ctx context.Context, worktreePath string, taskID int64, prompt
 
 // launchTask starts the task's agent in its own tmux session and returns the session name.
 func (r *Runner) launchTask(ctx context.Context, worktreePath, branch string, taskID int64, taskKind, prompt string) (string, error) {
+	var overrides model.ModelSettings
+	if r.Client != nil {
+		s, err := r.Client.ModelSettings(ctx)
+		if err != nil {
+			log.Printf("task #%d: fetch model settings failed (falling back to runner flags): %v", taskID, err)
+		} else {
+			overrides = s
+		}
+	}
 	agent := r.pickAgent(ctx)
 	log.Printf("task #%d: launching on %s", taskID, agent)
 	if agent == AgentCmdAgy {
-		return r.launchAgy(ctx, worktreePath, branch, taskID, taskKind, prompt)
+		return r.launchAgyWithSettings(ctx, worktreePath, branch, taskID, taskKind, prompt, overrides)
 	}
-	return r.launchClauton(ctx, worktreePath, taskID, taskKind, prompt)
+	return r.launchClautonWithSettings(ctx, worktreePath, taskID, taskKind, prompt, overrides)
 }
 
 func (r *Runner) launchClauton(ctx context.Context, worktreePath string, taskID int64, taskKind, prompt string) (string, error) {
+	return r.launchClautonWithSettings(ctx, worktreePath, taskID, taskKind, prompt, model.ModelSettings{})
+}
+
+func (r *Runner) launchClautonWithSettings(ctx context.Context, worktreePath string, taskID int64, taskKind, prompt string, overrides model.ModelSettings) (string, error) {
 	arg, err := launchPrompt(ctx, worktreePath, taskID, prompt)
 	if err != nil {
 		return "", err
@@ -325,8 +360,13 @@ func (r *Runner) launchClauton(ctx context.Context, worktreePath string, taskID 
 		"--unattended", "--detached",
 		"-e", fmt.Sprintf("CLAUDIO_TASK_ID=%d", taskID),
 	}
-	if mdl := modelForKind(taskKind, r.TaskModels); mdl != "" {
+	effective := mergeTaskModels(r.TaskModels, overrides)
+	mdl, effort := claudeConfigForKind(taskKind, effective)
+	if mdl != "" {
 		args = append(args, "--model", mdl)
+	}
+	if effort != "" {
+		args = append(args, "--effort", effort)
 	}
 	args = append(args, "--", arg)
 	cmd := exec.CommandContext(ctx, r.ClautonBin, args...)

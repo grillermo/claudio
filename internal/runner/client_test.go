@@ -28,6 +28,8 @@ func TestClientEndpoints(t *testing.T) {
 			json.NewEncoder(w).Encode(model.Task{ID: 3, Status: "running"})
 		case "/api/tasks/3/merged":
 			json.NewEncoder(w).Encode(model.Task{ID: 3, Status: "done"})
+		case "/api/settings/models":
+			json.NewEncoder(w).Encode(model.ModelSettings{PlanModel: "opus", AgyPlanEffort: "high"})
 		default:
 			w.WriteHeader(404)
 		}
@@ -59,5 +61,9 @@ func TestClientEndpoints(t *testing.T) {
 	merged, err := c.MarkMerged(ctx, 3, model.MergedRequest{OK: true})
 	if err != nil || merged.Status != "done" {
 		t.Fatalf("MarkMerged: %+v %v", merged, err)
+	}
+	settings, err := c.ModelSettings(ctx)
+	if err != nil || settings.PlanModel != "opus" || settings.AgyPlanEffort != "high" {
+		t.Fatalf("ModelSettings: %+v %v", settings, err)
 	}
 }

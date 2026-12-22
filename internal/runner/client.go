@@ -78,6 +78,19 @@ func (c *Client) ClaimTask(ctx context.Context, id int64, req model.ClaimRequest
 	return out, err
 }
 
+// settingsFetchTimeout bounds the pre-launch GET /api/settings/models fetch so a slow
+// or unreachable server never stalls a task launch.
+const settingsFetchTimeout = 3 * time.Second
+
+// ModelSettings fetches the server's configurable model/effort overrides with a short timeout.
+func (c *Client) ModelSettings(ctx context.Context) (model.ModelSettings, error) {
+	sctx, cancel := context.WithTimeout(ctx, settingsFetchTimeout)
+	defer cancel()
+	var out model.ModelSettings
+	err := c.doJSON(sctx, http.MethodGet, "/api/settings/models", nil, &out)
+	return out, err
+}
+
 func (c *Client) MarkMerged(ctx context.Context, id int64, req model.MergedRequest) (model.Task, error) {
 	var out model.Task
 	err := c.doJSON(ctx, http.MethodPost, fmt.Sprintf("/api/tasks/%d/merged", id), req, &out)
