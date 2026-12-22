@@ -160,6 +160,12 @@ public enum TaskDetails {
         (graph?.edges ?? []).filter { $0.toKind == "task" && $0.toId == id && !$0.isAskedBy }
     }
 
+    /// The task a dependency row opens: the edge's source when it is a task with a known id.
+    /// Question dependencies (and edges without an id) open nothing.
+    public static func dependencyTaskID(for edge: GraphEdge) -> Int64? {
+        edge.fromKind == "task" && edge.fromId > 0 ? edge.fromId : nil
+    }
+
     /// Deleting a task whose agent is live also stops it: the runner kills its tmux session.
     public static func deleteStopsAgent(_ task: ClaudioTask) -> Bool {
         !(task.tmuxSession ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && task.status != "done"

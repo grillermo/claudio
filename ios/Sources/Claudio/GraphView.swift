@@ -173,6 +173,8 @@ struct GraphView: View {
                     selectedTask = nil
                 },
                 onStartConnect: { taskID in
+                    // From a dependency pushed inside the sheet, dismiss() only pops it.
+                    selectedTask = nil
                     connectingForTaskID = taskID
                 }
             )

@@ -337,32 +337,25 @@ struct TaskDetailsView: View {
                     .foregroundStyle(.secondary)
             } else {
                 ForEach(edges, id: \.edgeKey) { edge in
-                    HStack(alignment: .top, spacing: 8) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(graphNodeLabel(for: nodesByKey[edge.fromKey], kind: edge.fromKind, id: edge.fromId))
-                                .font(.subheadline.weight(.medium))
-                            HStack(spacing: 6) {
-                                StatusPill(text: edge.source, color: edge.isOrchestrator ? .purple : .blue)
-                                if let reason = edge.reason, !reason.isEmpty {
-                                    Text(reason)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
+                    if let dependencyID = TaskDetails.dependencyTaskID(for: edge) {
+                        // The same screen pushed on whichever stack shows this one (Inbox,
+                        // Completed or the graph sheet), so Back returns to this task.
+                        NavigationLink {
+                            TaskDetailsView(
+                                taskID: dependencyID,
+                                context: context,
+                                app: task.app,
+                                onShowInGraph: onShowInGraph,
+                                onFollowUpCreated: onFollowUpCreated,
+                                onDelete: onDelete,
+                                onStartConnect: onStartConnect
+                            )
+                        } label: {
+                            dependencyRow(edge, nodesByKey: nodesByKey, app: task.app)
                         }
-                        Spacer(minLength: 4)
-                        if let edgeID = edge.id {
-                            Button("Remove", role: .destructive) {
-                                Task {
-                                    await runAction { try await store.deleteDependency(edgeID, app: task.app) }
-                                }
-                            }
-                            .buttonStyle(.borderless)
-                            .font(.caption.weight(.medium))
-                            .disabled(busy)
-                        }
+                    } else {
+                        dependencyRow(edge, nodesByKey: nodesByKey, app: task.app)
                     }
-                    .padding(.vertical, 2)
                 }
             }
             if showsDependsOn {
@@ -377,6 +370,37 @@ struct TaskDetailsView: View {
                 .disabled(busy)
             }
         }
+    }
+
+    /// A dependency's label, source and reason, with Remove as its own borderless button so a
+    /// tap on it never opens the row's task.
+    private func dependencyRow(_ edge: GraphEdge, nodesByKey: [String: GraphNode], app: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(graphNodeLabel(for: nodesByKey[edge.fromKey], kind: edge.fromKind, id: edge.fromId))
+                    .font(.subheadline.weight(.medium))
+                HStack(spacing: 6) {
+                    StatusPill(text: edge.source, color: edge.isOrchestrator ? .purple : .blue)
+                    if let reason = edge.reason, !reason.isEmpty {
+                        Text(reason)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            Spacer(minLength: 4)
+            if let edgeID = edge.id {
+                Button("Remove", role: .destructive) {
+                    Task {
+                        await runAction { try await store.deleteDependency(edgeID, app: app) }
+                    }
+                }
+                .buttonStyle(.borderless)
+                .font(.caption.weight(.medium))
+                .disabled(busy)
+            }
+        }
+        .padding(.vertical, 2)
     }
 
     private func deleteSection(for task: ClaudioTask) -> some View {

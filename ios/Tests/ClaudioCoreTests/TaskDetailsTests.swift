@@ -160,3 +160,12 @@ private func question(id: Int64, taskId: Int64?, status: String = "open") -> Que
     #expect(!TaskDetails.deleteStopsAgent(task(status: "done", tmux: "claudio-1")))
     #expect(!TaskDetails.deleteStopsAgent(task(status: "queued")))
 }
+
+@Test func onlyTaskDependenciesWithAKnownIDOpenATask() {
+    let onTask = GraphEdge(id: 1, fromKind: "task", fromId: 2, toKind: "task", toId: 1, source: "user")
+    let onQuestion = GraphEdge(id: 2, fromKind: "question", fromId: 9, toKind: "task", toId: 1, source: "user")
+    let unknownID = GraphEdge(id: nil, fromKind: "task", fromId: 0, toKind: "task", toId: 1, source: "orchestrator")
+    #expect(TaskDetails.dependencyTaskID(for: onTask) == 2)
+    #expect(TaskDetails.dependencyTaskID(for: onQuestion) == nil)
+    #expect(TaskDetails.dependencyTaskID(for: unknownID) == nil)
+}
