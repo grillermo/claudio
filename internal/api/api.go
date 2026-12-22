@@ -36,7 +36,8 @@ type Server struct {
 	Notifier Notifier
 	// MaxWait caps one long-poll on /api/wait.
 	MaxWait time.Duration
-	// MaxAgents caps running agents: task sessions plus the orchestrator. 0 means DefaultMaxAgents.
+	// MaxAgents is CLAUDIO_MAX_AGENTS, the cap on running agents (task sessions plus the
+	// orchestrator) when the max_agents setting is unset. 0 means DefaultMaxAgents.
 	MaxAgents int
 	// OrchestrateLease is how long a claimed orchestrate job stays claimed. 0 means DefaultOrchestrateLease.
 	OrchestrateLease time.Duration
@@ -83,6 +84,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/runner/next", s.runnerNext)
 	mux.HandleFunc("GET /api/orchestrate/jobs", s.listOrchestrateJobs)
 	mux.HandleFunc("POST /api/orchestrate/jobs/{id}/retry", s.retryOrchestrateJob)
+	mux.HandleFunc("GET /api/settings/agents", s.getAgentSettings)
+	mux.HandleFunc("PUT /api/settings/agents", s.updateAgentSettings)
 	mux.HandleFunc("GET /api/settings/models", s.getModelSettings)
 	mux.HandleFunc("PUT /api/settings/models", s.updateModelSettings)
 	mux.HandleFunc("GET /api/settings/models/available", s.getAvailableModels)

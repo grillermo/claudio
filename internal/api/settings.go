@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"strconv"
 
 	"claudio/internal/model"
 	"claudio/internal/store"
@@ -91,5 +92,49 @@ func (s *Server) postModelWarning(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Hub.Publish(model.Event{Type: "settings.updated", AvailableModels: &out})
+	writeJSON(w, 200, out)
+}
+
+// getAgentSettings: GET /api/settings/agents returns the max_agents setting (0 when unset),
+// the effective cap and where it comes from.
+func (s *Server) getAgentSettings(w http.ResponseWriter, r *http.Request) {
+	out, err := s.agentSettings()
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
+// updateAgentSettings: PUT /api/settings/agents sets max_agents (0 clears it back to
+// CLAUDIO_MAX_AGENTS or the default), publishes settings.updated and returns the new state.
+// The next /api/runner/next uses the new cap.
+func (s *Server) updateAgentSettings(w http.ResponseWriter, r *http.Request) {
+	var req model.UpdateAgentSettingsRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.MaxAgents == nil {
+		writeErr(w, 422, "max_agents is required (0 clears it)")
+		return
+	}
+	v := ""
+	if *req.MaxAgents != 0 {
+		v = strconv.Itoa(*req.MaxAgents)
+	}
+	if _, err := s.Store.SetMaxAgents(v); errors.Is(err, store.ErrInvalidSetting) {
+		writeErr(w, 422, err.Error())
+		return
+	} else if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	out, err := s.agentSettings()
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	s.Hub.Publish(model.Event{Type: "settings.updated", AgentSettings: &out})
+	// A higher cap may free a slot for a waiting runner; Publish wakes its long poll.
 	writeJSON(w, 200, out)
 }
