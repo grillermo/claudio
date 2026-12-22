@@ -26,25 +26,34 @@ public struct InboxTaskGroup: Identifiable, Hashable, Sendable {
     public var app: String { task?.app ?? questions.first?.app ?? "" }
 }
 
-/// The Next segment's sections: tasks with open questions, questions with no task, then
-/// draft tasks (not yet approved or queued) that have no open question.
+/// The Next segment's sections: tasks with open questions, questions with no task, running
+/// (and completing) tasks, then draft tasks (not yet approved or queued) that have no open
+/// question.
 public struct InboxSections: Hashable, Sendable {
     public var taskGroups: [InboxTaskGroup]
     public var taskless: [Question]
+    public var running: [ClaudioTask]
     public var drafts: [ClaudioTask]
 
-    public init(taskGroups: [InboxTaskGroup], taskless: [Question], drafts: [ClaudioTask] = []) {
+    public init(
+        taskGroups: [InboxTaskGroup],
+        taskless: [Question],
+        running: [ClaudioTask] = [],
+        drafts: [ClaudioTask] = []
+    ) {
         self.taskGroups = taskGroups
         self.taskless = taskless
+        self.running = running
         self.drafts = drafts
     }
 
-    public var isEmpty: Bool { taskGroups.isEmpty && taskless.isEmpty && drafts.isEmpty }
+    public var isEmpty: Bool { taskGroups.isEmpty && taskless.isEmpty && running.isEmpty && drafts.isEmpty }
 
     /// Groups the open questions by task_id. Answered questions are dropped, so a task with
     /// no open question gets no group. Groups are ordered by their oldest open question, and
-    /// questions inside each group and in the taskless list by id. Draft tasks without an open
-    /// question follow, picked by NextDraftTasks.select.
+    /// questions inside each group and in the taskless list by id. Running (and completing)
+    /// tasks without an open question follow (picked by NextRunningTasks.select), then draft
+    /// tasks without an open question (picked by NextDraftTasks.select).
     public static func group(open: [Question], tasks: [ClaudioTask]) -> InboxSections {
         let byId = Dictionary(tasks.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         var buckets: [Int64: [Question]] = [:]
@@ -60,11 +69,35 @@ public struct InboxSections: Hashable, Sendable {
             InboxTaskGroup(taskId: tid, task: byId[tid], questions: qs.sorted { $0.id < $1.id })
         }
         .sorted { ($0.questions.first?.id ?? 0) < ($1.questions.first?.id ?? 0) }
+        let groupedTaskIds = Set(groups.map(\.taskId))
         return InboxSections(
             taskGroups: groups,
             taskless: taskless.sorted { $0.id < $1.id },
-            drafts: NextDraftTasks.select(from: tasks, excluding: Set(groups.map(\.taskId)))
+            running: NextRunningTasks.select(from: tasks, excluding: groupedTaskIds),
+            drafts: NextDraftTasks.select(from: tasks, excluding: groupedTaskIds)
         )
+    }
+}
+
+/// Selects the running and completing tasks listed in the Next segment's Running section.
+public enum NextRunningTasks {
+    /// Returns tasks whose status is "running" or "completing", deduped by id, excluding any
+    /// id in `excluding` (tasks already listed under their open questions), oldest started first
+    /// (falling back to createdAt when startedAt is nil, and by id on ties).
+    public static func select(from tasks: [ClaudioTask], excluding: Set<Int64> = []) -> [ClaudioTask] {
+        var seen = Set<Int64>()
+        return tasks
+            .filter {
+                ($0.status == "running" || $0.status == "completing")
+                    && !excluding.contains($0.id)
+                    && seen.insert($0.id).inserted
+            }
+            .sorted { lhs, rhs in
+                let lDate = lhs.startedAt ?? lhs.createdAt
+                let rDate = rhs.startedAt ?? rhs.createdAt
+                if lDate != rDate { return lDate < rDate }
+                return lhs.id < rhs.id
+            }
     }
 }
 
@@ -117,7 +150,7 @@ public enum RecentlyCompletedTasks {
 public enum InboxRoute: Hashable, Sendable {
     case task(Int64)
     case question(Question)
-    /// A task's details screen, opened from a draft row in the Next segment.
+    /// A task's details screen, opened from a running or draft row in the Next segment.
     case taskDetail(Int64)
 
     /// The path that opens a question: through its task's screen when it has a task.
@@ -147,8 +180,8 @@ public enum AppTab: Hashable, Sendable, CaseIterable {
     }
 }
 
-/// The Inbox screen's two soft tabs: what needs you next (open questions grouped by task, and
-/// draft tasks) and answered questions.
+/// The Inbox screen's two soft tabs: what needs you next (open questions grouped by task,
+/// running tasks, and draft tasks) and answered questions.
 public enum InboxSegment: String, CaseIterable, Hashable, Sendable, Identifiable {
     case next
     case answered
