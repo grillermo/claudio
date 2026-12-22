@@ -202,3 +202,38 @@ func TestRunStartsTheReaper(t *testing.T) {
 	}
 	t.Fatal("the reaper never flagged the gone session")
 }
+
+func TestStepKillsSessionOfDeletedTask(t *testing.T) {
+	st, ts := newTestAPI(t)
+	task := runningTask(t, st, "claude-doomed")
+	other := runningTask(t, st, "claude-other")
+	if _, err := st.DeleteTask(task.ID); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(t.TempDir(), "tmux.log")
+	fakeTmux := filepath.Join(t.TempDir(), "tmux")
+	if err := os.WriteFile(fakeTmux, []byte("#!/bin/sh\necho \"$@\" >> "+log+"\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	r := &Runner{
+		Client:       NewClient(ts.URL, ts.Client()),
+		Machine:      "pc",
+		TmuxBin:      fakeTmux,
+		PollTimeoutS: 1,
+		active:       map[int64]string{task.ID: "claude-doomed", other.ID: "claude-other"},
+	}
+	if err := r.Step(context.Background()); err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	got, _ := os.ReadFile(log)
+	if strings.TrimSpace(string(got)) != "kill-session -t =claude-doomed" {
+		t.Fatalf("want only the deleted task's session killed, tmux got %q", got)
+	}
+	if r.ActiveSlots() != 1 {
+		t.Fatalf("want the deleted task's slot freed, got %d active", r.ActiveSlots())
+	}
+	// Taken once: another runner on another machine, or the next poll, finds nothing to kill.
+	if k, err := st.NextSessionKill("pc"); err != nil || k != nil {
+		t.Fatalf("want the kill consumed, got %+v, %v", k, err)
+	}
+}

@@ -50,6 +50,15 @@ CREATE TABLE IF NOT EXISTS task_dependencies (
 );
 CREATE INDEX IF NOT EXISTS task_deps_task ON task_dependencies(task_id);
 
+-- A tmux session a runner must kill: the session of a task deleted while its agent was live.
+CREATE TABLE IF NOT EXISTS session_kills (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	task_id INTEGER NOT NULL,
+	runner_machine TEXT NOT NULL,
+	tmux_session TEXT NOT NULL,
+	created_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS orchestrate_jobs (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	app TEXT NOT NULL,
@@ -482,10 +491,41 @@ func (s *Store) DeleteTask(id int64) (model.Task, error) {
 	if _, err := tx.Exec(`DELETE FROM tasks WHERE id=?`, id); err != nil {
 		return model.Task{}, err
 	}
+	// A deleted task's agent must stop: queue its session for the runner that owns it. A done
+	// task's session was killed by its merge, and one never claimed has none.
+	if task.TmuxSession != "" && task.RunnerMachine != "" && task.Status != model.TaskStatusDone {
+		if _, err := tx.Exec(`INSERT INTO session_kills(task_id, runner_machine, tmux_session, created_at) VALUES(?,?,?,?)`,
+			id, task.RunnerMachine, task.TmuxSession, s.Now().UnixMilli()); err != nil {
+			return model.Task{}, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return model.Task{}, err
 	}
 	return task, nil
+}
+
+// NextSessionKill takes the oldest session queued for runner to kill, or returns nil when
+// there is none. Taking it removes it: killing a tmux session either works or finds it gone.
+func (s *Store) NextSessionKill(runner string) (*model.SessionKill, error) {
+	var k model.SessionKill
+	err := s.inTx(func(tx *Store) error {
+		err := tx.db.QueryRow(`SELECT id, task_id, runner_machine, tmux_session FROM session_kills
+			WHERE runner_machine=? ORDER BY id ASC LIMIT 1`, runner).
+			Scan(&k.ID, &k.TaskID, &k.RunnerMachine, &k.TmuxSession)
+		if err != nil {
+			return err
+		}
+		_, err = tx.db.Exec(`DELETE FROM session_kills WHERE id=?`, k.ID)
+		return err
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &k, nil
 }
 
 // DeleteDependency removes one edge by id and returns it.

@@ -400,9 +400,18 @@ type MergedRequest struct {
 	Error string `json:"error,omitempty"`
 }
 
+// SessionKill is a tmux session a runner must kill: its task was deleted while its agent ran.
+type SessionKill struct {
+	ID            int64  `json:"id"`
+	TaskID        int64  `json:"task_id"`
+	RunnerMachine string `json:"runner_machine"`
+	TmuxSession   string `json:"tmux_session"`
+}
+
 // RunnerWork is returned by GET /api/runner/next.
 type RunnerWork struct {
-	Kind           string          `json:"kind"` // "none", "orchestrate", "merge", "run"
+	Kind           string          `json:"kind"` // "none", "kill", "orchestrate", "merge", "run"
+	Kill           *SessionKill    `json:"kill,omitempty"`
 	OrchestrateJob *OrchestrateJob `json:"orchestrate_job,omitempty"`
 	Task           *Task           `json:"task,omitempty"`
 	UpstreamTasks  []Task          `json:"upstream_tasks,omitempty"`

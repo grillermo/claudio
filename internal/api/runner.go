@@ -33,13 +33,15 @@ func (s *Server) orchestrateLease() time.Duration {
 	return DefaultOrchestrateLease
 }
 
-// runnerNext long-polls until there is work for a runner. Priority: merge (never capped),
+// runnerNext long-polls until there is work for a runner. Priority: kill (a session of a
+// deleted task on this runner's machine), merge (never capped),
 // then orchestrate (when no job is claimed and a slot is free), then run (while under the
 // cap). ?can_run=0 still holds back run work, for runners that keep a cap of their own.
 // ?runner= names the runner that claims an orchestrate job.
 func (s *Server) runnerNext(w http.ResponseWriter, r *http.Request) {
 	canRun := r.URL.Query().Get("can_run") != "0"
 	runner := runnerName(r)
+	machine := strings.TrimSpace(r.URL.Query().Get("runner"))
 	timeout := s.MaxWait
 	if secs, err := strconv.Atoi(r.URL.Query().Get("timeout")); err == nil && secs > 0 && time.Duration(secs)*time.Second < timeout {
 		timeout = time.Duration(secs) * time.Second
@@ -47,6 +49,15 @@ func (s *Server) runnerNext(w http.ResponseWriter, r *http.Request) {
 	deadline := time.After(timeout)
 	for {
 		changed := s.Hub.Changed()
+		if machine != "" {
+			if k, err := s.Store.NextSessionKill(machine); err != nil {
+				writeErr(w, 500, err.Error())
+				return
+			} else if k != nil {
+				writeJSON(w, 200, model.RunnerWork{Kind: "kill", Kill: k})
+				return
+			}
+		}
 		if t, err := s.Store.NextCompletingTask(); err != nil {
 			writeErr(w, 500, err.Error())
 			return

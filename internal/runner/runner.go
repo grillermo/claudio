@@ -124,6 +124,12 @@ func (r *Runner) Step(ctx context.Context) error {
 	switch work.Kind {
 	case "none", "":
 		return nil
+	case "kill":
+		if work.Kill != nil {
+			log.Printf("task #%d deleted: killing tmux session %q", work.Kill.TaskID, work.Kill.TmuxSession)
+			r.tmuxKillSession(ctx, work.Kill.TmuxSession)
+			r.freeSlot(work.Kill.TaskID)
+		}
 	case "merge":
 		if work.Task != nil {
 			return r.handleMerge(ctx, *work.Task)

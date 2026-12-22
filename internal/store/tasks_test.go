@@ -464,3 +464,35 @@ func TestAppGraphListsItsProjects(t *testing.T) {
 		t.Fatalf("nodes: %+v", g.Nodes)
 	}
 }
+
+func TestDeleteTaskQueuesSessionKillOnlyForLiveSessions(t *testing.T) {
+	s, _ := newStore(t)
+	draft, _ := s.CreateTask(model.CreateTaskRequest{App: "claudio", Title: "D", Prompt: "d"})
+	run, _ := s.CreateTask(model.CreateTaskRequest{App: "claudio", Title: "R", Prompt: "r"})
+	q := model.TaskStatusQueued
+	if _, err := s.UpdateTask(run.ID, model.UpdateTaskRequest{Status: &q}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClaimTask(run.ID, model.ClaimRequest{RunnerMachine: "pc", TmuxSession: "claude-r"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DeleteTask(draft.ID); err != nil {
+		t.Fatal(err)
+	}
+	if k, err := s.NextSessionKill("pc"); err != nil || k != nil {
+		t.Fatalf("a draft has no session to kill, got %+v, %v", k, err)
+	}
+	if _, err := s.DeleteTask(run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if k, err := s.NextSessionKill("mac"); err != nil || k != nil {
+		t.Fatalf("another machine must not get pc's kill, got %+v, %v", k, err)
+	}
+	k, err := s.NextSessionKill("pc")
+	if err != nil || k == nil || k.TaskID != run.ID || k.TmuxSession != "claude-r" {
+		t.Fatalf("want a kill of claude-r for task %d, got %+v, %v", run.ID, k, err)
+	}
+	if k, err := s.NextSessionKill("pc"); err != nil || k != nil {
+		t.Fatalf("want the kill taken once, got %+v, %v", k, err)
+	}
+}
