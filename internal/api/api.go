@@ -85,6 +85,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/orchestrate/jobs/{id}/retry", s.retryOrchestrateJob)
 	mux.HandleFunc("GET /api/settings/models", s.getModelSettings)
 	mux.HandleFunc("PUT /api/settings/models", s.updateModelSettings)
+	mux.HandleFunc("GET /api/settings/models/available", s.getAvailableModels)
+	mux.HandleFunc("POST /api/settings/models/available", s.postAvailableModels)
+	mux.HandleFunc("POST /api/settings/models/warning", s.postModelWarning)
 	mux.HandleFunc("GET /api/wait", s.wait)
 	mux.HandleFunc("GET /ws", s.ws)
 	return mux

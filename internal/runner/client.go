@@ -91,6 +91,20 @@ func (c *Client) ModelSettings(ctx context.Context) (model.ModelSettings, error)
 	return out, err
 }
 
+// PostAvailableModels publishes the model lists the runner discovered on this machine.
+func (c *Client) PostAvailableModels(ctx context.Context, lists model.AvailableModels) error {
+	sctx, cancel := context.WithTimeout(ctx, settingsFetchTimeout)
+	defer cancel()
+	return c.doJSON(sctx, http.MethodPost, "/api/settings/models/available", lists, nil)
+}
+
+// PostModelWarning records a configured model an agent rejected.
+func (c *Client) PostModelWarning(ctx context.Context, w model.ModelWarning) error {
+	sctx, cancel := context.WithTimeout(ctx, settingsFetchTimeout)
+	defer cancel()
+	return c.doJSON(sctx, http.MethodPost, "/api/settings/models/warning", w, nil)
+}
+
 func (c *Client) MarkMerged(ctx context.Context, id int64, req model.MergedRequest) (model.Task, error) {
 	var out model.Task
 	err := c.doJSON(ctx, http.MethodPost, fmt.Sprintf("/api/tasks/%d/merged", id), req, &out)

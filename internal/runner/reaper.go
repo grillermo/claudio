@@ -1,11 +1,13 @@
 package runner
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -91,10 +93,44 @@ func (r *Runner) stuckReason(ctx context.Context, t model.Task) (string, error) 
 		return "", nil
 	}
 	if idle := time.Since(last); idle >= r.IdleTimeout {
-		return fmt.Sprintf("tmux session %q idle for %s without calling complete_task",
-			t.TmuxSession, idle.Round(time.Minute)), nil
+		reason := fmt.Sprintf("tmux session %q idle for %s without calling complete_task",
+			t.TmuxSession, idle.Round(time.Minute))
+		if line := r.paneModelRejection(ctx, t.TmuxSession); line != "" {
+			reason += ": the agent rejected its model (" + line + ")"
+			agent := model.AgentClaude
+			if strings.HasPrefix(t.TmuxSession, "agy-") {
+				agent = model.AgentAgy
+			}
+			r.recordModelWarning(ctx, model.ModelWarning{
+				Agent: agent, Model: cmp.Or(rejectedModel(line), "unknown"), TaskID: t.ID,
+				Message: fmt.Sprintf("Task #%d stopped because %s rejected its model: %s. Pick another model in Settings.", t.ID, agent, line),
+			})
+		}
+		return reason, nil
 	}
 	return "", nil
+}
+
+// paneModelRejection returns the line of the session's pane that shows the agent rejecting
+// its model, or "" when there is none (or the pane cannot be read). A session that failed on
+// its model sits idle (agy's pane is kept open on exit), so the reaper finds it here.
+func (r *Runner) paneModelRejection(ctx context.Context, session string) string {
+	out, err := exec.CommandContext(ctx, r.TmuxBin, "capture-pane", "-p", "-t", "="+session, "-S", "-200").Output()
+	if err != nil || !IsModelRejection(string(out)) {
+		return ""
+	}
+	return firstRejectionLine(string(out))
+}
+
+var rejectedModelRe = regexp.MustCompile(`selected model \(([^)\s]+)\)|model "?([^"\s]+)"? is not recognized`)
+
+// rejectedModel pulls the model name out of a rejection line, or returns "".
+func rejectedModel(line string) string {
+	m := rejectedModelRe.FindStringSubmatch(line)
+	if m == nil {
+		return ""
+	}
+	return cmp.Or(m[1], m[2])
 }
 
 func (r *Runner) stillRunning(ctx context.Context, taskID int64) (bool, error) {
