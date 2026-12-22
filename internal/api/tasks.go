@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"claudio/internal/model"
@@ -41,7 +42,7 @@ const maxTaskPage = 200
 
 func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	if q.Has("limit") || q.Has("before") {
+	if q.Has("limit") || q.Has("before") || strings.TrimSpace(q.Get("q")) != "" {
 		s.listDoneTasksPage(w, r)
 		return
 	}
@@ -57,12 +58,14 @@ func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, ts)
 }
 
-// listDoneTasksPage serves GET /api/tasks?status=done&limit=N[&before=cursor] with a
-// model.TaskPage. Without limit and before, listTasks answers the plain list as before.
+// listDoneTasksPage serves GET /api/tasks?status=done&limit=N[&before=cursor][&q=query] with a
+// model.TaskPage. Without limit, before and q, listTasks answers the plain list as before.
+// With a non-blank q it is a fuzzy search ranked best first (store.SearchDoneTasks), and
+// before is a model.SearchCursor; a blank q pages newest first with a model.TaskCursor.
 func (s *Server) listDoneTasksPage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	if q.Get("status") != model.TaskStatusDone || q.Get("runner_machine") != "" {
-		writeErr(w, 400, "limit and before need status=done and no runner_machine")
+		writeErr(w, 400, "limit, before and q need status=done and no runner_machine")
 		return
 	}
 	limit, err := strconv.Atoi(q.Get("limit"))
@@ -74,6 +77,24 @@ func (s *Server) listDoneTasksPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	limit = min(limit, maxTaskPage)
+	if query := strings.TrimSpace(q.Get("q")); query != "" {
+		var after *model.SearchCursor
+		if b := q.Get("before"); b != "" {
+			c, err := model.ParseSearchCursor(b)
+			if err != nil {
+				writeErr(w, 400, err.Error())
+				return
+			}
+			after = &c
+		}
+		page, err := s.Store.SearchDoneTasks(query, limit, after)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		writeJSON(w, 200, page)
+		return
+	}
 	var before *model.TaskCursor
 	if b := q.Get("before"); b != "" {
 		c, err := model.ParseTaskCursor(b)

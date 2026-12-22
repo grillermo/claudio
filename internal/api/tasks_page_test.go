@@ -104,6 +104,11 @@ func TestListDoneTasksPageRejectsBadParameters(t *testing.T) {
 		"status=running&limit=2",
 		"limit=2",
 		"status=done&limit=2&runner_machine=pc",
+		"status=done&q=a&before=nope",
+		"status=done&q=a&before=" + url.QueryEscape("1:2"), // a done-list cursor with q
+		"status=done&limit=x&q=a",
+		"q=a",
+		"status=running&q=a",
 	} {
 		resp, err := http.Get(srv.URL + "/api/tasks?" + q)
 		if err != nil {
@@ -113,5 +118,87 @@ func TestListDoneTasksPageRejectsBadParameters(t *testing.T) {
 		if resp.StatusCode != 400 {
 			t.Fatalf("%s: want 400, got %d", q, resp.StatusCode)
 		}
+	}
+}
+
+func searchPage(t *testing.T, base, rawQuery string) model.TaskPage {
+	t.Helper()
+	resp, err := http.Get(base + "/api/tasks?" + rawQuery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("%s: want 200, got %d", rawQuery, resp.StatusCode)
+	}
+	var page model.TaskPage
+	if err := json.NewDecoder(resp.Body).Decode(&page); err != nil {
+		t.Fatal(err)
+	}
+	return page
+}
+
+func TestSearchDoneTasksEndpoint(t *testing.T) {
+	srv := newServer(t)
+	markDone(t, srv.URL, "Search box")
+	markDone(t, srv.URL, "Unrelated")
+	typo := markDone(t, srv.URL, "Seach results")
+	exact := markDone(t, srv.URL, "Search on pull down")
+	post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{App: "claudio", Title: "Search draft", Prompt: "go"}).Body.Close()
+
+	// Without limit: the default page size, ranked, done tasks only.
+	page := searchPage(t, srv.URL, "status=done&q=search")
+	if len(page.Tasks) != 3 || page.HasMore || page.Tasks[0].ID != exact.ID || page.Tasks[2].ID != typo.ID {
+		t.Fatalf("want 3 ranked matches with the typo last, got %+v", page)
+	}
+
+	// With limit: pages through a cursor with no repeats.
+	var got []int64
+	before := ""
+	for pages := 0; ; pages++ {
+		if pages > 5 {
+			t.Fatal("paging does not end")
+		}
+		q := "status=done&limit=1&q=" + url.QueryEscape("serch")
+		if before != "" {
+			q += "&before=" + url.QueryEscape(before)
+		}
+		page := searchPage(t, srv.URL, q)
+		for _, task := range page.Tasks {
+			got = append(got, task.ID)
+		}
+		if !page.HasMore {
+			break
+		}
+		before = page.NextCursor
+	}
+	if len(got) != 3 || got[0] == got[1] || got[1] == got[2] || got[0] == got[2] {
+		t.Fatalf("want 3 distinct matches over 3 pages, got %v", got)
+	}
+
+	// An id query puts that task first.
+	page = searchPage(t, srv.URL, "status=done&q="+url.QueryEscape(fmt.Sprintf("#%d", typo.ID)))
+	if len(page.Tasks) == 0 || page.Tasks[0].ID != typo.ID {
+		t.Fatalf("want task %d first, got %+v", typo.ID, page.Tasks)
+	}
+}
+
+func TestBlankSearchIsTheUsualList(t *testing.T) {
+	srv := newServer(t)
+	markDone(t, srv.URL, "T1")
+	// A blank q with limit pages newest first with a done-list cursor, as without q.
+	page := searchPage(t, srv.URL, "status=done&limit=5&q=%20")
+	if len(page.Tasks) != 1 {
+		t.Fatalf("want the done list, got %+v", page)
+	}
+	// A blank q alone is still the plain list.
+	resp, err := http.Get(srv.URL + "/api/tasks?status=done&q=")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var list []model.Task
+	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil || len(list) != 1 {
+		t.Fatalf("want a JSON array of 1, got %v (%v)", list, err)
 	}
 }
