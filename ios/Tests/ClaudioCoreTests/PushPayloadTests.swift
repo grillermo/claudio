@@ -60,4 +60,15 @@ import ClaudioCore
         #expect(PushPayload.route(from: ["task_id": 15, "event": "future_event"]) == .taskDetail(15))
         #expect(PushPayload.route(from: ["aps": ["badge": 3]]) == nil)
     }
+
+    @Test func questionPushesOpenInInboxAndTaskPushesInCompleted() {
+        #expect(AppTab.tab(for: .question(42)) == .inbox)
+        #expect(AppTab.tab(for: .taskDetail(15)) == .completed)
+        let tab = { (info: [AnyHashable: Any]) in PushPayload.route(from: info).map(AppTab.tab(for:)) }
+        #expect(tab(["question_id": 42, "task_id": 15]) == .inbox)
+        #expect(tab(["task_id": 15, "event": "task_done"]) == .completed)
+        #expect(tab(["task_id": 15, "project_id": 7, "event": "project_done"]) == .completed)
+        #expect(tab(["task_id": 15, "event": "needs_review"]) == .completed)
+        #expect(tab(["aps": ["badge": 3]]) == nil)
+    }
 }
