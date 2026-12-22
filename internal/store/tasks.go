@@ -37,6 +37,8 @@ CREATE TABLE IF NOT EXISTS tasks (
 	completed_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS tasks_app_status ON tasks(app, status);
+-- Pages of the Completed list (ListDoneTasksPage): done tasks newest first, id breaking ties.
+CREATE INDEX IF NOT EXISTS tasks_done_completed ON tasks(COALESCE(completed_at, 0), id) WHERE status='done';
 
 CREATE TABLE IF NOT EXISTS task_dependencies (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -311,6 +313,37 @@ func (s *Store) ListTasks(status, runnerMachine string) ([]model.Task, error) {
 		ts = []model.Task{}
 	}
 	return ts, nil
+}
+
+// ListDoneTasksPage returns up to limit done tasks, newest first by completed_at (id breaks
+// ties; a missing completed_at counts as 0), that come after before in that order (nil: from the
+// newest). The page's NextCursor is set when older done tasks remain.
+func (s *Store) ListDoneTasksPage(limit int, before *model.TaskCursor) (model.TaskPage, error) {
+	if limit <= 0 {
+		return model.TaskPage{}, fmt.Errorf("%w: limit must be positive", ErrInvalidTask)
+	}
+	where := "WHERE t.status='done'"
+	var args []any
+	if before != nil {
+		where += " AND (COALESCE(t.completed_at, 0), t.id) < (?, ?)"
+		args = append(args, before.CompletedAt, before.ID)
+	}
+	where += " ORDER BY COALESCE(t.completed_at, 0) DESC, t.id DESC LIMIT ?"
+	args = append(args, limit+1)
+	ts, err := s.queryTasks(where, args...)
+	if err != nil {
+		return model.TaskPage{}, err
+	}
+	page := model.TaskPage{Tasks: ts}
+	if len(ts) > limit {
+		page.Tasks = ts[:limit]
+		page.HasMore = true
+		page.NextCursor = model.CursorAfter(page.Tasks[limit-1]).String()
+	}
+	if page.Tasks == nil {
+		page.Tasks = []model.Task{}
+	}
+	return page, nil
 }
 
 // UpdateTask edits title, prompt, or status on a task.
