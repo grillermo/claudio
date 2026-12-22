@@ -17,6 +17,14 @@ The code is a Swift package (`Package.swift`):
 - **iOS build check on the PC:** `./build.sh` runs `xtool dev build` and writes `xtool/Claudio.app`.
 - **Release install on the phone** (Mac only): `./deploy` from the repo root.
 
+## Text fields get a mic
+
+Every free-text `TextField` / `TextEditor` ends its modifier chain with `.dictation($binding)`
+(the `MicButton` in `Sources/Claudio/MicButton.swift`). A field where a mic makes no sense (URL,
+token, number, model name, filter box, the New Task voice field) goes in
+`dictation-allowlist.txt` with the reason instead. `scripts/check-dictation`, run by
+`.claudio/check`, fails on any field that is in neither. See `docs/dictation-audit.md`.
+
 ## OTA deploy (`./deploy`)
 
 `./deploy` bumps `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `ios/project.yml`, regenerates `ios/Claudio.xcodeproj` with `xcodegen`, builds an ad-hoc-signed `.ipa` and its OTA `manifest.plist`, publishes them to `files.chiq.me`, and commits, tags (`claudio-ota-vX.Y.Z`), and pushes.

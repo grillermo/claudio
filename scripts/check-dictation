@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Fails when an iOS TextField or TextEditor has no mic (.dictation(...)) and is not listed in
+# ios/dictation-allowlist.txt. Run by .claudio/check; see docs/dictation-audit.md.
+#
+# A field counts as having a mic when `.dictation(` appears in its modifier chain: the lines
+# after `TextField(` / `TextEditor(` that are indented deeper than it, or start with `.` or
+# `#if` / `#else` / `#endif` at its own indentation. SecureField and .searchable are not
+# checked (secrets and search boxes never get a mic).
+#
+# Allowlist lines are `<path under ios/Sources>: <exact text from the field's line>`, then
+# optional `# why`. An entry that matches no field fails too, so the list cannot go stale.
+#
+# Usage: scripts/check-dictation [sources-dir [allowlist]]  (defaults: ios/Sources and
+# ios/dictation-allowlist.txt; the arguments are for scripts/check-dictation-test).
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+sources="${1:-ios/Sources}"
+allowlist="${2:-ios/dictation-allowlist.txt}"
+
+# shellcheck disable=SC2016 # the program is awk, its $ are awk fields
+find "$sources" -name '*.swift' -print0 | sort -z | xargs -0 awk -v allowlist="$allowlist" -v sources="${sources%/}/" '
+function indent(s) { match(s, /^[ \t]*/); return RLENGTH }
+function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+function code(s,   i) { i = index(s, "//"); return i ? substr(s, 1, i - 1) : s }
+function finish(   key, k, ok) {
+    if (!open) return
+    open = 0
+    if (hasMic) return
+    for (k = 1; k <= nAllow; k++) {
+        if (allowPath[k] == relFile && index(fieldText, allowText[k])) { used[k] = 1; ok = 1 }
+    }
+    if (!ok) {
+        printf "%s:%d: text field without a mic: %s\n", fieldFile, fieldLine, trim(fieldText)
+        bad++
+    }
+}
+BEGIN {
+    while ((getline line < allowlist) > 0) {
+        sub(/[ \t]+#.*$/, "", line); if (line ~ /^[ \t]*(#|$)/) continue
+        i = index(line, ": "); if (!i) { print allowlist ": bad line: " line; exit 2 }
+        nAllow++; allowPath[nAllow] = trim(substr(line, 1, i - 1)); allowText[nAllow] = trim(substr(line, i + 2))
+    }
+}
+FNR == 1 { finish() }
+{
+    c = code($0)
+    if (open) {
+        t = trim(c)
+        if (t != "" && indent($0) <= fieldIndent && t !~ /^(\.|#if|#else|#elseif|#endif|\))/) finish()
+        else if (index(c, ".dictation(")) hasMic = 1
+    }
+    if (c ~ /(^|[^A-Za-z0-9_])(TextField|TextEditor)\(/) {
+        finish()
+        open = 1; hasMic = index(c, ".dictation(") > 0
+        fieldFile = FILENAME; relFile = substr(FILENAME, length(sources) + 1); fieldLine = FNR; fieldText = $0; fieldIndent = indent($0)
+    }
+}
+END {
+    finish()
+    for (k = 1; k <= nAllow; k++) if (!used[k]) {
+        printf "%s: stale entry, no mic-less field matches: %s: %s\n", allowlist, allowPath[k], allowText[k]
+        bad++
+    }
+    if (bad) {
+        print "\nAdd .dictation($binding) to the field, or, if a mic makes no sense there (URL, token,"
+        print "number, model name, filter box), list it in " allowlist " with the reason."
+        exit 1
+    }
+}
+' || exit 1
