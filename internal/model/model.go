@@ -1,7 +1,11 @@
 // Package model holds the types shared by the server, the proxy and the app's JSON.
 package model
 
-import "time"
+import (
+	"regexp"
+	"slices"
+	"time"
+)
 
 // Option is one choice of a multiple-choice question.
 type Option struct {
@@ -71,8 +75,81 @@ type Event struct {
 	Dependency *Dependency `json:"dependency,omitempty"`
 	// OrchestrateJob is set on orchestrate.queued and orchestrate.updated.
 	OrchestrateJob *OrchestrateJob `json:"orchestrate_job,omitempty"`
-	// Settings is set on settings.updated.
+	// Settings is set on settings.updated after PUT /api/settings/models.
 	Settings *ModelSettings `json:"settings,omitempty"`
+	// AvailableModels is set on settings.updated when the runner publishes changed model
+	// lists, or records a model warning.
+	AvailableModels *AvailableModels `json:"available_models,omitempty"`
+}
+
+// Agent names used in AvailableModels and ModelWarning.
+const (
+	AgentClaude = "claude"
+	AgentAgy    = "agy"
+)
+
+// AvailableModels is the body of POST /api/settings/models/available and the response of
+// GET /api/settings/models/available: the model ids and effort levels each agent CLI
+// reports on the runner machine (see docs/agent-model-lists.md). Lists are never null.
+type AvailableModels struct {
+	Claude  []string     `json:"claude"`
+	Agy     []string     `json:"agy"`
+	Efforts AgentEfforts `json:"efforts"`
+	// Sources says where each list came from, e.g. "agy models" or "fallback".
+	Sources   map[string]string `json:"sources,omitempty"`
+	FetchedAt *time.Time        `json:"fetched_at"`
+	// ModelWarning is the last configured model an agent rejected (GET only; ignored on POST).
+	ModelWarning *ModelWarning `json:"model_warning"`
+}
+
+// claudeModelID matches a full Claude model name such as claude-opus-5-5 or
+// claude-sonnet-4-6[1m]. Claude Code has no command that lists models, so its list holds
+// only aliases, and a full name is accepted by shape (see docs/agent-model-lists.md).
+var claudeModelID = regexp.MustCompile(`^claude-[a-z0-9]+(?:[-.][a-z0-9]+)*(?:\[1m\])?$`)
+
+// IsClaudeModelID reports whether m looks like a full Claude model name.
+func IsClaudeModelID(m string) bool { return claudeModelID.MatchString(m) }
+
+// Allows reports whether model m may be configured for agent: always when m is empty or the
+// agent's list is empty (nothing discovered yet), else when m is in the list. For Claude a
+// full model name (IsClaudeModelID) is also allowed, since its list is aliases only.
+func (a AvailableModels) Allows(agent, m string) bool {
+	list := a.Agy
+	if agent == AgentClaude {
+		list = a.Claude
+	}
+	if m == "" || len(list) == 0 || slices.Contains(list, m) {
+		return true
+	}
+	return agent == AgentClaude && IsClaudeModelID(m)
+}
+
+// AgentEfforts lists the --effort levels each agent accepts.
+type AgentEfforts struct {
+	Claude []string `json:"claude"`
+	Agy    []string `json:"agy"`
+}
+
+// Normalize replaces nil lists with empty ones so they encode as [].
+func (a *AvailableModels) Normalize() {
+	for _, l := range []*[]string{&a.Claude, &a.Agy, &a.Efforts.Claude, &a.Efforts.Agy} {
+		if *l == nil {
+			*l = []string{}
+		}
+	}
+}
+
+// ModelWarning records a configured model that an agent rejected (discontinued, renamed or
+// never valid) and the model the runner launched with instead. It is the body of
+// POST /api/settings/models/warning and appears as model_warning on
+// GET /api/settings/models/available until the model settings are next saved.
+type ModelWarning struct {
+	Agent    string    `json:"agent"` // claude or agy
+	Model    string    `json:"model"`
+	Fallback string    `json:"fallback"` // "" means the agent's own default
+	TaskID   int64     `json:"task_id,omitempty"`
+	Message  string    `json:"message"`
+	At       time.Time `json:"at"`
 }
 
 // ModelSettings holds configurable per-kind model and effort overrides for task launches.
