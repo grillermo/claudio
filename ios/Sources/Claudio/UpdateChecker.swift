@@ -94,3 +94,44 @@ struct UpdateBannerView: View {
         }
     }
 }
+
+/// Opens the install link for the update banner and quits the app once the user confirms
+/// iOS's "Install Claudio?" alert, so iOS can replace the app. The decision lives in
+/// `UpdateInstallFlow`; this only feeds it events and acts on the result.
+@MainActor
+final class UpdateInstaller {
+    private var flow = UpdateInstallFlow()
+    private var exitScheduled = false
+
+    func install(_ url: URL, using openURL: OpenURLAction) {
+        flow.handle(.tapped)
+        openURL(url) { [weak self] accepted in
+            guard let self else { return }
+            self.flow.handle(.openCompleted(success: accepted))
+            self.exitIfConfirmed()
+        }
+    }
+
+    func scenePhaseChanged(_ phase: ScenePhase) {
+        switch phase {
+        case .active: flow.handle(.sceneActive)
+        case .inactive: flow.handle(.sceneInactive)
+        case .background: flow.handle(.sceneBackground)
+        @unknown default: return
+        }
+        exitIfConfirmed()
+    }
+
+    private func exitIfConfirmed() {
+        guard flow.shouldTerminate, !exitScheduled else { return }
+        exitScheduled = true
+        // A short pause lets iOS finish handing the install off before the process goes away.
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard let self else { return }
+            self.exitScheduled = false
+            // The user may have come straight back; only quit if the install is still confirmed.
+            if self.flow.shouldTerminate { exit(0) }
+        }
+    }
+}
