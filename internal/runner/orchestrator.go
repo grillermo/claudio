@@ -53,7 +53,7 @@ A draft task with no project_id was added by the user and still needs a place. S
    - An execute task's prompt says: use subagent-driven-development to execute <plan_path> task by task, run <tests>, then call complete_task with a summary of what changed.
 6. Kinds: use kind task for ordinary work. Use plan only for a task that writes a plan to its plan_path. Use execute only together with the plan task it runs, in this same output; work that carries out a plan already written is kind task, with the plan's path in its prompt.
 7. Titles: give short titles to existing draft tasks that have none, in titles.
-8. Ask only on true blockers: you also have the claudio MCP server's ask_question tool. Use it only when genuine ambiguity blocks you (unclear scope, which project a task belongs to, or a missing decision you cannot settle from the code or graph). Pass a 2-4 sentence summary so the user can answer from their phone, and wait for the answer before returning JSON. Otherwise proceed without asking; never call any other claudio MCP tool.`
+8. Ask when there are competing options: you also have the claudio MCP server's ask_question tool. Read the code and graph first, then call ask_question whenever there are two or more reasonable, competing options the user should choose between: which project or app a task belongs to, how to split work, scope or approach alternatives, dependency or ordering choices, or whether to join an existing project or start a new one. State 2-4 options with the recommended one first and a short recommendation, batch related questions in one call, pass a 2-4 sentence summary so the user can answer from their phone, and wait for the answer before returning JSON. Still proceed without asking when one option is clearly best or the choice is trivial or easily reversed, and never ask the same thing twice; never call any other claudio MCP tool.`
 
 const orchestratorJSONSchema = `{
   "type": "object",
@@ -126,8 +126,8 @@ const orchestratorJSONSchema = `{
 const orchestratorTools = "Read,Grep,Glob"
 
 // orchestratorDisallowedMCPTools blocks every claudio MCP tool other than ask_question,
-// so the orchestrator can ask the user on genuine ambiguity without mutating tasks or
-// triggering another orchestrator pass.
+// so the orchestrator can ask the user when there are competing options without mutating
+// tasks or triggering another orchestrator pass.
 const orchestratorDisallowedMCPTools = "mcp__claudio__record_answer,mcp__claudio__open_questions,mcp__claudio__complete_task,mcp__claudio__add_to_queue,mcp__claudio__orchestrate_app,mcp__claudio__orchestrate_project"
 
 // orchestratorToolsClaude is how the prompt names the orchestrator's tools under Claude;
@@ -226,8 +226,8 @@ func (o *Orchestrator) runClauto(ctx context.Context, repoDir, prompt string) (s
 		"--json-schema", orchestratorJSONSchema,
 		// --tools limits only built-in tools; --strict-mcp-config + --mcp-config loads only
 		// claudio-proxy, and --disallowedTools leaves only mcp__claudio__ask_question callable.
-		// Note: ask_question blocks until answered, bounded by runner.go's orchestrateTimeout (15m,
-		// shorter than api.DefaultOrchestrateLease's 20m).
+		// Note: ask_question blocks until answered, bounded by runner.go's orchestrateTimeout (60m,
+		// shorter than api.DefaultOrchestrateLease's 65m).
 		"--strict-mcp-config",
 		"--mcp-config", mcpCfg,
 		"--disallowedTools", orchestratorDisallowedMCPTools,

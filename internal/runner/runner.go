@@ -193,10 +193,10 @@ func (r *Runner) Step(ctx context.Context) error {
 // WaitOrchestrator waits for the background orchestrator pass, if one is running.
 func (r *Runner) WaitOrchestrator() { r.orch.Wait() }
 
-// orchestrateTimeout bounds one orchestrator pass. It is shorter than the server's lease
-// (api.DefaultOrchestrateLease), so a hung pass is reported failed before its job is handed
-// to another runner.
-const orchestrateTimeout = 15 * time.Minute
+// orchestrateTimeout bounds one orchestrator pass, including time spent waiting on a human
+// answer to ask_question. It is shorter than the server's lease (api.DefaultOrchestrateLease),
+// so a hung or unanswered pass is reported failed before its job is handed to another runner.
+const orchestrateTimeout = 60 * time.Minute
 
 // handleOrchestrate runs one pass and posts its result. If it can't post (the server is
 // down, or the runner is stopping), the job's lease runs out and the server queues it again.

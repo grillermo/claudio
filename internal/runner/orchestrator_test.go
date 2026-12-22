@@ -552,8 +552,10 @@ func TestOrchestratorSystemPromptStatesTheRules(t *testing.T) {
 		"use subagent-driven-development to execute <plan_path>",
 		"replace_task_id may only name a draft task",
 		"from_id and to_id only use ids that appear in the graph",
-		"Ask only on true blockers: you also have the claudio MCP server's ask_question tool.",
-		"Otherwise proceed without asking; never call any other claudio MCP tool.",
+		"Ask when there are competing options: you also have the claudio MCP server's ask_question tool.",
+		"Read the code and graph first, then call ask_question whenever there are two or more reasonable, competing options",
+		"State 2-4 options with the recommended one first and a short recommendation, batch related questions in one call, pass a 2-4 sentence summary so the user can answer from their phone",
+		"Still proceed without asking when one option is clearly best or the choice is trivial or easily reversed, and never ask the same thing twice; never call any other claudio MCP tool.",
 	} {
 		if !strings.Contains(orchestratorSystemPrompt, want) {
 			t.Errorf("system prompt is missing %q", want)
