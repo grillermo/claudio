@@ -207,9 +207,11 @@ struct TaskNodeCard: View {
             Text(displayTitle)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.primary)
-                .lineLimit(2)
+                .lineLimit(task.resumeSessionLabel == nil ? 2 : 1)
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+
+            TaskSessionLabel(task: task)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
