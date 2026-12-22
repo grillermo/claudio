@@ -8,6 +8,8 @@ import Observation
 final class InboxStore {
     var open: [Question] = []
     var answered: [Question] = []
+    /// Every review the server lists (open, revising, decided, superseded), kept in sync by review.* events.
+    var reviews: [Review] = []
     var apps: [AppSummary] = []
     /// Every non-cancelled task, so the Inbox can show the task of each open question.
     var tasks: [ClaudioTask] = []
@@ -106,6 +108,16 @@ final class InboxStore {
     var inboxSections: InboxSections {
         InboxSections.group(open: open, tasks: tasks)
     }
+
+    /// Reviews waiting on the user or on a revising agent, newest first.
+    var pendingReviews: [Review] { ReviewGrouping.pending(reviews) }
+    /// Decided and superseded reviews, newest first.
+    var answeredReviews: [Review] { ReviewGrouping.answered(reviews) }
+
+    func review(id: Int64) -> Review? { reviews.first { $0.id == id } }
+
+    /// Open questions plus reviews waiting on the user: the Inbox tab and app icon badge.
+    var badgeCount: Int { open.count + reviews.filter { $0.status == .open }.count }
 
     /// Loads the Completed tab's first page, replacing the list (first show, pull to refresh).
     func reloadCompleted() async {
@@ -267,12 +279,17 @@ final class InboxStore {
         let tGen = nextTasksGen()
         // Optional: a failed tasks fetch only costs the task titles, never the questions.
         async let fetchedTasks: [ClaudioTask]? = try? client.tasks()
+        // Optional too: an old server or a failed fetch never costs the questions.
+        async let fetchedReviews: [Review]? = try? client.reviews()
         let (openList, answeredList, appList) = try await (o, a, fetchedApps)
         open = openList
         answered = answeredList
         setApps(appList, generation: listGen)
         if let taskList = await fetchedTasks {
             setTasks(taskList, generation: tGen)
+        }
+        if let reviewList = await fetchedReviews {
+            reviews = reviewList
         }
         if let app = activeApp {
             let gGen = nextGraphGen(for: app)
@@ -288,7 +305,7 @@ final class InboxStore {
         }
         lastError = nil
         #if canImport(UIKit)
-        PushManager.shared.syncBadge(open.count)
+        PushManager.shared.syncBadge(badgeCount)
         #endif
     }
 
@@ -321,6 +338,12 @@ final class InboxStore {
     }
 
     /// Deletes an answered question, drops its card, and refreshes the lists.
+    func deleteReview(_ r: Review) async throws {
+        guard ReviewGrouping.canDelete(r) else { return }
+        try await client.deleteReview(r.id)
+        reviews = ReviewGrouping.apply(r, deleted: true, to: reviews)
+    }
+
     func deleteQuestion(_ q: Question) async throws {
         try await client.deleteQuestion(q.id)
         remove(questionID: q.id)
@@ -329,6 +352,12 @@ final class InboxStore {
     }
 
     func apply(_ event: ServerEvent) {
+        if let r = event.review {
+            reviews = ReviewGrouping.apply(r, deleted: ReviewGrouping.isDeletion(event), to: reviews)
+            #if canImport(UIKit)
+            PushManager.shared.syncBadge(badgeCount)
+            #endif
+        }
         if QuestionDeletion.isDeletion(event), let q = event.question {
             remove(questionID: q.id)
         } else if let q = event.question {
@@ -602,7 +631,7 @@ final class InboxStore {
         open.removeAll { $0.id == id }
         answered.removeAll { $0.id == id }
         #if canImport(UIKit)
-        PushManager.shared.syncBadge(open.count)
+        PushManager.shared.syncBadge(badgeCount)
         #endif
     }
 
@@ -617,7 +646,7 @@ final class InboxStore {
             answered.sort { ($0.answeredAt ?? .distantPast) > ($1.answeredAt ?? .distantPast) }
         }
         #if canImport(UIKit)
-        PushManager.shared.syncBadge(open.count)
+        PushManager.shared.syncBadge(badgeCount)
         #endif
     }
 }
