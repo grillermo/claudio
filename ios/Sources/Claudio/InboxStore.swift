@@ -13,6 +13,8 @@ final class InboxStore {
     var tasks: [ClaudioTask] = []
     /// The Completed tab: done tasks loaded a page at a time, newest first.
     var completed = CompletedFeed()
+    /// Done tasks whose details were opened on this phone; the Completed list mutes them.
+    private(set) var seenTaskIDs: Set<Int64> = []
     var graphs: [String: AppGraph] = [:]
     /// Project titles by id, from loaded graphs and GET /api/apps/{app}/projects. Task rows
     /// use them to name a project's deploy task.
@@ -34,6 +36,8 @@ final class InboxStore {
     @ObservationIgnored private var tasksGen: UInt64 = 0
     /// Bumped by a first-page reload, so a page that was in flight is dropped.
     @ObservationIgnored private var completedGen: UInt64 = 0
+    /// seenTaskIDs in the order they were seen, oldest first, as stored in UserDefaults.
+    @ObservationIgnored private var seenOrder: [Int64] = []
     @ObservationIgnored private var graphGen: [String: UInt64] = [:]
     @ObservationIgnored private var queueSyncTask: Task<Void, Never>?
     @ObservationIgnored private var queueGen: UInt64 = 0
@@ -44,7 +48,19 @@ final class InboxStore {
 
     init(serverURL: URL) {
         self.serverURL = serverURL
+        seenOrder = SeenTasks.decode(UserDefaults.standard.string(forKey: SeenTasks.storageKey))
+        seenTaskIDs = Set(seenOrder)
     }
+
+    /// Remembers that the user opened this done task's details, on this phone only.
+    func markSeen(_ id: Int64) {
+        guard seenOrder.last != id else { return }
+        seenOrder = SeenTasks.marking(id, in: seenOrder)
+        seenTaskIDs = Set(seenOrder)
+        UserDefaults.standard.set(SeenTasks.encode(seenOrder), forKey: SeenTasks.storageKey)
+    }
+
+    func isSeen(_ id: Int64) -> Bool { SeenTasks.isSeen(id, in: seenTaskIDs) }
 
     private var client: APIClient { APIClient(baseURL: serverURL) }
 

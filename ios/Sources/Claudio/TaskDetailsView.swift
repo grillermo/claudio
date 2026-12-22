@@ -85,6 +85,10 @@ struct TaskDetailsView: View {
         #endif
         .onAppear { syncFields() }
         .onChange(of: task) { syncFields() }
+        .onChange(of: task?.status, initial: true) {
+            // A push can open this before the task loads, so mark once it shows as done.
+            if let status = task?.status, SeenTasks.shouldMark(status: status) { store.markSeen(taskID) }
+        }
         .onChange(of: focusedField) {
             if focusedField != nil { beginEditing() }
         }

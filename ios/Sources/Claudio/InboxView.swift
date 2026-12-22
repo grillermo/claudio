@@ -219,7 +219,11 @@ struct CompletedTasksView: View {
         List {
             ForEach(feed.tasks) { task in
                 NavigationLink(value: CompletedRoute.taskDetail(task.id)) {
-                    CompletedTaskRow(task: task, projectTitle: store.projectTitle(for: task))
+                    CompletedTaskRow(
+                        task: task,
+                        projectTitle: store.projectTitle(for: task),
+                        seen: store.isSeen(task.id)
+                    )
                 }
                 .onAppear { store.completedRowAppeared(task.id) }
             }
@@ -281,6 +285,8 @@ struct CompletedRetryRow: View {
 struct CompletedTaskRow: View {
     var task: ClaudioTask
     var projectTitle: String?
+    /// Already opened on this phone: drawn slightly muted, nothing else changes.
+    var seen = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -301,6 +307,7 @@ struct CompletedTaskRow: View {
             }
         }
         .padding(.vertical, 2)
+        .opacity(seen ? 0.65 : 1)
     }
 }
 
