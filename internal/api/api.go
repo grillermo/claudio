@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"claudio/internal/apppicker"
 	"claudio/internal/hub"
 	"claudio/internal/model"
 	"claudio/internal/store"
@@ -39,6 +40,9 @@ type Server struct {
 	MaxAgents int
 	// OrchestrateLease is how long a claimed orchestrate job stays claimed. 0 means DefaultOrchestrateLease.
 	OrchestrateLease time.Duration
+	// Picker names the app a spoken task is about (POST /api/pick-app) and lists the app
+	// folders (GET /api/app-folders). nil means no picker: no pick, and no folders.
+	Picker *apppicker.Picker
 }
 
 // Handler returns the routes.
@@ -52,6 +56,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/devices", s.registerDevice)
 	mux.HandleFunc("DELETE /api/devices/{token}", s.deleteDevice)
 	mux.HandleFunc("GET /api/apps", s.listApps)
+	mux.HandleFunc("GET /api/app-folders", s.appFolders)
+	mux.HandleFunc("POST /api/pick-app", s.pickApp)
 	// /api/projects/{app}/... is the old name of these routes, for the claudio-runner and
 	// claudio-proxy processes started before M8.
 	for _, app := range []string{"/api/apps/{app}", "/api/projects/{app}"} {
