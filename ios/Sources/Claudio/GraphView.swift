@@ -9,6 +9,8 @@ struct GraphView: View {
     @Environment(InboxStore.self) private var store
 
     var app: String
+    /// Gets a follow-up task created from the task inspector, once the inspector has closed.
+    var onCreated: (ClaudioTask) -> Void = { _ in }
 
     @State private var direction: GraphDirection = .topBottom
     /// Off by default: the graph shows only tasks that are not done.
@@ -31,6 +33,8 @@ struct GraphView: View {
     @State private var highlightedTaskID: Int64?
 
     @State private var selectedTask: TaskSelection?
+    /// A follow-up task created from the inspector, handed to onCreated once the inspector is gone.
+    @State private var createdFollowUp: ClaudioTask?
     @State private var selectedQuestion: Question?
     @State private var selectedEdge: PositionedEdge?
     @State private var connectingForTaskID: Int64?
@@ -153,10 +157,22 @@ struct GraphView: View {
                 store.activeApp = nil
             }
         }
-        .sheet(item: $selectedTask) { selection in
-            TaskInspectorSheet(app: app, taskID: selection.id) { taskID in
-                connectingForTaskID = taskID
-            }
+        .sheet(item: $selectedTask, onDismiss: {
+            guard let created = createdFollowUp else { return }
+            createdFollowUp = nil
+            onCreated(created)
+        }) { selection in
+            TaskInspectorSheet(
+                app: app,
+                taskID: selection.id,
+                onStartConnect: { taskID in
+                    connectingForTaskID = taskID
+                },
+                onFollowUpCreated: { created in
+                    createdFollowUp = created
+                    selectedTask = nil
+                }
+            )
         }
         .sheet(item: $selectedQuestion) { question in
             NavigationStack {

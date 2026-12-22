@@ -8,6 +8,11 @@ public enum FollowUpContext {
     public static let maxPromptCharacters = 1500
     public static let truncationMarker = "… [truncated]"
 
+    /// Whether a task offers "Add follow-up task": only a done task does.
+    public static func offersFollowUp(for task: ClaudioTask) -> Bool {
+        task.status == "done"
+    }
+
     /// Builds the full prompt for a follow-up task: the user's text first (if non-empty),
     /// followed by a context block with the previous task's metadata, summary (if present),
     /// and original prompt (if present).
