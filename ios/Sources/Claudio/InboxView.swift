@@ -461,6 +461,7 @@ struct TaskGroupRow: View {
                 ProjectNameLabel(name: projectTitle)
                 if let task = group.task {
                     StatusPill(text: taskStatusLabel(task.displayStatus), color: taskStatusColor(task.displayStatus))
+                    NeedsApprovalTag(task: task)
                 }
                 Spacer()
                 Text(group.questions.count == 1 ? "1 question" : "\(group.questions.count) questions")
@@ -497,6 +498,7 @@ struct RunningTaskRow: View {
                     .foregroundStyle(.secondary)
                 ProjectNameLabel(name: projectTitle)
                 StatusPill(text: taskStatusLabel(task.displayStatus), color: taskStatusColor(task.displayStatus))
+                NeedsApprovalTag(task: task)
                 Spacer()
             }
             TaskSessionLabel(task: task)
@@ -508,7 +510,8 @@ struct RunningTaskRow: View {
     }
 }
 
-/// A draft task in the Next segment: its title, subtitle, app and status.
+/// A draft task in the Next segment: its title, subtitle, app and status, tagged when it
+/// waits for the user's approval.
 struct DraftTaskRow: View {
     var task: ClaudioTask
     var projectTitle: String?
@@ -521,10 +524,32 @@ struct DraftTaskRow: View {
                 Text(task.app).font(.caption).foregroundStyle(.secondary)
                 ProjectNameLabel(name: projectTitle)
                 StatusPill(text: TaskStatusText.detailsPill(task.displayStatus), color: taskStatusColor(task.displayStatus))
+                NeedsApprovalTag(task: task)
                 Spacer()
             }
         }
         .padding(.vertical, 2)
+    }
+}
+
+/// "Needs approval" on a Next row whose task won't run until the user approves it or its
+/// project (TaskApproval.isNeeded). Nothing otherwise.
+struct NeedsApprovalTag: View {
+    var task: ClaudioTask
+
+    var body: some View {
+        if TaskApproval.isNeeded(task) {
+            Label(TaskApproval.tagText, systemImage: "hand.raised.fill")
+                .labelStyle(.titleAndIcon)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.orange)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(.orange.opacity(0.16), in: Capsule())
+                .lineLimit(1)
+                .fixedSize()
+                .accessibilityLabel("Needs your approval")
+        }
     }
 }
 
