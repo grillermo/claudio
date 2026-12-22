@@ -23,6 +23,7 @@ struct SettingsView: View {
                     Text(e).font(.caption).foregroundStyle(.red)
                 }
             }
+            VoiceInputSection()
             #if canImport(UIKit)
             notificationsSection
             #endif
@@ -75,4 +76,51 @@ struct SettingsView: View {
         }
     }
     #endif
+}
+
+/// mema, the speech-to-text server every mic in the app uploads to.
+private struct VoiceInputSection: View {
+    @AppStorage(MemaSettings.urlKey) private var url = ""
+    @State private var token = MemaSettings.token
+    @State private var testResult: String?
+    @State private var testing = false
+
+    var body: some View {
+        Section {
+            TextField("mema URL (https://…)", text: $url)
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                .keyboardType(.URL)
+                #endif
+            SecureField("Token", text: $token)
+                .onChange(of: token) { MemaSettings.setToken(token) }
+            Button(testing ? "Testing…" : "Test Connection") {
+                Task { await test() }
+            }
+            .disabled(testing)
+            if let testResult {
+                Text(testResult).font(.caption).foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("Voice Input")
+        } footer: {
+            Text("New Task and the mic on text fields send your recording to mema. https only, except addresses on the local network.")
+        }
+    }
+
+    private func test() async {
+        testing = true
+        defer { testing = false }
+        do {
+            let model = try await MemaClient.configured().model()
+            testResult = "Connected to \(model)"
+        } catch Mema.Failure.unauthorized {
+            testResult = "Token rejected"
+        } catch let failure as Mema.Failure where failure == .notSetUp || failure == .badURL {
+            testResult = failure.localizedDescription
+        } catch {
+            testResult = "Server unreachable"
+        }
+    }
 }

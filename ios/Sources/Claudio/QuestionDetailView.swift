@@ -55,10 +55,12 @@ struct QuestionDetailView: View {
                     }
                     Section("Note (optional)") {
                         TextField("Add a comment to your choice", text: $draft.note, axis: .vertical)
+                            .dictation($draft.note)
                     }
                 }
                 Section(current.options.isEmpty ? "Your answer" : "Or answer in your own words") {
                     TextField("Free text", text: $draft.text, axis: .vertical)
+                        .dictation($draft.text)
                 }
                 Section {
                     Button {

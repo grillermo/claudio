@@ -1,0 +1,88 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"claudio/internal/apppicker"
+	"claudio/internal/hub"
+	"claudio/internal/store"
+)
+
+func newPickerServer(t *testing.T, picker *apppicker.Picker) *httptest.Server {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "api.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	srv := httptest.NewServer((&Server{Store: st, Hub: hub.New(), MaxWait: 5 * time.Second, Picker: picker}).Handler())
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestAppFoldersAndPickApp(t *testing.T) {
+	root := t.TempDir()
+	for _, n := range []string{"yosubee", "claudio"} {
+		if err := os.Mkdir(filepath.Join(root, n), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	jev := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"answers":{"app":{"choice":"yosubee","confidence":0.92}}}`))
+	}))
+	t.Cleanup(jev.Close)
+	srv := newPickerServer(t, &apppicker.Picker{Root: root, APIKey: "k", URL: jev.URL})
+
+	resp, err := http.Get(srv.URL + "/api/app-folders")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var folders struct{ Apps []string }
+	_ = json.NewDecoder(resp.Body).Decode(&folders)
+	resp.Body.Close()
+	if !slices.Equal(folders.Apps, []string{"claudio", "yosubee"}) {
+		t.Fatalf("app-folders = %v", folders.Apps)
+	}
+
+	resp = post(t, srv.URL+"/api/pick-app", map[string]string{"text": "fix yosubee"})
+	var res apppicker.Result
+	_ = json.NewDecoder(resp.Body).Decode(&res)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || res.App != "yosubee" {
+		t.Fatalf("pick-app = %d %+v", resp.StatusCode, res)
+	}
+
+	resp = post(t, srv.URL+"/api/pick-app", map[string]string{"text": " "})
+	resp.Body.Close()
+	if resp.StatusCode != 422 {
+		t.Fatalf("empty text: status %d", resp.StatusCode)
+	}
+}
+
+func TestPickAppWithoutPicker(t *testing.T) {
+	srv := newPickerServer(t, nil)
+	resp := post(t, srv.URL+"/api/pick-app", map[string]string{"text": "fix yosubee"})
+	var res apppicker.Result
+	_ = json.NewDecoder(resp.Body).Decode(&res)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || res.App != "" || res.Reason != apppicker.ReasonNotSetUp {
+		t.Fatalf("pick-app = %d %+v", resp.StatusCode, res)
+	}
+	r, err := http.Get(srv.URL + "/api/app-folders")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var folders struct{ Apps []string }
+	_ = json.NewDecoder(r.Body).Decode(&folders)
+	r.Body.Close()
+	if folders.Apps == nil || len(folders.Apps) != 0 {
+		t.Fatalf("app-folders = %#v", folders.Apps)
+	}
+}

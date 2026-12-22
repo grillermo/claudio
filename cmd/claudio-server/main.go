@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"claudio/internal/api"
+	"claudio/internal/apppicker"
 	"claudio/internal/hub"
 	"claudio/internal/push"
 	"claudio/internal/store"
@@ -50,7 +51,12 @@ func main() {
 	if err != nil {
 		log.Printf("%v; using %d", err, maxAgents)
 	}
-	srv := &api.Server{Store: st, Hub: hub.New(), Notifier: notifier, MaxWait: 60 * time.Second, MaxAgents: maxAgents}
+	home, _ := os.UserHomeDir()
+	picker := apppicker.FromEnv(os.Getenv, home)
+	if picker.APIKey == "" {
+		log.Printf("app picker disabled (JEV_API_KEY not set); apps from %s", picker.Root)
+	}
+	srv := &api.Server{Store: st, Hub: hub.New(), Notifier: notifier, MaxWait: 60 * time.Second, MaxAgents: maxAgents, Picker: picker}
 	log.Printf("claudio-server listening on %s (cap: %d agents, the orchestrator counts as one)", *addr, maxAgents)
 	log.Fatal(http.ListenAndServe(*addr, srv.Handler()))
 }

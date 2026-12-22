@@ -29,6 +29,7 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         NSLocalNetworkUsageDescription: Claudio talks to your inbox server on the home network.
+        NSMicrophoneUsageDescription: Claudio records what you say to turn it into a task or into text, transcribed by your mema server.
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         ClaudioOTAManifestURL: $(CLAUDIO_OTA_MANIFEST_URL)

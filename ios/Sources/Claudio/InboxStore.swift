@@ -147,6 +147,27 @@ final class InboxStore {
         return t
     }
 
+    private static let appFoldersKey = "voiceAppFolders"
+
+    /// The app folders, for voice vocabulary and the app list. The last good copy is kept on
+    /// the phone, so dictation still gets its hint when the server is out of reach.
+    func appFolders() async -> [String] {
+        if let apps = try? await client.appFolders(), !apps.isEmpty {
+            UserDefaults.standard.set(apps, forKey: Self.appFoldersKey)
+            return apps
+        }
+        return UserDefaults.standard.stringArray(forKey: Self.appFoldersKey) ?? []
+    }
+
+    /// The app a spoken request is about. Any failure is no pick, with the reason.
+    func pickApp(text: String) async -> PickAppResult {
+        do {
+            return try await client.pickApp(text: text)
+        } catch {
+            return PickAppResult(reason: "app picker failed")
+        }
+    }
+
     func updateTask(_ id: Int64, app: String, title: String? = nil, prompt: String? = nil, status: String? = nil) async throws {
         _ = try await client.updateTask(id, UpdateTaskRequest(title: title, prompt: prompt, status: status))
         try? await refreshApp(app)
