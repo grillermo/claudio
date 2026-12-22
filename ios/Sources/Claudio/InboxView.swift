@@ -16,6 +16,7 @@ struct InboxView: View {
             Tab("Open", systemImage: "tray", value: AppTab.open) {
                 NavigationStack(path: $openPath) {
                     OpenInboxList(sections: store.inboxSections)
+                        .newTaskButton()
                         .navigationTitle("Inbox")
                         .toolbar { ConnectionBadge(connected: store.connected) }
                 }
@@ -29,6 +30,7 @@ struct InboxView: View {
             Tab("Answered", systemImage: "checkmark.circle", value: AppTab.answered) {
                 NavigationStack {
                     QuestionList(questions: store.answered, empty: "Nothing answered yet")
+                        .newTaskButton()
                         .navigationTitle("Answered")
                 }
             }
