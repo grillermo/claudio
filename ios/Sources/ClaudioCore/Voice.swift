@@ -73,6 +73,49 @@ public enum VoicePrompt {
     }
 }
 
+/// What Return does in the voice New Task sheet's text field: it sends, like the Send button,
+/// and Shift+Return adds a line break.
+public enum VoiceReturnKey {
+    /// Where the sheet is, as far as Return cares.
+    public enum State: Equatable, Sendable {
+        /// Dictating: Send stops the recording and sends the final text.
+        case recording
+        /// Recording stopped with the text still editable (Send Text).
+        case stopped
+        /// Nothing to send from here (starting, choosing an app, a send in progress…).
+        case unavailable
+    }
+
+    public enum Action: Equatable, Sendable {
+        /// Stop the recording, then send: Send's path while dictating.
+        case finishAndSend
+        /// Send the text as it is.
+        case send
+        /// Swallow the key: the prompt is empty or too long.
+        case ignore
+        /// Let the field have its line break.
+        case insertNewline
+    }
+
+    /// The action for Return pressed over `text` (the field without the key's line break).
+    public static func action(state: State, text: String, shift: Bool = false) -> Action {
+        if shift || state == .unavailable { return .insertNewline }
+        guard case .success = VoicePrompt.validate(text) else { return .ignore }
+        return state == .recording ? .finishAndSend : .send
+    }
+
+    /// If `new` is `old` with one line break typed into it (the software keyboard's Return in a
+    /// multi-line field), `old`'s text as the field should keep it; otherwise nil.
+    public static func typedReturn(old: String, new: String) -> String? {
+        let a = Array(old), b = Array(new)
+        guard b.count == a.count + 1 else { return nil }
+        var i = 0
+        while i < a.count, a[i] == b[i] { i += 1 }
+        guard b[i].isNewline, a[i...] == b[(i + 1)...] else { return nil }
+        return old
+    }
+}
+
 /// The mema speech-to-text server (POST /v1/transcribe with a bearer token).
 public enum Mema {
     /// mema caps a prompt at 4,000 characters; the app names are a hint, so they get less.
