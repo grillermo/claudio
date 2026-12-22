@@ -79,7 +79,7 @@ func MergeAndCleanup(ctx context.Context, repoDir, worktreePath, branch string, 
 	if err != nil {
 		return err
 	}
-	mergeArgs := []string{"merge", "--no-edit"}
+	mergeArgs := []string{"-c", "submodule.recurse=false", "merge", "--no-edit"}
 	removeArgs := []string{"worktree", "remove"}
 	if gated {
 		// The check can take minutes, and the main checkout may have changed meanwhile.
@@ -105,8 +105,11 @@ func MergeAndCleanup(ctx context.Context, repoDir, worktreePath, branch string, 
 }
 
 // checkoutCleanMain fails if repoDir has uncommitted changes, and switches it to main if needed.
+// Nested repos (submodules or bare gitlinks like daisolar's bot/) are ignored: one that moved
+// ahead of the commit main records is the user's work in that other repo. The merge runs with
+// submodule.recurse=false, so it only ever updates the recorded pointer, never the nested checkout.
 func checkoutCleanMain(ctx context.Context, repoDir string) error {
-	status, err := gitCmd(ctx, repoDir, "status", "--porcelain")
+	status, err := gitCmd(ctx, repoDir, "status", "--porcelain", "--ignore-submodules=all")
 	if err != nil {
 		return fmt.Errorf("check main status: %v (%s)", err, strings.TrimSpace(status))
 	}
