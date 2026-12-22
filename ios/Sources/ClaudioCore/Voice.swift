@@ -1,0 +1,180 @@
+import Foundation
+
+/// GET /api/app-folders: the app folders (~/c/<app>) on the server's machine.
+public struct AppFolders: Codable, Hashable, Sendable {
+    public var apps: [String]
+
+    public init(apps: [String]) {
+        self.apps = apps
+    }
+}
+
+/// POST /api/pick-app's answer. `app` is nil when nothing was picked; `reason` says why.
+public struct PickAppResult: Codable, Hashable, Sendable {
+    public var app: String?
+    public var confidence: Double?
+    public var reason: String?
+
+    public init(app: String? = nil, confidence: Double? = nil, reason: String? = nil) {
+        self.app = app
+        self.confidence = confidence
+        self.reason = reason
+    }
+}
+
+public struct PickAppRequest: Codable, Hashable, Sendable {
+    public var text: String
+
+    public init(text: String) {
+        self.text = text
+    }
+}
+
+/// The text a voice screen sends: what the user typed while recording, then what was said.
+public enum VoicePrompt {
+    public static let maxCharacters = 4000
+
+    public enum Problem: Error, Equatable, LocalizedError {
+        case empty
+        case tooLong(Int)
+
+        public var errorDescription: String? {
+            switch self {
+            case .empty: "Prompt text is empty."
+            case .tooLong(let n): "Prompt text is too long (\(n) characters; maximum is \(VoicePrompt.maxCharacters))."
+            }
+        }
+    }
+
+    /// Appends the transcript to the draft the user edited, never replacing it: one space
+    /// between them, or a line break when the draft already ends a line. Both are trimmed.
+    public static func merge(draft: String, transcript: String) -> String {
+        let draft = trimTrailing(draft)
+        let transcript = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        if transcript.isEmpty { return draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let lead = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if lead.isEmpty { return transcript }
+        return draft + " " + transcript
+    }
+
+    /// The prompt to send, trimmed, or the problem that stops it.
+    public static func validate(_ text: String) -> Result<String, Problem> {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty { return .failure(.empty) }
+        if text.count > maxCharacters { return .failure(.tooLong(text.count)) }
+        return .success(text)
+    }
+
+    private static func trimTrailing(_ s: String) -> String {
+        var s = Substring(s)
+        while let last = s.last, last.isWhitespace { s = s.dropLast() }
+        while let first = s.first, first.isWhitespace { s = s.dropFirst() }
+        return String(s)
+    }
+}
+
+/// The mema speech-to-text server (POST /v1/transcribe with a bearer token).
+public enum Mema {
+    /// mema caps a prompt at 4,000 characters; the app names are a hint, so they get less.
+    public static let maxVocabularyCharacters = 1500
+
+    public enum Failure: Error, Equatable, LocalizedError {
+        case notSetUp
+        case badURL
+        case unauthorized
+        case noSpeech
+        case unavailable(Int)
+        case badResponse
+
+        public var errorDescription: String? {
+            switch self {
+            case .notSetUp: "Set the mema server URL and token in Settings → Voice Input."
+            case .badURL: "The mema URL must be https, or http on the local network."
+            case .unauthorized: "mema rejected the token. Update it in Settings → Voice Input."
+            case .noSpeech: "No speech was heard."
+            case .unavailable(let status): "mema is unavailable (HTTP \(status))."
+            case .badResponse: "mema sent an answer the app can't read."
+            }
+        }
+    }
+
+    /// The server's base URL, if `raw` is usable: https anywhere, http only for a host on the
+    /// local network (a private IPv4 address, localhost or a .local name).
+    public static func baseURL(_ raw: String) -> Result<URL, Failure> {
+        let raw = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if raw.isEmpty { return .failure(.notSetUp) }
+        guard let url = URL(string: raw), let scheme = url.scheme?.lowercased(),
+              let host = url.host?.lowercased(), !host.isEmpty else {
+            return .failure(.badURL)
+        }
+        switch scheme {
+        case "https": return .success(url)
+        case "http" where isLocal(host): return .success(url)
+        default: return .failure(.badURL)
+        }
+    }
+
+    static func isLocal(_ host: String) -> Bool {
+        if host == "localhost" || host.hasSuffix(".local") { return true }
+        let parts = host.split(separator: ".").compactMap { Int($0) }
+        guard parts.count == 4, parts.allSatisfy({ (0...255).contains($0) }) else { return false }
+        switch (parts[0], parts[1]) {
+        case (10, _), (127, _), (192, 168), (169, 254): return true
+        case (172, 16...31): return true
+        case (100, 64...127): return true // Tailscale's CGNAT range
+        default: return false
+        }
+    }
+
+    public static func transcribeURL(_ base: URL) -> URL {
+        base.appending(path: "v1/transcribe")
+    }
+
+    public static func healthURL(_ base: URL) -> URL {
+        base.appending(path: "v1/health")
+    }
+
+    /// "Vocabulary: a, b." for the app names, cut at the last whole name that fits.
+    public static func vocabularyPrompt(apps: [String]) -> String? {
+        var names: [String] = []
+        var used = "Vocabulary: .".count
+        for app in apps where !app.isEmpty {
+            let cost = app.count + (names.isEmpty ? 0 : 2)
+            if used + cost > maxVocabularyCharacters { break }
+            names.append(app)
+            used += cost
+        }
+        return names.isEmpty ? nil : "Vocabulary: \(names.joined(separator: ", "))."
+    }
+
+    /// A multipart/form-data body for /v1/transcribe: the optional prompt, then the audio file.
+    public static func multipartBody(boundary: String, audio: Data, filename: String, prompt: String?) -> Data {
+        var body = Data()
+        func add(_ s: String) { body.append(Data(s.utf8)) }
+        if let prompt, !prompt.isEmpty {
+            add("--\(boundary)\r\nContent-Disposition: form-data; name=\"prompt\"\r\n\r\n\(prompt)\r\n")
+        }
+        add("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(filename)\"\r\n")
+        add("Content-Type: application/octet-stream\r\n\r\n")
+        body.append(audio)
+        add("\r\n--\(boundary)--\r\n")
+        return body
+    }
+
+    private struct Response: Decodable {
+        var text: String
+    }
+
+    /// The transcript in a /v1/transcribe answer, or the failure its status means.
+    public static func transcript(status: Int, data: Data) -> Result<String, Failure> {
+        switch status {
+        case 200..<300:
+            guard let r = try? JSONDecoder().decode(Response.self, from: data) else { return .failure(.badResponse) }
+            let text = r.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? .failure(.noSpeech) : .success(text)
+        case 401, 403: return .failure(.unauthorized)
+        case 422: return .failure(.noSpeech)
+        default: return .failure(.unavailable(status))
+        }
+    }
+}

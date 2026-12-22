@@ -8,6 +8,17 @@ public enum APIRoutes {
         base.appending(path: "api/apps")
     }
 
+    /// GET: every app folder on the server's machine (AppFolders), for voice vocabulary and
+    /// for choosing an app when none was picked.
+    public static func appFolders(_ base: URL) -> URL {
+        base.appending(path: "api/app-folders")
+    }
+
+    /// POST {"text"}: the app a spoken request is about (PickAppResult).
+    public static func pickApp(_ base: URL) -> URL {
+        base.appending(path: "api/pick-app")
+    }
+
     /// GET: the app's AppGraph.
     public static func appGraph(_ base: URL, app: String) -> URL {
         apps(base).appending(component: app).appending(path: "graph")
