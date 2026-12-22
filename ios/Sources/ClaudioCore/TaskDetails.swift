@@ -89,14 +89,16 @@ public struct TaskDetailsLayout: Hashable, Sendable {
 
 /// Pure decisions behind TaskDetailsView.
 public enum TaskDetails {
-    /// Title and prompt can be edited until the task starts.
+    /// Title and prompt can be edited until the task starts (draft, queued, or on hold while
+    /// being edited).
     public static func isEditable(_ task: ClaudioTask) -> Bool {
-        task.status == "draft" || task.status == "queued"
+        TaskHold.canHold(status: task.status)
     }
 
-    /// The status-change buttons for the task's status.
+    /// The status-change buttons for the task's status. A held task gets the buttons of the
+    /// status its release restores.
     public static func actions(for task: ClaudioTask) -> [TaskDetailsAction] {
-        switch task.status {
+        switch TaskHold.effectiveStatus(of: task) {
         case "draft": [.approve, .cancel]
         case "queued": [.moveToDraft, .cancel]
         case "running": [.markDone]

@@ -10,6 +10,7 @@ func taskStatusColor(_ status: String) -> Color {
     switch status {
     case "draft": return .gray
     case "queued": return .blue
+    case "on_hold": return .yellow
     case "running": return .indigo
     case "waiting": return .orange
     case "completing": return .teal
@@ -21,7 +22,7 @@ func taskStatusColor(_ status: String) -> Color {
 }
 
 func taskStatusLabel(_ status: String) -> String {
-    status.replacingOccurrences(of: "_", with: " ")
+    TaskStatusText.label(status)
 }
 
 func projectStatusColor(_ status: String) -> Color {

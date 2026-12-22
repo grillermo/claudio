@@ -9,6 +9,8 @@ enum AnswerResult: Sendable {
 
 struct APIError: LocalizedError {
     var message: String
+    /// The HTTP status when the server answered with an error status.
+    var statusCode: Int? = nil
     var errorDescription: String? { message }
 }
 
@@ -84,6 +86,25 @@ struct APIClient: Sendable {
 
     func updateTask(_ id: Int64, _ body: UpdateTaskRequest) async throws -> ClaudioTask {
         try await sendJSON(method: "PATCH", path: "api/tasks/\(id)", body: body)
+    }
+
+    /// Puts a draft or queued task on hold while it is edited, or refreshes the hold's lease
+    /// (the server's default lease). Throws an APIError with statusCode 409 once the task started.
+    func holdTask(_ id: Int64) async throws -> ClaudioTask {
+        try await post(APIRoutes.holdTask(baseURL, id: id))
+    }
+
+    /// Ends a hold, restoring the task's previous status; a no-op when it is not on hold.
+    func releaseTask(_ id: Int64) async throws -> ClaudioTask {
+        try await post(APIRoutes.releaseTask(baseURL, id: id))
+    }
+
+    private func post<Resp: Decodable>(_ url: URL) async throws -> Resp {
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        let (data, response) = try await URLSession.shared.data(for: req)
+        try check(response, data)
+        return try JSON.decoder.decode(Resp.self, from: data)
     }
 
     /// Deletes an answered question; the server answers 409 for an open one.
@@ -266,7 +287,7 @@ struct APIClient: Sendable {
         guard let http = response as? HTTPURLResponse else { throw APIError(message: "no HTTP response") }
         guard (200..<300).contains(http.statusCode) else {
             let body = String(data: data, encoding: .utf8) ?? ""
-            throw APIError(message: "server \(http.statusCode): \(body)")
+            throw APIError(message: "server \(http.statusCode): \(body)", statusCode: http.statusCode)
         }
     }
 }

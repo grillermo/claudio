@@ -35,6 +35,10 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
     public var createdAt: Date
     public var startedAt: Date?
     public var completedAt: Date?
+    /// While on_hold: the status a release restores ("draft" or "queued").
+    public var prevStatus: String?
+    /// While on_hold: when the hold lapses by itself unless the app refreshes it.
+    public var holdUntil: Date?
 
     public init(
         id: Int64,
@@ -56,7 +60,9 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         error: String? = nil,
         createdAt: Date = .now,
         startedAt: Date? = nil,
-        completedAt: Date? = nil
+        completedAt: Date? = nil,
+        prevStatus: String? = nil,
+        holdUntil: Date? = nil
     ) {
         self.id = id
         self.app = app
@@ -78,6 +84,8 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         self.createdAt = createdAt
         self.startedAt = startedAt
         self.completedAt = completedAt
+        self.prevStatus = prevStatus
+        self.holdUntil = holdUntil
     }
 
     public var displayStatus: String {
@@ -311,10 +319,12 @@ public struct CompleteTaskRequest: Codable, Hashable, Sendable {
 }
 
 extension AppGraph {
-    /// Ids of a project's draft tasks: the ones approving the project queues.
+    /// Ids of a project's draft tasks: the ones approving the project queues. A draft on hold
+    /// while it is edited counts (the server queues it when the hold ends).
     public func draftTaskIDs(inProject projectID: Int64) -> [Int64] {
         nodes.compactMap { node in
-            guard let task = node.task, task.projectId == projectID, task.status == "draft" else { return nil }
+            guard let task = node.task, task.projectId == projectID,
+                  TaskHold.effectiveStatus(of: task) == "draft" else { return nil }
             return task.id
         }
     }

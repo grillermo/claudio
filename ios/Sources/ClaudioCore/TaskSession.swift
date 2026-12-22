@@ -2,7 +2,7 @@ import Foundation
 
 extension ClaudioTask {
     /// True while the task can still be resumed: any status but done and cancelled
-    /// (draft, queued, running, completing, needs_review).
+    /// (draft, queued, on_hold, running, completing, needs_review).
     public var isUnfinished: Bool {
         status != "done" && status != "cancelled"
     }
