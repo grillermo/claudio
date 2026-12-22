@@ -8,7 +8,17 @@ import SwiftUI
 /// "project" or "app", until the user chooses one by hand; with no app selected, Send asks the
 /// server (or which app, when it can't tell).
 struct VoiceTaskSheet: View {
+    var followUpTo: ClaudioTask?
     var onCreated: (ClaudioTask) -> Void
+
+    init(followUpTo: ClaudioTask? = nil, onCreated: @escaping (ClaudioTask) -> Void) {
+        self.followUpTo = followUpTo
+        self.onCreated = onCreated
+        let trimmed = followUpTo?.app.trimmingCharacters(in: .whitespacesAndNewlines)
+        let preselected = (trimmed?.isEmpty == false) ? trimmed : nil
+        _selectedApp = State(initialValue: preselected)
+        _autoPick = State(initialValue: VoiceAppAutoPick.State(preselectedApp: preselected))
+    }
 
     private enum Phase: Equatable {
         case starting
@@ -60,7 +70,7 @@ struct VoiceTaskSheet: View {
             }
             .padding()
             .background { commandReturnShortcut }
-            .navigationTitle("New Task")
+            .navigationTitle(followUpTo == nil ? "New Task" : "Follow-up Task")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -557,7 +567,8 @@ struct VoiceTaskSheet: View {
         lastApp = app
         phase = .creating(app: app)
         do {
-            let task = try await store.createTask(app: app, title: nil, prompt: text)
+            let prompt = followUpTo.map { FollowUpContext.compose(userText: text, from: $0) } ?? text
+            let task = try await store.createTask(app: app, title: nil, prompt: prompt)
             onCreated(task)
             dismiss()
         } catch {
