@@ -40,11 +40,11 @@ func TestRetryOrchestrateJob(t *testing.T) {
 		t.Fatalf("want orchestrate, got %+v", w)
 	}
 	id := w.OrchestrateJob.ID
-	post(t, srv.URL+"/api/apps/claudio/suggestions", model.SuggestionsRequest{JobID: id, Error: "clauto failed"}).Body.Close()
+	post(t, srv.URL+"/api/apps/claudio/suggestions", model.SuggestionsRequest{JobID: id, Error: "agent failed"}).Body.Close()
 
 	var q model.OrchestrateQueue
 	getJSON(t, srv.URL+"/api/orchestrate/jobs", &q)
-	if len(q.Jobs) != 1 || q.Jobs[0].Status != model.OrchestrateFailed || q.Jobs[0].Error != "clauto failed" {
+	if len(q.Jobs) != 1 || q.Jobs[0].Status != model.OrchestrateFailed || q.Jobs[0].Error != "agent failed" {
 		t.Fatalf("want the job failed, got %+v", q.Jobs)
 	}
 

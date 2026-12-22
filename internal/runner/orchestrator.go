@@ -124,21 +124,25 @@ const orchestratorJSONSchema = `{
 // the app's code when it sizes plans and places tasks, and nothing that changes it.
 const orchestratorTools = "Read,Grep,Glob"
 
+// orchestratorToolsClaude is how the prompt names the orchestrator's tools under Claude;
+// orchestratorToolsAgy replaces it under agy, whose read-only agent has only read_file.
+const (
+	orchestratorToolsClaude = "you have Read, Grep and Glob"
+	orchestratorToolsAgy    = "you have read_file, which reads a file or lists a directory (there is no grep or glob tool)"
+)
+
 type Orchestrator struct {
+	// AgentCmd is AgentCmdClauto (also when empty) or AgentCmdAgy. AgentCmdAgent runs on clauto:
+	// the orchestrator stays on Claude until agy's grep-less orchestrator is compared with it.
+	AgentCmd  string
 	ClautoBin string
-	Model     string
+	Model     string           // Claude model alias for clauto
+	AgyBin    string           // agy binary; "agy" when empty
+	AgyModel  string           // agy model id; DefaultAgyModel when empty
 	Now       func() time.Time // the date the orchestrator puts in plan paths; time.Now when nil
 }
 
 func (o *Orchestrator) Run(ctx context.Context, repoDir string, graph model.AppGraph, job model.OrchestrateJob) (model.SuggestionsRequest, error) {
-	bin := o.ClautoBin
-	if bin == "" {
-		bin = "clauto"
-	}
-	mdl := o.Model
-	if mdl == "" {
-		mdl = "sonnet"
-	}
 	info, err := os.Stat(repoDir)
 	if err != nil {
 		return model.SuggestionsRequest{}, fmt.Errorf("app repo %q cannot be read: %w", repoDir, err)
@@ -153,6 +157,38 @@ func (o *Orchestrator) Run(ctx context.Context, repoDir string, graph model.AppG
 	prompt, err := buildOrchestratorPrompt(repoDir, graph, job, now().Format("2006-01-02"))
 	if err != nil {
 		return model.SuggestionsRequest{}, err
+	}
+	var out string
+	if o.AgentCmd == AgentCmdAgy {
+		out, err = o.runAgyOrchestrator(ctx, repoDir, strings.Replace(prompt, orchestratorToolsClaude, orchestratorToolsAgy, 1))
+	} else {
+		out, err = o.runClauto(ctx, repoDir, prompt)
+	}
+	if err != nil {
+		return model.SuggestionsRequest{}, err
+	}
+	req, err := ParseOrchestratorOutput(out, job.ID)
+	if err != nil {
+		return model.SuggestionsRequest{}, err
+	}
+	if err := CheckSuggestions(req, graph); err != nil {
+		return model.SuggestionsRequest{}, fmt.Errorf("orchestrator output breaks the rules: %w", err)
+	}
+	if job.DocumentPath != "" && req.Project == nil {
+		return model.SuggestionsRequest{}, fmt.Errorf("the job attached the spec %s but the orchestrator output names no project: a spec pass must set project {title, spec_path}", job.DocumentPath)
+	}
+	return req, nil
+}
+
+// runClauto runs one orchestrator pass with clauto and returns its stdout.
+func (o *Orchestrator) runClauto(ctx context.Context, repoDir, prompt string) (string, error) {
+	bin := o.ClautoBin
+	if bin == "" {
+		bin = "clauto"
+	}
+	mdl := o.Model
+	if mdl == "" {
+		mdl = "sonnet"
 	}
 	cmd := exec.CommandContext(ctx, bin,
 		"--unattended", "-p",
@@ -170,19 +206,9 @@ func (o *Orchestrator) Run(ctx context.Context, repoDir string, graph model.AppG
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return model.SuggestionsRequest{}, fmt.Errorf("clauto -p failed: %v (stderr: %s)", err, strings.TrimSpace(stderr.String()))
+		return "", fmt.Errorf("clauto -p failed: %v (stderr: %s)", err, strings.TrimSpace(stderr.String()))
 	}
-	req, err := ParseOrchestratorOutput(stdout.String(), job.ID)
-	if err != nil {
-		return model.SuggestionsRequest{}, err
-	}
-	if err := CheckSuggestions(req, graph); err != nil {
-		return model.SuggestionsRequest{}, fmt.Errorf("orchestrator output breaks the rules: %w", err)
-	}
-	if job.DocumentPath != "" && req.Project == nil {
-		return model.SuggestionsRequest{}, fmt.Errorf("the job attached the spec %s but the orchestrator output names no project: a spec pass must set project {title, spec_path}", job.DocumentPath)
-	}
-	return req, nil
+	return stdout.String(), nil
 }
 
 func buildOrchestratorPrompt(repoDir string, graph model.AppGraph, job model.OrchestrateJob, today string) (string, error) {

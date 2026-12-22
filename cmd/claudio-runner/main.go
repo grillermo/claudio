@@ -34,20 +34,51 @@ func main() {
 	slots := flag.Int("slots", defaultSlots, "soft cap on this runner's running tasks (0 = only the server's CLAUDIO_MAX_AGENTS)")
 	appsDir := appsDirFlag(flag.CommandLine, os.Getenv, home)
 	machine := flag.String("machine", host, "runner machine name")
+	agentCmd := flag.String("agent-cmd", cmp.Or(os.Getenv("CLAUDIO_AGENT_CMD"), runner.AgentCmdAgent),
+		"agent to run: agent (each task on Claude or agy by headroom, orchestrator on Claude), agy (everything on agy) or clauto (everything on Claude); env CLAUDIO_AGENT_CMD")
 	clautoBin := flag.String("clauto", "clauto", "path to clauto executable")
 	clautonBin := flag.String("clauton", "clauton", "path to clauton executable")
+	agyBin := flag.String("agy", "agy", "path to the agy binary (the real one, not the zsh wrapper)")
+	agyTaskModel := flag.String("agy-task-model", "", "agy --model for tasks (empty = agy's own default)")
+	pickerBin := flag.String("agent-picker", filepath.Join(home, "c", "claude-menu", "claude-menu"), "claude-menu picker that -agent-cmd agent asks for the agent with the most headroom")
+	geminiConfig := flag.String("agy-config", filepath.Join(home, ".gemini", "config"), "agy's global config dir, where the runner installs its orchestrator agent")
 	modelName := flag.String("orchestrator-model", "sonnet", "model passed to clauto -p")
+	agyModel := flag.String("orchestrator-agy-model", runner.DefaultAgyModel, "model passed to agy -p for the orchestrator (an id from `agy models`)")
 	checkTimeout := flag.Duration("check-timeout", 10*time.Minute, "limit for an app's .claudio/check before a merge")
 	reapInterval := flag.Duration("reap-interval", 5*time.Minute, "how often to look for stuck task sessions (0 = never)")
 	idleTimeout := flag.Duration("idle-timeout", 45*time.Minute, "flag a task needs_review after its tmux session is idle this long (0 = only when it is gone)")
 	flag.Parse()
 
+	agent, err := runner.ParseAgentCmd(*agentCmd)
+	if err != nil {
+		log.Fatalf("claudio-runner: -agent-cmd: %v", err)
+	}
+	if agent != runner.AgentCmdClauto {
+		if err := runner.EnsureAgySetup(*geminiConfig); err != nil {
+			if agent == runner.AgentCmdAgy {
+				log.Fatalf("claudio-runner: agy is not ready: %v", err)
+			}
+			log.Printf("agy is not ready, so every task runs on Claude: %v", err)
+			agent = runner.AgentCmdClauto
+		}
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	r := &runner.Runner{
-		Client:       runner.NewClient(*serverURL, nil),
-		Orchestrator: &runner.Orchestrator{ClautoBin: *clautoBin, Model: *modelName},
+		Client: runner.NewClient(*serverURL, nil),
+		Orchestrator: &runner.Orchestrator{
+			AgentCmd:  agent,
+			ClautoBin: *clautoBin,
+			Model:     *modelName,
+			AgyBin:    *agyBin,
+			AgyModel:  *agyModel,
+		},
+		AgentCmd:     agent,
+		AgyBin:       *agyBin,
+		AgyTaskModel: *agyTaskModel,
+		PickerBin:    *pickerBin,
 		AppsDir:      *appsDir,
 		Machine:      *machine,
 		Slots:        *slots,
@@ -56,8 +87,8 @@ func main() {
 		ReapInterval: *reapInterval,
 		IdleTimeout:  *idleTimeout,
 	}
-	log.Printf("claudio-runner starting: machine=%s slots=%d apps=%s server=%s check-timeout=%s reap-interval=%s idle-timeout=%s",
-		*machine, *slots, *appsDir, *serverURL, *checkTimeout, *reapInterval, *idleTimeout)
+	log.Printf("claudio-runner starting: machine=%s agent=%s slots=%d apps=%s server=%s check-timeout=%s reap-interval=%s idle-timeout=%s",
+		*machine, agent, *slots, *appsDir, *serverURL, *checkTimeout, *reapInterval, *idleTimeout)
 	if err := r.Run(ctx); err != nil && ctx.Err() == nil {
 		log.Fatalf("claudio-runner exited: %v", err)
 	}

@@ -185,7 +185,7 @@ func staleSetup(t *testing.T, s *Store) (done model.OrchestrateJob, draft model.
 func TestALatePostForAnEndedJobChangesNothing(t *testing.T) {
 	cases := map[string]model.SuggestionsRequest{
 		"success": {NewTasks: []model.SuggestedTask{{ClientID: "a", Title: "A", Prompt: "do a"}}},
-		"error":   {Error: "clauto failed"},
+		"error":   {Error: "agent failed"},
 		"invalid": {NewTasks: []model.SuggestedTask{{ClientID: "a", Title: "A", Prompt: "do a", Kind: "nonsense"}}},
 	}
 	for name, req := range cases {
@@ -994,7 +994,7 @@ func TestDraftsAPassDidNotPlaceWaitForTheNextOne(t *testing.T) {
 		{"placed the first draft", "", func(first model.Task) model.SuggestionsRequest { return placed(&first.ID) }, true},
 		{"worked on a spec", "docs/spec.md", func(model.Task) model.SuggestionsRequest { return placed(nil) }, true},
 		{"placed nothing", "", func(model.Task) model.SuggestionsRequest { return model.SuggestionsRequest{} }, false},
-		{"failed", "", func(model.Task) model.SuggestionsRequest { return model.SuggestionsRequest{Error: "clauto failed"} }, false},
+		{"failed", "", func(model.Task) model.SuggestionsRequest { return model.SuggestionsRequest{Error: "agent failed"} }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, now := newStore(t)

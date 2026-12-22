@@ -77,9 +77,9 @@ func TestApplySuggestionsFinishesTheJob(t *testing.T) {
 
 	failing, _ := s.QueueOrchestrate("claudio", model.OrchestrateRequest{Summary: "spec"})
 	startJob(t, s, failing.ID)
-	s.ApplySuggestions("claudio", model.SuggestionsRequest{JobID: failing.ID, Error: "clauto failed"})
+	s.ApplySuggestions("claudio", model.SuggestionsRequest{JobID: failing.ID, Error: "agent failed"})
 	failed, _ := s.GetOrchestrateJob(failing.ID)
-	if failed.Status != model.OrchestrateFailed || failed.Error != "clauto failed" {
+	if failed.Status != model.OrchestrateFailed || failed.Error != "agent failed" {
 		t.Fatalf("want failed, got %+v", failed)
 	}
 	if again, _ := s.FinishOrchestrateJob(failing.ID, ""); again.Status != model.OrchestrateFailed {
@@ -265,11 +265,11 @@ func TestFailedJobRetry(t *testing.T) {
 	s, _ := newStore(t)
 	draft, _ := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "go"})
 	job, _ := s.ClaimOrchestrateJob("pc", time.Minute)
-	if _, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{JobID: job.ID, Error: "clauto failed"}); err != nil {
+	if _, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{JobID: job.ID, Error: "agent failed"}); err != nil {
 		t.Fatal(err)
 	}
 	failed, _ := s.GetOrchestrateJob(job.ID)
-	if failed.Status != model.OrchestrateFailed || failed.Error != "clauto failed" || failed.FinishedAt == nil {
+	if failed.Status != model.OrchestrateFailed || failed.Error != "agent failed" || failed.FinishedAt == nil {
 		t.Fatalf("want failed, got %+v", failed)
 	}
 
