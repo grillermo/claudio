@@ -3,21 +3,22 @@ import ClaudioCore
 
 struct InboxView: View {
     private enum AppTab: Hashable {
-        case open, apps, answered, settings
+        case inbox, apps, settings
     }
 
     @Environment(InboxStore.self) private var store
     @Environment(\.scenePhase) private var scenePhase
-    @State private var selectedTab: AppTab = .open
+    @State private var selectedTab: AppTab = .inbox
+    @State private var inboxSegment: InboxSegment = .pending
     @State private var openPath: [InboxRoute] = []
     /// The Apps tab's stack: an app name opens that app's graph.
     @State private var appsPath: [String] = []
 
     var body: some View {
         TabView(selection: $selectedTab) {
-            Tab("Open", systemImage: "tray", value: AppTab.open) {
+            Tab("Inbox", systemImage: "tray", value: AppTab.inbox) {
                 NavigationStack(path: $openPath) {
-                    OpenInboxList(sections: store.inboxSections)
+                    InboxSegmentsView(segment: $inboxSegment)
                         .newTaskButton(onCreated: showCreatedTask)
                         .navigationTitle("Inbox")
                         .toolbar { ConnectionBadge(connected: store.connected) }
@@ -27,13 +28,6 @@ struct InboxView: View {
             Tab("Apps", systemImage: "point.3.connected.trianglepath.dotted", value: AppTab.apps) {
                 NavigationStack(path: $appsPath) {
                     AppsView()
-                }
-            }
-            Tab("Answered", systemImage: "checkmark.circle", value: AppTab.answered) {
-                NavigationStack {
-                    QuestionList(questions: store.answered, empty: "Nothing answered yet")
-                        .newTaskButton(onCreated: showCreatedTask)
-                        .navigationTitle("Answered")
                 }
             }
             Tab("Settings", systemImage: "gear", value: AppTab.settings) {
@@ -73,9 +67,10 @@ struct InboxView: View {
             try? await store.refresh()
         }
         guard !Task.isCancelled else { return }
-        selectedTab = .open
+        selectedTab = .inbox
         if let question = store.open.first(where: { $0.id == id })
             ?? store.answered.first(where: { $0.id == id }) {
+            inboxSegment = InboxSegment.segment(for: question)
             // A question with a task opens through that task's screen, so Back lands there.
             openPath = InboxRoute.path(to: question)
         }
@@ -86,20 +81,49 @@ struct InboxView: View {
     #endif
 }
 
+/// The Inbox tab's root: a Pending / Answered segmented control over the matching list.
+/// Both segments push InboxRoute values, so one destination here serves either of them.
+struct InboxSegmentsView: View {
+    @Binding var segment: InboxSegment
+    @Environment(InboxStore.self) private var store
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("Show", selection: $segment) {
+                ForEach(InboxSegment.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+            switch segment {
+            case .pending:
+                OpenInboxList(sections: store.inboxSections)
+            case .answered:
+                QuestionList(questions: store.answered, empty: "Nothing answered yet")
+            }
+        }
+        .navigationDestination(for: InboxRoute.self) { route in
+            switch route {
+            case .task(let id): TaskQuestionsView(taskId: id)
+            case .question(let q): QuestionDetailView(question: q)
+            }
+        }
+    }
+}
+
 struct QuestionList: View {
     var questions: [Question]
     var empty: String
 
     var body: some View {
         List(questions) { q in
-            NavigationLink(value: q) { QuestionRow(question: q) }
+            NavigationLink(value: InboxRoute.question(q)) { QuestionRow(question: q) }
         }
         .overlay { if questions.isEmpty { ContentUnavailableView(empty, systemImage: "tray") } }
-        .navigationDestination(for: Question.self) { QuestionDetailView(question: $0) }
     }
 }
 
-/// The Open tab: tasks with open questions first, then the open questions that have no task.
+/// The Pending segment: tasks with open questions first, then the open questions that have no task.
 struct OpenInboxList: View {
     var sections: InboxSections
 
@@ -123,12 +147,6 @@ struct OpenInboxList: View {
             }
         }
         .overlay { if sections.isEmpty { ContentUnavailableView("No open questions", systemImage: "tray") } }
-        .navigationDestination(for: InboxRoute.self) { route in
-            switch route {
-            case .task(let id): TaskQuestionsView(taskId: id)
-            case .question(let q): QuestionDetailView(question: q)
-            }
-        }
     }
 }
 

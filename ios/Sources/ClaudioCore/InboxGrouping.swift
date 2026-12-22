@@ -26,7 +26,7 @@ public struct InboxTaskGroup: Identifiable, Hashable, Sendable {
     public var app: String { task?.app ?? questions.first?.app ?? "" }
 }
 
-/// The Open tab's two sections: tasks with open questions, then questions with no task.
+/// The Pending segment's two sections: tasks with open questions, then questions with no task.
 public struct InboxSections: Hashable, Sendable {
     public var taskGroups: [InboxTaskGroup]
     public var taskless: [Question]
@@ -60,7 +60,7 @@ public struct InboxSections: Hashable, Sendable {
     }
 }
 
-/// Where a tap or a push notification lands in the Open tab's navigation stack.
+/// Where a tap or a push notification lands in the Inbox tab's navigation stack.
 public enum InboxRoute: Hashable, Sendable {
     case task(Int64)
     case question(Question)
@@ -71,5 +71,25 @@ public enum InboxRoute: Hashable, Sendable {
             return [.task(tid), .question(question)]
         }
         return [.question(question)]
+    }
+}
+
+/// The Inbox screen's two soft tabs: open questions (grouped by task) and answered ones.
+public enum InboxSegment: String, CaseIterable, Hashable, Sendable, Identifiable {
+    case pending
+    case answered
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .pending: "Pending"
+        case .answered: "Answered"
+        }
+    }
+
+    /// The segment that lists a question: Pending while it is open, Answered otherwise.
+    public static func segment(for question: Question) -> InboxSegment {
+        question.isOpen ? .pending : .answered
     }
 }
