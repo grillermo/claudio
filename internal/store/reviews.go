@@ -279,6 +279,9 @@ func (s *Store) GetReview(id int64) (model.Review, error) {
 
 // ListReviews returns reviews newest first (callers must clamp limit to a positive value), without Content or Annotations. status "" means all.
 func (s *Store) ListReviews(status string, limit int) ([]model.Review, error) {
+	if limit < 1 {
+		limit = 100 // SQLite reads a negative LIMIT as unbounded
+	}
 	if status == "" {
 		return s.queryReviews(`ORDER BY r.id DESC LIMIT ?`, limit)
 	}
