@@ -71,4 +71,10 @@ public enum APIRoutes {
     public static func availableModels(_ base: URL) -> URL {
         modelSettings(base).appending(path: "available")
     }
+
+    /// GET: the AgentSettings (saved max_agents, effective cap and its source). PUT an
+    /// AgentSettingsUpdate (0 clears it) and the server answers the new AgentSettings.
+    public static func agentSettings(_ base: URL) -> URL {
+        base.appending(path: "api/settings/agents")
+    }
 }

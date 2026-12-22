@@ -309,6 +309,15 @@ final class InboxStore {
         try await client.updateModelSettings(update)
     }
 
+    /// Settings' Agents section: nil when the server has no agent settings endpoint.
+    func agentSettings() async throws -> AgentSettings? {
+        try await client.agentSettings()
+    }
+
+    func updateAgentSettings(_ update: AgentSettingsUpdate) async throws -> AgentSettings {
+        try await client.updateAgentSettings(update)
+    }
+
     func retryOrchestrateJob(_ id: Int64) async throws {
         _ = try await client.retryOrchestrateJob(id)
         await loadOrchestrateQueue()
