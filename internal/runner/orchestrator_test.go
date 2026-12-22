@@ -552,6 +552,8 @@ func TestOrchestratorSystemPromptStatesTheRules(t *testing.T) {
 		"use subagent-driven-development to execute <plan_path>",
 		"replace_task_id may only name a draft task",
 		"from_id and to_id only use ids that appear in the graph",
+		"Ask only on true blockers: you also have the claudio MCP server's ask_question tool.",
+		"Otherwise proceed without asking; never call any other claudio MCP tool.",
 	} {
 		if !strings.Contains(orchestratorSystemPrompt, want) {
 			t.Errorf("system prompt is missing %q", want)
@@ -601,8 +603,9 @@ echo '{"structured_output":{"summary":"ok","new_tasks":[],"edges":[]}}'
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(args), "\n--strict-mcp-config\n--tools\nRead,Grep,Glob\n") {
-		t.Errorf("clauto args:\n%s\nwant --strict-mcp-config then --tools Read,Grep,Glob", args)
+	wantArgs := "\n--strict-mcp-config\n--mcp-config\n{\"mcpServers\":{\"claudio\":{\"command\":\"claudio-proxy\"}}}\n--disallowedTools\n" + orchestratorDisallowedMCPTools + "\n--tools\nRead,Grep,Glob\n"
+	if !strings.Contains(string(args), wantArgs) {
+		t.Errorf("clauto args:\n%s\nwant it to contain:\n%s", args, wantArgs)
 	}
 	pwd, err := os.ReadFile(filepath.Join(bin, "pwd"))
 	if err != nil {

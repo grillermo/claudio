@@ -48,7 +48,7 @@ func TestEnsureAgySetupInstallsTheAgentAndRaisesTheMCPTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"name: claudio-orchestrator", "inheritMcp: false", "tools: [read_file, finish]"} {
+	for _, want := range []string{"name: claudio-orchestrator", "inheritMcp: true", "tools: [read_file, call_mcp_tool, finish]", "ask_question"} {
 		if !strings.Contains(string(agent), want) {
 			t.Errorf("agent file lacks %q:\n%s", want, agent)
 		}

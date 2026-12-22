@@ -54,12 +54,13 @@ name: claudio-orchestrator
 description: Claudio orchestrator. Reads the app's code and returns graph suggestions; changes nothing.
 mainAgent: true
 subagent: false
-inheritMcp: false
-tools: [read_file, finish]
+inheritMcp: true
+tools: [read_file, call_mcp_tool, finish]
 ---
 # System Prompt
 You are the Claudio orchestrator. Follow the instructions in the user message exactly and return
-your answer through the structured output.
+your answer through the structured output. Only call the claudio MCP server's ask_question tool
+when blocked by genuine ambiguity; never call any other MCP server or tool.
 `
 
 // agyMCPTimeoutSeconds is the per-call timeout the runner gives agy for Claudio's MCP server.
@@ -255,8 +256,8 @@ func (o *Orchestrator) runAgyOrchestrator(ctx context.Context, repoDir, prompt s
 	}
 	cmd := exec.CommandContext(ctx, bin,
 		"--no-server",
-		// The agent's tools ([read_file, finish]) and inheritMcp: false stand in for
-		// --tools Read,Grep,Glob and --strict-mcp-config.
+		// The agent's tools ([read_file, call_mcp_tool, finish]) and inheritMcp: true stand in for
+		// --tools Read,Grep,Glob and --strict-mcp-config with claudio-proxy's ask_question.
 		"--agent", orchestratorAgentName,
 		"--model", mdl,
 		"--input-format", "stream-json",

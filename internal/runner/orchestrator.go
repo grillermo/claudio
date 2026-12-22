@@ -52,7 +52,8 @@ A draft task with no project_id was added by the user and still needs a place. S
    - A plan task's prompt says: use the writing-plans skill on <these sections> of <spec path>, save the plan to <plan_path>, commit it, do not execute it, skip the Execution Handoff, then call complete_task with a summary of the plan and the names other plans rely on.
    - An execute task's prompt says: use subagent-driven-development to execute <plan_path> task by task, run <tests>, then call complete_task with a summary of what changed.
 6. Kinds: use kind task for ordinary work. Use plan only for a task that writes a plan to its plan_path. Use execute only together with the plan task it runs, in this same output; work that carries out a plan already written is kind task, with the plan's path in its prompt.
-7. Titles: give short titles to existing draft tasks that have none, in titles.`
+7. Titles: give short titles to existing draft tasks that have none, in titles.
+8. Ask only on true blockers: you also have the claudio MCP server's ask_question tool. Use it only when genuine ambiguity blocks you (unclear scope, which project a task belongs to, or a missing decision you cannot settle from the code or graph). Pass a 2-4 sentence summary so the user can answer from their phone, and wait for the answer before returning JSON. Otherwise proceed without asking; never call any other claudio MCP tool.`
 
 const orchestratorJSONSchema = `{
   "type": "object",
@@ -124,6 +125,11 @@ const orchestratorJSONSchema = `{
 // the app's code when it sizes plans and places tasks, and nothing that changes it.
 const orchestratorTools = "Read,Grep,Glob"
 
+// orchestratorDisallowedMCPTools blocks every claudio MCP tool other than ask_question,
+// so the orchestrator can ask the user on genuine ambiguity without mutating tasks or
+// triggering another orchestrator pass.
+const orchestratorDisallowedMCPTools = "mcp__claudio__record_answer,mcp__claudio__open_questions,mcp__claudio__complete_task,mcp__claudio__add_to_queue,mcp__claudio__orchestrate_app,mcp__claudio__orchestrate_project"
+
 // orchestratorToolsClaude is how the prompt names the orchestrator's tools under Claude;
 // orchestratorToolsAgy replaces it under agy, whose read-only agent has only read_file.
 const (
@@ -136,6 +142,7 @@ type Orchestrator struct {
 	// the orchestrator stays on Claude until agy's grep-less orchestrator is compared with it.
 	AgentCmd  string
 	ClautoBin string
+	ProxyBin  string           // claudio-proxy binary for --mcp-config; "claudio-proxy" when empty
 	Model     string           // Claude model alias for clauto
 	AgyBin    string           // agy binary; "agy" when empty
 	AgyModel  string           // agy model id; DefaultAgyModel when empty
@@ -180,6 +187,24 @@ func (o *Orchestrator) Run(ctx context.Context, repoDir string, graph model.AppG
 	return req, nil
 }
 
+func (o *Orchestrator) mcpConfigJSON() (string, error) {
+	proxyBin := o.ProxyBin
+	if proxyBin == "" {
+		proxyBin = "claudio-proxy"
+	}
+	b, err := json.Marshal(map[string]any{
+		"mcpServers": map[string]any{
+			"claudio": map[string]any{
+				"command": proxyBin,
+			},
+		},
+	})
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
 // runClauto runs one orchestrator pass with clauto and returns its stdout.
 func (o *Orchestrator) runClauto(ctx context.Context, repoDir, prompt string) (string, error) {
 	bin := o.ClautoBin
@@ -190,14 +215,22 @@ func (o *Orchestrator) runClauto(ctx context.Context, repoDir, prompt string) (s
 	if mdl == "" {
 		mdl = "sonnet"
 	}
+	mcpCfg, err := o.mcpConfigJSON()
+	if err != nil {
+		return "", err
+	}
 	cmd := exec.CommandContext(ctx, bin,
 		"--unattended", "-p",
 		"--model", mdl,
 		"--output-format", "json",
 		"--json-schema", orchestratorJSONSchema,
-		// --tools limits only the built-in tools: without this, every configured MCP server,
-		// Claudio's own included, stays callable from the orchestrator.
+		// --tools limits only built-in tools; --strict-mcp-config + --mcp-config loads only
+		// claudio-proxy, and --disallowedTools leaves only mcp__claudio__ask_question callable.
+		// Note: ask_question blocks until answered, bounded by runner.go's orchestrateTimeout (15m,
+		// shorter than api.DefaultOrchestrateLease's 20m).
 		"--strict-mcp-config",
+		"--mcp-config", mcpCfg,
+		"--disallowedTools", orchestratorDisallowedMCPTools,
 		"--tools", orchestratorTools,
 	)
 	cmd.Dir = repoDir
