@@ -295,6 +295,29 @@ type Task struct {
 	ApprovalStatus     string     `json:"approval_status,omitempty"` // TaskApproval*; set by a review decision
 	ApprovalNote       string     `json:"approval_note,omitempty"`
 	ApprovedAt         *time.Time `json:"approved_at,omitempty"`
+	// NeedsApproval is read only, set from AwaitsApproval when the task is read: the task
+	// won't run until the user approves it (or its project). Clients show a "Needs approval"
+	// tag from it; older clients ignore it. Omitted when false.
+	NeedsApproval bool `json:"needs_approval,omitempty"`
+}
+
+// AwaitsApproval reports whether the task waits on the user's approval to run (approving the
+// task on the graph, or its project): a draft, or a draft the user holds for editing, unless
+// it only waits for an orchestrator pass that will queue it by itself. That is a draft the
+// orchestrator has yet to place (no project) or one in a project the user already approved
+// (store.settleDrafts queues it). projectApproved is whether the task's project is approved.
+func (t Task) AwaitsApproval(projectApproved bool) bool {
+	status := t.Status
+	if status == TaskStatusOnHold {
+		status = t.PrevStatus
+	}
+	if status != TaskStatusDraft {
+		return false
+	}
+	if !t.OrchestratorNeeded {
+		return true // placed (or its pass failed): only the user moves it on
+	}
+	return t.ProjectID != nil && !projectApproved
 }
 
 // HoldRequest is the optional body of POST /api/tasks/{id}/hold.
