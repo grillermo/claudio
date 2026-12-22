@@ -1,10 +1,12 @@
 import SwiftUI
 
 /// The recording bar every voice surface shares: cancel, a pulsing red dot, the timer, a live
-/// waveform, and Send.
+/// waveform, Pause (when the surface supports it), and Send.
 struct RecordingBar: View {
     var recorder: VoiceRecorder
     var onCancel: () -> Void
+    /// Shows the Pause button: stop listening and keep the text for typing.
+    var onPause: (() -> Void)? = nil
     var onSend: () -> Void
 
     @State private var pulse = false
@@ -36,6 +38,17 @@ struct RecordingBar: View {
             .frame(height: 44)
             .background(.red.opacity(0.1), in: .capsule)
 
+            if let onPause {
+                Button(action: onPause) {
+                    Image(systemName: "pause.fill")
+                        .font(.title3)
+                        .frame(width: 44, height: 44)
+                        .background(.quaternary, in: .circle)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Pause Listening")
+            }
+
             Button(action: onSend) {
                 Image(systemName: "paperplane.fill")
                     .font(.title3)
@@ -52,6 +65,59 @@ struct RecordingBar: View {
     static func timer(_ t: TimeInterval) -> String {
         let s = Int(t)
         return "\(s / 60):" + String(format: "%02d", s % 60)
+    }
+}
+
+/// RecordingBar's stand-in while listening is paused: cancel, a "Paused" label, Resume, and
+/// Send, which sends the field as it is (Cmd+Return too).
+struct PausedBar: View {
+    var canSend: Bool
+    var onCancel: () -> Void
+    var onResume: () -> Void
+    var onSend: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button(action: onCancel) {
+                Image(systemName: "xmark")
+                    .font(.title3.weight(.semibold))
+                    .frame(width: 44, height: 44)
+                    .background(.quaternary, in: .circle)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Cancel")
+
+            Label("Paused, type away", systemImage: "pause.circle.fill")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .padding(.horizontal, 14)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(.quaternary.opacity(0.6), in: .capsule)
+
+            Button(action: onResume) {
+                Image(systemName: "mic.fill")
+                    .font(.title3)
+                    .foregroundStyle(.red)
+                    .frame(width: 44, height: 44)
+                    .background(.red.opacity(0.12), in: .circle)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Resume Listening")
+
+            Button(action: onSend) {
+                Image(systemName: "paperplane.fill")
+                    .font(.title3)
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(.tint, in: .circle)
+            }
+            .buttonStyle(.plain)
+            .disabled(!canSend)
+            .opacity(canSend ? 1 : 0.4)
+            .keyboardShortcut(.return, modifiers: .command)
+            .accessibilityLabel("Send")
+        }
     }
 }
 

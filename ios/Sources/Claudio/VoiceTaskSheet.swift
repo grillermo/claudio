@@ -3,7 +3,8 @@ import SwiftUI
 
 /// "New Task" by voice: records the moment it opens and writes what is said into the field
 /// live (mema's stream) and queues the task for the orchestrator to place. The field stays
-/// editable while recording. The App dropdown follows the server's pick as soon as the text says
+/// editable while recording, and Pause stops listening so the rest can be typed (Resume dictates
+/// again after the text, keeping the edits). The App dropdown follows the server's pick as soon as the text says
 /// "project" or "app", until the user chooses one by hand; with no app selected, Send asks the
 /// server (or which app, when it can't tell).
 struct VoiceTaskSheet: View {
@@ -12,6 +13,10 @@ struct VoiceTaskSheet: View {
     private enum Phase: Equatable {
         case starting
         case recording
+        /// Pause was pressed: the words said so far are being finished into the field.
+        case pausing
+        /// Not listening: the field keeps everything said and the user types; Send sends it.
+        case paused
         case transcribing
         case picking
         case chooseApp(reason: String)
@@ -84,14 +89,32 @@ struct VoiceTaskSheet: View {
 
     private var editable: Bool {
         switch phase {
-        case .starting, .recording, .chooseApp, .failed, .recordError: true
+        case .starting, .recording, .paused, .chooseApp, .failed, .recordError: true
         default: false
         }
     }
 
+    /// The phase as Pause/Resume and Send see it.
+    private var listening: VoiceListening.Phase {
+        switch phase {
+        case .starting: .starting
+        case .recording: .recording
+        case .pausing: .pausing
+        case .paused: .paused
+        default: .other
+        }
+    }
+
+    private var placeholder: String {
+        switch phase {
+        case .recording: "Listening… say what the task is"
+        case .paused: "Paused: type what the task is…"
+        default: "Say what the task is…"
+        }
+    }
+
     private var editor: some View {
-        TextField(phase == .recording ? "Listening… say what the task is" : "Say what the task is…",
-                  text: $text, axis: .vertical)
+        TextField(placeholder, text: $text, axis: .vertical)
             .font(.title3)
             .lineLimit(3...10)
             .focused($editorFocused)
@@ -192,11 +215,8 @@ struct VoiceTaskSheet: View {
     }
 
     private var returnState: VoiceReturnKey.State {
-        switch phase {
-        case .recording: .recording
-        case .recordError: .stopped
-        default: .unavailable
-        }
+        if case .recordError = phase { return .stopped }
+        return VoiceListening.returnState(listening)
     }
 
     /// Return over `current` (the field without the key's line break): sends the same way the
@@ -218,7 +238,7 @@ struct VoiceTaskSheet: View {
         switch phase {
         case .starting:
             Label("Starting voice input", systemImage: "mic").foregroundStyle(.secondary)
-        case .recording, .transcribing, .picking, .creating:
+        case .recording, .pausing, .paused, .transcribing, .picking, .creating:
             EmptyView()
         case .chooseApp(let reason):
             appChooser(reason: reason)
@@ -235,7 +255,12 @@ struct VoiceTaskSheet: View {
         case .starting:
             ProgressView()
         case .recording:
-            RecordingBar(recorder: dictation.recorder, onCancel: cancel, onSend: send)
+            RecordingBar(recorder: dictation.recorder, onCancel: cancel, onPause: pause, onSend: send)
+        case .pausing:
+            status("Pausing…")
+        case .paused:
+            PausedBar(canSend: VoiceListening.canSend(listening, text: text),
+                      onCancel: cancel, onResume: resume, onSend: sendText)
         case .transcribing:
             status("Finishing the transcript…")
         case .picking:
@@ -324,6 +349,30 @@ struct VoiceTaskSheet: View {
         }
     }
 
+    /// Stops the microphone and the stream, keeping everything said in the field, and hands
+    /// the field to the keyboard.
+    private func pause() {
+        guard VoiceListening.toggle(in: listening) == .pause else { return }
+        phase = .pausing
+        Task {
+            do {
+                text = try await dictation.finish()
+            } catch {
+                phase = .recordError(error.localizedDescription)
+                return
+            }
+            guard phase == .pausing else { return }
+            phase = .paused
+            editorFocused = true
+        }
+    }
+
+    /// Dictates again after the field's text, typed edits included (they become the draft).
+    private func resume() {
+        guard VoiceListening.toggle(in: listening) == .resume else { return }
+        Task { await startRecording() }
+    }
+
     private func cancel() {
         dictation.cancel()
         dismiss()
@@ -348,6 +397,7 @@ struct VoiceTaskSheet: View {
     /// tap or Return can't send it twice.
     private func sendText() {
         guard phase != .picking else { return }
+        if phase == .paused, !VoiceListening.canSend(.paused, text: text) { return }
         phase = .picking
         Task { await submit(text) }
     }
