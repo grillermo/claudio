@@ -111,3 +111,21 @@
   - `badge` (`#12`): no banner, no sound, Home Screen icon badge updated quietly to **2** (APNs 200 OK).
   - `buzz` (`#13`, `#14`): banner + sound/vibration with title, `claudio · pc` subtitle, body, and incremented badge (**3**, **4**); tapping `#14` deep-linked directly to the `#14` card in Claudio.
 - **Terminal badge clear:** Answered `#11`–`#14` via `POST /api/questions/{id}/answer` (`source: "terminal"`); open count dropped to `0` and the iPhone Home Screen badge cleared to **0** without opening the app.
+
+---
+
+## Review page (`/r/`, P2)
+
+Needs only the dev server, until P3 lands the real routes:
+
+    go run ./internal/api/reviewui/devserver -addr 127.0.0.1:4611
+
+Open `/r/2` (v2, open), `/r/1` (superseded v1) and `/r/` (list). Check, on desktop Chrome and on
+an iPhone (add `?client=ios`): select a word, a multi-paragraph span, comment on a block, Delete
+section from a heading's menu, the diff toggle, each of the four decisions (the dev server prints
+the `review.Feedback` text), the docked action bar above iOS's own callout, no CSP errors in the
+console. `go test ./internal/review/... ./internal/api/reviewui/...` covers the Go side and, when
+Node is installed, the anchor math.
+
+**Status:** not yet checked in a browser or on a phone. Only an HTTP smoke test ran (routes, CSP
+headers, hashed assets). The interactive checks above are still to do.
