@@ -126,6 +126,22 @@ struct APIClient: Sendable {
         return try JSON.decoder.decode(OrchestrateJob.self, from: data)
     }
 
+    func appFolders() async throws -> [String] {
+        let (data, response) = try await URLSession.shared.data(from: APIRoutes.appFolders(baseURL))
+        try check(response, data)
+        return try JSON.decoder.decode(AppFolders.self, from: data).apps
+    }
+
+    func pickApp(text: String) async throws -> PickAppResult {
+        var req = URLRequest(url: APIRoutes.pickApp(baseURL), timeoutInterval: 12)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSON.encoder.encode(PickAppRequest(text: text))
+        let (data, response) = try await URLSession.shared.data(for: req)
+        try check(response, data)
+        return try JSON.decoder.decode(PickAppResult.self, from: data)
+    }
+
     private func sendJSON<Body: Encodable, Resp: Decodable>(method: String, path: String, body: Body) async throws -> Resp {
         var req = URLRequest(url: baseURL.appending(path: path))
         req.httpMethod = method

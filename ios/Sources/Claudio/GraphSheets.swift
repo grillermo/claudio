@@ -123,8 +123,10 @@ struct TaskInspectorSheet: View {
             if isEditable {
                 Section("Details") {
                     TextField("Title", text: $title)
+                        .dictation($title)
                     TextField("Prompt", text: $prompt, axis: .vertical)
                         .lineLimit(3...10)
+                        .dictation($prompt)
                     Button(saving ? "Saving…" : "Save") {
                         Task { await saveEdits(for: task) }
                     }
@@ -181,6 +183,7 @@ struct TaskInspectorSheet: View {
             Section("Complete Task") {
                 TextField("Summary (optional)", text: $completionSummary, axis: .vertical)
                     .lineLimit(2...5)
+                    .dictation($completionSummary)
                 Button("Mark Done") {
                     let trimmed = completionSummary.trimmingCharacters(in: .whitespacesAndNewlines)
                     Task {
@@ -427,11 +430,13 @@ struct AddTaskSheet: View {
 
                 Section("Title (optional)") {
                     TextField("Short title", text: $title)
+                        .dictation($title)
                 }
 
                 Section("Prompt") {
                     TextField("Describe the task", text: $prompt, axis: .vertical)
                         .lineLimit(4...12)
+                        .dictation($prompt)
                 }
             }
             .navigationTitle("New Task")
