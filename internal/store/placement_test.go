@@ -562,14 +562,14 @@ func TestPlacementModes(t *testing.T) {
 			if tc.linked != nil {
 				want = tc.linked(f)
 			}
-			// A lone task with no edges out of its new project is a one-off: approved at once.
-			oneOff := tc.linked == nil && tc.edge == nil
+			// A lone task with no edges out of its new project is a small project: approved at once.
+			small := tc.linked == nil && tc.edge == nil
 			wantStatus := model.ProjectStatusDraft
-			if oneOff {
+			if small {
 				wantStatus = model.ProjectStatusActive
 			}
-			if p.Title != tc.title || linked != want || p.Status != wantStatus || p.Approved != oneOff {
-				t.Fatalf("project %+v, want title %q linked to %d, status %s, approved %v", p, tc.title, want, wantStatus, oneOff)
+			if p.Title != tc.title || linked != want || p.Status != wantStatus || p.Approved != small {
+				t.Fatalf("project %+v, want title %q linked to %d, status %s, approved %v", p, tc.title, want, wantStatus, small)
 			}
 		})
 	}

@@ -714,20 +714,25 @@ func (s *Store) edgesOf(taskID int64) ([]model.Dependency, error) {
 	return out, rows.Err()
 }
 
-// approveOneOffs approves each project this pass started that is a one-off: one piece of work
-// (plus its deploy task) that waits on nothing outside the project, task or question, and that
-// nothing outside it waits on. Such a task has no ordering for the user to review, so it is queued
+// maxSmallProjectTasks is the most live non-deploy tasks a new project may hold and still be
+// approved at once: one task, or two steps that usually depend on each other.
+const maxSmallProjectTasks = 2
+
+// approveSmallProjects approves each project this pass started that is small: at most
+// maxSmallProjectTasks pieces of work (plus its deploy task) that wait on nothing outside the
+// project, task or question, and that nothing outside it waits on. Edges between its own tasks
+// are fine. Such a project has no ordering beyond itself for the user to review, so it is queued
 // at once. A spec's project and a follow-up linked to a finished project still wait for approval.
-func (p *pass) approveOneOffs() error {
+func (p *pass) approveSmallProjects() error {
 	for _, id := range slices.Sorted(maps.Values(p.started)) {
 		if p.links[id] != 0 || (p.specProject != nil && *p.specProject == id) {
 			continue
 		}
-		oneOff, err := p.s.isOneOff(id)
+		small, err := p.s.isSmallProject(id)
 		if err != nil {
 			return err
 		}
-		if !oneOff {
+		if !small {
 			continue
 		}
 		approved, err := p.s.ApproveProject(id)
@@ -745,14 +750,14 @@ func (p *pass) approveOneOffs() error {
 	return nil
 }
 
-// isOneOff reports whether a project holds exactly one live task besides its deploy task and
-// has no edge that crosses its border.
-func (s *Store) isOneOff(projectID int64) (bool, error) {
+// isSmallProject reports whether a project holds one to maxSmallProjectTasks live tasks besides
+// its deploy task and has no edge that crosses its border.
+func (s *Store) isSmallProject(projectID int64) (bool, error) {
 	var work int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM tasks WHERE project_id=? AND kind!='deploy' AND status!='cancelled'`, projectID).Scan(&work); err != nil {
 		return false, err
 	}
-	if work != 1 {
+	if work < 1 || work > maxSmallProjectTasks {
 		return false, nil
 	}
 	var crosses bool
