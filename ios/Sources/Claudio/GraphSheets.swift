@@ -42,6 +42,8 @@ struct TaskInspectorSheet: View {
     var app: String
     var taskID: Int64
     var onStartConnect: @MainActor (Int64) -> Void
+    /// Gets the follow-up task created from a done task; the presenter closes this sheet.
+    var onFollowUpCreated: (ClaudioTask) -> Void = { _ in }
 
     @State private var title = ""
     @State private var prompt = ""
@@ -148,6 +150,7 @@ struct TaskInspectorSheet: View {
 
             statusSections(for: task)
             dependenciesSection(for: task)
+            FollowUpButton(task: task, onCreated: onFollowUpCreated)
             deleteSection(for: task)
         }
     }

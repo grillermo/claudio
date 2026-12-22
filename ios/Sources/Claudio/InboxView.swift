@@ -42,7 +42,7 @@ struct InboxView: View {
                 }
                 Tab("Apps", systemImage: "point.3.connected.trianglepath.dotted", value: AppTab.apps) {
                     NavigationStack(path: $appsPath) {
-                        AppsView()
+                        AppsView(onCreated: showCreatedTask)
                     }
                 }
                 Tab("Settings", systemImage: "gear", value: AppTab.settings) {
@@ -291,10 +291,6 @@ struct TaskDetailView: View {
     var taskId: Int64
     var onCreated: (ClaudioTask) -> Void = { _ in }
     @Environment(InboxStore.self) private var store
-    @State private var showingFollowUp = false
-    /// The follow-up task the sheet created, handed to onCreated after dismissal so navigation
-    /// does not fight the sheet closing.
-    @State private var createdFollowUp: ClaudioTask?
 
     private var task: ClaudioTask? {
         store.tasks.first { $0.id == taskId } ?? store.completed.tasks.first { $0.id == taskId }
@@ -350,34 +346,10 @@ struct TaskDetailView: View {
                         }
                     }
 
-                    if task.status == "done" {
-                        Section {
-                            Button {
-                                showingFollowUp = true
-                            } label: {
-                                Label("Add follow-up task", systemImage: "mic.fill")
-                                    .font(.headline)
-                                    .frame(maxWidth: .infinity, minHeight: 36)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .listRowInsets(EdgeInsets())
-                            .listRowBackground(Color.clear)
-                        }
-                    }
+                    FollowUpButton(task: task, onCreated: onCreated)
                 }
             } else {
                 ContentUnavailableView("Task not found", systemImage: "exclamationmark.triangle")
-            }
-        }
-        .sheet(isPresented: $showingFollowUp, onDismiss: {
-            guard let created = createdFollowUp else { return }
-            createdFollowUp = nil
-            onCreated(created)
-        }) {
-            if let task {
-                VoiceTaskSheet(followUpTo: task) { created in
-                    createdFollowUp = created
-                }
             }
         }
         .navigationTitle(task.flatMap {
