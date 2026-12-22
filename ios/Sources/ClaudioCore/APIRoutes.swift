@@ -3,6 +3,33 @@ import Foundation
 /// claudio-server routes that name an app (internal/api/api.go). They live here, not in
 /// APIClient, so the Linux test run (CLAUDIO_CORE_ONLY=1) checks them.
 public enum APIRoutes {
+    /// GET: [Review] newest first, without content or blocks. `status` is open, revising or
+    /// decided; nil lists every status.
+    public static func reviews(_ base: URL, status: String? = nil, limit: Int? = nil) -> URL {
+        let url = base.appending(path: "api/reviews")
+        var items: [URLQueryItem] = []
+        if let status { items.append(URLQueryItem(name: "status", value: status)) }
+        if let limit { items.append(URLQueryItem(name: "limit", value: String(limit))) }
+        guard !items.isEmpty, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        components.queryItems = items
+        return components.url ?? url
+    }
+
+    /// GET: one Review with content, blocks and annotations. DELETE: remove a decided or
+    /// superseded review (409 while open or revising).
+    public static func review(_ base: URL, id: Int64) -> URL {
+        base.appending(path: "api/reviews").appending(component: String(id))
+    }
+
+    /// The embedded review page the app's web view loads; ?client=ios hides the page's own
+    /// back/index chrome and makes it send "decided" to the app.
+    public static func reviewPage(_ base: URL, id: Int64) -> URL {
+        let url = base.appending(path: "r").appending(component: String(id))
+        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "client", value: "ios")]
+        return components.url!
+    }
+
     /// GET: one AppSummary per app.
     public static func apps(_ base: URL) -> URL {
         base.appending(path: "api/apps")
