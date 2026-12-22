@@ -45,8 +45,8 @@ func TestAddToQueue(t *testing.T) {
 		if tl.Name == "add_to_queue" && !strings.Contains(tl.Description, "Rule: after calling this, do not implement the task") {
 			t.Errorf("add_to_queue's description lost its do-not-implement rule: %q", tl.Description)
 		}
-		if tl.Name == "add_to_queue" && !strings.Contains(tl.Description, "Define the task before calling") ||
-			!strings.Contains(tl.Description, "this server's ask_question tool") {
+		if tl.Name == "add_to_queue" && (!strings.Contains(tl.Description, "Define the task before calling") ||
+			!strings.Contains(tl.Description, "this server's ask_question tool")) {
 			t.Errorf("add_to_queue's description lost its define-first rule or its ask_question step: %q", tl.Description)
 		}
 	}
