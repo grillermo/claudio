@@ -11,6 +11,8 @@ final class InboxStore {
     var apps: [AppSummary] = []
     /// Every non-cancelled task, so the Inbox can show the task of each open question.
     var tasks: [ClaudioTask] = []
+    /// The Completed tab: done tasks loaded a page at a time, newest first.
+    var completed = CompletedFeed()
     var graphs: [String: AppGraph] = [:]
     var activeApp: String?
     /// A task node to bring into view (one just created); GraphView for its app takes it.
@@ -27,6 +29,8 @@ final class InboxStore {
     @ObservationIgnored private var appSyncTask: Task<Void, Never>?
     @ObservationIgnored private var appsGen: UInt64 = 0
     @ObservationIgnored private var tasksGen: UInt64 = 0
+    /// Bumped by a first-page reload, so a page that was in flight is dropped.
+    @ObservationIgnored private var completedGen: UInt64 = 0
     @ObservationIgnored private var graphGen: [String: UInt64] = [:]
     @ObservationIgnored private var queueSyncTask: Task<Void, Never>?
     @ObservationIgnored private var queueGen: UInt64 = 0
@@ -42,9 +46,52 @@ final class InboxStore {
         InboxSections.group(open: open, tasks: tasks)
     }
 
-    /// Done tasks completed in the last 7 days, newest first, capped at 10.
-    var recentlyCompletedTasks: [ClaudioTask] {
-        RecentlyCompletedTasks.select(from: tasks)
+    /// Loads the Completed tab's first page, replacing the list (first show, pull to refresh).
+    func reloadCompleted() async {
+        completedGen &+= 1
+        await loadCompletedPage(before: nil, generation: completedGen)
+    }
+
+    /// Loads the first page unless one already loaded.
+    func loadCompletedIfNeeded() async {
+        guard !completed.loaded, !completed.isLoading else { return }
+        await reloadCompleted()
+    }
+
+    /// A Completed row appeared: the last one loads the next page.
+    func completedRowAppeared(_ id: Int64) {
+        guard CompletedPaging.shouldLoadMore(appeared: id, feed: completed) else { return }
+        Task { await loadMoreCompleted() }
+    }
+
+    /// The retry row: the failed load again (the first page when nothing loaded yet).
+    func retryCompleted() async {
+        completed.error = nil
+        if completed.loaded {
+            await loadMoreCompleted()
+        } else {
+            await reloadCompleted()
+        }
+    }
+
+    private func loadMoreCompleted() async {
+        guard completed.loaded, completed.hasMore, !completed.isLoading, let cursor = completed.cursor else { return }
+        await loadCompletedPage(before: cursor, generation: completedGen)
+    }
+
+    private func loadCompletedPage(before: String?, generation: UInt64) async {
+        completed.isLoading = true
+        do {
+            let response = try await client.doneTasksPage(limit: CompletedPaging.pageSize, before: before)
+            guard generation == completedGen else { return }
+            completed = CompletedPaging.apply(response, to: completed, replacing: before == nil)
+        } catch {
+            guard generation == completedGen else { return }
+            completed.isLoading = false
+            if !(error is CancellationError), (error as? URLError)?.code != .cancelled {
+                completed.error = error.localizedDescription
+            }
+        }
     }
 
     /// Runs until the task is cancelled: fetch everything, follow events, reconnect after 2 s.
@@ -93,6 +140,9 @@ final class InboxStore {
         if queueVisible {
             scheduleQueueSync()
         }
+        if !completed.loaded, !completed.isLoading {
+            Task { await loadCompletedIfNeeded() }
+        }
         lastError = nil
         #if canImport(UIKit)
         PushManager.shared.syncBadge(open.count)
@@ -140,6 +190,9 @@ final class InboxStore {
             remove(questionID: q.id)
         } else if let q = event.question {
             apply(q)
+        }
+        if let t = event.task {
+            completed = CompletedPaging.apply(event: t, deleted: event.type == "task.deleted", to: completed)
         }
         // Any task, dependency, or question event may affect app counts and the open graph.
         if event.task != nil || event.dependency != nil || event.question != nil {
@@ -328,6 +381,7 @@ final class InboxStore {
     private func setTasks(_ list: [ClaudioTask], generation: UInt64) {
         guard generation == tasksGen else { return }
         tasks = list
+        completed = CompletedPaging.apply(allTasks: list, to: completed)
     }
 
     private func nextTasksGen() -> UInt64 {
