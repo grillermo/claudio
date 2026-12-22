@@ -8,34 +8,49 @@ struct InboxView: View {
 
     @Environment(InboxStore.self) private var store
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
     @State private var selectedTab: AppTab = .inbox
     @State private var inboxSegment: InboxSegment = .pending
     @State private var openPath: [InboxRoute] = []
     /// The Apps tab's stack: an app name opens that app's graph.
     @State private var appsPath: [String] = []
+    @State private var updateChecker = UpdateChecker()
 
     var body: some View {
-        TabView(selection: $selectedTab) {
-            Tab("Inbox", systemImage: "tray", value: AppTab.inbox) {
-                NavigationStack(path: $openPath) {
-                    InboxSegmentsView(segment: $inboxSegment)
-                        .newTaskButton(onCreated: showCreatedTask)
-                        .navigationTitle("Inbox")
-                        .toolbar { ConnectionBadge(connected: store.connected) }
+        VStack(spacing: 0) {
+            if let version = updateChecker.availableVersion, let url = updateChecker.installURL {
+                UpdateBannerView(
+                    version: version,
+                    onInstall: { openURL(url) },
+                    onDismiss: { updateChecker.dismiss() }
+                )
+            }
+            TabView(selection: $selectedTab) {
+                Tab("Inbox", systemImage: "tray", value: AppTab.inbox) {
+                    NavigationStack(path: $openPath) {
+                        InboxSegmentsView(segment: $inboxSegment)
+                            .newTaskButton(onCreated: showCreatedTask)
+                            .navigationTitle("Inbox")
+                            .toolbar { ConnectionBadge(connected: store.connected) }
+                    }
+                }
+                .badge(store.open.count)
+                Tab("Apps", systemImage: "point.3.connected.trianglepath.dotted", value: AppTab.apps) {
+                    NavigationStack(path: $appsPath) {
+                        AppsView()
+                    }
+                }
+                Tab("Settings", systemImage: "gear", value: AppTab.settings) {
+                    NavigationStack { SettingsView() }
                 }
             }
-            .badge(store.open.count)
-            Tab("Apps", systemImage: "point.3.connected.trianglepath.dotted", value: AppTab.apps) {
-                NavigationStack(path: $appsPath) {
-                    AppsView()
-                }
-            }
-            Tab("Settings", systemImage: "gear", value: AppTab.settings) {
-                NavigationStack { SettingsView() }
-            }
+        }
+        .task {
+            await updateChecker.checkIfNeeded()
         }
         .onChange(of: scenePhase) {
             if scenePhase == .active {
+                Task { await updateChecker.checkIfNeeded() }
                 Task {
                     try? await store.refresh()
                     #if canImport(UIKit)
