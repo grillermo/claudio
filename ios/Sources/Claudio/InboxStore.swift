@@ -234,6 +234,15 @@ final class InboxStore {
         }
     }
 
+    /// Settings' Models section: nil when the server has no model settings endpoint.
+    func modelSettings() async throws -> ModelSettings? {
+        try await client.modelSettings()
+    }
+
+    func updateModelSettings(_ update: ModelSettingsUpdate) async throws -> ModelSettings {
+        try await client.updateModelSettings(update)
+    }
+
     func retryOrchestrateJob(_ id: Int64) async throws {
         _ = try await client.retryOrchestrateJob(id)
         await loadOrchestrateQueue()
