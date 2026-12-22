@@ -54,8 +54,9 @@ type Runner struct {
 	AgentCmd     string
 	ClautonBin   string
 	TaskModels   TaskModels // per-kind Claude --model overrides for clauton (empty disables)
-	AgyBin       string     // agy binary for agy tasks; "agy" when empty
-	AgyTaskModel string     // agy --model for tasks; agy's own default when empty
+	AgyBin        string        // agy binary for agy tasks; "agy" when empty
+	AgyTaskModel  string        // agy --model for tasks; agy's own default when empty
+	AgyTaskModels AgyTaskModels // per-kind agy --model and --effort overrides (empty falls back to AgyTaskModel / omits --effort)
 	PickerBin    string     // claude-menu, asked "--auto --unattended --with-agy" in agent mode
 	TmuxBin      string
 	PollTimeoutS int
@@ -310,7 +311,7 @@ func (r *Runner) launchTask(ctx context.Context, worktreePath, branch string, ta
 	agent := r.pickAgent(ctx)
 	log.Printf("task #%d: launching on %s", taskID, agent)
 	if agent == AgentCmdAgy {
-		return r.launchAgy(ctx, worktreePath, branch, taskID, prompt)
+		return r.launchAgy(ctx, worktreePath, branch, taskID, taskKind, prompt)
 	}
 	return r.launchClauton(ctx, worktreePath, taskID, taskKind, prompt)
 }

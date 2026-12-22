@@ -246,16 +246,106 @@ func TestLaunchAgyWithoutModelAndMissingBinary(t *testing.T) {
 	agy := writeScript(t, filepath.Join(bin, "agy"), "exit 0\n")
 	r := &Runner{AgyBin: agy, TmuxBin: fakeAgyTmux(t, bin, "")}
 	r.init()
-	if _, err := r.launchAgy(context.Background(), wt, "b", 1, "p"); err != nil {
+	if _, err := r.launchAgy(context.Background(), wt, "b", 1, model.TaskKindTask, "p"); err != nil {
 		t.Fatal(err)
 	}
-	if args := readNUL(t, filepath.Join(bin, "new-session")); slices.Contains(args, "--model") {
-		t.Errorf("--model passed with no AgyTaskModel: %q", args)
+	if args := readNUL(t, filepath.Join(bin, "new-session")); slices.Contains(args, "--model") || slices.Contains(args, "--effort") {
+		t.Errorf("--model or --effort passed with no AgyTaskModel/AgyTaskModels: %q", args)
 	}
 
 	r.AgyBin = filepath.Join(bin, "no-such-agy")
-	if _, err := r.launchAgy(context.Background(), wt, "b", 1, "p"); err == nil || !strings.Contains(err.Error(), "agy not found") {
+	if _, err := r.launchAgy(context.Background(), wt, "b", 1, model.TaskKindTask, "p"); err == nil || !strings.Contains(err.Error(), "agy not found") {
 		t.Fatalf("missing agy: err = %v", err)
+	}
+}
+
+func TestAgyConfigForKind(t *testing.T) {
+	cfg := AgyTaskModels{
+		PlanModel:     "claude-opus-4-6",
+		PlanEffort:    "high",
+		ExecuteModel:  "claude-sonnet-5-5",
+		ExecuteEffort: "medium",
+	}
+	cases := []struct {
+		name         string
+		kind         string
+		fallback     string
+		cfg          AgyTaskModels
+		wantModel    string
+		wantEffort   string
+	}{
+		{"plan uses plan overrides", model.TaskKindPlan, "gemini-4-neon-low", cfg, "claude-opus-4-6", "high"},
+		{"execute uses execute overrides", model.TaskKindExecute, "gemini-4-neon-low", cfg, "claude-sonnet-5-5", "medium"},
+		{"task uses fallback model only", model.TaskKindTask, "gemini-4-neon-low", cfg, "gemini-4-neon-low", ""},
+		{"deploy uses fallback model only", model.TaskKindDeploy, "gemini-4-neon-low", cfg, "gemini-4-neon-low", ""},
+		{"unknown kind uses fallback model only", "", "gemini-4-neon-low", cfg, "gemini-4-neon-low", ""},
+		{"empty plan model falls back to fallback with effort", model.TaskKindPlan, "gemini-4-neon-low", AgyTaskModels{PlanEffort: "high"}, "gemini-4-neon-low", "high"},
+		{"empty execute model falls back to fallback without effort", model.TaskKindExecute, "gemini-4-neon-low", AgyTaskModels{}, "gemini-4-neon-low", ""},
+		{"empty everything", model.TaskKindPlan, "", AgyTaskModels{}, "", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			gotModel, gotEffort := agyConfigForKind(c.kind, c.fallback, c.cfg)
+			if gotModel != c.wantModel || gotEffort != c.wantEffort {
+				t.Errorf("agyConfigForKind(%q, %q, %+v) = (%q, %q), want (%q, %q)",
+					c.kind, c.fallback, c.cfg, gotModel, gotEffort, c.wantModel, c.wantEffort)
+			}
+		})
+	}
+}
+
+func TestLaunchAgyModelAndEffortByKind(t *testing.T) {
+	cases := []struct {
+		name      string
+		kind      string
+		wantExtra []string
+	}{
+		{"plan", model.TaskKindPlan, []string{"--model", "claude-opus-4-6", "--effort", "high"}},
+		{"execute", model.TaskKindExecute, []string{"--model", "claude-sonnet-5-5", "--effort", "medium"}},
+		{"task", model.TaskKindTask, []string{"--model", "gemini-4-neon-low"}},
+		{"deploy", model.TaskKindDeploy, []string{"--model", "gemini-4-neon-low"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			bin := t.TempDir()
+			wt := filepath.Join(t.TempDir(), "task-12")
+			if err := os.MkdirAll(wt, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			agy := writeScript(t, filepath.Join(bin, "agy"), "exit 0\n")
+			r := &Runner{
+				AgentCmd:     AgentCmdAgy,
+				AgyBin:       agy,
+				AgyTaskModel: "gemini-4-neon-low",
+				AgyTaskModels: AgyTaskModels{
+					PlanModel:     "claude-opus-4-6",
+					PlanEffort:    "high",
+					ExecuteModel:  "claude-sonnet-5-5",
+					ExecuteEffort: "medium",
+				},
+				TmuxBin: fakeAgyTmux(t, bin, ""),
+			}
+			r.init()
+
+			session, err := r.launchTask(context.Background(), wt, "claudio/task-12", 12, c.kind, "do work")
+			if err != nil {
+				t.Fatalf("launchTask: %v", err)
+			}
+			args := readNUL(t, filepath.Join(bin, "new-session"))
+			trust, _ := json.Marshal(map[string][]string{"trustedWorkspaces": {wt}})
+			wantHead := []string{
+				"new-session", "-d", "-s", session, "-c", wt,
+				"zsh", "-c", agyKeepPane, "_agy_launch",
+				"env", "CLAUDIO_TASK_ID=12",
+				agy, "--no-server", "--dangerously-skip-permissions",
+				"--settings", string(trust),
+			}
+			wantHead = append(wantHead, c.wantExtra...)
+			wantHead = append(wantHead, "-i")
+			if len(args) != len(wantHead)+1 || !slices.Equal(args[:len(wantHead)], wantHead) {
+				t.Fatalf("tmux args:\n%q\nwant\n%q + prompt", args, wantHead)
+			}
+		})
 	}
 }
 
