@@ -30,7 +30,7 @@ public enum AppQuickAction: String, Equatable, Sendable {
         }
     }
 
-    private static func otaManifestURL(infoDictionary: [String: Any]?) -> URL? {
+    public static func otaManifestURL(infoDictionary: [String: Any]?) -> URL? {
         guard let value = infoDictionary?[otaManifestURLInfoKey] as? String,
               !value.isEmpty,
               !value.hasPrefix("$(") else {

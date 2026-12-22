@@ -1,0 +1,96 @@
+import Foundation
+import SwiftUI
+import Observation
+import ClaudioCore
+
+/// Checks the pinned OTA manifest for a newer release and exposes banner state.
+@MainActor @Observable
+final class UpdateChecker {
+    private static let dismissedVersionKey = "dismissedUpdateVersion"
+    private static let throttleInterval: TimeInterval = 5 * 60
+
+    var availableVersion: String?
+    var installURL: URL?
+
+    @ObservationIgnored private var lastCheckAt: Date?
+    @ObservationIgnored private var inFlight = false
+
+    func checkIfNeeded(now: Date = Date()) async {
+        let info = Bundle.main.infoDictionary
+        guard let manifestURL = AppQuickAction.otaManifestURL(infoDictionary: info),
+              let installURL = AppQuickAction.installLatest.url(infoDictionary: info),
+              let running = AppUpdateCheck.runningVersion(infoDictionary: info) else {
+            return
+        }
+        if let lastCheckAt, now.timeIntervalSince(lastCheckAt) < Self.throttleInterval {
+            return
+        }
+        guard !inFlight else { return }
+        inFlight = true
+        defer { inFlight = false }
+        lastCheckAt = now
+
+        var request = URLRequest(url: manifestURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        request.httpMethod = "GET"
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                return
+            }
+            guard let published = AppUpdateCheck.manifestVersion(from: data) else {
+                return
+            }
+            let dismissed = UserDefaults.standard.string(forKey: Self.dismissedVersionKey)
+            if AppUpdateCheck.shouldShowBanner(running: running, published: published, dismissed: dismissed) {
+                self.installURL = installURL
+                self.availableVersion = published
+            } else {
+                self.availableVersion = nil
+            }
+        } catch {
+            // Silently ignore network or parse errors; never block the app.
+        }
+    }
+
+    func dismiss() {
+        if let version = availableVersion {
+            UserDefaults.standard.set(version, forKey: Self.dismissedVersionKey)
+        }
+        availableVersion = nil
+    }
+}
+
+struct UpdateBannerView: View {
+    var version: String
+    var onInstall: () -> Void
+    var onDismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "arrow.down.circle.fill")
+                .foregroundStyle(.tint)
+            Text("Claudio \(version) is available")
+                .font(.subheadline.weight(.medium))
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Button("Install", action: onInstall)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(4)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss update banner")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(.bar)
+        .overlay(alignment: .bottom) {
+            Divider()
+        }
+    }
+}
