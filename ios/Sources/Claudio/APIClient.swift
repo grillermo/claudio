@@ -63,6 +63,13 @@ struct APIClient: Sendable {
         return try JSON.decoder.decode(AppGraph.self, from: data)
     }
 
+    /// Every task that is not cancelled; the Inbox uses it to title and label task groups.
+    func tasks() async throws -> [ClaudioTask] {
+        let (data, response) = try await URLSession.shared.data(from: APIRoutes.tasks(baseURL))
+        try check(response, data)
+        return try JSON.decoder.decode([ClaudioTask].self, from: data)
+    }
+
     func createTask(_ body: CreateTaskRequest) async throws -> ClaudioTask {
         try await sendJSON(method: "POST", path: "api/tasks", body: body)
     }

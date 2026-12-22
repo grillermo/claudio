@@ -9,6 +9,8 @@ final class InboxStore {
     var open: [Question] = []
     var answered: [Question] = []
     var apps: [AppSummary] = []
+    /// Every non-cancelled task, so the Inbox can show the task of each open question.
+    var tasks: [ClaudioTask] = []
     var graphs: [String: AppGraph] = [:]
     var activeApp: String?
     /// The orchestrator queue, loaded by OrchestratorQueueView; nil until its first load.
@@ -22,6 +24,7 @@ final class InboxStore {
 
     @ObservationIgnored private var appSyncTask: Task<Void, Never>?
     @ObservationIgnored private var appsGen: UInt64 = 0
+    @ObservationIgnored private var tasksGen: UInt64 = 0
     @ObservationIgnored private var graphGen: [String: UInt64] = [:]
     @ObservationIgnored private var queueSyncTask: Task<Void, Never>?
     @ObservationIgnored private var queueGen: UInt64 = 0
@@ -31,6 +34,11 @@ final class InboxStore {
     }
 
     private var client: APIClient { APIClient(baseURL: serverURL) }
+
+    /// The Open tab: tasks with open questions, then questions with no task.
+    var inboxSections: InboxSections {
+        InboxSections.group(open: open, tasks: tasks)
+    }
 
     /// Runs until the task is cancelled: fetch everything, follow events, reconnect after 2 s.
     func run() async {
@@ -59,10 +67,16 @@ final class InboxStore {
         async let o = client.questions(status: "open")
         async let a = client.questions(status: "answered")
         async let fetchedApps = client.apps()
+        let tGen = nextTasksGen()
+        // Optional: a failed tasks fetch only costs the task titles, never the questions.
+        async let fetchedTasks: [ClaudioTask]? = try? client.tasks()
         let (openList, answeredList, appList) = try await (o, a, fetchedApps)
         open = openList
         answered = answeredList
         setApps(appList, generation: listGen)
+        if let taskList = await fetchedTasks {
+            setTasks(taskList, generation: tGen)
+        }
         if let app = activeApp {
             let gGen = nextGraphGen(for: app)
             if let g = try? await client.appGraph(app: app) {
@@ -236,16 +250,21 @@ final class InboxStore {
             let c = self.client
             let app = self.activeApp
             let listGen = self.nextAppsGen()
+            let tGen = self.nextTasksGen()
             let gGen = app.map { self.nextGraphGen(for: $0) }
             async let refreshedApps: [AppSummary]? = try? c.apps()
+            async let refreshedTasks: [ClaudioTask]? = try? c.tasks()
             async let refreshedGraph: AppGraph? = {
                 guard let app else { return nil }
                 return try? await c.appGraph(app: app)
             }()
-            let (list, graph) = await (refreshedApps, refreshedGraph)
+            let (list, taskList, graph) = await (refreshedApps, refreshedTasks, refreshedGraph)
             guard !Task.isCancelled else { return }
             if let list {
                 self.setApps(list, generation: listGen)
+            }
+            if let taskList {
+                self.setTasks(taskList, generation: tGen)
             }
             if let app, let graph, let gGen {
                 self.setGraph(graph, for: app, generation: gGen)
@@ -257,11 +276,16 @@ final class InboxStore {
         appSyncTask?.cancel()
         let listGen = nextAppsGen()
         let gGen = nextGraphGen(for: app)
+        let tGen = nextTasksGen()
         async let fetchedApps = client.apps()
         async let g = client.appGraph(app: app)
+        async let fetchedTasks: [ClaudioTask]? = try? client.tasks()
         let (list, graph) = try await (fetchedApps, g)
         setApps(list, generation: listGen)
         setGraph(graph, for: app, generation: gGen)
+        if let taskList = await fetchedTasks {
+            setTasks(taskList, generation: tGen)
+        }
     }
 
     private func setApps(_ list: [AppSummary], generation: UInt64) {
@@ -272,6 +296,16 @@ final class InboxStore {
     private func setGraph(_ graph: AppGraph, for app: String, generation: UInt64) {
         guard generation == graphGen[app] else { return }
         graphs[app] = graph
+    }
+
+    private func setTasks(_ list: [ClaudioTask], generation: UInt64) {
+        guard generation == tasksGen else { return }
+        tasks = list
+    }
+
+    private func nextTasksGen() -> UInt64 {
+        tasksGen &+= 1
+        return tasksGen
     }
 
     private func nextAppsGen() -> UInt64 {

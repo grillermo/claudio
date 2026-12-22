@@ -29,6 +29,11 @@ public enum APIRoutes {
         apps(base).appending(component: app).appending(path: "orchestrate")
     }
 
+    /// GET: every task that is not cancelled.
+    public static func tasks(_ base: URL) -> URL {
+        base.appending(path: "api/tasks")
+    }
+
     /// POST: approve every draft task of a project (draft -> queued).
     public static func approveProject(_ base: URL, id: Int64) -> URL {
         base.appending(path: "api/projects").appending(component: String(id)).appending(path: "approve")
