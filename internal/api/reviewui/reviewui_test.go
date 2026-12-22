@@ -169,3 +169,31 @@ func TestAnchorJS(t *testing.T) {
 		t.Fatalf("node --test failed: %v\n%s", err, out)
 	}
 }
+
+// The decision buttons sit in one row that never wraps: on a phone it scrolls sideways
+// instead of stacking the buttons into a tall footer that covers the document.
+func TestDecisionRowScrollsSidewaysInsteadOfWrapping(t *testing.T) {
+	css, err := webFS.ReadFile("web/review.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule := func(selector string) string {
+		m := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(selector) + ` \{([^}]*)\}`).FindSubmatch(css)
+		if m == nil {
+			t.Fatalf("review.css has no top-level %q rule", selector)
+		}
+		return string(m[1])
+	}
+	row := rule("#decide .row")
+	for _, want := range []string{"flex-wrap: nowrap", "overflow-x: auto", "-webkit-overflow-scrolling: touch"} {
+		if !strings.Contains(row, want) {
+			t.Errorf("#decide .row lacks %q: %s", want, row)
+		}
+	}
+	btn := rule(".btn")
+	for _, want := range []string{"flex: 0 0 auto", "min-width: 120px", "white-space: nowrap"} {
+		if !strings.Contains(btn, want) {
+			t.Errorf(".btn lacks %q: %s", want, btn)
+		}
+	}
+}
