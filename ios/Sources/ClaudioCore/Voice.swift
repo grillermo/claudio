@@ -98,8 +98,14 @@ public enum VoiceReturnKey {
     }
 
     /// The action for Return pressed over `text` (the field without the key's line break).
-    public static func action(state: State, text: String, shift: Bool = false) -> Action {
-        if shift || state == .unavailable { return .insertNewline }
+    /// Cmd+Return (`command`) only ever sends: it never types a line break, Shift or not, and
+    /// does nothing where there is nothing to send.
+    public static func action(state: State, text: String, shift: Bool = false, command: Bool = false) -> Action {
+        if command {
+            if state == .unavailable { return .ignore }
+        } else if shift || state == .unavailable {
+            return .insertNewline
+        }
         guard case .success = VoicePrompt.validate(text) else { return .ignore }
         return state == .recording ? .finishAndSend : .send
     }
