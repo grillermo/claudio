@@ -1,8 +1,16 @@
 package store
 
 import (
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"claudio/internal/model"
 )
 
 // ErrReviewNotOpen is returned when a review that must be open (to annotate it, decide it or
@@ -75,3 +83,216 @@ func (s *Store) migrateReviews() error {
 	}
 	return nil
 }
+
+// nullPtr turns a nullable integer column into a *int64.
+func nullPtr(n sql.NullInt64) *int64 {
+	if !n.Valid {
+		return nil
+	}
+	v := n.Int64
+	return &v
+}
+
+func reviewAttention(a string) string {
+	switch a {
+	case "badge", "silent":
+		return a
+	}
+	return "buzz"
+}
+
+// validateReview checks a request after its blanks were filled in.
+func validateReview(req model.CreateReviewRequest) error {
+	switch {
+	case req.App == "":
+		return fmt.Errorf("%w: app required", ErrInvalidReview)
+	case req.Title == "":
+		return fmt.Errorf("%w: title required", ErrInvalidReview)
+	case utf8.RuneCountInString(req.Title) > model.MaxReviewTitle:
+		return fmt.Errorf("%w: title is over %d characters", ErrInvalidReview, model.MaxReviewTitle)
+	case strings.TrimSpace(req.Content) == "":
+		return fmt.Errorf("%w: content required", ErrInvalidReview)
+	case len(req.Content) > model.MaxReviewContent:
+		return fmt.Errorf("%w: content is over %d bytes", ErrInvalidReview, model.MaxReviewContent)
+	}
+	return nil
+}
+
+// CreateReview stores a review. Without PreviousReviewID it is a new v1 (created=false when an
+// identical open or revising review of the same app and path already exists: the agent re-posted).
+// With PreviousReviewID it publishes the next version: the previous one must be open or
+// revising and becomes superseded. A retry of a publish that already happened returns the
+// stored next version (created=false) when the content matches; otherwise ErrReviewNotOpen.
+// Chain fields (version, root_review_id, previous_review_id) are set here, never by the caller.
+func (s *Store) CreateReview(req model.CreateReviewRequest) (model.Review, bool, error) {
+	req.App = strings.TrimSpace(req.App)
+	req.Path = strings.TrimSpace(req.Path)
+	req.Title = strings.TrimSpace(req.Title)
+	req.Attention = reviewAttention(req.Attention)
+	sum := sha256.Sum256([]byte(req.Content))
+	sha := hex.EncodeToString(sum[:])
+
+	var id int64
+	created := true
+	err := s.inTx(func(tx *Store) error {
+		version, root, prev := 1, (*int64)(nil), (*int64)(nil)
+		if req.PreviousReviewID != nil {
+			p, err := tx.GetReview(*req.PreviousReviewID)
+			if err != nil {
+				return err
+			}
+			switch p.Status {
+			case model.ReviewStatusOpen, model.ReviewStatusRevising:
+			case model.ReviewStatusSuperseded:
+				if p.NextReviewID != nil {
+					var nextSha string
+					if err := tx.db.QueryRow(`SELECT content_sha256 FROM reviews WHERE id=?`, *p.NextReviewID).Scan(&nextSha); err != nil {
+						return err
+					}
+					if nextSha == sha {
+						id, created = *p.NextReviewID, false
+						return nil
+					}
+				}
+				return ErrReviewNotOpen
+			default:
+				return ErrReviewNotOpen
+			}
+			req.App = cmpOr(req.App, p.App)
+			req.Path = cmpOr(req.Path, p.Path)
+			req.Title = cmpOr(req.Title, p.Title)
+			if req.TaskID == nil {
+				req.TaskID = p.TaskID
+			}
+			version = p.Version + 1
+			pid := p.ID
+			prev = &pid
+			if p.RootReviewID != nil {
+				root = p.RootReviewID
+			} else {
+				root = &pid
+			}
+		}
+		if err := validateReview(req); err != nil {
+			return err
+		}
+		if prev == nil {
+			err := tx.db.QueryRow(`SELECT id FROM reviews
+				WHERE app=? AND path=? AND content_sha256=? AND status IN ('open','revising') AND (path!='' OR title=?)
+				ORDER BY id DESC LIMIT 1`, req.App, req.Path, sha, req.Title).Scan(&id)
+			if err == nil {
+				created = false
+				return nil
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		} else if _, err := tx.db.Exec(`UPDATE reviews SET status=? WHERE id=?`, model.ReviewStatusSuperseded, *prev); err != nil {
+			return err
+		}
+		res, err := tx.db.Exec(`INSERT INTO reviews(root_review_id, previous_review_id, version, session_id, task_id, machine, cwd,
+			app, path, title, summary, change_summary, diff_summary, attention, content, content_sha256, status, created_at)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			root, prev, version, req.SessionID, req.TaskID, req.Machine, req.Cwd,
+			req.App, req.Path, req.Title, req.Summary, req.ChangeSummary, req.DiffSummary, req.Attention,
+			req.Content, sha, model.ReviewStatusOpen, tx.Now().UnixMilli())
+		if err != nil {
+			return err
+		}
+		id, _ = res.LastInsertId()
+		if req.TaskID != nil {
+			_, err = tx.db.Exec(`UPDATE tasks SET approval_status=? WHERE id=? AND approval_status=''`, model.TaskApprovalPending, *req.TaskID)
+		}
+		return err
+	})
+	if err != nil {
+		return model.Review{}, false, err
+	}
+	r, err := s.GetReview(id)
+	return r, created, err
+}
+
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+const reviewSelect = `SELECT r.id, r.root_review_id, r.previous_review_id,
+	(SELECT n.id FROM reviews n WHERE n.previous_review_id=r.id ORDER BY n.id LIMIT 1),
+	r.version, r.session_id, r.task_id, r.revision_task_id, r.machine, r.cwd, r.app, r.path, r.title, r.summary,
+	r.change_summary, r.diff_summary, r.attention, r.status, r.decision, r.note, r.decided_source, r.created_at, r.decided_at,
+	(SELECT COUNT(*) FROM review_annotations a WHERE a.review_id=r.id)
+	FROM reviews r `
+
+// queryReviews returns reviews without Content or Annotations.
+func (s *Store) queryReviews(where string, args ...any) ([]model.Review, error) {
+	rows, err := s.db.Query(reviewSelect+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.Review
+	for rows.Next() {
+		var r model.Review
+		var root, prev, next, taskID, revTask, decidedAt sql.NullInt64
+		var decision, source sql.NullString
+		var created int64
+		if err := rows.Scan(&r.ID, &root, &prev, &next, &r.Version, &r.SessionID, &taskID, &revTask, &r.Machine, &r.Cwd,
+			&r.App, &r.Path, &r.Title, &r.Summary, &r.ChangeSummary, &r.DiffSummary, &r.Attention, &r.Status,
+			&decision, &r.Note, &source, &created, &decidedAt, &r.AnnotationCount); err != nil {
+			return nil, err
+		}
+		r.RootReviewID, r.PreviousReviewID, r.NextReviewID = nullPtr(root), nullPtr(prev), nullPtr(next)
+		r.TaskID, r.RevisionTaskID = nullPtr(taskID), nullPtr(revTask)
+		r.Decision, r.DecidedSource = decision.String, source.String
+		r.CreatedAt = time.UnixMilli(created)
+		r.DecidedAt = millis(decidedAt)
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// GetReview returns one review with its Content and Annotations (document order), or ErrNotFound.
+func (s *Store) GetReview(id int64) (model.Review, error) {
+	rs, err := s.queryReviews(`WHERE r.id=?`, id)
+	if err != nil {
+		return model.Review{}, err
+	}
+	if len(rs) == 0 {
+		return model.Review{}, ErrNotFound
+	}
+	r := rs[0]
+	if err := s.db.QueryRow(`SELECT content FROM reviews WHERE id=?`, id).Scan(&r.Content); err != nil {
+		return model.Review{}, err
+	}
+	if r.Annotations, err = s.ListAnnotations(id); err != nil {
+		return model.Review{}, err
+	}
+	return r, nil
+}
+
+// ListReviews returns reviews newest first, without Content or Annotations. status "" means all.
+func (s *Store) ListReviews(status string, limit int) ([]model.Review, error) {
+	if status == "" {
+		return s.queryReviews(`ORDER BY r.id DESC LIMIT ?`, limit)
+	}
+	return s.queryReviews(`WHERE r.status=? ORDER BY r.id DESC LIMIT ?`, status, limit)
+}
+
+// FindLiveReview returns the newest open or revising review of a path, or nil. An empty path
+// never matches (content-only reviews have no path to find them by).
+func (s *Store) FindLiveReview(app, path string) (*model.Review, error) {
+	if path == "" {
+		return nil, nil
+	}
+	rs, err := s.queryReviews(`WHERE r.app=? AND r.path=? AND r.status IN ('open','revising') ORDER BY r.id DESC LIMIT 1`, app, path)
+	if err != nil || len(rs) == 0 {
+		return nil, err
+	}
+	return &rs[0], nil
+}
+
+// TEMP stub, replaced in review_annotations.go (Task 5).
+func (s *Store) ListAnnotations(reviewID int64) ([]model.ReviewAnnotation, error) { return nil, nil }
