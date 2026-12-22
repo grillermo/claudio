@@ -15,6 +15,14 @@ public struct GraphFocusTarget: Hashable, Sendable {
         self.init(app: task.app, taskID: task.id)
     }
 
+    /// The "Show in app graph" link on a task's details: nil when the task names no app,
+    /// since there is no graph to open then.
+    public init?(task: ClaudioTask) {
+        let app = task.app.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !app.isEmpty else { return nil }
+        self.init(app: app, taskID: task.id)
+    }
+
     /// The task's node key on the graph ("task:12").
     public var nodeKey: String { GraphNode(kind: "task", id: taskID).nodeKey }
 }

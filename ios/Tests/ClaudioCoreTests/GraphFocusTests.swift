@@ -9,6 +9,20 @@ import ClaudioCore
     #expect(target.nodeKey == "task:42")
 }
 
+@Test func showInGraphTargetUsesTheTasksAppAndID() throws {
+    let task = ClaudioTask(id: 7, app: "claudio", title: "Done thing", prompt: "p", status: "done")
+    let target = try #require(GraphFocusTarget(task: task))
+    #expect(target == GraphFocusTarget(app: "claudio", taskID: 7))
+    #expect(target.nodeKey == "task:7")
+}
+
+@Test func showInGraphTargetIsNilWithoutAnApp() {
+    for app in ["", "   ", "\n"] {
+        let task = ClaudioTask(id: 8, app: app, title: "", prompt: "p", status: "draft")
+        #expect(GraphFocusTarget(task: task) == nil)
+    }
+}
+
 @Test func centeringOffsetPutsThePointMidViewport() {
     let viewport = GraphSize(width: 400, height: 800)
     let point = GraphPoint(x: 300, y: 1000)
