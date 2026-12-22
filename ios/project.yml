@@ -35,8 +35,6 @@ targets:
         ClaudioOTAManifestURL: $(CLAUDIO_OTA_MANIFEST_URL)
         LSApplicationQueriesSchemes:
           - vvterm-cfaccess
-        LSApplicationQueriesSchemes:
-          - vvterm-cfaccess
     dependencies:
       - package: ClaudioPackage
         product: Claudio
