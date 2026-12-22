@@ -173,3 +173,68 @@ func TestListAndFindLiveReviews(t *testing.T) {
 		t.Fatalf("FindLiveReview(nope) = %+v, want nil", none)
 	}
 }
+
+func TestPublishNextVersionSupersedesAndChains(t *testing.T) {
+	s, _ := newStore(t)
+	task, _ := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "spec"})
+	req := reviewReq("a.md", "v1 text")
+	req.TaskID = &task.ID
+	v1 := mustCreate(t, s, req)
+
+	next := model.CreateReviewRequest{PreviousReviewID: &v1.ID, Content: "v2 text", ChangeSummary: "fixed", DiffSummary: "+1 / -1 lines"}
+	v2, created, err := s.CreateReview(next)
+	if err != nil || !created {
+		t.Fatalf("v2: created=%v err=%v", created, err)
+	}
+	if v2.Version != 2 || v2.RootReviewID == nil || *v2.RootReviewID != v1.ID || *v2.PreviousReviewID != v1.ID {
+		t.Fatalf("v2 chain wrong: %+v", v2)
+	}
+	if v2.App != "claudio" || v2.Path != "a.md" || v2.Title != "Design" || v2.TaskID == nil || *v2.TaskID != task.ID {
+		t.Fatalf("v2 did not inherit app/path/title/task: %+v", v2)
+	}
+	if v2.ChangeSummary != "fixed" || v2.DiffSummary != "+1 / -1 lines" || v2.Status != model.ReviewStatusOpen {
+		t.Fatalf("v2 fields: %+v", v2)
+	}
+	old, _ := s.GetReview(v1.ID)
+	if old.Status != model.ReviewStatusSuperseded || old.NextReviewID == nil || *old.NextReviewID != v2.ID {
+		t.Fatalf("v1 after v2: %+v", old)
+	}
+
+	v3 := mustCreate(t, s, model.CreateReviewRequest{PreviousReviewID: &v2.ID, Content: "v3 text"})
+	if v3.Version != 3 || *v3.RootReviewID != v1.ID || *v3.PreviousReviewID != v2.ID {
+		t.Fatalf("v3 chain wrong: %+v", v3)
+	}
+	for _, id := range []int64{v1.ID, v2.ID, v3.ID} { // any version lists the whole history
+		vs, err := s.ReviewVersions(id)
+		if err != nil || len(vs) != 3 || vs[0].Version != 1 || vs[2].ID != v3.ID {
+			t.Fatalf("ReviewVersions(%d) = %+v %v", id, vs, err)
+		}
+	}
+}
+
+func TestPublishNextVersionRules(t *testing.T) {
+	s, _ := newStore(t)
+	v1 := mustCreate(t, s, reviewReq("a.md", "one"))
+	if _, _, err := s.CreateReview(model.CreateReviewRequest{PreviousReviewID: ptr64(999), Content: "x"}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown previous: err = %v, want ErrNotFound", err)
+	}
+	v2 := mustCreate(t, s, model.CreateReviewRequest{PreviousReviewID: &v1.ID, Content: "two"})
+	// Retrying the same publish returns v2 instead of failing or creating v3.
+	again, created, err := s.CreateReview(model.CreateReviewRequest{PreviousReviewID: &v1.ID, Content: "two"})
+	if err != nil || created || again.ID != v2.ID {
+		t.Fatalf("retry: id=%d created=%v err=%v, want id %d created=false", again.ID, created, err, v2.ID)
+	}
+	// Different content on an already superseded review is refused.
+	if _, _, err := s.CreateReview(model.CreateReviewRequest{PreviousReviewID: &v1.ID, Content: "other"}); !errors.Is(err, ErrReviewNotOpen) {
+		t.Fatalf("publish on superseded: err = %v, want ErrReviewNotOpen", err)
+	}
+	// Empty content is invalid even in a chain.
+	if _, _, err := s.CreateReview(model.CreateReviewRequest{PreviousReviewID: &v2.ID, Content: " "}); !errors.Is(err, ErrInvalidReview) {
+		t.Fatalf("empty content: err = %v, want ErrInvalidReview", err)
+	}
+	if got, _ := s.GetReview(v2.ID); got.Status != model.ReviewStatusOpen {
+		t.Fatalf("a failed publish must leave v2 open, got %q", got.Status)
+	}
+}
+
+func ptr64(n int64) *int64 { return &n }

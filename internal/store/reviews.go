@@ -296,3 +296,22 @@ func (s *Store) FindLiveReview(app, path string) (*model.Review, error) {
 
 // TEMP stub, replaced in review_annotations.go (Task 5).
 func (s *Store) ListAnnotations(reviewID int64) ([]model.ReviewAnnotation, error) { return nil, nil }
+
+// ReviewVersions returns every version in the chain of review id, oldest first, without
+// Content or Annotations. ErrNotFound when id does not exist.
+func (s *Store) ReviewVersions(id int64) ([]model.Review, error) {
+	if _, err := s.queryReviewExists(id); err != nil {
+		return nil, err
+	}
+	return s.queryReviews(`WHERE COALESCE(r.root_review_id, r.id) = (SELECT COALESCE(root_review_id, id) FROM reviews WHERE id=?)
+		ORDER BY r.version ASC, r.id ASC`, id)
+}
+
+func (s *Store) queryReviewExists(id int64) (bool, error) {
+	var one int
+	err := s.db.QueryRow(`SELECT 1 FROM reviews WHERE id=?`, id).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	return err == nil, err
+}
