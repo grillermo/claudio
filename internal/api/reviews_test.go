@@ -225,3 +225,144 @@ func TestReviewMutationsNeedJSONContentType(t *testing.T) {
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+func TestCreateReviewV1PublishesEventAndPush(t *testing.T) {
+	e := newReviewEnv(t)
+	events := e.events()
+	var r model.Review
+	if c := e.call(t, "POST", "/api/reviews", newReviewBody(specV1), &r); c != 201 {
+		t.Fatalf("create: %d", c)
+	}
+	if r.ID == 0 || r.Version != 1 || r.Status != "open" || r.Attention != "buzz" || r.URL != "/r/"+itoa(r.ID) {
+		t.Fatalf("review: %+v", r)
+	}
+	if r.Content != "" || r.Blocks != nil {
+		t.Fatalf("create answer carries no bodies: %+v", r)
+	}
+	push := e.wantPush(t)
+	if push.event != model.ReviewEventCreated || push.review.ID != r.ID || push.openCount != 1 {
+		t.Fatalf("push: %+v", push)
+	}
+	if got := eventTypes(events()); got != "review.created" {
+		t.Fatalf("events: %s", got)
+	}
+}
+
+func TestCreateReviewIsIdempotent(t *testing.T) {
+	e := newReviewEnv(t)
+	var a, b model.Review
+	e.call(t, "POST", "/api/reviews", newReviewBody(specV1), &a)
+	e.wantPush(t)
+	events := e.events()
+	if c := e.call(t, "POST", "/api/reviews", newReviewBody(specV1), &b); c != 200 {
+		t.Fatalf("re-post: want 200, got %d", c)
+	}
+	if b.ID != a.ID {
+		t.Fatalf("re-post made a new review: %d vs %d", b.ID, a.ID)
+	}
+	e.wantNoPush(t)
+	if got := eventTypes(events()); got != "" {
+		t.Fatalf("no events expected, got %s", got)
+	}
+}
+
+func TestCreateReviewDifferentContentSamePathPublishesNextVersion(t *testing.T) {
+	e := newReviewEnv(t)
+	var v1, v2 model.Review
+	e.call(t, "POST", "/api/reviews", newReviewBody(specV1), &v1)
+	e.wantPush(t)
+	events := e.events()
+	body := newReviewBody(specV1 + "\n## Extra\n\nMore.\n") // no review_id: matched by (app, path)
+	body["change_summary"] = "Added an Extra section."
+	if c := e.call(t, "POST", "/api/reviews", body, &v2); c != 201 {
+		t.Fatalf("v2: %d", c)
+	}
+	if v2.Version != 2 || v2.PreviousReviewID == nil || *v2.PreviousReviewID != v1.ID {
+		t.Fatalf("v2: %+v", v2)
+	}
+	if !strings.Contains(v2.DiffSummary, "+") || v2.ChangeSummary != "Added an Extra section." {
+		t.Fatalf("summaries: %q / %q", v2.DiffSummary, v2.ChangeSummary)
+	}
+	push := e.wantPush(t)
+	if push.event != model.ReviewEventRevised || push.review.ID != v2.ID || push.review.DiffSummary != v2.DiffSummary {
+		t.Fatalf("push: %+v", push)
+	}
+	if got := eventTypes(events()); got != "review.updated,review.created" {
+		t.Fatalf("events: %s", got)
+	}
+	var old model.Review
+	e.call(t, "GET", "/api/reviews/"+itoa(v1.ID), nil, &old)
+	if old.Status != "superseded" || old.NextReviewID == nil || *old.NextReviewID != v2.ID {
+		t.Fatalf("v1: %+v", old)
+	}
+}
+
+func TestCreateReviewWithReviewIDKeepsTask(t *testing.T) {
+	e := newReviewEnv(t)
+	task, _ := e.st.CreateTask(model.CreateTaskRequest{App: "claudio", Title: "Write spec", Prompt: "write"})
+	body := newReviewBody(specV1)
+	body["task_id"] = task.ID
+	var v1, v2 model.Review
+	e.call(t, "POST", "/api/reviews", body, &v1)
+	next := map[string]any{"review_id": v1.ID, "content": specV1 + "\nMore.\n", "change_summary": "More."}
+	if c := e.call(t, "POST", "/api/reviews", next, &v2); c != 201 {
+		t.Fatalf("v2 by review_id: %d", c)
+	}
+	if v2.TaskID == nil || *v2.TaskID != task.ID || v2.App != "claudio" || v2.Path != "docs/spec.md" {
+		t.Fatalf("v2 should inherit task, app and path: %+v", v2)
+	}
+	if c := e.call(t, "POST", "/api/reviews", map[string]any{"review_id": v1.ID, "content": "# other\n"}, nil); c != 409 {
+		t.Fatalf("publishing on a superseded review: want 409, got %d", c)
+	}
+}
+
+func TestCreateReviewValidation(t *testing.T) {
+	e := newReviewEnv(t)
+	if c := e.call(t, "POST", "/api/reviews", map[string]any{"app": "claudio", "content": "  "}, nil); c != 422 {
+		t.Fatalf("blank content: want 422, got %d", c)
+	}
+	if c := e.call(t, "POST", "/api/reviews", map[string]any{"content": "# x"}, nil); c != 422 {
+		t.Fatalf("no app: want 422, got %d", c)
+	}
+	if c := e.call(t, "POST", "/api/reviews", map[string]any{"review_id": 999, "content": "# x"}, nil); c != 404 {
+		t.Fatalf("unknown review_id: want 404, got %d", c)
+	}
+	big := newReviewBody(strings.Repeat("a", 1<<20+1))
+	if c := e.call(t, "POST", "/api/reviews", big, nil); c != 422 {
+		t.Fatalf("1 MiB + 1 content: want 422, got %d", c)
+	}
+	huge := newReviewBody(strings.Repeat("a", 3<<20))
+	if c := e.call(t, "POST", "/api/reviews", huge, nil); c != 413 {
+		t.Fatalf("body over 2 MiB: want 413, got %d", c)
+	}
+}
+
+func TestCreateReviewDefaultsTitleAndSilentAttentionDoesNotPush(t *testing.T) {
+	e := newReviewEnv(t)
+	var r model.Review
+	body := map[string]any{"app": "claudio", "content": "# The Heading\n\nbody\n", "attention": "silent"}
+	if c := e.call(t, "POST", "/api/reviews", body, &r); c != 201 {
+		t.Fatalf("create: %d", c)
+	}
+	if r.Title != "The Heading" || r.Attention != "silent" {
+		t.Fatalf("review: %+v", r)
+	}
+	// The server still calls the notifier; the silent rule lives in push.BuildReviewNotification.
+	if e.wantPush(t).review.Attention != "silent" {
+		t.Fatal("notifier should be told the attention")
+	}
+}
+
+func TestDefaultTitle(t *testing.T) {
+	cases := []struct{ content, path, want string }{
+		{"# Hello\n", "", "Hello"},
+		{"intro\n\n## Second\n", "", "Second"},
+		{"no heading", "docs/my-plan.md", "my-plan"},
+		{"no heading", "", "Untitled document"},
+		{"#\n\n# Real\n", "", "Real"},
+	}
+	for _, c := range cases {
+		if got := defaultTitle(c.content, c.path); got != c.want {
+			t.Errorf("defaultTitle(%q,%q) = %q, want %q", c.content, c.path, got, c.want)
+		}
+	}
+}

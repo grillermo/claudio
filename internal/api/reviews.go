@@ -182,3 +182,86 @@ func (s *Server) reviewDiff(w http.ResponseWriter, r *http.Request) {
 }
 
 func decodeJSON(r io.Reader, v any) error { return json.NewDecoder(r).Decode(v) }
+
+// createReviewBody is POST /api/reviews (the proxy fills path content, summary and the rest).
+type createReviewBody struct {
+	ReviewID      *int64 `json:"review_id"`
+	SessionID     string `json:"session_id"`
+	TaskID        *int64 `json:"task_id"`
+	Machine       string `json:"machine"`
+	Cwd           string `json:"cwd"`
+	App           string `json:"app"`
+	Path          string `json:"path"`
+	Title         string `json:"title"`
+	Summary       string `json:"summary"`
+	ChangeSummary string `json:"change_summary"`
+	Attention     string `json:"attention"`
+	Content       string `json:"content"`
+}
+
+// createReview stores v1 of a document, or publishes the next version of one (spec sections 4, 6, 8).
+// With review_id it supersedes that review. Without it, a live review of the same (app, path) is
+// superseded when the content differs, and returned as is when it matches (the agent re-posted).
+// A real create sends review.created, review.updated for the superseded version, and the push.
+func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
+	var body createReviewBody
+	if !readBodyJSON(w, r, &body, maxReviewBody) {
+		return
+	}
+	req := model.CreateReviewRequest{
+		PreviousReviewID: body.ReviewID, SessionID: body.SessionID, TaskID: body.TaskID,
+		Machine: body.Machine, Cwd: body.Cwd, App: body.App, Path: body.Path, Title: body.Title,
+		Summary: body.Summary, ChangeSummary: body.ChangeSummary, Attention: body.Attention, Content: body.Content,
+	}
+	var prev *model.Review
+	if body.ReviewID != nil {
+		p, err := s.Store.GetReview(*body.ReviewID)
+		if err != nil {
+			reviewErr(w, err)
+			return
+		}
+		prev = &p
+	} else if live, err := s.Store.FindLiveReview(strings.TrimSpace(body.App), strings.TrimSpace(body.Path)); err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	} else if live != nil {
+		p, err := s.Store.GetReview(live.ID)
+		if err != nil {
+			reviewErr(w, err)
+			return
+		}
+		if p.Content == body.Content {
+			writeJSON(w, 200, s.withURL(brief(p)))
+			return
+		}
+		prev = &p
+		req.PreviousReviewID = &p.ID
+	}
+	if strings.TrimSpace(req.Title) == "" && prev == nil {
+		req.Title = defaultTitle(body.Content, body.Path)
+	}
+	if prev != nil {
+		req.DiffSummary = review.Summarize(prev.Content, body.Content).String()
+	}
+	rev, created, err := s.Store.CreateReview(req)
+	if err != nil {
+		reviewErr(w, err)
+		return
+	}
+	if !created {
+		writeJSON(w, 200, s.withURL(brief(rev)))
+		return
+	}
+	if prev != nil {
+		if old, err := s.Store.GetReview(prev.ID); err == nil {
+			s.publishReview("review.updated", old)
+		}
+	}
+	s.publishReview("review.created", rev)
+	event := model.ReviewEventCreated
+	if rev.Version > 1 {
+		event = model.ReviewEventRevised
+	}
+	s.notifyReview(rev, event)
+	writeJSON(w, 201, s.withURL(brief(rev)))
+}
