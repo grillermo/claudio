@@ -60,8 +60,8 @@ struct InboxView: View {
             }
         }
         #if canImport(UIKit)
-        .task(id: PushManager.shared.pendingQuestionID) {
-            await openPendingQuestion()
+        .task(id: PushManager.shared.pendingRoute) {
+            await openPendingPush()
         }
         #endif
     }
@@ -76,21 +76,32 @@ struct InboxView: View {
     }
 
     #if canImport(UIKit)
-    private func openPendingQuestion() async {
-        guard let id = PushManager.shared.pendingQuestionID else { return }
-        if !store.open.contains(where: { $0.id == id }) {
-            try? await store.refresh()
+    private func openPendingPush() async {
+        guard let route = PushManager.shared.pendingRoute else { return }
+        switch route {
+        case .question(let id):
+            if !store.open.contains(where: { $0.id == id }) {
+                try? await store.refresh()
+            }
+            guard !Task.isCancelled else { return }
+            selectedTab = .inbox
+            if let question = store.open.first(where: { $0.id == id })
+                ?? store.answered.first(where: { $0.id == id }) {
+                inboxSegment = InboxSegment.segment(for: question)
+                // A question with a task opens through that task's screen, so Back lands there.
+                openPath = InboxRoute.path(to: question)
+            }
+        case .taskDetail(let id):
+            if !store.tasks.contains(where: { $0.id == id }) {
+                try? await store.refresh()
+            }
+            guard !Task.isCancelled else { return }
+            selectedTab = .inbox
+            inboxSegment = .pending
+            openPath = [.taskDetail(id)]
         }
-        guard !Task.isCancelled else { return }
-        selectedTab = .inbox
-        if let question = store.open.first(where: { $0.id == id })
-            ?? store.answered.first(where: { $0.id == id }) {
-            inboxSegment = InboxSegment.segment(for: question)
-            // A question with a task opens through that task's screen, so Back lands there.
-            openPath = InboxRoute.path(to: question)
-        }
-        if PushManager.shared.pendingQuestionID == id {
-            PushManager.shared.pendingQuestionID = nil
+        if PushManager.shared.pendingRoute == route {
+            PushManager.shared.pendingRoute = nil
         }
     }
     #endif
@@ -112,7 +123,10 @@ struct InboxSegmentsView: View {
             .padding(.vertical, 8)
             switch segment {
             case .pending:
-                OpenInboxList(sections: store.inboxSections)
+                OpenInboxList(
+                    sections: store.inboxSections,
+                    recentlyCompleted: store.recentlyCompletedTasks
+                )
             case .answered:
                 QuestionList(questions: store.answered, empty: "Nothing answered yet")
             }
@@ -120,6 +134,7 @@ struct InboxSegmentsView: View {
         .navigationDestination(for: InboxRoute.self) { route in
             switch route {
             case .task(let id): TaskQuestionsView(taskId: id)
+            case .taskDetail(let id): TaskDetailView(taskId: id)
             case .question(let q): QuestionDetailView(question: q)
             }
         }
@@ -138,9 +153,11 @@ struct QuestionList: View {
     }
 }
 
-/// The Pending segment: tasks with open questions first, then the open questions that have no task.
+/// The Pending segment: tasks with open questions, open questions with no task,
+/// and recently completed tasks at the bottom.
 struct OpenInboxList: View {
     var sections: InboxSections
+    var recentlyCompleted: [ClaudioTask]
 
     var body: some View {
         List {
@@ -160,8 +177,123 @@ struct OpenInboxList: View {
                     if !sections.taskGroups.isEmpty { Text("Other questions") }
                 }
             }
+            if !recentlyCompleted.isEmpty {
+                Section("Recently completed") {
+                    ForEach(recentlyCompleted) { task in
+                        NavigationLink(value: InboxRoute.taskDetail(task.id)) {
+                            CompletedTaskRow(task: task)
+                        }
+                    }
+                }
+            }
         }
-        .overlay { if sections.isEmpty { ContentUnavailableView("No open questions", systemImage: "tray") } }
+        .overlay {
+            if sections.isEmpty && recentlyCompleted.isEmpty {
+                ContentUnavailableView("No open questions", systemImage: "tray")
+            }
+        }
+    }
+}
+
+struct CompletedTaskRow: View {
+    var task: ClaudioTask
+
+    private var displayTitle: String {
+        let trimmed = task.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "Task #\(task.id)" : trimmed
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(displayTitle)
+                .font(.headline)
+                .lineLimit(2)
+            HStack(spacing: 6) {
+                Text(task.app)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if let completedAt = task.completedAt {
+                    Text(completedAt, format: .relative(presentation: .named))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+/// Read-only details view for a task opened from Recently completed or a task push notification.
+struct TaskDetailView: View {
+    var taskId: Int64
+    @Environment(InboxStore.self) private var store
+
+    private var task: ClaudioTask? {
+        store.tasks.first { $0.id == taskId }
+    }
+
+    var body: some View {
+        Group {
+            if let task {
+                Form {
+                    Section("Status") {
+                        LabeledContent("State") {
+                            StatusPill(
+                                text: taskStatusLabel(task.displayStatus),
+                                color: taskStatusColor(task.displayStatus)
+                            )
+                        }
+                        LabeledContent("App", value: task.app)
+                        LabeledContent("Kind", value: task.taskKind.rawValue)
+                        if let completedAt = task.completedAt {
+                            LabeledContent("Completed") {
+                                Text(completedAt, format: .relative(presentation: .named))
+                            }
+                        }
+                        if let branch = task.branch, !branch.isEmpty {
+                            LabeledContent("Branch", value: branch)
+                        }
+                    }
+
+                    if let summary = task.summary, !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Section("Summary") {
+                            Text(summary)
+                                .textSelection(.enabled)
+                        }
+                    }
+
+                    Section("Details") {
+                        let trimmedTitle = task.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !trimmedTitle.isEmpty {
+                            Text(trimmedTitle)
+                                .font(.headline)
+                                .textSelection(.enabled)
+                        }
+                        if !task.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text(task.prompt)
+                                .font(.body)
+                                .textSelection(.enabled)
+                        }
+                    }
+
+                    if VVTermLink.url(for: task) != nil {
+                        Section {
+                            OpenInVVTermButton(task: task)
+                        }
+                    }
+                }
+            } else {
+                ContentUnavailableView("Task not found", systemImage: "exclamationmark.triangle")
+            }
+        }
+        .navigationTitle(task.flatMap {
+            let t = $0.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty ? nil : t
+        } ?? "Task #\(taskId)")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
     }
 }
 

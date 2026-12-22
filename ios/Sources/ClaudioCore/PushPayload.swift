@@ -17,6 +17,7 @@ public struct DeviceRegistration: Codable, Hashable, Sendable {
 public enum TaskPushEvent: String, Sendable {
     case needsReview = "needs_review" // a task could not start, or stopped without completing
     case mergeFailed = "merge_failed" // a completed task could not be merged
+    case taskDone = "task_done"       // a task completed
     case projectDone = "project_done" // a deploy task was merged: the project is live
 }
 
@@ -25,6 +26,12 @@ public enum PushTarget: Hashable, Sendable {
     case question(Int64)
     case task(Int64)
     case project(Int64)
+}
+
+/// The concrete in-app route a push tap opens.
+public enum PushRoute: Hashable, Sendable {
+    case question(Int64)
+    case taskDetail(Int64)
 }
 
 /// Pure-Foundation helpers for APNs tokens and notification payloads.
@@ -59,6 +66,18 @@ public enum PushPayload {
             return .project(id)
         }
         return taskID(from: userInfo).map(PushTarget.task)
+    }
+
+    /// Maps a push payload to the screen to open: questions open their question view, and any
+    /// task push (task_done, project_done, needs_review, merge_failed, etc.) opens that task's details.
+    public static func route(from userInfo: [AnyHashable: Any]) -> PushRoute? {
+        if let id = questionID(from: userInfo) {
+            return .question(id)
+        }
+        if let id = taskID(from: userInfo) {
+            return .taskDetail(id)
+        }
+        return nil
     }
 
     private static func int64(_ value: Any?) -> Int64? {

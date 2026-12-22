@@ -73,3 +73,49 @@ private func question(_ id: Int64, task: Int64? = nil, status: String = "open", 
     #expect(InboxSegment.allCases == [.pending, .answered])
     #expect(InboxSegment.allCases.map(\.title) == ["Pending", "Answered"])
 }
+
+@Test func recentlyCompletedSelectsOnlyDoneTasksWithinWindowSortedNewestFirst() {
+    let now = Date(timeIntervalSince1970: 1_700_000_000)
+    let tasks = [
+        ClaudioTask(id: 1, app: "claudio", title: "Older done", prompt: "p", status: "done",
+                    completedAt: now.addingTimeInterval(-3600)),
+        ClaudioTask(id: 2, app: "claudio", title: "Newest done", prompt: "p", status: "done",
+                    completedAt: now.addingTimeInterval(-60)),
+        ClaudioTask(id: 3, app: "claudio", title: "Still running", prompt: "p", status: "running",
+                    completedAt: now.addingTimeInterval(-30)),
+        ClaudioTask(id: 4, app: "claudio", title: "Needs review", prompt: "p", status: "needs_review",
+                    completedAt: now.addingTimeInterval(-30)),
+        ClaudioTask(id: 5, app: "claudio", title: "Done without date", prompt: "p", status: "done",
+                    completedAt: nil),
+        ClaudioTask(id: 6, app: "claudio", title: "Too old", prompt: "p", status: "done",
+                    completedAt: now.addingTimeInterval(-(7 * 24 * 60 * 60 + 1))),
+        ClaudioTask(id: 7, app: "claudio", title: "Exactly at cutoff", prompt: "p", status: "done",
+                    completedAt: now.addingTimeInterval(-(7 * 24 * 60 * 60))),
+    ]
+    let recent = RecentlyCompletedTasks.select(from: tasks, now: now)
+    #expect(recent.map(\.id) == [2, 1, 7])
+}
+
+@Test func recentlyCompletedCapsAtLimitAndBreaksTiesByIdDescending() {
+    let now = Date(timeIntervalSince1970: 1_700_000_000)
+    let tasks = (1...15).map { i in
+        ClaudioTask(
+            id: Int64(i),
+            app: "claudio",
+            title: "Task \(i)",
+            prompt: "p",
+            status: "done",
+            completedAt: now.addingTimeInterval(-Double(15 - i) * 60)
+        )
+    }
+    let recent = RecentlyCompletedTasks.select(from: tasks, now: now)
+    #expect(recent.count == 10)
+    #expect(recent.map(\.id) == [15, 14, 13, 12, 11, 10, 9, 8, 7, 6])
+
+    let tied = [
+        ClaudioTask(id: 3, app: "claudio", title: "A", prompt: "p", status: "done", completedAt: now),
+        ClaudioTask(id: 9, app: "claudio", title: "B", prompt: "p", status: "done", completedAt: now),
+    ]
+    #expect(RecentlyCompletedTasks.select(from: tied, now: now).map(\.id) == [9, 3])
+    #expect(RecentlyCompletedTasks.select(from: tied, now: now, limit: 0).isEmpty)
+}

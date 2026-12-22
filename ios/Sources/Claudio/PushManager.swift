@@ -12,7 +12,7 @@ final class PushManager: NSObject, UNUserNotificationCenterDelegate {
     var deviceToken: String?
     var authorizationStatus: UNAuthorizationStatus = .notDetermined
     var lastRegistrationError: String?
-    var pendingQuestionID: Int64?
+    var pendingRoute: PushRoute?
     @ObservationIgnored private var badgeTask: Task<Void, Never>?
 
     var environment: String {
@@ -76,10 +76,10 @@ final class PushManager: NSObject, UNUserNotificationCenterDelegate {
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        let questionID = PushPayload.questionID(from: response.notification.request.content.userInfo)
-        if let questionID {
+        let route = PushPayload.route(from: response.notification.request.content.userInfo)
+        if let route {
             Task { @MainActor in
-                self.pendingQuestionID = questionID
+                self.pendingRoute = route
             }
         }
         completionHandler()

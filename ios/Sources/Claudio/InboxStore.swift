@@ -42,6 +42,11 @@ final class InboxStore {
         InboxSections.group(open: open, tasks: tasks)
     }
 
+    /// Done tasks completed in the last 7 days, newest first, capped at 10.
+    var recentlyCompletedTasks: [ClaudioTask] {
+        RecentlyCompletedTasks.select(from: tasks)
+    }
+
     /// Runs until the task is cancelled: fetch everything, follow events, reconnect after 2 s.
     func run() async {
         defer {

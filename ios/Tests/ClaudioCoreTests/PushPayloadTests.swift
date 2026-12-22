@@ -39,8 +39,25 @@ import ClaudioCore
         #expect(PushPayload.target(from: ["question_id": 42]) == .question(42))
         #expect(PushPayload.target(from: ["task_id": 15, "project_id": 7, "event": "needs_review"]) == .task(15))
         #expect(PushPayload.target(from: ["task_id": 15, "project_id": 7, "event": "merge_failed"]) == .task(15))
+        #expect(PushPayload.target(from: ["task_id": 15, "project_id": 7, "event": "task_done"]) == .task(15))
         #expect(PushPayload.target(from: ["task_id": 15, "project_id": 7, "event": "project_done"]) == .project(7))
         #expect(PushPayload.target(from: ["task_id": 15, "event": "project_done"]) == .task(15))
         #expect(PushPayload.target(from: ["aps": ["badge": 3]]) == nil)
+    }
+
+    @Test func parsesTaskDoneEvent() {
+        #expect(PushPayload.taskEvent(from: ["event": "task_done"]) == .taskDone)
+    }
+
+    @Test func routesQuestionAndTaskPushes() {
+        #expect(PushPayload.route(from: ["question_id": 42]) == .question(42))
+        #expect(PushPayload.route(from: ["question_id": 42, "task_id": 15]) == .question(42))
+        #expect(PushPayload.route(from: ["task_id": 15, "event": "task_done"]) == .taskDetail(15))
+        #expect(PushPayload.route(from: ["task_id": 15, "project_id": 7, "event": "task_done"]) == .taskDetail(15))
+        #expect(PushPayload.route(from: ["task_id": 15, "project_id": 7, "event": "project_done"]) == .taskDetail(15))
+        #expect(PushPayload.route(from: ["task_id": 15, "event": "needs_review"]) == .taskDetail(15))
+        #expect(PushPayload.route(from: ["task_id": 15, "event": "merge_failed"]) == .taskDetail(15))
+        #expect(PushPayload.route(from: ["task_id": 15, "event": "future_event"]) == .taskDetail(15))
+        #expect(PushPayload.route(from: ["aps": ["badge": 3]]) == nil)
     }
 }
