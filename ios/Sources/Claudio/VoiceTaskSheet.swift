@@ -8,7 +8,7 @@ import SwiftUI
 /// "project" or "app", until the user chooses one by hand; with no app selected, Send asks the
 /// server (or which app, when it can't tell).
 struct VoiceTaskSheet: View {
-    /// The task this one follows up or fixes; nil for a plain New Task.
+    /// The task this one follows up; nil for a plain New Task.
     var origin: NewTaskOrigin?
     var onCreated: (ClaudioTask) -> Void
 
@@ -590,8 +590,7 @@ struct VoiceTaskSheet: View {
         phase = .creating(app: app)
         do {
             let prompt = origin?.compose(userText: text) ?? text
-            let task = try await store.createTask(app: app, title: nil, prompt: prompt)
-            store.rememberNewTaskApp(app)
+            let task = try await store.createTaskFromSheet(CreateTaskRequest(app: app, prompt: prompt))
             onCreated(task)
             dismiss()
         } catch {

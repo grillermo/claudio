@@ -70,15 +70,15 @@ public enum FixProblemContext {
     }
 }
 
-/// Where a voice New Task sheet was opened from: an existing task it continues or fixes.
+/// Where a voice New Task sheet was opened from: an existing task it continues.
 /// The sheet preselects that task's app as a manual choice and composes the prompt from it.
+/// ("Fix this problem" has its own sheet; see FixProblemSheetModel.)
 public enum NewTaskOrigin: Equatable, Sendable {
     case followUp(ClaudioTask)
-    case fixProblem(ClaudioTask)
 
     public var task: ClaudioTask {
         switch self {
-        case .followUp(let t), .fixProblem(let t): t
+        case .followUp(let t): t
         }
     }
 
@@ -88,14 +88,53 @@ public enum NewTaskOrigin: Equatable, Sendable {
     public var sheetTitle: String {
         switch self {
         case .followUp: "Follow-up Task"
-        case .fixProblem: "Fix Problem"
         }
     }
 
     public func compose(userText: String) -> String {
         switch self {
         case .followUp(let t): FollowUpContext.compose(userText: userText, from: t)
-        case .fixProblem(let t): FixProblemContext.compose(userText: userText, from: t)
         }
+    }
+}
+
+/// The "Fix problem" sheet's decisions: what it shows about the task and the task it creates.
+/// Instructions are optional; with none, the agent works the fix out from the context block.
+public enum FixProblemSheetModel {
+    public static let title = "Fix problem"
+    public static let instructionsLabel = "Instructions (optional)"
+    public static let instructionsHint = "Leave empty and the agent will figure it out"
+    public static let maxErrorPreviewCharacters = 400
+
+    /// The app the fix task goes to: the problem task's own app.
+    public static func app(for task: ClaudioTask) -> String? {
+        VoiceAppAutoPick.normalizedApp(task.app)
+    }
+
+    /// The task title shown in the sheet, or "Task #id" when it has none.
+    public static func displayTitle(for task: ClaudioTask) -> String {
+        let title = task.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return title.isEmpty ? "Task #\(task.id)" : title
+    }
+
+    /// A short, read-only preview of the task's error, or nil when it has none.
+    public static func errorPreview(for task: ClaudioTask) -> String? {
+        guard let error = task.error?.trimmingCharacters(in: .whitespacesAndNewlines), !error.isEmpty else {
+            return nil
+        }
+        return FollowUpContext.truncate(error, maxCharacters: maxErrorPreviewCharacters)
+    }
+
+    /// The instructions as they go into the prompt: trimmed, empty when only whitespace.
+    public static func trimmedInstructions(_ text: String) -> String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The create request for the fix task; nil only when the task has no app. Empty
+    /// instructions are valid and yield the default first line.
+    public static func request(instructions: String, for task: ClaudioTask) -> CreateTaskRequest? {
+        guard let app = app(for: task) else { return nil }
+        let prompt = FixProblemContext.compose(userText: trimmedInstructions(instructions), from: task)
+        return CreateTaskRequest(app: app, title: nil, prompt: prompt)
     }
 }
