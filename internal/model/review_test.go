@@ -45,3 +45,22 @@ func TestTaskApprovalFieldsOmittedWhenEmpty(t *testing.T) {
 		}
 	}
 }
+
+func TestPostReviewRequestJSON(t *testing.T) {
+	tid := int64(7)
+	b, err := json.Marshal(PostReviewRequest{ReviewID: 3, TaskID: &tid, App: "claudio", Path: "docs/a.md", Content: "# A", ChangeSummary: "fixed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(b)
+	for _, want := range []string{`"review_id":3`, `"task_id":7`, `"app":"claudio"`, `"path":"docs/a.md"`, `"content":"# A"`, `"change_summary":"fixed"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %s in %s", want, got)
+		}
+	}
+	// Empty optional fields are omitted; content is always present.
+	b, _ = json.Marshal(PostReviewRequest{})
+	if string(b) != `{"content":""}` {
+		t.Errorf("empty request = %s, want only content", b)
+	}
+}

@@ -151,3 +151,25 @@ curl -s -X POST $S/api/reviews -H 'Content-Type: application/json' \
 ```
 
 Expect: 201 on steps 1 and 4, a `review_revised` push on the phone after step 4 (tap it: the deep link is the iOS plan's job), `GET /api/reviews/1` is `superseded`, and approving review 2 with `{"decision":"approved","source":"web"}` sets `approval_status` to `approved` on the originating task.
+
+## Async document review: create_review, get_review, `claudio review` (P4)
+
+Needs P3 deployed (`POST /api/reviews`, `GET /api/reviews/{id}`). Run from a directory under `~/c/<app>`.
+
+1. CLI, first version:
+
+   ```bash
+   claudio review docs/superpowers/specs/<some-spec>.md --summary "Manual check of the review flow."
+   ```
+
+   Expect `review #N v1 (open)` and an absolute `.../r/N` URL, immediately (no waiting), and a push on the phone.
+2. Re-post the same file unchanged: expect the same review id back (idempotent), not a v2.
+3. Edit the file, then publish a revision (needs the review to be `open` or `revising`):
+
+   ```bash
+   claudio review docs/superpowers/specs/<some-spec>.md --review-id N --change-summary "Edited the intro."
+   ```
+
+   Expect `v2`, and `/r/N` now shows `Superseded`.
+4. From an agent session with the `claudio` MCP server: call `create_review` with `path`, `summary`; it must return at once with `review_id`, `url`, `status: "open"`. Then `get_review` with that id: `status`, `decision`, `annotations` and `feedback` after the user has commented and decided.
+5. Path rules: `claudio review /etc/hosts --summary x` and a symlink inside the repo that points outside `~/c` must both be refused with a message naming the rule.
