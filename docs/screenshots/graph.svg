@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="390" height="780" viewBox="0 0 390 780" font-family="Inter, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8e8e93"/></marker>
+    <marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#30d158"/></marker>
+  </defs>
+  <rect width="390" height="780" rx="36" fill="#0b0b0d"/>
+  <text x="28" y="36" fill="#f2f2f7" font-size="15" font-weight="600">9:41</text>
+  <text x="20" y="80" fill="#0a84ff" font-size="16">‹ Apps</text>
+  <text x="195" y="80" fill="#f2f2f7" font-size="17" font-weight="600" text-anchor="middle">tidepool</text>
+  <text x="370" y="80" fill="#0a84ff" font-size="18" text-anchor="end">✦  +</text>
+
+  <!-- cluster 1 -->
+  <rect x="16" y="104" width="358" height="404" rx="18" fill="#0a84ff" fill-opacity="0.06" stroke="#0a84ff" stroke-opacity="0.5" stroke-dasharray="6 4"/>
+  <text x="32" y="128" fill="#64a8ff" font-size="13" font-weight="600">Project · CSV → JSON exporter</text>
+
+  <!-- edges cluster 1 -->
+  <path d="M110 200 C110 225 110 225 110 246" stroke="#30d158" stroke-width="2" fill="none" marker-end="url(#g)"/>
+  <path d="M280 200 C280 225 280 225 280 246" stroke="#30d158" stroke-width="2" fill="none" marker-end="url(#g)"/>
+  <path d="M110 316 C110 360 195 340 195 384" stroke="#ff9f0a" stroke-width="2" fill="none" marker-end="url(#a)"/>
+  <path d="M280 316 C280 360 195 340 195 384" stroke="#ff9f0a" stroke-width="2" fill="none" stroke-dasharray="6 4" marker-end="url(#a)"/>
+
+  <g font-size="12">
+    <rect x="32" y="142" width="156" height="58" rx="12" fill="#1c1c1f" stroke="#2c2c30"/>
+    <text x="44" y="164" fill="#f2f2f7" font-weight="600">Plan: exporter core</text>
+    <rect x="44" y="174" width="34" height="16" rx="8" fill="#bf5af2" fill-opacity="0.25"/><text x="61" y="186" fill="#d7a3f7" font-size="10" text-anchor="middle">plan</text>
+    <rect x="84" y="174" width="38" height="16" rx="8" fill="#30d158" fill-opacity="0.25"/><text x="103" y="186" fill="#30d158" font-size="10" text-anchor="middle">done</text>
+
+    <rect x="202" y="142" width="156" height="58" rx="12" fill="#1c1c1f" stroke="#2c2c30"/>
+    <text x="214" y="164" fill="#f2f2f7" font-weight="600">Plan: schema docs</text>
+    <rect x="214" y="174" width="34" height="16" rx="8" fill="#bf5af2" fill-opacity="0.25"/><text x="231" y="186" fill="#d7a3f7" font-size="10" text-anchor="middle">plan</text>
+    <rect x="254" y="174" width="38" height="16" rx="8" fill="#30d158" fill-opacity="0.25"/><text x="273" y="186" fill="#30d158" font-size="10" text-anchor="middle">done</text>
+
+    <rect x="32" y="252" width="156" height="64" rx="12" fill="#1c1c1f" stroke="#0a84ff"/>
+    <text x="44" y="274" fill="#f2f2f7" font-weight="600">Build exporter core</text>
+    <rect x="44" y="286" width="50" height="16" rx="8" fill="#0a84ff" fill-opacity="0.25"/><text x="69" y="298" fill="#64a8ff" font-size="10" text-anchor="middle">execute</text>
+    <rect x="100" y="286" width="52" height="16" rx="8" fill="#0a84ff" fill-opacity="0.25"/><text x="126" y="298" fill="#64a8ff" font-size="10" text-anchor="middle">running</text>
+
+    <rect x="202" y="252" width="156" height="64" rx="12" fill="#1c1c1f" stroke="#2c2c30"/>
+    <text x="214" y="274" fill="#f2f2f7" font-weight="600">Write schema docs</text>
+    <rect x="214" y="286" width="50" height="16" rx="8" fill="#0a84ff" fill-opacity="0.25"/><text x="239" y="298" fill="#64a8ff" font-size="10" text-anchor="middle">execute</text>
+    <rect x="270" y="286" width="48" height="16" rx="8" fill="#8e8e93" fill-opacity="0.25"/><text x="294" y="298" fill="#c7c7cc" font-size="10" text-anchor="middle">queued</text>
+
+    <rect x="105" y="390" width="180" height="64" rx="12" fill="#1c1c1f" stroke="#2c2c30"/>
+    <text x="117" y="412" fill="#f2f2f7" font-weight="600">Integrate, deploy and notify</text>
+    <rect x="117" y="424" width="46" height="16" rx="8" fill="#ff9f0a" fill-opacity="0.25"/><text x="140" y="436" fill="#ffb340" font-size="10" text-anchor="middle">deploy</text>
+    <rect x="169" y="424" width="48" height="16" rx="8" fill="#8e8e93" fill-opacity="0.25"/><text x="193" y="436" fill="#c7c7cc" font-size="10" text-anchor="middle">queued</text>
+  </g>
+  <text x="195" y="488" fill="#8e8e93" font-size="11" text-anchor="middle">solid = you · dashed = orchestrator</text>
+
+  <!-- cluster 2 -->
+  <rect x="16" y="524" width="358" height="150" rx="18" fill="#30d158" fill-opacity="0.05" stroke="#30d158" stroke-opacity="0.45" stroke-dasharray="6 4"/>
+  <text x="32" y="548" fill="#5bd97b" font-size="13" font-weight="600">Project · Tide alerts (draft)</text>
+  <path d="M190 594 L226 594" stroke="#8e8e93" stroke-width="2" fill="none" stroke-dasharray="2 4" marker-end="url(#a)"/>
+  <g font-size="12">
+    <rect x="32" y="566" width="156" height="58" rx="12" fill="#1c1c1f" stroke="#2c2c30"/>
+    <text x="44" y="588" fill="#f2f2f7" font-weight="600">❓ Push or email?</text>
+    <rect x="44" y="598" width="38" height="16" rx="8" fill="#ff9f0a" fill-opacity="0.25"/><text x="63" y="610" fill="#ffb340" font-size="10" text-anchor="middle">open</text>
+    <rect x="230" y="566" width="128" height="58" rx="12" fill="#1c1c1f" stroke="#2c2c30"/>
+    <text x="242" y="588" fill="#f2f2f7" font-weight="600">Alert scheduler</text>
+    <rect x="242" y="598" width="34" height="16" rx="8" fill="#8e8e93" fill-opacity="0.25"/><text x="259" y="610" fill="#c7c7cc" font-size="10" text-anchor="middle">draft</text>
+  </g>
+  <rect x="242" y="636" width="116" height="28" rx="14" fill="#30d158"/>
+  <text x="300" y="655" fill="#0b0b0d" font-size="13" font-weight="700" text-anchor="middle">Approve</text>
+
+  <rect x="0" y="690" width="390" height="90" fill="#151517"/>
+  <g font-size="11" text-anchor="middle" fill="#8e8e93">
+    <text x="45" y="740">Inbox</text><text x="145" y="740">Completed</text>
+    <text x="240" y="740" fill="#0a84ff">Apps</text><text x="338" y="740">Settings</text>
+  </g>
+</svg>
