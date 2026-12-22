@@ -2,8 +2,11 @@
 package model
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -249,6 +252,51 @@ type Task struct {
 	CreatedAt          time.Time  `json:"created_at"`
 	StartedAt          *time.Time `json:"started_at,omitempty"`
 	CompletedAt        *time.Time `json:"completed_at,omitempty"`
+}
+
+// TaskPage is one page of GET /api/tasks?status=done&limit=N[&before=cursor]: done tasks
+// newest first. NextCursor, set when HasMore, is the before value of the next page.
+type TaskPage struct {
+	Tasks      []Task `json:"tasks"`
+	NextCursor string `json:"next_cursor,omitempty"`
+	HasMore    bool   `json:"has_more"`
+}
+
+// TaskCursor is a position in the done list: a task's completed_at in Unix ms (0 when it has
+// none) and its id. On the wire it is "<completed_at ms>:<id>".
+type TaskCursor struct {
+	CompletedAt int64
+	ID          int64
+}
+
+// CursorAfter is the cursor that continues the done list after t.
+func CursorAfter(t Task) TaskCursor {
+	c := TaskCursor{ID: t.ID}
+	if t.CompletedAt != nil {
+		c.CompletedAt = t.CompletedAt.UnixMilli()
+	}
+	return c
+}
+
+func (c TaskCursor) String() string {
+	return strconv.FormatInt(c.CompletedAt, 10) + ":" + strconv.FormatInt(c.ID, 10)
+}
+
+// ParseTaskCursor reads a cursor written by TaskCursor.String.
+func ParseTaskCursor(s string) (TaskCursor, error) {
+	ms, id, ok := strings.Cut(s, ":")
+	if !ok {
+		return TaskCursor{}, fmt.Errorf("bad cursor %q", s)
+	}
+	c := TaskCursor{}
+	var err error
+	if c.CompletedAt, err = strconv.ParseInt(ms, 10, 64); err != nil {
+		return TaskCursor{}, fmt.Errorf("bad cursor %q", s)
+	}
+	if c.ID, err = strconv.ParseInt(id, 10, 64); err != nil {
+		return TaskCursor{}, fmt.Errorf("bad cursor %q", s)
+	}
+	return c, nil
 }
 
 // Project is a group of interdependent tasks inside an app, such as one feature.

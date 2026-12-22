@@ -193,30 +193,66 @@ struct OpenInboxList: View {
     }
 }
 
-/// The Completed tab's root: recently completed tasks, newest first.
+/// The Completed tab's root: every done task, newest first, loaded a page at a time as the
+/// last row scrolls into view.
 struct CompletedTasksView: View {
     var onCreated: (ClaudioTask) -> Void = { _ in }
     @Environment(InboxStore.self) private var store
 
     var body: some View {
-        let tasks = store.recentlyCompletedTasks
-        List(tasks) { task in
-            NavigationLink(value: CompletedRoute.taskDetail(task.id)) {
-                CompletedTaskRow(task: task)
+        let feed = store.completed
+        List {
+            ForEach(feed.tasks) { task in
+                NavigationLink(value: CompletedRoute.taskDetail(task.id)) {
+                    CompletedTaskRow(task: task)
+                }
+                .onAppear { store.completedRowAppeared(task.id) }
+            }
+            if let error = feed.error {
+                CompletedRetryRow(message: error) {
+                    Task { await store.retryCompleted() }
+                }
+            } else if feed.isLoading {
+                HStack {
+                    Spacer()
+                    ProgressView()
+                    Spacer()
+                }
+                .listRowSeparator(.hidden)
             }
         }
         .overlay {
-            if tasks.isEmpty {
-                ContentUnavailableView("No recently completed tasks", systemImage: "checkmark.circle")
+            if feed.tasks.isEmpty, feed.loaded, feed.error == nil, !feed.isLoading {
+                ContentUnavailableView("No completed tasks", systemImage: "checkmark.circle")
             }
         }
+        .task { await store.loadCompletedIfNeeded() }
         .refreshable {
+            await store.reloadCompleted()
             try? await store.refresh()
         }
         .navigationDestination(for: CompletedRoute.self) { route in
             switch route {
             case .taskDetail(let id): TaskDetailView(taskId: id, onCreated: onCreated)
             }
+        }
+    }
+}
+
+/// The Completed list's last row after a failed load: the error and a Retry button.
+struct CompletedRetryRow: View {
+    var message: String
+    var retry: () -> Void
+
+    var body: some View {
+        HStack {
+            Label(message, systemImage: "exclamationmark.triangle")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+            Spacer()
+            Button("Retry", action: retry)
+                .buttonStyle(.bordered)
         }
     }
 }
@@ -261,7 +297,7 @@ struct TaskDetailView: View {
     @State private var createdFollowUp: ClaudioTask?
 
     private var task: ClaudioTask? {
-        store.tasks.first { $0.id == taskId }
+        store.tasks.first { $0.id == taskId } ?? store.completed.tasks.first { $0.id == taskId }
     }
 
     var body: some View {

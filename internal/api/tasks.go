@@ -27,14 +27,55 @@ func (s *Server) appGraph(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, g)
 }
 
+// maxTaskPage caps limit on GET /api/tasks?status=done&limit=N.
+const maxTaskPage = 200
+
 func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+	if q.Has("limit") || q.Has("before") {
+		s.listDoneTasksPage(w, r)
+		return
+	}
 	ts, err := s.Store.ListTasks(q.Get("status"), q.Get("runner_machine"))
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
 	writeJSON(w, 200, ts)
+}
+
+// listDoneTasksPage serves GET /api/tasks?status=done&limit=N[&before=cursor] with a
+// model.TaskPage. Without limit and before, listTasks answers the plain list as before.
+func (s *Server) listDoneTasksPage(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	if q.Get("status") != model.TaskStatusDone || q.Get("runner_machine") != "" {
+		writeErr(w, 400, "limit and before need status=done and no runner_machine")
+		return
+	}
+	limit, err := strconv.Atoi(q.Get("limit"))
+	if q.Get("limit") == "" {
+		limit, err = 20, nil
+	}
+	if err != nil || limit <= 0 {
+		writeErr(w, 400, "bad limit")
+		return
+	}
+	limit = min(limit, maxTaskPage)
+	var before *model.TaskCursor
+	if b := q.Get("before"); b != "" {
+		c, err := model.ParseTaskCursor(b)
+		if err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		before = &c
+	}
+	page, err := s.Store.ListDoneTasksPage(limit, before)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, page)
 }
 
 func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {

@@ -29,6 +29,17 @@ public enum APIRoutes {
         base.appending(path: "api/tasks")
     }
 
+    /// GET: one TaskPage of done tasks, newest first, older than `before` (a TaskPage's
+    /// next_cursor) when given. A server from before paging ignores limit and before and
+    /// answers the plain list of done tasks.
+    public static func doneTasksPage(_ base: URL, limit: Int, before: String?) -> URL {
+        var items = [URLQueryItem(name: "status", value: "done"), URLQueryItem(name: "limit", value: String(limit))]
+        if let before {
+            items.append(URLQueryItem(name: "before", value: before))
+        }
+        return tasks(base).appending(queryItems: items)
+    }
+
     /// DELETE: remove an answered question (409 while it is still open).
     public static func question(_ base: URL, id: Int64) -> URL {
         base.appending(path: "api/questions").appending(component: String(id))
