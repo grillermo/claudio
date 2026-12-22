@@ -177,6 +177,7 @@ func Register(s *mcp.Server, c *Client, opt Options) {
 			out, err := orchestrate(ctx, c, OrchestrateInput{App: in.Project, DocumentPath: in.DocumentPath, Summary: in.Summary})
 			return nil, out, err
 		})
+	registerReviewTools(s, c)
 }
 
 func orchestrate(ctx context.Context, c *Client, in OrchestrateInput) (OrchestrateOutput, error) {

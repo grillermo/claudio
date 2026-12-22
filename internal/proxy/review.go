@@ -1,0 +1,127 @@
+package proxy
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"claudio/internal/model"
+	"claudio/internal/reviewfile"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// createReviewTimeout bounds how long create_review retries a server that is down.
+var createReviewTimeout = 2 * time.Minute
+
+// CreateReviewInput is the create_review argument.
+type CreateReviewInput struct {
+	Path          string `json:"path,omitempty" jsonschema:"markdown file to review, relative to cwd or absolute"`
+	Content       string `json:"content,omitempty" jsonschema:"markdown content when not backed by a file"`
+	Title         string `json:"title,omitempty" jsonschema:"short title; defaults to first heading or filename"`
+	Summary       string `json:"summary,omitempty" jsonschema:"2-4 sentences explaining what the document is and what to review"`
+	ReviewID      int64  `json:"review_id,omitempty" jsonschema:"previous review id when publishing a revised version"`
+	ChangeSummary string `json:"change_summary,omitempty" jsonschema:"brief summary of what changed in this revision (for v2+)"`
+	TaskID        int64  `json:"task_id,omitempty" jsonschema:"originating task id; defaults to CLAUDIO_TASK_ID"`
+	Attention     string `json:"attention,omitempty" jsonschema:"buzz (default), badge, or silent"`
+}
+
+// CreateReviewOutput is the create_review result.
+type CreateReviewOutput struct {
+	ReviewID int64  `json:"review_id"`
+	Version  int    `json:"version"`
+	URL      string `json:"url"`
+	Status   string `json:"status"`
+	Message  string `json:"message"`
+}
+
+const createReviewDescription = `Put a markdown document (a spec, a plan, any .md/.txt file) in front of the user for review and return at once. It does not wait for the user.
+Commit the document, call create_review, print the returned URL for the user, and finish your turn, or call complete_task if you are in a Claudio task. Do not wait for approval, do not poll, and do not call ask_question about the review: the server pushes a notification to the user's phone, who reads the document in the Claudio app, comments on or deletes any span of text, and decides: approve, approve with a note, send feedback or reject.
+The decision reaches Claudio's task system without you: an approval is recorded on the originating task (task_id, which defaults to CLAUDIO_TASK_ID); "send feedback" queues a revision task that edits the file and calls create_review again with review_id set to this review's id and a change_summary, which publishes the next version and notifies the user again; a rejection is recorded on the task.
+Give exactly one of path (a file under your working directory or ~/c, .md/.markdown/.mdx/.txt, at most 1 MiB, UTF-8) or content. summary is required for a first version: 2-4 sentences on what the document is and what to look at. When publishing a revised version, pass review_id and change_summary (summary and title may be left out).
+Use get_review later only if you need the user's decision or annotations.`
+
+func registerReviewTools(s *mcp.Server, c *Client) {
+	mcp.AddTool(s, &mcp.Tool{Name: "create_review", Description: createReviewDescription},
+		func(ctx context.Context, req *mcp.CallToolRequest, in CreateReviewInput) (*mcp.CallToolResult, CreateReviewOutput, error) {
+			out, err := createReview(ctx, c, in)
+			return nil, out, err
+		})
+	registerGetReview(s, c)
+}
+
+func createReview(ctx context.Context, c *Client, in CreateReviewInput) (CreateReviewOutput, error) {
+	in.Summary = strings.TrimSpace(in.Summary)
+	if in.ReviewID == 0 && in.Summary == "" {
+		return CreateReviewOutput{}, errors.New("summary is required for a first version (2-4 sentences on what the document is and what to review)")
+	}
+	switch in.Attention {
+	case "", "buzz", "badge", "silent":
+	default:
+		return CreateReviewOutput{}, fmt.Errorf("attention must be buzz, badge or silent, not %q", in.Attention)
+	}
+	hasPath, hasContent := strings.TrimSpace(in.Path) != "", strings.TrimSpace(in.Content) != ""
+	if hasPath == hasContent {
+		return CreateReviewOutput{}, errors.New("give exactly one of path or content")
+	}
+
+	req := model.PostReviewRequest{
+		ReviewID: in.ReviewID, SessionID: c.Session.ID, Machine: c.Session.Machine, Cwd: c.Session.Cwd,
+		Summary: in.Summary, ChangeSummary: strings.TrimSpace(in.ChangeSummary), Attention: in.Attention,
+		Title: strings.TrimSpace(in.Title), App: reviewfile.AppFromCwd(c.Session.Cwd),
+	}
+	if req.App == "" && in.ReviewID == 0 {
+		return CreateReviewOutput{}, fmt.Errorf("app is required: this session's directory %q is not inside an app folder (~/c/<app>)", c.Session.Cwd)
+	}
+	switch {
+	case in.TaskID > 0:
+		req.TaskID = &in.TaskID
+	case c.TaskID != nil:
+		id := *c.TaskID
+		req.TaskID = &id
+	}
+
+	if hasPath {
+		doc, err := reviewfile.Read(c.Session.Cwd, in.Path, c.home())
+		if err != nil {
+			return CreateReviewOutput{}, err
+		}
+		req.Path, req.Content = doc.Path, doc.Content
+		if req.Title == "" && in.ReviewID == 0 {
+			req.Title = doc.Title
+		}
+	} else {
+		if err := reviewfile.CheckContent(in.Content); err != nil {
+			return CreateReviewOutput{}, err
+		}
+		req.Content = in.Content
+		if req.Title == "" && in.ReviewID == 0 {
+			req.Title = reviewfile.TitleOf(in.Content, "")
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, createReviewTimeout)
+	defer cancel()
+	rv, err := c.CreateReview(ctx, req)
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return CreateReviewOutput{}, fmt.Errorf("claudio-server did not accept the review (%w); if it stays down, fall back to the Plannotator flow", err)
+		}
+		return CreateReviewOutput{}, err
+	}
+	url := reviewfile.AbsURL(c.BaseURL, rv.URL)
+	msg := fmt.Sprintf("Review #%d (v%d) is open at %s. The user is notified on their phone. Do not wait for the decision: print this URL and finish your turn", rv.ID, rv.Version, url)
+	if c.TaskID != nil || req.TaskID != nil {
+		msg += ", then call complete_task"
+	}
+	msg += "."
+	if rv.Version > 1 {
+		msg += " The previous version is superseded."
+	}
+	return CreateReviewOutput{ReviewID: rv.ID, Version: rv.Version, URL: url, Status: rv.Status, Message: msg}, nil
+}
+
+// TEMP: replaced in Task 4.
+func registerGetReview(s *mcp.Server, c *Client) {}
