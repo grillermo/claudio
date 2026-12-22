@@ -13,13 +13,14 @@ struct InboxView: View {
     /// The Apps tab's stack: an app name opens that app's graph.
     @State private var appsPath: [String] = []
     @State private var updateChecker = UpdateChecker()
+    @State private var updateInstaller = UpdateInstaller()
 
     var body: some View {
         VStack(spacing: 0) {
             if let version = updateChecker.availableVersion, let url = updateChecker.installURL {
                 UpdateBannerView(
                     version: version,
-                    onInstall: { openURL(url) },
+                    onInstall: { updateInstaller.install(url, using: openURL) },
                     onDismiss: { updateChecker.dismiss() }
                 )
             }
@@ -54,6 +55,7 @@ struct InboxView: View {
             await updateChecker.checkIfNeeded()
         }
         .onChange(of: scenePhase) {
+            updateInstaller.scenePhaseChanged(scenePhase)
             if scenePhase == .active {
                 Task { await updateChecker.checkIfNeeded() }
                 Task {
