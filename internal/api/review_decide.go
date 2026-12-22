@@ -1,0 +1,94 @@
+package api
+
+import (
+	"fmt"
+	"net/http"
+	"strings"
+
+	"claudio/internal/model"
+)
+
+// revisionProject returns the project a revision task should join: the originating task's
+// project, unless it is done (spec section 6 step 3) or cannot be read. nil means none.
+// It is called before DecideReview: the callback given to DecideReview runs inside the store
+// transaction and must not read the store.
+func (s *Server) revisionProject(r model.Review) *int64 {
+	if r.TaskID == nil {
+		return nil
+	}
+	task, err := s.Store.GetTask(*r.TaskID)
+	if err != nil || task.ProjectID == nil {
+		return nil
+	}
+	p, err := s.Store.GetProject(*task.ProjectID)
+	if err != nil || p.Status == model.ProjectStatusDone {
+		return nil
+	}
+	id := p.ID
+	return &id
+}
+
+// decideReview records the user's decision (spec section 6). First decision wins: a review that
+// is no longer open answers 409 with the stored review.
+//
+//	approved / approved_with_note -> review decided, linked task approval_status=approved
+//	                                  (+ approval_note = note and annotations; draft task -> queued)
+//	rejected                      -> review decided, linked task approval_status=rejected
+//	changes_requested             -> review revising, a queued revision task is created atomically
+//
+// Events: review.updated, then task.updated for the linked task (approve/reject) or task.created
+// for the revision task. The icon badge is refreshed because one open review is gone.
+func (s *Server) decideReview(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var d model.ReviewDecision
+	if !readJSON(w, r, &d) {
+		return
+	}
+	d.Note = strings.TrimSpace(d.Note)
+	before, err := s.Store.GetReview(id)
+	if err != nil {
+		reviewErr(w, err)
+		return
+	}
+	// Approving stores the note plus the annotations on the task; rejecting stores the note only.
+	if d.Decision == model.ReviewDecisionApproved || d.Decision == model.ReviewDecisionApprovedWithNote {
+		if d.Note != "" || len(before.Annotations) > 0 {
+			d.ApprovalNote = feedbackFor(before, d.Decision, d.Note)
+		}
+	}
+	project := s.revisionProject(before)
+	revision := func(frozen model.Review) (model.CreateTaskRequest, error) {
+		return model.CreateTaskRequest{
+			App:       frozen.App,
+			Title:     fmt.Sprintf("Revise %s (v%d)", frozen.Title, frozen.Version+1),
+			Prompt:    revisionPrompt(frozen),
+			ProjectID: project,
+			Kind:      model.TaskKindTask,
+		}, nil
+	}
+	decided, err := s.Store.DecideReview(id, d, revision)
+	if err != nil {
+		if decided.ID != 0 { // ErrReviewNotOpen: the stored review travels with the 409
+			writeJSON(w, http.StatusConflict, s.withURL(brief(decided)))
+			return
+		}
+		reviewErr(w, err)
+		return
+	}
+	s.publishReview("review.updated", decided)
+	switch {
+	case decided.Status == model.ReviewStatusRevising && decided.RevisionTaskID != nil:
+		if t, err := s.Store.GetTask(*decided.RevisionTaskID); err == nil {
+			s.Hub.Publish(model.Event{Type: "task.created", Task: &t})
+		}
+	case decided.TaskID != nil:
+		if t, err := s.Store.GetTask(*decided.TaskID); err == nil {
+			s.Hub.Publish(model.Event{Type: "task.updated", Task: &t})
+		}
+	}
+	s.notifyBadge()
+	writeJSON(w, 200, s.withURL(brief(decided)))
+}
