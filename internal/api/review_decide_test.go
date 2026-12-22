@@ -199,3 +199,57 @@ func TestDecisionRejectsBadInput(t *testing.T) {
 		t.Fatalf("unknown source: want 422, got %d", c)
 	}
 }
+
+// TestFeedbackRevisionV2ApproveLoop is the spec's closed loop: create v1 for task T, annotate,
+// send feedback (queued revision task R), R's agent publishes v2 with review_id (v1 superseded,
+// re-notified with a diff summary), the user approves v2, and the ORIGINAL task T is approved.
+func TestFeedbackRevisionV2ApproveLoop(t *testing.T) {
+	e := newReviewEnv(t)
+	v1, orig := openReview(t, e, nil)
+	annotate(t, e, v1)
+
+	// 1. Send feedback.
+	var revising model.Review
+	if c := e.call(t, "POST", decisionPath(v1), map[string]string{"decision": "changes_requested", "note": "Add a rollout section.", "source": "ios"}, &revising); c != 200 {
+		t.Fatalf("feedback: %d", c)
+	}
+	rev, _ := e.st.GetTask(*revising.RevisionTaskID)
+	if rev.Status != model.TaskStatusQueued || !strings.Contains(rev.Prompt, "Add a rollout section.") {
+		t.Fatalf("revision task: %+v", rev)
+	}
+
+	// 2. The revision agent publishes v2 through create_review(review_id=...).
+	var v2 model.Review
+	next := map[string]any{"review_id": v1.ID, "content": specV1 + "\n## Rollout\n\nShip it behind a flag.\n",
+		"summary": "Spec with rollout.", "change_summary": "Added the Rollout section.", "task_id": rev.ID}
+	if c := e.call(t, "POST", "/api/reviews", next, &v2); c != 201 {
+		t.Fatalf("v2: %d", c)
+	}
+	if v2.Version != 2 || v2.TaskID == nil || *v2.TaskID != orig.ID {
+		t.Fatalf("v2 keeps the ORIGINATING task link (not the revision task's): %+v", v2)
+	}
+	push := e.wantPush(t)
+	if push.event != model.ReviewEventRevised || push.review.ID != v2.ID || push.review.ChangeSummary != "Added the Rollout section." ||
+		!strings.Contains(push.review.DiffSummary, "+") {
+		t.Fatalf("revised push: %+v", push)
+	}
+	var old model.Review
+	e.call(t, "GET", "/api/reviews/"+itoa(v1.ID), nil, &old)
+	if old.Status != "superseded" || old.NextReviewID == nil || *old.NextReviewID != v2.ID {
+		t.Fatalf("v1 after v2: %+v", old)
+	}
+
+	// 3. Approve v2: the originating task is approved.
+	var done model.Review
+	if c := e.call(t, "POST", decisionPath(v2), map[string]string{"decision": "approved", "source": "ios"}, &done); c != 200 || done.Decision != "approved" {
+		t.Fatalf("approve v2: %d %+v", c, done)
+	}
+	after, _ := e.st.GetTask(orig.ID)
+	if after.ApprovalStatus != model.TaskApprovalApproved || after.ApprovedAt == nil {
+		t.Fatalf("original task after v2 approval: %+v", after)
+	}
+	// 4. v1 can no longer be decided (first-decision-wins applies to superseded reviews too).
+	if c := e.call(t, "POST", decisionPath(v1), map[string]string{"decision": "approved", "source": "web"}, nil); c != 409 {
+		t.Fatalf("deciding the superseded v1: want 409, got %d", c)
+	}
+}

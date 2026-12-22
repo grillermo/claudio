@@ -213,6 +213,11 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 		Machine: body.Machine, Cwd: body.Cwd, App: body.App, Path: body.Path, Title: body.Title,
 		Summary: body.Summary, ChangeSummary: body.ChangeSummary, Attention: body.Attention, Content: body.Content,
 	}
+	if body.ReviewID != nil {
+		// A revision agent runs inside the revision task, and the proxy sends that task's id.
+		// The next version must keep the ORIGINATING task so approving it approves that task.
+		req.TaskID = nil
+	}
 	var prev *model.Review
 	if body.ReviewID != nil {
 		p, err := s.Store.GetReview(*body.ReviewID)
