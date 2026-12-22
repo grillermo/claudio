@@ -29,6 +29,8 @@ struct VoiceTaskSheet: View {
     @State private var filter = ""
     @State private var lastApp: String?
     @FocusState private var editorFocused: Bool
+    /// Shift+Return was pressed: the line break it types stays in the field.
+    @State private var allowNewline = false
 
     var body: some View {
         NavigationStack {
@@ -80,13 +82,57 @@ struct VoiceTaskSheet: View {
             .font(.title3)
             .lineLimit(3...10)
             .focused($editorFocused)
+            .submitLabel(.send)
             .disabled(!editable)
             .padding(12)
             .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 12))
             .onChange(of: dictation.text) { _, live in
                 if dictation.isRecording { text = live }
             }
-            .onChange(of: text) { _, typed in dictation.userEdited(typed) }
+            // A hardware keyboard's Return sends; Shift+Return types a line break and
+            // Cmd+Return is left to the Send button's shortcut.
+            .onKeyPress(.return, phases: .down) { press in
+                if press.modifiers.contains(.command) { return .ignored }
+                if press.modifiers.contains(.shift) {
+                    allowNewline = true
+                    return .ignored
+                }
+                return returnPressed(over: text) ? .handled : .ignored
+            }
+            .onChange(of: text) { old, typed in
+                // The software keyboard's Return reaches a multi-line field as a typed line
+                // break: take it back out and send instead. Dictation's own updates are not keys.
+                let fromDictation = dictation.isRecording && typed == dictation.text
+                if allowNewline {
+                    allowNewline = false
+                } else if !fromDictation, let kept = VoiceReturnKey.typedReturn(old: old, new: typed),
+                          returnPressed(over: kept) {
+                    return
+                }
+                dictation.userEdited(typed)
+            }
+    }
+
+    private var returnState: VoiceReturnKey.State {
+        switch phase {
+        case .recording: .recording
+        case .recordError: .stopped
+        default: .unavailable
+        }
+    }
+
+    /// Return over `current` (the field without the key's line break): sends the same way the
+    /// Send button does, or does nothing when the prompt can't go. False lets the line break in.
+    private func returnPressed(over current: String) -> Bool {
+        let action = VoiceReturnKey.action(state: returnState, text: current)
+        if action == .insertNewline { return false }
+        if text != current { text = current }
+        switch action {
+        case .finishAndSend: send()
+        case .send: sendText()
+        case .ignore, .insertNewline: break
+        }
+        return true
     }
 
     @ViewBuilder
@@ -133,7 +179,7 @@ struct VoiceTaskSheet: View {
             HStack {
                 recordAgainButton.keyboardShortcut(.return, modifiers: .command)
                 if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Button("Send Text") { Task { await submit(text) } }
+                    Button("Send Text", action: sendText)
                         .buttonStyle(.borderedProminent)
                 }
             }
@@ -218,6 +264,14 @@ struct VoiceTaskSheet: View {
             }
             await submit(text)
         }
+    }
+
+    /// Sends the field's text after recording stopped. The phase moves on at once, so a second
+    /// tap or Return can't send it twice.
+    private func sendText() {
+        guard phase != .picking else { return }
+        phase = .picking
+        Task { await submit(text) }
     }
 
     private func submit(_ raw: String) async {

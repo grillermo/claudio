@@ -31,6 +31,28 @@ import ClaudioCore
     #expect(VoicePrompt.Problem.empty.errorDescription == "Prompt text is empty.")
 }
 
+@Test func returnSendsLikeTheSendButton() {
+    #expect(VoiceReturnKey.action(state: .recording, text: "fix the login") == .finishAndSend)
+    #expect(VoiceReturnKey.action(state: .stopped, text: " fix the login ") == .send)
+    #expect(VoiceReturnKey.action(state: .recording, text: " \n ") == .ignore)
+    #expect(VoiceReturnKey.action(state: .stopped, text: "") == .ignore)
+    #expect(VoiceReturnKey.action(state: .stopped, text: String(repeating: "a", count: 4001)) == .ignore)
+    #expect(VoiceReturnKey.action(state: .unavailable, text: "fix the login") == .insertNewline)
+    #expect(VoiceReturnKey.action(state: .recording, text: "fix the login", shift: true) == .insertNewline)
+    #expect(VoiceReturnKey.action(state: .stopped, text: "", shift: true) == .insertNewline)
+}
+
+@Test func typedReturnFindsOneInsertedLineBreak() {
+    #expect(VoiceReturnKey.typedReturn(old: "fix it", new: "fix it\n") == "fix it")
+    #expect(VoiceReturnKey.typedReturn(old: "fix it", new: "fix\n it") == "fix it")
+    #expect(VoiceReturnKey.typedReturn(old: "", new: "\n") == "")
+    #expect(VoiceReturnKey.typedReturn(old: "a\nb", new: "a\n\nb") == "a\nb")
+    #expect(VoiceReturnKey.typedReturn(old: "fix it", new: "fix its") == nil)
+    #expect(VoiceReturnKey.typedReturn(old: "fix it", new: "fix it\n\n") == nil)
+    #expect(VoiceReturnKey.typedReturn(old: "fix it", new: "fix it now\n") == nil)
+    #expect(VoiceReturnKey.typedReturn(old: "fix it", new: "fix") == nil)
+}
+
 @Test func memaURLMustBeHTTPSOrLocal() throws {
     #expect(try Mema.baseURL("https://mema.chiq.me").get().absoluteString == "https://mema.chiq.me")
     #expect(try Mema.baseURL(" http://192.168.1.3:8787 ").get().absoluteString == "http://192.168.1.3:8787")
