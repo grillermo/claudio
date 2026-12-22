@@ -33,6 +33,8 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         ClaudioOTAManifestURL: $(CLAUDIO_OTA_MANIFEST_URL)
+        LSApplicationQueriesSchemes:
+          - vvterm-cfaccess
     dependencies:
       - package: ClaudioPackage
         product: Claudio
