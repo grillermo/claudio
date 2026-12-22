@@ -61,3 +61,15 @@ private func question(_ id: Int64, task: Int64? = nil, status: String = "open", 
     let base = try #require(URL(string: "http://192.168.1.1:4610"))
     #expect(APIRoutes.tasks(base).absoluteString == "http://192.168.1.1:4610/api/tasks")
 }
+
+@Test func openQuestionsLandInPendingAndOthersInAnswered() {
+    #expect(InboxSegment.segment(for: question(1)) == .pending)
+    #expect(InboxSegment.segment(for: question(2, task: 5)) == .pending)
+    #expect(InboxSegment.segment(for: question(3, status: "answered")) == .answered)
+    #expect(InboxSegment.segment(for: question(4, task: 5, status: "answered")) == .answered)
+}
+
+@Test func inboxSegmentsAreOrderedPendingFirstWithTitles() {
+    #expect(InboxSegment.allCases == [.pending, .answered])
+    #expect(InboxSegment.allCases.map(\.title) == ["Pending", "Answered"])
+}
