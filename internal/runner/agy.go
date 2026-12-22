@@ -203,6 +203,16 @@ type AgyTaskModels struct {
 	ExecuteEffort string
 }
 
+// mergeAgyConfig applies non-empty DB overrides on top of the runner's flag/env defaults.
+func mergeAgyConfig(baseFallback string, base AgyTaskModels, overrides model.ModelSettings) (string, AgyTaskModels) {
+	return cmp.Or(overrides.AgyTaskModel, baseFallback), AgyTaskModels{
+		PlanModel:     cmp.Or(overrides.AgyPlanModel, base.PlanModel),
+		PlanEffort:    cmp.Or(overrides.AgyPlanEffort, base.PlanEffort),
+		ExecuteModel:  cmp.Or(overrides.AgyExecuteModel, base.ExecuteModel),
+		ExecuteEffort: cmp.Or(overrides.AgyExecuteEffort, base.ExecuteEffort),
+	}
+}
+
 // agyConfigForKind returns the agy --model and --effort values for a task of the given kind.
 // Plan and execute tasks use their configured model (falling back to fallbackModel when empty)
 // and effort; other kinds (task, deploy) use fallbackModel and no effort override.
@@ -220,6 +230,10 @@ func agyConfigForKind(kind, fallbackModel string, cfg AgyTaskModels) (mdl, effor
 // launchAgy starts an agy task in a new detached tmux session that the runner names and
 // owns, and returns the session name.
 func (r *Runner) launchAgy(ctx context.Context, worktreePath, branch string, taskID int64, taskKind, prompt string) (string, error) {
+	return r.launchAgyWithSettings(ctx, worktreePath, branch, taskID, taskKind, prompt, model.ModelSettings{})
+}
+
+func (r *Runner) launchAgyWithSettings(ctx context.Context, worktreePath, branch string, taskID int64, taskKind, prompt string, overrides model.ModelSettings) (string, error) {
 	bin, err := exec.LookPath(r.AgyBin)
 	if err != nil {
 		return "", fmt.Errorf("agy not found (%s): %w", r.AgyBin, err)
@@ -250,7 +264,8 @@ func (r *Runner) launchAgy(ctx context.Context, worktreePath, branch string, tas
 		bin, "--no-server", "--dangerously-skip-permissions",
 		"--settings", string(trust),
 	}
-	mdl, effort := agyConfigForKind(taskKind, r.AgyTaskModel, r.AgyTaskModels)
+	fallback, effective := mergeAgyConfig(r.AgyTaskModel, r.AgyTaskModels, overrides)
+	mdl, effort := agyConfigForKind(taskKind, fallback, effective)
 	if mdl != "" {
 		args = append(args, "--model", mdl)
 	}

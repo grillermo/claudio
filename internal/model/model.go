@@ -65,12 +65,42 @@ type AskRequest struct {
 
 // Event is pushed to app clients over the WebSocket.
 type Event struct {
-	Type       string      `json:"type"` // question.{created,updated,deleted}, task.{created,updated}, dependency.{created,deleted}, orchestrate.{queued,updated}
+	Type       string      `json:"type"` // question.{created,updated,deleted}, task.{created,updated}, dependency.{created,deleted}, orchestrate.{queued,updated}, settings.updated
 	Question   *Question   `json:"question,omitempty"`
 	Task       *Task       `json:"task,omitempty"`
 	Dependency *Dependency `json:"dependency,omitempty"`
 	// OrchestrateJob is set on orchestrate.queued and orchestrate.updated.
 	OrchestrateJob *OrchestrateJob `json:"orchestrate_job,omitempty"`
+	// Settings is set on settings.updated.
+	Settings *ModelSettings `json:"settings,omitempty"`
+}
+
+// ModelSettings holds configurable per-kind model and effort overrides for task launches.
+// Empty strings mean unset (the runner falls back to its CLI flags / env vars).
+type ModelSettings struct {
+	PlanModel        string `json:"plan_model"`
+	PlanEffort       string `json:"plan_effort"`
+	ExecuteModel     string `json:"execute_model"`
+	ExecuteEffort    string `json:"execute_effort"`
+	AgyPlanModel     string `json:"agy_plan_model"`
+	AgyPlanEffort    string `json:"agy_plan_effort"`
+	AgyExecuteModel  string `json:"agy_execute_model"`
+	AgyExecuteEffort string `json:"agy_execute_effort"`
+	AgyTaskModel     string `json:"agy_task_model"`
+}
+
+// UpdateModelSettingsRequest is the body of PUT /api/settings/models.
+// Nil fields are left unchanged; non-nil fields (including empty string) are saved.
+type UpdateModelSettingsRequest struct {
+	PlanModel        *string `json:"plan_model,omitempty"`
+	PlanEffort       *string `json:"plan_effort,omitempty"`
+	ExecuteModel     *string `json:"execute_model,omitempty"`
+	ExecuteEffort    *string `json:"execute_effort,omitempty"`
+	AgyPlanModel     *string `json:"agy_plan_model,omitempty"`
+	AgyPlanEffort    *string `json:"agy_plan_effort,omitempty"`
+	AgyExecuteModel  *string `json:"agy_execute_model,omitempty"`
+	AgyExecuteEffort *string `json:"agy_execute_effort,omitempty"`
+	AgyTaskModel     *string `json:"agy_task_model,omitempty"`
 }
 
 const (

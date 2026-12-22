@@ -397,3 +397,94 @@ func TestAgentModeLaunchesOnClautonWhenClaudeWins(t *testing.T) {
 		t.Error("the runner started an agy session although the picker chose Claude")
 	}
 }
+
+func TestMergeAgyConfig(t *testing.T) {
+	base := AgyTaskModels{
+		PlanModel:     "flag-plan",
+		PlanEffort:    "low",
+		ExecuteModel:  "flag-exec",
+		ExecuteEffort: "medium",
+	}
+	fb, got := mergeAgyConfig("flag-fallback", base, model.ModelSettings{
+		AgyPlanModel:     "db-plan",
+		AgyExecuteEffort: "high",
+		AgyTaskModel:     "db-fallback",
+	})
+	if fb != "db-fallback" {
+		t.Fatalf("fallback = %q, want db-fallback", fb)
+	}
+	want := AgyTaskModels{
+		PlanModel:     "db-plan",
+		PlanEffort:    "low",
+		ExecuteModel:  "flag-exec",
+		ExecuteEffort: "high",
+	}
+	if got != want {
+		t.Fatalf("mergeAgyConfig = %+v, want %+v", got, want)
+	}
+	fb2, got2 := mergeAgyConfig("flag-fallback", base, model.ModelSettings{})
+	if fb2 != "flag-fallback" || got2 != base {
+		t.Fatalf("empty overrides changed base: %q %+v", fb2, got2)
+	}
+}
+
+func TestLaunchAgyUsesDBOverridesAndFallsBackOnError(t *testing.T) {
+	st, ts := newTestAPI(t)
+	strPtr := func(s string) *string { return &s }
+	if _, err := st.SetSettings(model.UpdateModelSettingsRequest{
+		AgyPlanModel:  strPtr("db-plan-model"),
+		AgyPlanEffort: strPtr("xhigh"),
+		AgyTaskModel:  strPtr("db-task-model"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	bin := t.TempDir()
+	wt := filepath.Join(t.TempDir(), "task-15")
+	if err := os.MkdirAll(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	agy := writeScript(t, filepath.Join(bin, "agy"), "exit 0\n")
+	r := &Runner{
+		Client:       NewClient(ts.URL, ts.Client()),
+		AgentCmd:     AgentCmdAgy,
+		AgyBin:       agy,
+		AgyTaskModel: "flag-task-model",
+		AgyTaskModels: AgyTaskModels{
+			PlanModel:     "flag-plan-model",
+			PlanEffort:    "low",
+			ExecuteModel:  "flag-exec-model",
+			ExecuteEffort: "medium",
+		},
+		TmuxBin: fakeAgyTmux(t, bin, ""),
+	}
+	r.init()
+
+	// Plan uses DB agy_plan_model and agy_plan_effort.
+	if _, err := r.launchTask(context.Background(), wt, "claudio/task-15", 15, model.TaskKindPlan, "plan"); err != nil {
+		t.Fatalf("launchTask plan: %v", err)
+	}
+	args := readNUL(t, filepath.Join(bin, "new-session"))
+	if !slices.Contains(args, "db-plan-model") || !slices.Contains(args, "xhigh") {
+		t.Fatalf("expected DB plan overrides in args: %q", args)
+	}
+
+	// Task uses DB agy_task_model.
+	if _, err := r.launchTask(context.Background(), wt, "claudio/task-16", 16, model.TaskKindTask, "task"); err != nil {
+		t.Fatalf("launchTask task: %v", err)
+	}
+	args = readNUL(t, filepath.Join(bin, "new-session"))
+	if !slices.Contains(args, "db-task-model") || slices.Contains(args, "--effort") {
+		t.Fatalf("expected DB agy_task_model and no effort in args: %q", args)
+	}
+
+	// Server down -> falls back to runner flags.
+	ts.Close()
+	if _, err := r.launchTask(context.Background(), wt, "claudio/task-17", 17, model.TaskKindPlan, "plan offline"); err != nil {
+		t.Fatalf("launchTask offline: %v", err)
+	}
+	args = readNUL(t, filepath.Join(bin, "new-session"))
+	if !slices.Contains(args, "flag-plan-model") || !slices.Contains(args, "low") {
+		t.Fatalf("expected flag fallback in args: %q", args)
+	}
+}

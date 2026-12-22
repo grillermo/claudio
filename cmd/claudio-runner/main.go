@@ -39,7 +39,9 @@ func main() {
 	clautoBin := flag.String("clauto", "clauto", "path to clauto executable")
 	clautonBin := flag.String("clauton", "clauton", "path to clauton executable")
 	planModel := flag.String("plan-model", envDefault("CLAUDIO_PLAN_MODEL", runner.DefaultPlanModel), "Claude --model for plan tasks (empty disables override); env CLAUDIO_PLAN_MODEL")
+	planEffort := flag.String("plan-effort", envDefault("CLAUDIO_PLAN_EFFORT", ""), "Claude --effort for plan tasks (low|medium|high|xhigh|max; empty omits --effort); env CLAUDIO_PLAN_EFFORT")
 	executeModel := flag.String("execute-model", envDefault("CLAUDIO_EXECUTE_MODEL", runner.DefaultExecuteModel), "Claude --model for execute tasks (empty disables override); env CLAUDIO_EXECUTE_MODEL")
+	executeEffort := flag.String("execute-effort", envDefault("CLAUDIO_EXECUTE_EFFORT", ""), "Claude --effort for execute tasks (low|medium|high|xhigh|max; empty omits --effort); env CLAUDIO_EXECUTE_EFFORT")
 	agyBin := flag.String("agy", "agy", "path to the agy binary (the real one, not the zsh wrapper)")
 	agyTaskModel := flag.String("agy-task-model", envDefault("CLAUDIO_AGY_TASK_MODEL", ""), "agy --model for tasks (empty = agy's own default); env CLAUDIO_AGY_TASK_MODEL")
 	agyPlanModel := flag.String("agy-plan-model", envDefault("CLAUDIO_AGY_PLAN_MODEL", ""), "agy --model for plan tasks (empty falls back to -agy-task-model); env CLAUDIO_AGY_PLAN_MODEL")
@@ -96,8 +98,10 @@ func main() {
 		Slots:      *slots,
 		ClautonBin: *clautonBin,
 		TaskModels: runner.TaskModels{
-			Plan:    *planModel,
-			Execute: *executeModel,
+			Plan:          *planModel,
+			PlanEffort:    *planEffort,
+			Execute:       *executeModel,
+			ExecuteEffort: *executeEffort,
 		},
 		CheckTimeout: *checkTimeout,
 		ReapInterval: *reapInterval,
