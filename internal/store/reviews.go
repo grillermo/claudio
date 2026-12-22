@@ -17,6 +17,10 @@ import (
 // publish a next version of it) is in another state. The API answers 409.
 var ErrReviewNotOpen = errors.New("review is not open")
 
+// ErrReviewLive is returned when deleting a review that is still being worked on (draft, open
+// or revising). Only decided and superseded reviews can be deleted.
+var ErrReviewLive = errors.New("review is still open or revising")
+
 // ErrInvalidReview is returned when a review, annotation or decision fails validation (422).
 var ErrInvalidReview = errors.New("invalid review")
 
@@ -275,6 +279,9 @@ func (s *Store) GetReview(id int64) (model.Review, error) {
 
 // ListReviews returns reviews newest first (callers must clamp limit to a positive value), without Content or Annotations. status "" means all.
 func (s *Store) ListReviews(status string, limit int) ([]model.Review, error) {
+	if limit < 1 {
+		limit = 100 // SQLite reads a negative LIMIT as unbounded
+	}
 	if status == "" {
 		return s.queryReviews(`ORDER BY r.id DESC LIMIT ?`, limit)
 	}
@@ -367,4 +374,25 @@ func (s *Store) PruneReviews() (int, error) {
 		}
 	})
 	return n, err
+}
+
+// DeleteReview removes a decided or superseded review and its annotations (ON DELETE CASCADE).
+// A newer version that pointed at it loses the previous link (ON DELETE SET NULL).
+// ErrNotFound when id does not exist; ErrReviewLive when the review is draft, open or revising.
+func (s *Store) DeleteReview(id int64) error {
+	return s.inTx(func(tx *Store) error {
+		var status string
+		err := tx.db.QueryRow(`SELECT status FROM reviews WHERE id=?`, id).Scan(&status)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if status != model.ReviewStatusDecided && status != model.ReviewStatusSuperseded {
+			return ErrReviewLive
+		}
+		_, err = tx.db.Exec(`DELETE FROM reviews WHERE id=?`, id)
+		return err
+	})
 }

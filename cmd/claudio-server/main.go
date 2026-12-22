@@ -56,12 +56,14 @@ func main() {
 	if picker.APIKey == "" {
 		log.Printf("app picker disabled (JEV_API_KEY not set); apps from %s", picker.Root)
 	}
-	srv := &api.Server{Store: st, Hub: hub.New(), Notifier: notifier, MaxWait: 60 * time.Second, MaxAgents: maxAgents, Picker: picker}
+	srv := &api.Server{Store: st, Hub: hub.New(), Notifier: notifier, MaxWait: 60 * time.Second, MaxAgents: maxAgents, Picker: picker,
+		ReviewBaseURL: strings.TrimRight(os.Getenv("CLAUDIO_PUBLIC_URL"), "/")}
 	envCap := "unset"
 	if maxAgents > 0 {
 		envCap = strconv.Itoa(maxAgents)
 	}
 	log.Printf("claudio-server listening on %s (agent cap: the max_agents setting, else CLAUDIO_MAX_AGENTS=%s, else %d; the orchestrator counts as one)", *addr, envCap, api.DefaultMaxAgents)
+	go pruneEvery(24*time.Hour, nil, st.PruneReviews)
 	log.Fatal(http.ListenAndServe(*addr, srv.Handler()))
 }
 
@@ -79,4 +81,22 @@ func maxAgentsFromEnv(getenv func(string) string) (int, error) {
 		return 0, fmt.Errorf("CLAUDIO_MAX_AGENTS=%q is not a whole number of at least 1", v)
 	}
 	return n, nil
+}
+
+// pruneEvery runs prune now and then every interval until stop is closed, logging what it removed.
+func pruneEvery(interval time.Duration, stop <-chan struct{}, prune func() (int, error)) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		if n, err := prune(); err != nil {
+			log.Printf("prune reviews: %v", err)
+		} else if n > 0 {
+			log.Printf("pruned %d old reviews", n)
+		}
+		select {
+		case <-stop:
+			return
+		case <-t.C:
+		}
+	}
 }

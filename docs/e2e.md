@@ -129,3 +129,25 @@ Node is installed, the anchor math.
 
 **Status:** not yet checked in a browser or on a phone. Only an HTTP smoke test ran (routes, CSP
 headers, hashed assets). The interactive checks above are still to do.
+
+## Async review API (P3 + P5)
+
+Needs `claudio-server` running. Replace the URL with the server's.
+
+```bash
+S=http://127.0.0.1:4610
+# 1. publish v1
+curl -s -X POST $S/api/reviews -H 'Content-Type: application/json' \
+  -d '{"app":"claudio","path":"docs/x.md","title":"X","summary":"s","content":"# X\n\nHello.\n"}'
+# 2. annotate block b1
+curl -s -X POST $S/api/reviews/1/annotations -H 'Content-Type: application/json' \
+  -d '{"kind":"comment","start_block":"b1","end_block":"b1","start_offset":0,"end_offset":5,"quote":"Hello","line_start":3,"line_end":3,"body":"More.","source":"web"}'
+# 3. send feedback: a queued revision task appears in GET /api/tasks
+curl -s -X POST $S/api/reviews/1/decision -H 'Content-Type: application/json' \
+  -d '{"decision":"changes_requested","note":"Please expand.","source":"web"}'
+# 4. publish v2 (what the revision agent does): v1 becomes superseded, the phone gets "Revised (v2)"
+curl -s -X POST $S/api/reviews -H 'Content-Type: application/json' \
+  -d '{"review_id":1,"content":"# X\n\nHello, world.\n","change_summary":"Expanded."}'
+```
+
+Expect: 201 on steps 1 and 4, a `review_revised` push on the phone after step 4 (tap it: the deep link is the iOS plan's job), `GET /api/reviews/1` is `superseded`, and approving review 2 with `{"decision":"approved","source":"web"}` sets `approval_status` to `approved` on the originating task.

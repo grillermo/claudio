@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"claudio/internal/api/reviewui"
 	"claudio/internal/apppicker"
 	"claudio/internal/hub"
 	"claudio/internal/model"
@@ -27,10 +28,16 @@ type Notifier interface {
 	// NotifyTask reports a task event (model.TaskEvent*): a task that needs review, a merge
 	// that failed, or a merged deploy task, which means its project is live.
 	NotifyTask(ctx context.Context, task model.Task, event string)
+	// NotifyReview reports a review that was just published: event is model.ReviewEventCreated
+	// (v1) or model.ReviewEventRevised (v2 and later); openCount is the app icon badge.
+	NotifyReview(ctx context.Context, r model.Review, event string, openCount int)
 }
 
 // Server holds the handlers' dependencies.
 type Server struct {
+	// ReviewBaseURL prefixes Review.URL ("/r/{id}"). Empty gives relative URLs.
+	ReviewBaseURL string
+
 	Store    *store.Store
 	Hub      *hub.Hub
 	Notifier Notifier
@@ -95,6 +102,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/settings/models/warning", s.postModelWarning)
 	mux.HandleFunc("GET /api/wait", s.wait)
 	mux.HandleFunc("GET /ws", s.ws)
+	s.mountReviews(mux)
+	reviewui.Mount(mux)
 	return mux
 }
 

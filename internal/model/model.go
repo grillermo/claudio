@@ -72,7 +72,7 @@ type AskRequest struct {
 
 // Event is pushed to app clients over the WebSocket.
 type Event struct {
-	Type       string      `json:"type"` // question.{created,updated,deleted}, task.{created,updated}, dependency.{created,deleted}, orchestrate.{queued,updated}, settings.updated
+	Type       string      `json:"type"` // question.{created,updated,deleted}, task.{created,updated}, dependency.{created,deleted}, orchestrate.{queued,updated}, settings.updated, review.{created,updated,deleted}, review.annotation.{created,updated,deleted}
 	Question   *Question   `json:"question,omitempty"`
 	Task       *Task       `json:"task,omitempty"`
 	Dependency *Dependency `json:"dependency,omitempty"`
@@ -85,6 +85,11 @@ type Event struct {
 	AvailableModels *AvailableModels `json:"available_models,omitempty"`
 	// AgentSettings is set on settings.updated after PUT /api/settings/agents.
 	AgentSettings *AgentSettings `json:"agent_settings,omitempty"`
+	// Review is set on review.created, review.updated and review.deleted. It carries no
+	// Content, Blocks or Annotations: clients refetch GET /api/reviews/{id} for those.
+	Review *Review `json:"review,omitempty"`
+	// ReviewAnnotation is set on review.annotation.created, .updated and .deleted.
+	ReviewAnnotation *ReviewAnnotation `json:"review_annotation,omitempty"`
 }
 
 // Agent names used in AvailableModels and ModelWarning.

@@ -238,3 +238,30 @@ func TestPublishNextVersionRules(t *testing.T) {
 }
 
 func ptr64(n int64) *int64 { return &n }
+
+func TestDeleteReview(t *testing.T) {
+	st, _ := newStore(t)
+	v1 := mustCreate(t, st, reviewReq("docs/a.md", "# A\n\nfirst\n"))
+	if err := st.DeleteReview(v1.ID); !errors.Is(err, ErrReviewLive) {
+		t.Fatalf("open review: want ErrReviewLive, got %v", err)
+	}
+	req := reviewReq("docs/a.md", "# A\n\nsecond\n")
+	req.PreviousReviewID = &v1.ID
+	v2, _, err := st.CreateReview(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteReview(v1.ID); err != nil { // v1 is superseded now
+		t.Fatalf("superseded review: %v", err)
+	}
+	if _, err := st.GetReview(v1.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("v1 should be gone, got %v", err)
+	}
+	got, err := st.GetReview(v2.ID)
+	if err != nil || got.PreviousReviewID != nil {
+		t.Fatalf("v2 should survive with its previous link cleared: %+v %v", got, err)
+	}
+	if err := st.DeleteReview(9999); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing: want ErrNotFound, got %v", err)
+	}
+}

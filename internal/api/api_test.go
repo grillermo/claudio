@@ -170,7 +170,20 @@ func TestListOpen(t *testing.T) {
 type fakeNotifier struct {
 	created chan int
 	badges  chan int
-	tasks   chan taskNote // nil: task pushes are dropped
+	tasks   chan taskNote   // nil: task pushes are dropped
+	reviews chan reviewNote // nil: review pushes are dropped
+}
+
+type reviewNote struct {
+	review    model.Review
+	event     string
+	openCount int
+}
+
+func (f *fakeNotifier) NotifyReview(_ context.Context, r model.Review, event string, openCount int) {
+	if f.reviews != nil {
+		f.reviews <- reviewNote{r, event, openCount}
+	}
 }
 
 type taskNote struct {
