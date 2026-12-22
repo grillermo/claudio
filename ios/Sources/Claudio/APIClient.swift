@@ -80,8 +80,9 @@ struct APIClient: Sendable {
     }
 
     /// A page of done tasks, newest first; a server without paging answers its plain list.
-    func doneTasksPage(limit: Int, before: String?) async throws -> TaskPageResponse {
-        let url = APIRoutes.doneTasksPage(baseURL, limit: limit, before: before)
+    /// One page of done tasks, or of ranked search hits when `query` is non-blank.
+    func doneTasksPage(limit: Int, before: String?, query: String? = nil) async throws -> TaskPageResponse {
+        let url = APIRoutes.doneTasksPage(baseURL, limit: limit, before: before, query: query)
         let (data, response) = try await URLSession.shared.data(from: url)
         try check(response, data)
         return try TaskPageResponse.decode(data)

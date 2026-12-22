@@ -219,45 +219,54 @@ struct OpenInboxList: View {
 
 /// The Completed tab's root: every done task, newest first, loaded a page at a time as the
 /// last row scrolls into view.
+///
+/// Search: the field sits in the navigation bar drawer with `.automatic` display mode, so it
+/// is tucked under the large title and a short pull-down reveals it; pulling further, past the
+/// refresh threshold, is the List's own pull to refresh. Both are UIKit's scroll view gestures,
+/// so they never fight. A non-blank query swaps in the server-ranked results
+/// (store.completedSearch); clearing it brings back the normal list scrolled where it was.
 struct CompletedTasksView: View {
     var onCreated: (ClaudioTask) -> Void = { _ in }
     var onShowInGraph: (GraphFocusTarget) -> Void = { _ in }
     @Environment(InboxStore.self) private var store
+    @State private var searchText = ""
+    /// Normal-list rows on screen, and the top one when a search started (to scroll back to).
+    @State private var visibleFeedIDs: Set<Int64> = []
+    @State private var feedAnchorID: Int64?
 
     var body: some View {
-        let feed = store.completed
-        List {
-            ForEach(feed.tasks) { task in
-                NavigationLink(value: CompletedRoute.taskDetail(task.id)) {
-                    CompletedTaskRow(
-                        task: task,
-                        projectTitle: store.projectTitle(for: task),
-                        seen: store.isSeen(task.id)
-                    )
+        let searching = store.completedSearch.isActive
+        ScrollViewReader { proxy in
+            List {
+                if searching {
+                    searchRows(store.completedSearch.results)
+                } else {
+                    feedRows(store.completed)
                 }
-                .onAppear { store.completedRowAppeared(task.id) }
             }
-            if let error = feed.error {
-                CompletedRetryRow(message: error) {
-                    Task { await store.retryCompleted() }
+            .overlay { emptyState(searching: searching) }
+            .onChange(of: searching) { wasSearching, isSearching in
+                if isSearching {
+                    feedAnchorID = CompletedSearch.topVisible(in: store.completed.tasks, visible: visibleFeedIDs)
+                } else if wasSearching, let id = feedAnchorID {
+                    feedAnchorID = nil
+                    Task { @MainActor in proxy.scrollTo(id, anchor: .top) }
                 }
-            } else if feed.isLoading {
-                HStack {
-                    Spacer()
-                    ProgressView()
-                    Spacer()
-                }
-                .listRowSeparator(.hidden)
             }
         }
-        .overlay {
-            if feed.tasks.isEmpty, feed.loaded, feed.error == nil, !feed.isLoading {
-                ContentUnavailableView("No completed tasks", systemImage: "checkmark.circle")
-            }
-        }
+        .searchable(
+            text: $searchText,
+            placement: .navigationBarDrawer(displayMode: .automatic),
+            prompt: "Search completed tasks"
+        )
+        .onChange(of: searchText) { store.setCompletedSearchText(searchText) }
         .task { await store.loadCompletedIfNeeded() }
         .refreshable {
-            await store.reloadCompleted()
+            if store.completedSearch.isActive {
+                await store.reloadCompletedSearch()
+            } else {
+                await store.reloadCompleted()
+            }
             try? await store.refresh()
         }
         .navigationDestination(for: CompletedRoute.self) { route in
@@ -269,6 +278,67 @@ struct CompletedTasksView: View {
                     onShowInGraph: onShowInGraph,
                     onFollowUpCreated: onCreated
                 )
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func feedRows(_ feed: CompletedFeed) -> some View {
+        ForEach(feed.tasks) { task in
+            row(task)
+                .onAppear {
+                    visibleFeedIDs.insert(task.id)
+                    store.completedRowAppeared(task.id)
+                }
+                .onDisappear { visibleFeedIDs.remove(task.id) }
+        }
+        footer(feed) { await store.retryCompleted() }
+    }
+
+    @ViewBuilder
+    private func searchRows(_ results: CompletedFeed) -> some View {
+        ForEach(results.tasks) { task in
+            row(task)
+                .onAppear { store.completedSearchRowAppeared(task.id) }
+        }
+        footer(results) { await store.retryCompletedSearch() }
+    }
+
+    private func row(_ task: ClaudioTask) -> some View {
+        NavigationLink(value: CompletedRoute.taskDetail(task.id)) {
+            CompletedTaskRow(
+                task: task,
+                projectTitle: store.projectTitle(for: task),
+                seen: store.isSeen(task.id)
+            )
+        }
+    }
+
+    /// The retry row after a failed load, else a spinner while a page loads.
+    @ViewBuilder
+    private func footer(_ feed: CompletedFeed, retry: @escaping () async -> Void) -> some View {
+        if let error = feed.error {
+            CompletedRetryRow(message: error) {
+                Task { await retry() }
+            }
+        } else if feed.isLoading {
+            HStack {
+                Spacer()
+                ProgressView()
+                Spacer()
+            }
+            .listRowSeparator(.hidden)
+        }
+    }
+
+    @ViewBuilder
+    private func emptyState(searching: Bool) -> some View {
+        let feed = searching ? store.completedSearch.results : store.completed
+        if feed.tasks.isEmpty, feed.loaded, feed.error == nil, !feed.isLoading {
+            if searching {
+                ContentUnavailableView("No matching tasks", systemImage: "magnifyingglass")
+            } else {
+                ContentUnavailableView("No completed tasks", systemImage: "checkmark.circle")
             }
         }
     }
