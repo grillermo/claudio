@@ -26,12 +26,14 @@ public enum PushTarget: Hashable, Sendable {
     case question(Int64)
     case task(Int64)
     case project(Int64)
+    case review(Int64)
 }
 
 /// The concrete in-app route a push tap opens.
 public enum PushRoute: Hashable, Sendable {
     case question(Int64)
     case taskDetail(Int64)
+    case review(Int64)
 }
 
 /// Pure-Foundation helpers for APNs tokens and notification payloads.
@@ -42,6 +44,10 @@ public enum PushPayload {
 
     public static func questionID(from userInfo: [AnyHashable: Any]) -> Int64? {
         int64(userInfo["question_id"])
+    }
+
+    public static func reviewID(from userInfo: [AnyHashable: Any]) -> Int64? {
+        int64(userInfo["review_id"])
     }
 
     public static func taskID(from userInfo: [AnyHashable: Any]) -> Int64? {
@@ -59,6 +65,9 @@ public enum PushPayload {
     /// A question push opens its card; project_done opens the project when the task has one;
     /// any other task push opens the task.
     public static func target(from userInfo: [AnyHashable: Any]) -> PushTarget? {
+        if let id = reviewID(from: userInfo) {
+            return .review(id)
+        }
         if let id = questionID(from: userInfo) {
             return .question(id)
         }
@@ -68,10 +77,13 @@ public enum PushPayload {
         return taskID(from: userInfo).map(PushTarget.task)
     }
 
-    /// Maps a push payload to the screen to open: questions open their question view, and any
+    /// Maps a push payload to the screen to open: reviews open their review page, questions open their question view, and any
     /// task push (task_done, project_done, needs_review, merge_failed, etc.) opens that task's details
     /// in the Completed tab (see AppTab.tab(for:)).
     public static func route(from userInfo: [AnyHashable: Any]) -> PushRoute? {
+        if let id = reviewID(from: userInfo) {
+            return .review(id)
+        }
         if let id = questionID(from: userInfo) {
             return .question(id)
         }

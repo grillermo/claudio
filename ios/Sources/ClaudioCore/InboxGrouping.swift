@@ -173,6 +173,8 @@ public enum InboxRoute: Hashable, Sendable {
     case question(Question)
     /// A task's details screen, opened from a running or draft row in the Next segment.
     case taskDetail(Int64)
+    /// A review, opened in the web view from a Next or Answered row or a push.
+    case review(Int64)
 
     /// The path that opens a question: through its task's screen when it has a task.
     public static func path(to question: Question) -> [InboxRoute] {
@@ -195,7 +197,7 @@ public enum AppTab: Hashable, Sendable, CaseIterable {
     /// The tab a tapped push opens in: questions in the Inbox, task pushes in Completed.
     public static func tab(for route: PushRoute) -> AppTab {
         switch route {
-        case .question: .inbox
+        case .question, .review: .inbox
         case .taskDetail: .completed
         }
     }

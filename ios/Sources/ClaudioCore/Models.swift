@@ -65,19 +65,27 @@ public struct ServerEvent: Codable, Sendable {
     public var dependency: TaskDependency?
     /// Set on orchestrate.queued and orchestrate.updated.
     public var orchestrateJob: OrchestrateJob?
+    /// Set on review.created, review.updated and review.deleted.
+    public var review: Review?
+    /// Set on review.annotation.*. The app ignores these: the web page owns annotations.
+    public var reviewAnnotation: ReviewAnnotation?
 
     public init(
         type: String,
         question: Question? = nil,
         task: ClaudioTask? = nil,
         dependency: TaskDependency? = nil,
-        orchestrateJob: OrchestrateJob? = nil
+        orchestrateJob: OrchestrateJob? = nil,
+        review: Review? = nil,
+        reviewAnnotation: ReviewAnnotation? = nil
     ) {
         self.type = type
         self.question = question
         self.task = task
         self.dependency = dependency
         self.orchestrateJob = orchestrateJob
+        self.review = review
+        self.reviewAnnotation = reviewAnnotation
     }
 }
 
