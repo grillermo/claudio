@@ -431,6 +431,7 @@ struct CompletedTaskRow: View {
                 Text(task.app)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                ProjectNameLabel(name: projectTitle)
                 Spacer()
                 if let completedAt = task.completedAt {
                     Text(completedAt, format: .relative(presentation: .named))
@@ -457,6 +458,7 @@ struct TaskGroupRow: View {
             }
             HStack(spacing: 6) {
                 Text(group.app).font(.caption).foregroundStyle(.secondary)
+                ProjectNameLabel(name: projectTitle)
                 if let task = group.task {
                     StatusPill(text: taskStatusLabel(task.displayStatus), color: taskStatusColor(task.displayStatus))
                 }
@@ -493,6 +495,7 @@ struct RunningTaskRow: View {
                 Text(task.app)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                ProjectNameLabel(name: projectTitle)
                 StatusPill(text: taskStatusLabel(task.displayStatus), color: taskStatusColor(task.displayStatus))
                 Spacer()
             }
@@ -516,11 +519,32 @@ struct DraftTaskRow: View {
             TaskSubtitle(task: task, projectTitle: projectTitle)
             HStack(spacing: 6) {
                 Text(task.app).font(.caption).foregroundStyle(.secondary)
+                ProjectNameLabel(name: projectTitle)
                 StatusPill(text: TaskStatusText.detailsPill(task.displayStatus), color: taskStatusColor(task.displayStatus))
                 Spacer()
             }
         }
         .padding(.vertical, 2)
+    }
+}
+
+/// The task's project name next to its app on a row: a tag icon and the name, in a small
+/// secondary style. Nothing when the task has no project name.
+struct ProjectNameLabel: View {
+    var name: String?
+
+    var body: some View {
+        if let name {
+            Label(name, systemImage: "tag")
+                .labelStyle(.titleAndIcon)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1)
+                .background(.secondary.opacity(0.12), in: .capsule)
+                .accessibilityLabel("Project \(name)")
+        }
     }
 }
 
