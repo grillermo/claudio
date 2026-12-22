@@ -83,6 +83,8 @@ type Event struct {
 	// AvailableModels is set on settings.updated when the runner publishes changed model
 	// lists, or records a model warning.
 	AvailableModels *AvailableModels `json:"available_models,omitempty"`
+	// AgentSettings is set on settings.updated after PUT /api/settings/agents.
+	AgentSettings *AgentSettings `json:"agent_settings,omitempty"`
 }
 
 // Agent names used in AvailableModels and ModelWarning.
@@ -167,6 +169,27 @@ type ModelSettings struct {
 	AgyExecuteModel  string `json:"agy_execute_model"`
 	AgyExecuteEffort string `json:"agy_execute_effort"`
 	AgyTaskModel     string `json:"agy_task_model"`
+}
+
+// Where the effective cap on running agents comes from, in resolution order.
+const (
+	AgentCapSetting = "setting" // the max_agents setting (PUT /api/settings/agents)
+	AgentCapEnv     = "env"     // CLAUDIO_MAX_AGENTS on the server
+	AgentCapDefault = "default" // api.DefaultMaxAgents
+)
+
+// AgentSettings is GET/PUT /api/settings/agents: the max_agents setting (0 when unset), the
+// cap the server enforces now, and which of setting, env or default it came from.
+type AgentSettings struct {
+	MaxAgents int    `json:"max_agents"`
+	Effective int    `json:"effective"`
+	Source    string `json:"source"`
+}
+
+// UpdateAgentSettingsRequest is the body of PUT /api/settings/agents. MaxAgents 0 clears the
+// setting, falling back to CLAUDIO_MAX_AGENTS or the default.
+type UpdateAgentSettingsRequest struct {
+	MaxAgents *int `json:"max_agents"`
 }
 
 // UpdateModelSettingsRequest is the body of PUT /api/settings/models.

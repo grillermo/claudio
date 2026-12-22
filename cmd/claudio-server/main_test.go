@@ -1,10 +1,6 @@
 package main
 
-import (
-	"testing"
-
-	"claudio/internal/api"
-)
+import "testing"
 
 func TestMaxAgentsFromEnv(t *testing.T) {
 	for _, tc := range []struct {
@@ -12,13 +8,13 @@ func TestMaxAgentsFromEnv(t *testing.T) {
 		want    int
 		wantErr bool
 	}{
-		{"", api.DefaultMaxAgents, false},
+		{"", 0, false},
 		{"6", 6, false},
 		{" 2 ", 2, false},
 		{"1", 1, false},
-		{"0", api.DefaultMaxAgents, true},
-		{"-3", api.DefaultMaxAgents, true},
-		{"four", api.DefaultMaxAgents, true},
+		{"0", 0, true},
+		{"-3", 0, true},
+		{"four", 0, true},
 	} {
 		got, err := maxAgentsFromEnv(func(k string) string {
 			if k == "CLAUDIO_MAX_AGENTS" {

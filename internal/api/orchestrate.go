@@ -16,7 +16,7 @@ func (s *Server) listOrchestrateJobs(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	load, err := s.Store.AgentLoad(s.maxAgents())
+	load, err := s.agentLoad()
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return

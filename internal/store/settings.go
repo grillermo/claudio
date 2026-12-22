@@ -1,9 +1,11 @@
 package store
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"claudio/internal/model"
@@ -151,4 +153,59 @@ func isValidEffort(v string) bool {
 	default:
 		return false
 	}
+}
+
+// maxAgentsKey is the settings key holding the cap on running agents; empty or absent is unset.
+const maxAgentsKey = "max_agents"
+
+// MaxAgentsLimit is the highest max_agents setting accepted.
+const MaxAgentsLimit = 32
+
+// validateMaxAgents checks a stored max_agents value: empty (unset) or a whole number in
+// 1..MaxAgentsLimit. It returns the number, 0 for unset.
+func validateMaxAgents(v string) (int, error) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 || n > MaxAgentsLimit {
+		return 0, fmt.Errorf("%w: max_agents must be empty or a whole number from 1 to %d (got %q)", ErrInvalidSetting, MaxAgentsLimit, v)
+	}
+	return n, nil
+}
+
+// GetMaxAgents returns the max_agents setting, 0 when unset. A stored value that no longer
+// validates also reads as unset, so a bad row can't take the cap away.
+func (s *Store) GetMaxAgents() (int, error) {
+	var v string
+	err := s.db.QueryRow(`SELECT value FROM settings WHERE key = ?`, maxAgentsKey).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	n, err := validateMaxAgents(v)
+	if err != nil {
+		return 0, nil
+	}
+	return n, nil
+}
+
+// SetMaxAgents stores the max_agents setting: "" clears it, otherwise a whole number in
+// 1..MaxAgentsLimit, else ErrInvalidSetting. It returns the stored number, 0 when cleared.
+func (s *Store) SetMaxAgents(v string) (int, error) {
+	n, err := validateMaxAgents(v)
+	if err != nil {
+		return 0, err
+	}
+	if n == 0 {
+		_, err = s.db.Exec(`DELETE FROM settings WHERE key = ?`, maxAgentsKey)
+		return 0, err
+	}
+	_, err = s.db.Exec(`INSERT INTO settings(key, value, updated_at) VALUES(?,?,?)
+		ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at`,
+		maxAgentsKey, strconv.Itoa(n), s.Now().UnixMilli())
+	return n, err
 }

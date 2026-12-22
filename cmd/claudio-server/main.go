@@ -49,7 +49,7 @@ func main() {
 	}
 	maxAgents, err := maxAgentsFromEnv(os.Getenv)
 	if err != nil {
-		log.Printf("%v; using %d", err, maxAgents)
+		log.Printf("%v; ignoring it", err)
 	}
 	home, _ := os.UserHomeDir()
 	picker := apppicker.FromEnv(os.Getenv, home)
@@ -57,21 +57,26 @@ func main() {
 		log.Printf("app picker disabled (JEV_API_KEY not set); apps from %s", picker.Root)
 	}
 	srv := &api.Server{Store: st, Hub: hub.New(), Notifier: notifier, MaxWait: 60 * time.Second, MaxAgents: maxAgents, Picker: picker}
-	log.Printf("claudio-server listening on %s (cap: %d agents, the orchestrator counts as one)", *addr, maxAgents)
+	envCap := "unset"
+	if maxAgents > 0 {
+		envCap = strconv.Itoa(maxAgents)
+	}
+	log.Printf("claudio-server listening on %s (agent cap: the max_agents setting, else CLAUDIO_MAX_AGENTS=%s, else %d; the orchestrator counts as one)", *addr, envCap, api.DefaultMaxAgents)
 	log.Fatal(http.ListenAndServe(*addr, srv.Handler()))
 }
 
-// maxAgentsFromEnv reads CLAUDIO_MAX_AGENTS, the cap on running agents: task sessions plus
-// the orchestrator. Unset gives api.DefaultMaxAgents. A value that is not a whole number of
-// at least 1 also gives the default, with an error to log, so a typo can't stop the server.
+// maxAgentsFromEnv reads CLAUDIO_MAX_AGENTS, the cap on running agents (task sessions plus
+// the orchestrator) when the max_agents setting is unset. Unset gives 0, which the server
+// reads as api.DefaultMaxAgents. A value that is not a whole number of at least 1 also gives
+// 0, with an error to log, so a typo can't stop the server.
 func maxAgentsFromEnv(getenv func(string) string) (int, error) {
 	v := strings.TrimSpace(getenv("CLAUDIO_MAX_AGENTS"))
 	if v == "" {
-		return api.DefaultMaxAgents, nil
+		return 0, nil
 	}
 	n, err := strconv.Atoi(v)
 	if err != nil || n < 1 {
-		return api.DefaultMaxAgents, fmt.Errorf("CLAUDIO_MAX_AGENTS=%q is not a whole number of at least 1", v)
+		return 0, fmt.Errorf("CLAUDIO_MAX_AGENTS=%q is not a whole number of at least 1", v)
 	}
 	return n, nil
 }

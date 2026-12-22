@@ -11,7 +11,8 @@ import (
 	"claudio/internal/model"
 )
 
-// DefaultMaxAgents is the cap on running agents when Server.MaxAgents is not set.
+// DefaultMaxAgents is the cap on running agents when neither the max_agents setting nor
+// Server.MaxAgents (CLAUDIO_MAX_AGENTS) is set.
 const DefaultMaxAgents = 4
 
 // DefaultOrchestrateLease is how long a runner holds a claimed orchestrate job when
@@ -19,11 +20,33 @@ const DefaultMaxAgents = 4
 // a pass 60 minutes (including time waiting on ask_question) before it reports it failed.
 const DefaultOrchestrateLease = 65 * time.Minute
 
-func (s *Server) maxAgents() int {
-	if s.MaxAgents > 0 {
-		return s.MaxAgents
+// agentSettings resolves the cap on running agents, read fresh on every call so a change to
+// the setting takes effect without a restart: the max_agents setting if set, else
+// Server.MaxAgents (CLAUDIO_MAX_AGENTS), else DefaultMaxAgents.
+func (s *Server) agentSettings() (model.AgentSettings, error) {
+	n, err := s.Store.GetMaxAgents()
+	if err != nil {
+		return model.AgentSettings{}, err
 	}
-	return DefaultMaxAgents
+	out := model.AgentSettings{MaxAgents: n}
+	switch {
+	case n > 0:
+		out.Effective, out.Source = n, model.AgentCapSetting
+	case s.MaxAgents > 0:
+		out.Effective, out.Source = s.MaxAgents, model.AgentCapEnv
+	default:
+		out.Effective, out.Source = DefaultMaxAgents, model.AgentCapDefault
+	}
+	return out, nil
+}
+
+// agentLoad is Store.AgentLoad against the effective cap.
+func (s *Server) agentLoad() (model.AgentLoad, error) {
+	cfg, err := s.agentSettings()
+	if err != nil {
+		return model.AgentLoad{}, err
+	}
+	return s.Store.AgentLoad(cfg.Effective)
 }
 
 func (s *Server) orchestrateLease() time.Duration {
@@ -69,7 +92,7 @@ func (s *Server) runnerNext(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 200, model.RunnerWork{Kind: "merge", Task: t})
 			return
 		}
-		load, err := s.Store.AgentLoad(s.maxAgents())
+		load, err := s.agentLoad()
 		if err != nil {
 			writeErr(w, 500, err.Error())
 			return

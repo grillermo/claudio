@@ -102,3 +102,43 @@ func TestSettingsGetSetAndValidation(t *testing.T) {
 		t.Fatalf("failed SetSettings modified DB: got %+v, want %+v", after, before)
 	}
 }
+
+func TestMaxAgentsSettingValidation(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	if n, err := st.GetMaxAgents(); n != 0 || err != nil {
+		t.Fatalf("unset max_agents = %d, %v; want 0", n, err)
+	}
+	for _, v := range []string{"0", "33", "-1", "four", "2.5"} {
+		if _, err := st.SetMaxAgents(v); !errors.Is(err, ErrInvalidSetting) {
+			t.Errorf("SetMaxAgents(%q) err = %v, want ErrInvalidSetting", v, err)
+		}
+	}
+	for _, tc := range []struct {
+		in   string
+		want int
+	}{{"1", 1}, {" 32 ", 32}, {"6", 6}, {"", 0}, {"3", 3}} {
+		got, err := st.SetMaxAgents(tc.in)
+		if err != nil || got != tc.want {
+			t.Fatalf("SetMaxAgents(%q) = %d, %v; want %d", tc.in, got, err, tc.want)
+		}
+		if n, _ := st.GetMaxAgents(); n != tc.want {
+			t.Fatalf("after SetMaxAgents(%q) GetMaxAgents = %d, want %d", tc.in, n, tc.want)
+		}
+	}
+	// max_agents is not a model setting: the model keys stay untouched.
+	if got, _ := st.GetSettings(); got != (model.ModelSettings{}) {
+		t.Fatalf("model settings = %+v, want all empty", got)
+	}
+	// A bad row written behind the store's back reads as unset.
+	if _, err := st.db.Exec(`UPDATE settings SET value = 'lots' WHERE key = 'max_agents'`); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := st.GetMaxAgents(); n != 0 || err != nil {
+		t.Fatalf("bad stored max_agents = %d, %v; want 0", n, err)
+	}
+}
