@@ -140,6 +140,9 @@ func BuildTaskNotification(task model.Task, event, projectTitle, topic string) *
 	case model.TaskEventMergeFailed:
 		title, subtitle = task.Title, task.App+" · merge failed"
 		body = orDefault(task.Error, "The branch could not be merged.")
+	case model.TaskEventDone:
+		title, subtitle = task.Title, task.App+" · done"
+		body = orDefault(task.Summary, "Done.")
 	case model.TaskEventProjectDone:
 		title, subtitle = orDefault(projectTitle, task.Title), task.App+" · deployed"
 		body = orDefault(task.Summary, "Deployed.")
