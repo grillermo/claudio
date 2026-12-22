@@ -48,4 +48,10 @@ public enum APIRoutes {
     public static func retryOrchestrateJob(_ base: URL, id: Int64) -> URL {
         orchestrateJobs(base).appending(component: String(id)).appending(path: "retry")
     }
+
+    /// GET: the ModelSettings tasks launch with. PUT a ModelSettingsUpdate: saves the keys
+    /// it sets and answers the full ModelSettings.
+    public static func modelSettings(_ base: URL) -> URL {
+        base.appending(path: "api/settings/models")
+    }
 }

@@ -150,6 +150,30 @@ struct APIClient: Sendable {
         return try JSON.decoder.decode(PickAppResult.self, from: data)
     }
 
+    /// The model settings tasks launch with, or nil when the server is too old to have them.
+    func modelSettings() async throws -> ModelSettings? {
+        let (data, response) = try await URLSession.shared.data(from: APIRoutes.modelSettings(baseURL))
+        if let http = response as? HTTPURLResponse, ModelSettingsEdit.isMissingEndpoint(statusCode: http.statusCode) {
+            return nil
+        }
+        try check(response, data)
+        return try JSON.decoder.decode(ModelSettings.self, from: data)
+    }
+
+    /// Saves the keys the update sets; the server answers the full settings.
+    func updateModelSettings(_ update: ModelSettingsUpdate) async throws -> ModelSettings {
+        var req = URLRequest(url: APIRoutes.modelSettings(baseURL))
+        req.httpMethod = "PUT"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSON.encoder.encode(update)
+        let (data, response) = try await URLSession.shared.data(for: req)
+        if let http = response as? HTTPURLResponse, ModelSettingsEdit.isMissingEndpoint(statusCode: http.statusCode) {
+            throw APIError(message: "This server has no model settings. Update claudio-server.")
+        }
+        try check(response, data)
+        return try JSON.decoder.decode(ModelSettings.self, from: data)
+    }
+
     private func sendJSON<Body: Encodable, Resp: Decodable>(method: String, path: String, body: Body) async throws -> Resp {
         var req = URLRequest(url: baseURL.appending(path: path))
         req.httpMethod = method
