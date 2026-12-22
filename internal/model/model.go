@@ -286,6 +286,9 @@ type Task struct {
 	CreatedAt          time.Time  `json:"created_at"`
 	StartedAt          *time.Time `json:"started_at,omitempty"`
 	CompletedAt        *time.Time `json:"completed_at,omitempty"`
+	ApprovalStatus     string     `json:"approval_status,omitempty"` // TaskApproval*; set by a review decision
+	ApprovalNote       string     `json:"approval_note,omitempty"`
+	ApprovedAt         *time.Time `json:"approved_at,omitempty"`
 }
 
 // HoldRequest is the optional body of POST /api/tasks/{id}/hold.
