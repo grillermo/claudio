@@ -198,10 +198,6 @@ final class InboxStore {
         try? await refreshApp(app)
     }
 
-    func orchestrate(app: String) async throws {
-        try await client.orchestrate(app: app)
-    }
-
     /// Fetches the orchestrator queue. Errors go to queueError, not lastError: a server without
     /// the queue routes must not break the rest of the app.
     func loadOrchestrateQueue() async {

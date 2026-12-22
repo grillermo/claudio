@@ -29,7 +29,6 @@ struct GraphView: View {
     @State private var connectingForTaskID: Int64?
     @State private var showingAddTask = false
     @State private var loading = false
-    @State private var orchestrating = false
     @State private var errorAlert: String?
 
     private var graph: AppGraph {
@@ -88,13 +87,6 @@ struct GraphView: View {
                 } label: {
                     Label("Add Task", systemImage: "plus")
                 }
-
-                Button {
-                    Task { await runOrchestrator() }
-                } label: {
-                    Label("Orchestrate", systemImage: "sparkles")
-                }
-                .disabled(orchestrating)
 
                 Button {
                     direction = direction == .topBottom ? .leftRight : .topBottom
@@ -406,16 +398,6 @@ struct GraphView: View {
         }
         do {
             try await store.deleteTask(taskID, app: app)
-        } catch {
-            errorAlert = error.localizedDescription
-        }
-    }
-
-    private func runOrchestrator() async {
-        orchestrating = true
-        defer { orchestrating = false }
-        do {
-            try await store.orchestrate(app: app)
         } catch {
             errorAlert = error.localizedDescription
         }

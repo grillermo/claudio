@@ -108,13 +108,6 @@ struct APIClient: Sendable {
         try check(response, data)
     }
 
-    func orchestrate(app: String) async throws {
-        var req = URLRequest(url: APIRoutes.orchestrate(baseURL, app: app))
-        req.httpMethod = "POST"
-        let (data, response) = try await URLSession.shared.data(for: req)
-        try check(response, data)
-    }
-
     func orchestrateJobs() async throws -> OrchestrateQueue {
         let (data, response) = try await URLSession.shared.data(from: APIRoutes.orchestrateJobs(baseURL))
         try check(response, data)
