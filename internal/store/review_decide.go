@@ -1,0 +1,132 @@
+package store
+
+import (
+	"fmt"
+	"strings"
+
+	"claudio/internal/model"
+)
+
+// DecideReview records the user's decision on an open review. First decision wins: on a review
+// that is no longer open it returns the stored review and ErrReviewNotOpen.
+//
+//   - approved / approved_with_note: status decided. Approved with a note or any annotation is
+//     stored as approved_with_note (spec D7). The linked task gets approval_status='approved',
+//     approval_note and approved_at; a draft task becomes queued.
+//   - rejected: status decided; the linked task gets approval_status='rejected' and the note.
+//   - changes_requested: needs a note or an annotation and a non-nil revision callback. Status
+//     becomes revising and a queued revision task is created in the same transaction from the
+//     request revision returns (it sees the frozen review, annotations included; App defaults
+//     to the review's). Its id is stored in revision_task_id. An error from revision rolls
+//     everything back.
+//
+// The revision callback runs inside the transaction on a single connection: it must only use the
+// review it is handed and must not call back into the Store, or it deadlocks.
+//
+// d.ApprovalNote, when set, is what the task stores instead of d.Note.
+func (s *Store) DecideReview(id int64, d model.ReviewDecision, revision func(model.Review) (model.CreateTaskRequest, error)) (model.Review, error) {
+	var stored model.Review
+	err := s.inTx(func(tx *Store) error {
+		r, err := tx.GetReview(id)
+		if err != nil {
+			return err
+		}
+		if r.Status != model.ReviewStatusOpen {
+			stored = r
+			return ErrReviewNotOpen
+		}
+		d.Note = strings.TrimSpace(d.Note)
+		hasFeedback := d.Note != "" || len(r.Annotations) > 0
+		bad := func(format string, args ...any) error {
+			return fmt.Errorf("%w: "+format, append([]any{ErrInvalidReview}, args...)...)
+		}
+		if d.Source != model.ReviewSourceWeb && d.Source != model.ReviewSourceIOS {
+			return bad("source must be web or ios, got %q", d.Source)
+		}
+		if len(d.Note) > model.MaxReviewNote {
+			return bad("note is over %d bytes", model.MaxReviewNote)
+		}
+		status := model.ReviewStatusDecided
+		switch d.Decision {
+		case model.ReviewDecisionApproved:
+			if hasFeedback {
+				d.Decision = model.ReviewDecisionApprovedWithNote // D7
+			}
+		case model.ReviewDecisionApprovedWithNote:
+			if !hasFeedback {
+				return bad("approve with note needs a note or an annotation")
+			}
+		case model.ReviewDecisionRejected:
+		case model.ReviewDecisionChangesRequested:
+			if !hasFeedback {
+				return bad("send feedback needs a note or an annotation")
+			}
+			if revision == nil {
+				return bad("no revision task builder given")
+			}
+			status = model.ReviewStatusRevising
+		default:
+			return bad("unknown decision %q", d.Decision)
+		}
+
+		now := tx.Now().UnixMilli()
+		if _, err := tx.db.Exec(`UPDATE reviews SET status=?, decision=?, note=?, decided_source=?, decided_at=? WHERE id=?`,
+			status, d.Decision, d.Note, d.Source, now, id); err != nil {
+			return err
+		}
+		taskNote := d.ApprovalNote
+		if taskNote == "" {
+			taskNote = d.Note
+		}
+		if r.TaskID != nil {
+			switch d.Decision {
+			case model.ReviewDecisionApproved, model.ReviewDecisionApprovedWithNote:
+				if _, err := tx.db.Exec(`UPDATE tasks SET approval_status=?, approval_note=?, approved_at=? WHERE id=?`,
+					model.TaskApprovalApproved, taskNote, now, *r.TaskID); err != nil {
+					return err
+				}
+				if _, err := tx.db.Exec(`UPDATE tasks SET status=? WHERE id=? AND status=?`,
+					model.TaskStatusQueued, *r.TaskID, model.TaskStatusDraft); err != nil {
+					return err
+				}
+			case model.ReviewDecisionRejected:
+				if _, err := tx.db.Exec(`UPDATE tasks SET approval_status=?, approval_note=? WHERE id=?`,
+					model.TaskApprovalRejected, taskNote, *r.TaskID); err != nil {
+					return err
+				}
+			}
+		}
+		if d.Decision == model.ReviewDecisionChangesRequested {
+			frozen, err := tx.GetReview(id)
+			if err != nil {
+				return err
+			}
+			req, err := revision(frozen)
+			if err != nil {
+				return err
+			}
+			if req.App == "" {
+				req.App = r.App
+			}
+			task, err := tx.insertTask(req, false)
+			if err != nil {
+				return err
+			}
+			// Straight to queued, bypassing the orchestrator (spec D2).
+			if _, err := tx.db.Exec(`UPDATE tasks SET status=?, orchestrator_needed=0 WHERE id=?`, model.TaskStatusQueued, task.ID); err != nil {
+				return err
+			}
+			if _, err := tx.db.Exec(`UPDATE reviews SET revision_task_id=? WHERE id=?`, task.ID, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if stored.ID != 0 {
+		return stored, err
+	}
+	if err != nil {
+		return model.Review{}, err
+	}
+	return s.GetReview(id)
+}

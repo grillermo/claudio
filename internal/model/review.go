@@ -1,0 +1,153 @@
+package model
+
+import "time"
+
+// Review statuses. draft is reserved: create_review always starts a review in open.
+const (
+	ReviewStatusDraft      = "draft"
+	ReviewStatusOpen       = "open"
+	ReviewStatusDecided    = "decided"
+	ReviewStatusRevising   = "revising"
+	ReviewStatusSuperseded = "superseded"
+
+	ReviewDecisionApproved         = "approved"
+	ReviewDecisionApprovedWithNote = "approved_with_note"
+	ReviewDecisionChangesRequested = "changes_requested"
+	ReviewDecisionRejected         = "rejected"
+
+	// Push payload "event" values.
+	ReviewEventCreated = "review_created"
+	ReviewEventRevised = "review_revised"
+
+	ReviewSourceWeb = "web"
+	ReviewSourceIOS = "ios"
+
+	AnnotationKindComment  = "comment"
+	AnnotationKindDeletion = "deletion"
+)
+
+// tasks.approval_status values ("" means no review is attached).
+const (
+	TaskApprovalPending  = "pending"
+	TaskApprovalApproved = "approved"
+	TaskApprovalRejected = "rejected"
+)
+
+// Limits (spec 7.1). Content and title are checked in bytes and runes respectively.
+const (
+	MaxReviewContent     = 1 << 20  // bytes of markdown
+	MaxReviewAnnotations = 500      // per review
+	MaxAnnotationBody    = 16 << 10 // bytes
+	MaxReviewNote        = 32 << 10 // bytes
+	MaxReviewTitle       = 200      // runes
+	// ReviewRetention is how long decided and superseded reviews are kept.
+	ReviewRetention = 90 * 24 * time.Hour
+)
+
+// Review is one version of a document under review. List calls leave Content, Blocks and
+// Annotations empty; GetReview fills Content and Annotations. Blocks is filled by the API (P2/P3).
+type Review struct {
+	ID               int64              `json:"id"`
+	RootReviewID     *int64             `json:"root_review_id,omitempty"` // nil on v1
+	PreviousReviewID *int64             `json:"previous_review_id,omitempty"`
+	NextReviewID     *int64             `json:"next_review_id,omitempty"` // set once superseded
+	Version          int                `json:"version"`
+	SessionID        string             `json:"session_id,omitempty"`
+	TaskID           *int64             `json:"task_id,omitempty"`
+	RevisionTaskID   *int64             `json:"revision_task_id,omitempty"`
+	Machine          string             `json:"machine,omitempty"`
+	Cwd              string             `json:"cwd,omitempty"`
+	App              string             `json:"app"`
+	Path             string             `json:"path,omitempty"`
+	Title            string             `json:"title"`
+	Summary          string             `json:"summary"`
+	ChangeSummary    string             `json:"change_summary,omitempty"`
+	DiffSummary      string             `json:"diff_summary,omitempty"`
+	Attention        string             `json:"attention"`
+	Status           string             `json:"status"`
+	Decision         string             `json:"decision,omitempty"`
+	Note             string             `json:"note,omitempty"`
+	DecidedSource    string             `json:"decided_source,omitempty"`
+	AnnotationCount  int                `json:"annotation_count"`
+	URL              string             `json:"url"` // filled by the API, never by the store
+	CreatedAt        time.Time          `json:"created_at"`
+	DecidedAt        *time.Time         `json:"decided_at,omitempty"`
+	Content          string             `json:"content,omitempty"`
+	Blocks           []ReviewBlock      `json:"blocks,omitempty"`
+	Annotations      []ReviewAnnotation `json:"annotations,omitempty"`
+}
+
+// ReviewBlock is one top-level markdown block of a rendered review (filled by internal/review).
+type ReviewBlock struct {
+	ID        string `json:"id"`
+	Kind      string `json:"kind"` // heading | paragraph | list | code | table | quote | rule
+	Level     int    `json:"level,omitempty"`
+	LineStart int    `json:"line_start"`
+	LineEnd   int    `json:"line_end"`
+	HTML      string `json:"html"`
+}
+
+// ReviewAnnotation is a comment or a deletion anchored to a text range of one review version.
+type ReviewAnnotation struct {
+	ID          int64     `json:"id"`
+	ReviewID    int64     `json:"review_id"`
+	Kind        string    `json:"kind"` // AnnotationKind*
+	StartBlock  string    `json:"start_block"`
+	EndBlock    string    `json:"end_block"`
+	StartOffset int       `json:"start_offset"`
+	EndOffset   int       `json:"end_offset"`
+	Quote       string    `json:"quote"`
+	Prefix      string    `json:"prefix,omitempty"`
+	Suffix      string    `json:"suffix,omitempty"`
+	LineStart   int       `json:"line_start"`
+	LineEnd     int       `json:"line_end"`
+	Body        string    `json:"body,omitempty"`
+	Source      string    `json:"source"` // ReviewSource*
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+// CreateReviewRequest is what Store.CreateReview takes. With PreviousReviewID set it publishes
+// the next version of that review; App, Path, Title and TaskID then default to the previous
+// version's.
+type CreateReviewRequest struct {
+	PreviousReviewID *int64
+	SessionID        string
+	TaskID           *int64
+	Machine          string
+	Cwd              string
+	App              string
+	Path             string
+	Title            string
+	Summary          string
+	ChangeSummary    string
+	DiffSummary      string // computed by the caller; the store does not diff
+	Attention        string // badge | buzz | silent; anything else becomes buzz (spec D6)
+	Content          string
+}
+
+// AnnotationInput is the body of POST /api/reviews/{id}/annotations.
+type AnnotationInput struct {
+	Kind        string `json:"kind"`
+	StartBlock  string `json:"start_block"`
+	EndBlock    string `json:"end_block"`
+	StartOffset int    `json:"start_offset"`
+	EndOffset   int    `json:"end_offset"`
+	Quote       string `json:"quote"`
+	Prefix      string `json:"prefix,omitempty"`
+	Suffix      string `json:"suffix,omitempty"`
+	LineStart   int    `json:"line_start"`
+	LineEnd     int    `json:"line_end"`
+	Body        string `json:"body,omitempty"`
+	Source      string `json:"source"`
+}
+
+// ReviewDecision is the body of POST /api/reviews/{id}/decision.
+type ReviewDecision struct {
+	Decision string `json:"decision"` // ReviewDecision*
+	Note     string `json:"note,omitempty"`
+	Source   string `json:"source"` // ReviewSource*
+	// ApprovalNote is what is stored in tasks.approval_note (the note plus the formatted
+	// annotations, built by the caller). Empty means "use Note".
+	ApprovalNote string `json:"-"`
+}

@@ -116,8 +116,11 @@ func (s *Store) addTaskColumns() error {
 		{"project_id", "INTEGER"},
 		{"kind", "TEXT NOT NULL DEFAULT 'task'"},
 		{"plan_path", "TEXT NOT NULL DEFAULT ''"},
-		{"prev_status", "TEXT NOT NULL DEFAULT ''"}, // on_hold: the status ReleaseTask restores
-		{"hold_until", "INTEGER"},                   // on_hold: Unix ms when the hold lapses
+		{"prev_status", "TEXT NOT NULL DEFAULT ''"},     // on_hold: the status ReleaseTask restores
+		{"hold_until", "INTEGER"},                       // on_hold: Unix ms when the hold lapses
+		{"approval_status", "TEXT NOT NULL DEFAULT ''"}, // '' | pending | approved | rejected (a review's verdict)
+		{"approval_note", "TEXT NOT NULL DEFAULT ''"},
+		{"approved_at", "INTEGER"},
 	} {
 		if cols[c.name] {
 			continue
@@ -589,6 +592,7 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 	rows, err := s.db.Query(`SELECT t.id, t.app, t.project_id, t.kind, t.plan_path, t.title, t.prompt, t.status, t.prev_status, t.hold_until, t.orchestrator_needed,
 		t.orchestrator_error, t.runner_machine, t.worktree_path, t.branch, t.tmux_session,
 		t.summary, t.error, t.created_at, t.started_at, t.completed_at,
+		t.approval_status, t.approval_note, t.approved_at,
 		EXISTS(SELECT 1 FROM questions q WHERE q.task_id=t.id AND q.status='open')
 		FROM tasks t `+where, args...)
 	if err != nil {
@@ -599,11 +603,11 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 	for rows.Next() {
 		var t model.Task
 		var created int64
-		var projectID, started, completed, holdUntil sql.NullInt64
+		var projectID, started, completed, holdUntil, approved sql.NullInt64
 		var waiting bool
 		if err := rows.Scan(&t.ID, &t.App, &projectID, &t.Kind, &t.PlanPath, &t.Title, &t.Prompt, &t.Status, &t.PrevStatus, &holdUntil, &t.OrchestratorNeeded,
 			&t.OrchestratorError, &t.RunnerMachine, &t.WorktreePath, &t.Branch, &t.TmuxSession,
-			&t.Summary, &t.Error, &created, &started, &completed, &waiting); err != nil {
+			&t.Summary, &t.Error, &created, &started, &completed, &t.ApprovalStatus, &t.ApprovalNote, &approved, &waiting); err != nil {
 			return nil, err
 		}
 		if projectID.Valid {
@@ -611,6 +615,7 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 		}
 		t.CreatedAt = time.UnixMilli(created)
 		t.HoldUntil = millis(holdUntil)
+		t.ApprovedAt = millis(approved)
 		if started.Valid {
 			tm := time.UnixMilli(started.Int64)
 			t.StartedAt = &tm
