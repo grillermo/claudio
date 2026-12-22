@@ -43,6 +43,9 @@ struct VoiceTaskSheet: View {
     @State private var autoPick = VoiceAppAutoPick.State()
     @State private var autoPickWait: Task<Void, Never>?
     @FocusState private var editorFocused: Bool
+    @FocusState private var appFilterFocused: Bool
+    /// Whether the prompt editor had focus before the App dropdown opened, so closing it can restore focus.
+    @State private var restoreEditorFocus = false
     /// Shift+Return was pressed: the line break it types stays in the field.
     @State private var allowNewline = false
 
@@ -68,7 +71,10 @@ struct VoiceTaskSheet: View {
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
-                    Button("Done") { editorFocused = false }
+                    Button("Done") {
+                        editorFocused = false
+                        appFilterFocused = false
+                    }
                 }
             }
         }
@@ -166,6 +172,7 @@ struct VoiceTaskSheet: View {
             }
             Spacer()
             Button {
+                restoreEditorFocus = editorFocused
                 appPickerOpen = true
             } label: {
                 HStack(spacing: 4) {
@@ -177,20 +184,38 @@ struct VoiceTaskSheet: View {
                 appPicker.presentationCompactAdaptation(.popover)
             }
             .onChange(of: appPickerOpen) { _, open in
-                if !open { appQuery = "" }
+                if open {
+                    Task { @MainActor in
+                        await Task.yield()
+                        if appPickerOpen { appFilterFocused = true }
+                    }
+                } else {
+                    appQuery = ""
+                    appFilterFocused = false
+                    let shouldRestore = restoreEditorFocus
+                    restoreEditorFocus = false
+                    if shouldRestore && editable {
+                        Task { @MainActor in
+                            await Task.yield()
+                            if !appPickerOpen && editable { editorFocused = true }
+                        }
+                    }
+                }
             }
             .disabled(isBusy)
         }
     }
 
-    /// The dropdown's open state: a filter field over Automatic and the app folders. The field
-    /// is not focused on open, so the editor keeps the keyboard and dictation keeps going.
+    /// The dropdown's open state: a filter field over Automatic and the app folders. Opening
+    /// focuses the filter field; closing releases it and restores editor focus if it was active,
+    /// without interrupting dictation.
     private var appPicker: some View {
         let shown = VoiceAppAutoPick.filteredApps(
             VoiceAppAutoPick.menuApps(folders: apps, selected: selectedApp), query: appQuery)
         let showsAutomatic = VoiceAppAutoPick.showsAutomatic(query: appQuery)
         return VStack(alignment: .leading, spacing: 0) {
             TextField("Filter apps", text: $appQuery)
+                .focused($appFilterFocused)
                 .textFieldStyle(.roundedBorder)
                 .autocorrectionDisabled()
                 #if os(iOS)
