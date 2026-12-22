@@ -14,6 +14,9 @@ final class InboxStore {
     /// The Completed tab: done tasks loaded a page at a time, newest first.
     var completed = CompletedFeed()
     var graphs: [String: AppGraph] = [:]
+    /// Project titles by id, from loaded graphs and GET /api/apps/{app}/projects. Task rows
+    /// use them to name a project's deploy task.
+    var projectTitles: [Int64: String] = [:]
     var activeApp: String?
     /// A task node to bring into view (one just created); GraphView for its app takes it.
     var graphFocus: GraphFocusTarget?
@@ -34,12 +37,48 @@ final class InboxStore {
     @ObservationIgnored private var graphGen: [String: UInt64] = [:]
     @ObservationIgnored private var queueSyncTask: Task<Void, Never>?
     @ObservationIgnored private var queueGen: UInt64 = 0
+    /// Apps whose projects are being fetched, and project ids already asked for and still
+    /// missing, so a gone project does not refetch forever.
+    @ObservationIgnored private var projectAppsLoading: Set<String> = []
+    @ObservationIgnored private var projectIDsTried: Set<Int64> = []
 
     init(serverURL: URL) {
         self.serverURL = serverURL
     }
 
     private var client: APIClient { APIClient(baseURL: serverURL) }
+
+    /// The title of the task's project, when its app's projects are loaded.
+    func projectTitle(for task: ClaudioTask) -> String? {
+        task.projectId.flatMap { projectTitles[$0] }
+    }
+
+    /// Fetches the projects of every app with a listed deploy task whose project title is not
+    /// known yet. Failures are silent: the row falls back to the title in the prompt.
+    private func loadMissingProjectTitles() {
+        var apps: Set<String> = []
+        for task in tasks + completed.tasks where task.taskKind == .deploy {
+            guard let pid = task.projectId, projectTitles[pid] == nil, !projectIDsTried.contains(pid),
+                  !projectAppsLoading.contains(task.app) else { continue }
+            projectIDsTried.insert(pid)
+            apps.insert(task.app)
+        }
+        for app in apps {
+            projectAppsLoading.insert(app)
+            Task { [weak self] in
+                let projects = try? await self?.client.projects(app: app)
+                guard let self else { return }
+                self.projectAppsLoading.remove(app)
+                self.setProjectTitles(projects ?? [])
+            }
+        }
+    }
+
+    private func setProjectTitles(_ projects: [Project]) {
+        for p in projects where projectTitles[p.id] != p.title {
+            projectTitles[p.id] = p.title
+        }
+    }
 
     /// The Next segment: tasks with open questions, questions with no task, then draft tasks.
     var inboxSections: InboxSections {
@@ -85,6 +124,7 @@ final class InboxStore {
             let response = try await client.doneTasksPage(limit: CompletedPaging.pageSize, before: before)
             guard generation == completedGen else { return }
             completed = CompletedPaging.apply(response, to: completed, replacing: before == nil)
+            loadMissingProjectTitles()
         } catch {
             guard generation == completedGen else { return }
             completed.isLoading = false
@@ -411,12 +451,14 @@ final class InboxStore {
     private func setGraph(_ graph: AppGraph, for app: String, generation: UInt64) {
         guard generation == graphGen[app] else { return }
         graphs[app] = graph
+        setProjectTitles(graph.projects)
     }
 
     private func setTasks(_ list: [ClaudioTask], generation: UInt64) {
         guard generation == tasksGen else { return }
         tasks = list
         completed = CompletedPaging.apply(allTasks: list, to: completed)
+        loadMissingProjectTitles()
     }
 
     private func nextTasksGen() -> UInt64 {

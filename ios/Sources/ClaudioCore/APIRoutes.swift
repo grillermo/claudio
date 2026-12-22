@@ -24,6 +24,11 @@ public enum APIRoutes {
         apps(base).appending(component: app).appending(path: "graph")
     }
 
+    /// GET: the app's projects ([Project]), for naming a project's deploy task in task rows.
+    public static func projects(_ base: URL, app: String) -> URL {
+        apps(base).appending(component: app).appending(path: "projects")
+    }
+
     /// GET: every task that is not cancelled.
     public static func tasks(_ base: URL) -> URL {
         base.appending(path: "api/tasks")
