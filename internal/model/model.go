@@ -231,6 +231,15 @@ const (
 	TaskStatusDone        = "done"
 	TaskStatusNeedsReview = "needs_review"
 	TaskStatusCancelled   = "cancelled"
+	// TaskStatusOnHold is a draft or queued task the user is editing in the app: nothing runs,
+	// approves, places or replaces it until it is released (POST /api/tasks/{id}/release) or
+	// its lease (HoldUntil) runs out. PrevStatus is the status it goes back to.
+	TaskStatusOnHold = "on_hold"
+
+	// DefaultHoldLease is how long a hold lasts unless the app refreshes it.
+	DefaultHoldLease = 10 * time.Minute
+	// MaxHoldLease caps the lease a hold request may ask for.
+	MaxHoldLease = time.Hour
 
 	TaskKindTask    = "task"    // a plain prompt
 	TaskKindPlan    = "plan"    // writes the plan at PlanPath
@@ -263,6 +272,8 @@ type Task struct {
 	Title              string     `json:"title"`
 	Prompt             string     `json:"prompt"`
 	Status             string     `json:"status"`
+	PrevStatus         string     `json:"prev_status,omitempty"` // on_hold only: the status a release restores
+	HoldUntil          *time.Time `json:"hold_until,omitempty"`  // on_hold only: when the hold lapses by itself
 	WaitingForAnswer   bool       `json:"waiting_for_answer"`
 	OrchestratorNeeded bool       `json:"orchestrator_needed"`
 	OrchestratorError  string     `json:"orchestrator_error,omitempty"`
@@ -275,6 +286,12 @@ type Task struct {
 	CreatedAt          time.Time  `json:"created_at"`
 	StartedAt          *time.Time `json:"started_at,omitempty"`
 	CompletedAt        *time.Time `json:"completed_at,omitempty"`
+}
+
+// HoldRequest is the optional body of POST /api/tasks/{id}/hold.
+type HoldRequest struct {
+	// LeaseSeconds is how long the hold lasts; 0 means DefaultHoldLease. Capped at MaxHoldLease.
+	LeaseSeconds int `json:"lease_seconds,omitempty"`
 }
 
 // TaskPage is one page of GET /api/tasks?status=done&limit=N[&before=cursor]: done tasks

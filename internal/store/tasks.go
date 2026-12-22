@@ -116,6 +116,8 @@ func (s *Store) addTaskColumns() error {
 		{"project_id", "INTEGER"},
 		{"kind", "TEXT NOT NULL DEFAULT 'task'"},
 		{"plan_path", "TEXT NOT NULL DEFAULT ''"},
+		{"prev_status", "TEXT NOT NULL DEFAULT ''"}, // on_hold: the status ReleaseTask restores
+		{"hold_until", "INTEGER"},                   // on_hold: Unix ms when the hold lapses
 	} {
 		if cols[c.name] {
 			continue
@@ -396,8 +398,11 @@ func (s *Store) updateTask(id int64, req model.UpdateTaskRequest, wire bool) (mo
 	} else if cur.CompletedAt != nil {
 		completedAt = cur.CompletedAt.UnixMilli()
 	}
-	_, err = s.db.Exec(`UPDATE tasks SET title=?, prompt=?, status=?, completed_at=? WHERE id=?`,
-		title, prompt, status, completedAt, id)
+	// A status set by hand ends a hold: the task is no longer on_hold.
+	_, err = s.db.Exec(`UPDATE tasks SET title=?, prompt=?, status=?, completed_at=?,
+		prev_status=CASE WHEN ?='on_hold' THEN prev_status ELSE '' END,
+		hold_until=CASE WHEN ?='on_hold' THEN hold_until ELSE NULL END WHERE id=?`,
+		title, prompt, status, completedAt, status, status, id)
 	if err != nil {
 		return model.Task{}, err
 	}
@@ -581,7 +586,7 @@ func (s *Store) DeleteDependency(id int64) (model.Dependency, error) {
 }
 
 func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
-	rows, err := s.db.Query(`SELECT t.id, t.app, t.project_id, t.kind, t.plan_path, t.title, t.prompt, t.status, t.orchestrator_needed,
+	rows, err := s.db.Query(`SELECT t.id, t.app, t.project_id, t.kind, t.plan_path, t.title, t.prompt, t.status, t.prev_status, t.hold_until, t.orchestrator_needed,
 		t.orchestrator_error, t.runner_machine, t.worktree_path, t.branch, t.tmux_session,
 		t.summary, t.error, t.created_at, t.started_at, t.completed_at,
 		EXISTS(SELECT 1 FROM questions q WHERE q.task_id=t.id AND q.status='open')
@@ -594,9 +599,9 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 	for rows.Next() {
 		var t model.Task
 		var created int64
-		var projectID, started, completed sql.NullInt64
+		var projectID, started, completed, holdUntil sql.NullInt64
 		var waiting bool
-		if err := rows.Scan(&t.ID, &t.App, &projectID, &t.Kind, &t.PlanPath, &t.Title, &t.Prompt, &t.Status, &t.OrchestratorNeeded,
+		if err := rows.Scan(&t.ID, &t.App, &projectID, &t.Kind, &t.PlanPath, &t.Title, &t.Prompt, &t.Status, &t.PrevStatus, &holdUntil, &t.OrchestratorNeeded,
 			&t.OrchestratorError, &t.RunnerMachine, &t.WorktreePath, &t.Branch, &t.TmuxSession,
 			&t.Summary, &t.Error, &created, &started, &completed, &waiting); err != nil {
 			return nil, err
@@ -605,6 +610,7 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 			t.ProjectID = &projectID.Int64
 		}
 		t.CreatedAt = time.UnixMilli(created)
+		t.HoldUntil = millis(holdUntil)
 		if started.Valid {
 			tm := time.UnixMilli(started.Int64)
 			t.StartedAt = &tm
@@ -853,6 +859,15 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 			return p.res, err
 		}
 	}
+	// A held draft is being edited in the app: the pass read it before the hold, so its
+	// replacement is dropped. The draft keeps orchestrator_needed and is placed by a pass after
+	// its release (ReleaseTask queues one).
+	heldSkipped := false
+	if req.ReplaceTaskID != nil && len(req.NewTasks) > 0 {
+		if t, err := s.GetTask(*req.ReplaceTaskID); err == nil && t.App == app && t.Status == model.TaskStatusOnHold {
+			req.NewTasks, heldSkipped = nil, true
+		}
+	}
 	if req.ReplaceTaskID != nil && len(req.NewTasks) > 0 { // with nothing to place there is nothing to replace
 		if err := p.loadReplaced(*req.ReplaceTaskID); err != nil {
 			return p.res, err
@@ -880,7 +895,8 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 		if title == "" {
 			continue
 		}
-		if t, err := s.GetTask(id); errors.Is(err, ErrNotFound) || (err == nil && t.App != app) {
+		// A held task is being edited in the app: its title is the user's.
+		if t, err := s.GetTask(id); errors.Is(err, ErrNotFound) || (err == nil && (t.App != app || t.Status == model.TaskStatusOnHold)) {
 			continue
 		} else if err != nil {
 			return p.res, err
@@ -919,7 +935,8 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 	// draft that had no project (placedOne) keeps the others waiting: replacing a draft that
 	// already had a project, or placing nothing, settles them, so passes end.
 	placedOne := p.replaced != nil && p.replaced.ProjectID == nil && p.replaced.OrchestratorNeeded && len(p.joined) > 0
-	keepWaiting := job.DocumentPath != "" || placedOne
+	// Skipping a held draft placed nothing, so the app's other unplaced drafts wait too.
+	keepWaiting := job.DocumentPath != "" || placedOne || heldSkipped
 	if err := s.settleDrafts(app, job, "", keepWaiting); err != nil {
 		return p.res, err
 	}
@@ -943,7 +960,11 @@ func (s *Store) ListApps() ([]model.AppSummary, error) {
 	}
 	for _, t := range ts {
 		ps := get(t.App)
-		switch t.Status {
+		status := t.Status
+		if status == model.TaskStatusOnHold {
+			status = t.PrevStatus // a hold does not change what the task is waiting to become
+		}
+		switch status {
 		case model.TaskStatusDraft:
 			ps.Draft++
 		case model.TaskStatusQueued:

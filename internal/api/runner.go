@@ -76,6 +76,12 @@ func (s *Server) runnerNext(w http.ResponseWriter, r *http.Request) {
 	deadline := time.After(timeout)
 	for {
 		changed := s.Hub.Changed()
+		// A lapsed hold goes back to draft or queued before work is handed out. NextReadyTask
+		// takes queued tasks only, so a task on hold is never run.
+		if err := s.releaseExpiredHolds(); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
 		if killsFor != "" {
 			if k, err := s.Store.NextSessionKill(killsFor); err != nil {
 				writeErr(w, 500, err.Error())

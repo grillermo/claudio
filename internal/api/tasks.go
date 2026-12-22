@@ -4,12 +4,17 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"claudio/internal/model"
 	"claudio/internal/store"
 )
 
 func (s *Server) listApps(w http.ResponseWriter, r *http.Request) {
+	if err := s.releaseExpiredHolds(); err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
 	ps, err := s.Store.ListApps()
 	if err != nil {
 		writeErr(w, 500, err.Error())
@@ -19,6 +24,10 @@ func (s *Server) listApps(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) appGraph(w http.ResponseWriter, r *http.Request) {
+	if err := s.releaseExpiredHolds(); err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
 	g, err := s.Store.AppGraph(r.PathValue("app"))
 	if err != nil {
 		writeErr(w, 500, err.Error())
@@ -34,6 +43,10 @@ func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	if q.Has("limit") || q.Has("before") {
 		s.listDoneTasksPage(w, r)
+		return
+	}
+	if err := s.releaseExpiredHolds(); err != nil {
+		writeErr(w, 500, err.Error())
 		return
 	}
 	ts, err := s.Store.ListTasks(q.Get("status"), q.Get("runner_machine"))
@@ -302,4 +315,71 @@ func (s *Server) markMerged(w http.ResponseWriter, r *http.Request) {
 		s.notifyTask(before, task)
 		writeJSON(w, 200, task)
 	}
+}
+
+// holdTask serves POST /api/tasks/{id}/hold: the app holds a draft or queued task while the
+// user edits it, and calls it again as a heartbeat to refresh the lease. The optional body is
+// a model.HoldRequest. 409 when the task has started.
+func (s *Server) holdTask(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, 400, "bad id")
+		return
+	}
+	var req model.HoldRequest
+	if r.ContentLength > 0 {
+		if !readJSON(w, r, &req) {
+			return
+		}
+	}
+	if req.LeaseSeconds < 0 {
+		writeErr(w, 400, "bad lease_seconds")
+		return
+	}
+	lease := min(time.Duration(req.LeaseSeconds)*time.Second, model.MaxHoldLease)
+	task, err := s.Store.HoldTask(id, lease)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeErr(w, 404, err.Error())
+	case errors.Is(err, store.ErrTaskStarted):
+		writeErr(w, 409, err.Error())
+	case err != nil:
+		writeErr(w, 500, err.Error())
+	default:
+		s.Hub.Publish(model.Event{Type: "task.updated", Task: &task}) // hold_until moved, at least
+		writeJSON(w, 200, task)
+	}
+}
+
+// releaseTask serves POST /api/tasks/{id}/release: the hold ends and the task goes back to
+// its prev_status. A task that is not on hold is returned unchanged.
+func (s *Server) releaseTask(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, 400, "bad id")
+		return
+	}
+	before, _ := s.Store.GetTask(id)
+	task, err := s.Store.ReleaseTask(id)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeErr(w, 404, err.Error())
+	case err != nil:
+		writeErr(w, 500, err.Error())
+	default:
+		if before.Status == model.TaskStatusOnHold {
+			s.Hub.Publish(model.Event{Type: "task.updated", Task: &task})
+		}
+		writeJSON(w, 200, task)
+	}
+}
+
+// releaseExpiredHolds releases the holds whose lease ran out and tells the app. Reads and
+// the runner call it, so a hold from an app that went away does not outlive its lease.
+func (s *Server) releaseExpiredHolds() error {
+	released, err := s.Store.ReleaseExpiredHolds()
+	for i := range released {
+		s.Hub.Publish(model.Event{Type: "task.updated", Task: &released[i]})
+	}
+	return err
 }
