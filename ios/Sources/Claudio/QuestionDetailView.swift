@@ -61,8 +61,24 @@ struct QuestionDetailView: View {
                     TextField("Free text", text: $draft.text, axis: .vertical)
                 }
                 Section {
-                    Button(sending ? "Sending…" : "Send answer") { Task { await send() } }
-                        .disabled(!draft.canSend || sending)
+                    Button {
+                        // Re-check here too: the Cmd+Return shortcut must obey the
+                        // same rules as a tap, even if the disabled state lags.
+                        guard draft.canSend, !sending else { return }
+                        Task { await send() }
+                    } label: {
+                        Text(sending ? "Sending…" : "Send answer")
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .disabled(!draft.canSend || sending)
+                    // Cmd+Return sends from a hardware keyboard, also while a
+                    // TextField has focus (UIKit key commands outrank the field).
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
                 }
             }
         }
