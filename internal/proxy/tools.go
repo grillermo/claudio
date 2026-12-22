@@ -3,11 +3,11 @@ package proxy
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"claudio/internal/model"
+	"claudio/internal/reviewfile"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -207,17 +207,8 @@ func addToQueue(ctx context.Context, c *Client, in AddToQueueInput) (AddToQueueO
 		"Added task %d to %s. The orchestrator's next pass places it: in a small new project (one or two tasks, no edges to other projects) it is queued at once; as a dependency or follow-up of other tasks it waits for approval. Do not implement it in this session: the queue runs it. Report the task id and stop.", task.ID, app)}, nil
 }
 
-// appFromCwd names the app a session runs in: the folder right under the "c" directory that
-// holds every app (~/c/<app>), so a task worktree such as ~/c/<app>/.worktrees/x counts too.
-func appFromCwd(cwd string) string {
-	parts := strings.Split(filepath.ToSlash(filepath.Clean(cwd)), "/")
-	for i := 0; i+1 < len(parts); i++ {
-		if parts[i] == "c" && parts[i+1] != "" {
-			return parts[i+1]
-		}
-	}
-	return ""
-}
+// appFromCwd names the app a session runs in; see reviewfile.AppFromCwd.
+func appFromCwd(cwd string) string { return reviewfile.AppFromCwd(cwd) }
 
 func ask(ctx context.Context, req *mcp.CallToolRequest, c *Client, opt Options, in AskInput) (AskOutput, error) {
 	if len(in.Questions) == 0 {
