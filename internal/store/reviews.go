@@ -312,3 +312,21 @@ func (s *Store) queryReviewExists(id int64) (bool, error) {
 	}
 	return err == nil, err
 }
+
+// ReopenReview moves a revising review back to open (its revision task was cancelled or failed
+// and the user clicked Reopen): the decision, note and revision_task_id are cleared and
+// annotations become editable again. ErrReviewNotOpen unless the review is revising.
+func (s *Store) ReopenReview(id int64) (model.Review, error) {
+	if _, err := s.queryReviewExists(id); err != nil {
+		return model.Review{}, err
+	}
+	res, err := s.db.Exec(`UPDATE reviews SET status=?, decision=NULL, note='', decided_source=NULL, decided_at=NULL, revision_task_id=NULL
+		WHERE id=? AND status=?`, model.ReviewStatusOpen, id, model.ReviewStatusRevising)
+	if err != nil {
+		return model.Review{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return model.Review{}, ErrReviewNotOpen
+	}
+	return s.GetReview(id)
+}
