@@ -142,6 +142,13 @@ func (c *Client) CompleteTask(ctx context.Context, id int64, summary string) (mo
 	return out, err
 }
 
+// CreateTask adds a draft task; the server queues an orchestrator pass to place it.
+func (c *Client) CreateTask(ctx context.Context, req model.CreateTaskRequest) (model.Task, error) {
+	var out model.Task
+	_, err := c.do(ctx, "POST", "/api/tasks", req, &out)
+	return out, err
+}
+
 // OrchestrateApp queues an orchestrator job for an app.
 func (c *Client) OrchestrateApp(ctx context.Context, app, documentPath, summary string) (model.OrchestrateJob, error) {
 	var out model.OrchestrateJob

@@ -3,6 +3,8 @@ package proxy
 import (
 	"context"
 	"fmt"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"claudio/internal/model"
@@ -94,6 +96,21 @@ type OrchestrateOutput struct {
 	Job model.OrchestrateJob `json:"job"`
 }
 
+// AddToQueueInput is the add_to_queue argument.
+type AddToQueueInput struct {
+	Prompt string `json:"prompt" jsonschema:"the task's prompt: the user's request, self-contained, since a fresh unattended session reads it with no other context"`
+	Title  string `json:"title,omitempty" jsonschema:"optional short title; the orchestrator writes one when omitted"`
+	App    string `json:"app,omitempty" jsonschema:"app the task belongs to: the name of its repo folder in ~/c; defaults to the app this session runs in"`
+}
+
+// AddToQueueOutput is the add_to_queue result.
+type AddToQueueOutput struct {
+	Task    model.Task `json:"task"`
+	Message string     `json:"message"`
+}
+
+const addToQueueDescription = `Add a prompt to an app's Claudio task queue. It becomes a draft task with no project, and the orchestrator's next pass places it: as a dependency of an existing project's unstarted tasks, as a follow-up to one, or as a new project. Nothing runs until the user approves it, unless it lands in an approved project. Do not do the work yourself after calling this.`
+
 const askDescription = `Ask the user one or more questions through their Claudio inbox (phone and Mac app) and wait for the answers. Use this instead of AskUserQuestion for every question to the user.
 Before calling, print each question with its options in the terminal and say you are waiting on the inbox. The call blocks until the user answers every question, from the app or the terminal. Do not continue the task until it returns.
 If the user types an answer in the terminal while you wait, call record_answer with that card's id.
@@ -147,6 +164,11 @@ func Register(s *mcp.Server, c *Client, opt Options) {
 			out, err := orchestrate(ctx, c, in)
 			return nil, out, err
 		})
+	mcp.AddTool(s, &mcp.Tool{Name: "add_to_queue", Description: addToQueueDescription},
+		func(ctx context.Context, req *mcp.CallToolRequest, in AddToQueueInput) (*mcp.CallToolResult, AddToQueueOutput, error) {
+			out, err := addToQueue(ctx, c, in)
+			return nil, out, err
+		})
 	mcp.AddTool(s, &mcp.Tool{Name: "orchestrate_project", Description: "Deprecated: old name of orchestrate_app. Use orchestrate_app."},
 		func(ctx context.Context, req *mcp.CallToolRequest, in OrchestrateProjectInput) (*mcp.CallToolResult, OrchestrateOutput, error) {
 			out, err := orchestrate(ctx, c, OrchestrateInput{App: in.Project, DocumentPath: in.DocumentPath, Summary: in.Summary})
@@ -160,6 +182,38 @@ func orchestrate(ctx context.Context, c *Client, in OrchestrateInput) (Orchestra
 	}
 	job, err := c.OrchestrateApp(ctx, in.App, in.DocumentPath, in.Summary)
 	return OrchestrateOutput{Job: job}, err
+}
+
+func addToQueue(ctx context.Context, c *Client, in AddToQueueInput) (AddToQueueOutput, error) {
+	in.Prompt = strings.TrimSpace(in.Prompt)
+	if in.Prompt == "" {
+		return AddToQueueOutput{}, fmt.Errorf("prompt is required")
+	}
+	app := strings.TrimSpace(in.App)
+	if app == "" {
+		app = appFromCwd(c.Session.Cwd)
+	}
+	if app == "" {
+		return AddToQueueOutput{}, fmt.Errorf("app is required: this session's directory %q is not inside an app folder (~/c/<app>)", c.Session.Cwd)
+	}
+	task, err := c.CreateTask(ctx, model.CreateTaskRequest{App: app, Title: strings.TrimSpace(in.Title), Prompt: in.Prompt})
+	if err != nil {
+		return AddToQueueOutput{}, err
+	}
+	return AddToQueueOutput{Task: task, Message: fmt.Sprintf(
+		"Queued as draft task %d in %s. The orchestrator's next pass places it as a dependency, a follow-up or a new project.", task.ID, app)}, nil
+}
+
+// appFromCwd names the app a session runs in: the folder right under the "c" directory that
+// holds every app (~/c/<app>), so a task worktree such as ~/c/<app>/.worktrees/x counts too.
+func appFromCwd(cwd string) string {
+	parts := strings.Split(filepath.ToSlash(filepath.Clean(cwd)), "/")
+	for i := 0; i+1 < len(parts); i++ {
+		if parts[i] == "c" && parts[i+1] != "" {
+			return parts[i+1]
+		}
+	}
+	return ""
 }
 
 func ask(ctx context.Context, req *mcp.CallToolRequest, c *Client, opt Options, in AskInput) (AskOutput, error) {
