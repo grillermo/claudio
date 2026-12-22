@@ -60,9 +60,40 @@ public struct InboxSections: Hashable, Sendable {
     }
 }
 
+/// Selects recently completed tasks for the Inbox Pending segment.
+public enum RecentlyCompletedTasks {
+    public static let defaultLimit = 10
+    public static let defaultMaxAge: TimeInterval = 7 * 24 * 60 * 60
+
+    /// Returns done tasks completed within `maxAge` of `now`, newest first, capped at `limit`.
+    public static func select(
+        from tasks: [ClaudioTask],
+        now: Date = .now,
+        limit: Int = defaultLimit,
+        maxAge: TimeInterval = defaultMaxAge
+    ) -> [ClaudioTask] {
+        guard limit > 0 else { return [] }
+        let cutoff = now.addingTimeInterval(-maxAge)
+        return tasks
+            .filter { task in
+                guard task.status == "done", let completedAt = task.completedAt else { return false }
+                return completedAt >= cutoff
+            }
+            .sorted { lhs, rhs in
+                let lDate = lhs.completedAt ?? .distantPast
+                let rDate = rhs.completedAt ?? .distantPast
+                if lDate != rDate { return lDate > rDate }
+                return lhs.id > rhs.id
+            }
+            .prefix(limit)
+            .map { $0 }
+    }
+}
+
 /// Where a tap or a push notification lands in the Inbox tab's navigation stack.
 public enum InboxRoute: Hashable, Sendable {
     case task(Int64)
+    case taskDetail(Int64)
     case question(Question)
 
     /// The path that opens a question: through its task's screen when it has a task.
