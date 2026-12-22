@@ -90,3 +90,94 @@ import ClaudioCore
     #expect(!ModelSettingsEdit.isMissingEndpoint(statusCode: 500))
     #expect(!ModelSettingsEdit.isMissingEndpoint(statusCode: 422))
 }
+
+@Test func availableModelsDecodeFullServerJSON() throws {
+    let json = """
+    {
+      "claude": ["fable", "opus", "sonnet"],
+      "agy": ["gemini-4-neon-high", "claude-sonnet-5-5-high"],
+      "efforts": {
+        "claude": ["low", "medium", "high", "xhigh", "max"],
+        "agy": ["none", "low", "medium", "high", "xhigh", "max"]
+      },
+      "sources": {
+        "claude": "claude --help aliases + fallback aliases",
+        "agy": "agy models"
+      },
+      "fetched_at": "2026-12-22T17:42:44Z",
+      "model_warning": {
+        "agent": "agy",
+        "model": "gemini-3-pro",
+        "fallback": "gemini-4-neon-low",
+        "task_id": 8,
+        "message": "agy does not offer model \\"gemini-3-pro\\". Task #8 launched with gemini-4-neon-low instead.",
+        "at": "2026-12-22T17:45:00Z"
+      }
+    }
+    """
+    let a = try JSON.decoder.decode(AvailableModels.self, from: Data(json.utf8))
+    #expect(a.claude == ["fable", "opus", "sonnet"])
+    #expect(a.agy == ["gemini-4-neon-high", "claude-sonnet-5-5-high"])
+    #expect(a.efforts.claude == ["low", "medium", "high", "xhigh", "max"])
+    #expect(a.efforts.agy == ["none", "low", "medium", "high", "xhigh", "max"])
+    #expect(a.sources == ["claude": "claude --help aliases + fallback aliases", "agy": "agy models"])
+    #expect(a.fetchedAt != nil)
+    let w = try #require(a.modelWarning)
+    #expect(w.agent == "agy")
+    #expect(w.model == "gemini-3-pro")
+    #expect(w.fallback == "gemini-4-neon-low")
+    #expect(w.taskId == 8)
+    #expect(a.warningText == #"agy does not offer model "gemini-3-pro". Task #8 launched with gemini-4-neon-low instead."#)
+}
+
+@Test func availableModelsDecodeEmptyAndNullFields() throws {
+    let json = """
+    {"claude":[],"agy":[],"efforts":{"claude":[],"agy":[]},"fetched_at":null,"model_warning":null}
+    """
+    let a = try JSON.decoder.decode(AvailableModels.self, from: Data(json.utf8))
+    #expect(a == AvailableModels())
+    #expect(a.warningText == nil)
+}
+
+@Test func modelPickerOptionsIncludeDefaultAndStaleValue() {
+    let opts = ModelPicker.modelOptions(available: ["opus", "sonnet", "opus"], current: "")
+    #expect(opts == [
+        ModelPickerOption(value: "", label: "Default (runner)"),
+        ModelPickerOption(value: "opus", label: "opus"),
+        ModelPickerOption(value: "sonnet", label: "sonnet"),
+    ])
+
+    let withStale = ModelPicker.modelOptions(available: ["opus", "sonnet"], current: "claude-old-1")
+    #expect(withStale == [
+        ModelPickerOption(value: "", label: "Default (runner)"),
+        ModelPickerOption(value: "opus", label: "opus"),
+        ModelPickerOption(value: "sonnet", label: "sonnet"),
+        ModelPickerOption(value: "claude-old-1", label: "claude-old-1 (no longer available)", isStale: true),
+    ])
+}
+
+@Test func effortPickerOptionsUseAgentListAndFallback() {
+    let claudeOpts = ModelPicker.effortOptions(available: ["low", "high"], current: "high")
+    #expect(claudeOpts == [
+        ModelPickerOption(value: "", label: "Default"),
+        ModelPickerOption(value: "low", label: "low"),
+        ModelPickerOption(value: "high", label: "high"),
+    ])
+
+    let fallbackOpts = ModelPicker.effortOptions(available: [], current: "weird")
+    #expect(fallbackOpts.first == ModelPickerOption(value: "", label: "Default"))
+    #expect(fallbackOpts.contains(ModelPickerOption(value: "xhigh", label: "xhigh")))
+    #expect(fallbackOpts.last == ModelPickerOption(value: "weird", label: "weird (no longer available)", isStale: true))
+}
+
+@Test func modelWarningDisplayTextFallsBackWhenMessageIsBlank() {
+    let w = ModelWarning(
+        agent: "agy",
+        model: "gemini-3-pro",
+        fallback: "",
+        taskId: 12,
+        message: "   ",
+        at: Date(timeIntervalSince1970: 0)
+    )
+    #expect(w.displayText == #"agy rejected model "gemini-3-pro". Task #12 launched with the agent's default instead; pick another model in Settings."#)
+}

@@ -33,4 +33,5 @@ import ClaudioCore
 @Test func modelSettingsRoute() throws {
     let base = try #require(URL(string: "http://192.168.1.1:4610"))
     #expect(APIRoutes.modelSettings(base).absoluteString == "http://192.168.1.1:4610/api/settings/models")
+    #expect(APIRoutes.availableModels(base).absoluteString == "http://192.168.1.1:4610/api/settings/models/available")
 }

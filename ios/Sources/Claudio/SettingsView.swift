@@ -135,6 +135,7 @@ private struct ModelsSection: View {
     @State private var load = Load.loading
     @State private var original = ModelSettings()
     @State private var edited = ModelSettings()
+    @State private var available: AvailableModels?
     @State private var saving = false
     @State private var message: String?
     @State private var saveError: String?
@@ -162,23 +163,28 @@ private struct ModelsSection: View {
     }
 
     @ViewBuilder private var fields: some View {
+        if let warning = available?.warningText {
+            Label(warning, systemImage: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(.red)
+        }
         Group {
             Text("Plan").font(.subheadline.weight(.semibold))
-            modelField("Claude model", text: $edited.planModel)
-            effortPicker("Claude effort", selection: $edited.planEffort)
-            modelField("agy model", text: $edited.agyPlanModel)
-            effortPicker("agy effort", selection: $edited.agyPlanEffort)
+            modelControl("Claude model", text: $edited.planModel, available: available?.claude ?? [])
+            effortPicker("Claude effort", selection: $edited.planEffort, available: available?.efforts.claude ?? [])
+            modelControl("agy model", text: $edited.agyPlanModel, available: available?.agy ?? [])
+            effortPicker("agy effort", selection: $edited.agyPlanEffort, available: available?.efforts.agy ?? [])
         }
         Group {
             Text("Execute").font(.subheadline.weight(.semibold))
-            modelField("Claude model", text: $edited.executeModel)
-            effortPicker("Claude effort", selection: $edited.executeEffort)
-            modelField("agy model", text: $edited.agyExecuteModel)
-            effortPicker("agy effort", selection: $edited.agyExecuteEffort)
+            modelControl("Claude model", text: $edited.executeModel, available: available?.claude ?? [])
+            effortPicker("Claude effort", selection: $edited.executeEffort, available: available?.efforts.claude ?? [])
+            modelControl("agy model", text: $edited.agyExecuteModel, available: available?.agy ?? [])
+            effortPicker("agy effort", selection: $edited.agyExecuteEffort, available: available?.efforts.agy ?? [])
         }
         Group {
             Text("Other tasks").font(.subheadline.weight(.semibold))
-            modelField("agy default model", text: $edited.agyTaskModel)
+            modelControl("agy default model", text: $edited.agyTaskModel, available: available?.agy ?? [])
         }
         Button(saving ? "Saving…" : "Save") { Task { await save() } }
             .disabled(saving || edited == original)
@@ -190,23 +196,32 @@ private struct ModelsSection: View {
         }
     }
 
-    private func modelField(_ label: String, text: Binding<String>) -> some View {
-        LabeledContent(label) {
-            TextField("Default", text: text)
-                .multilineTextAlignment(.trailing)
-                .autocorrectionDisabled()
-                #if os(iOS)
-                .textInputAutocapitalization(.never)
-                #endif
+    @ViewBuilder
+    private func modelControl(_ label: String, text: Binding<String>, available: [String]) -> some View {
+        if available.isEmpty {
+            LabeledContent(label) {
+                TextField(ModelPicker.defaultModelLabel, text: text)
+                    .multilineTextAlignment(.trailing)
+                    .autocorrectionDisabled()
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    #endif
+            }
+        } else {
+            let options = ModelPicker.modelOptions(available: available, current: text.wrappedValue)
+            Picker(label, selection: text) {
+                ForEach(options) { option in
+                    Text(option.label).tag(option.value)
+                }
+            }
         }
     }
 
-    private func effortPicker(_ label: String, selection: Binding<String>) -> some View {
-        Picker(label, selection: selection) {
-            ForEach(ModelEffort.all, id: \.self) { Text(ModelEffort.label($0)).tag($0) }
-            // A value the server stored that this build doesn't know, so the picker can show it.
-            if !ModelEffort.isValid(selection.wrappedValue) {
-                Text(selection.wrappedValue).tag(selection.wrappedValue)
+    private func effortPicker(_ label: String, selection: Binding<String>, available: [String]) -> some View {
+        let options = ModelPicker.effortOptions(available: available, current: selection.wrappedValue)
+        return Picker(label, selection: selection) {
+            ForEach(options) { option in
+                Text(option.label).tag(option.value)
             }
         }
     }
@@ -220,6 +235,7 @@ private struct ModelsSection: View {
                 load = .unsupported
                 return
             }
+            available = try? await store.availableModels()
             original = settings
             edited = settings
             load = .loaded
@@ -249,6 +265,9 @@ private struct ModelsSection: View {
             let saved = try await store.updateModelSettings(update)
             original = saved
             edited = saved
+            if let refreshed = try? await store.availableModels() {
+                available = refreshed
+            }
             message = "Saved. The next launched task uses these."
         } catch {
             saveError = "Couldn't save: \(error.localizedDescription)"

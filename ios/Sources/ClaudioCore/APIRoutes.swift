@@ -54,4 +54,10 @@ public enum APIRoutes {
     public static func modelSettings(_ base: URL) -> URL {
         base.appending(path: "api/settings/models")
     }
+
+    /// GET: the AvailableModels the runner discovered from the agent CLIs, plus any
+    /// discontinued-model warning.
+    public static func availableModels(_ base: URL) -> URL {
+        modelSettings(base).appending(path: "available")
+    }
 }

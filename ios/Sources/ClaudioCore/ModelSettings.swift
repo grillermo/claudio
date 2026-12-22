@@ -113,3 +113,184 @@ public enum ModelSettingsEdit {
         statusCode == 404 || statusCode == 405
     }
 }
+
+/// The --effort levels each agent CLI accepts (internal/model AgentEfforts).
+public struct AgentEfforts: Codable, Equatable, Sendable {
+    public var claude: [String]
+    public var agy: [String]
+
+    public init(claude: [String] = [], agy: [String] = []) {
+        self.claude = claude
+        self.agy = agy
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case claude, agy
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        claude = try c.decodeIfPresent([String].self, forKey: .claude) ?? []
+        agy = try c.decodeIfPresent([String].self, forKey: .agy) ?? []
+    }
+}
+
+/// A configured model that an agent rejected (internal/model ModelWarning).
+public struct ModelWarning: Codable, Equatable, Sendable {
+    public var agent: String
+    public var model: String
+    public var fallback: String
+    public var taskId: Int64?
+    public var message: String
+    public var at: Date
+
+    public init(
+        agent: String,
+        model: String,
+        fallback: String = "",
+        taskId: Int64? = nil,
+        message: String,
+        at: Date
+    ) {
+        self.agent = agent
+        self.model = model
+        self.fallback = fallback
+        self.taskId = taskId
+        self.message = message
+        self.at = at
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case agent, model, fallback, taskId, message, at
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        agent = try c.decode(String.self, forKey: .agent)
+        model = try c.decode(String.self, forKey: .model)
+        fallback = try c.decodeIfPresent(String.self, forKey: .fallback) ?? ""
+        taskId = try c.decodeIfPresent(Int64.self, forKey: .taskId)
+        message = try c.decodeIfPresent(String.self, forKey: .message) ?? ""
+        at = try c.decode(Date.self, forKey: .at)
+    }
+
+    /// Human-readable warning text for Settings > Models.
+    public var displayText: String {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            return trimmed
+        }
+        let target = fallback.isEmpty ? "the agent's default" : fallback
+        if let taskId, taskId > 0 {
+            return "\(agent) rejected model \"\(model)\". Task #\(taskId) launched with \(target) instead; pick another model in Settings."
+        }
+        return "\(agent) rejected model \"\(model)\". Launched with \(target) instead; pick another model in Settings."
+    }
+}
+
+/// The model ids and effort levels each agent CLI reports on the runner machine
+/// (GET /api/settings/models/available, internal/model AvailableModels).
+public struct AvailableModels: Codable, Equatable, Sendable {
+    public var claude: [String]
+    public var agy: [String]
+    public var efforts: AgentEfforts
+    public var sources: [String: String]
+    public var fetchedAt: Date?
+    public var modelWarning: ModelWarning?
+
+    public init(
+        claude: [String] = [],
+        agy: [String] = [],
+        efforts: AgentEfforts = AgentEfforts(),
+        sources: [String: String] = [:],
+        fetchedAt: Date? = nil,
+        modelWarning: ModelWarning? = nil
+    ) {
+        self.claude = claude
+        self.agy = agy
+        self.efforts = efforts
+        self.sources = sources
+        self.fetchedAt = fetchedAt
+        self.modelWarning = modelWarning
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case claude, agy, efforts, sources, fetchedAt, modelWarning
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        claude = try c.decodeIfPresent([String].self, forKey: .claude) ?? []
+        agy = try c.decodeIfPresent([String].self, forKey: .agy) ?? []
+        efforts = try c.decodeIfPresent(AgentEfforts.self, forKey: .efforts) ?? AgentEfforts()
+        sources = try c.decodeIfPresent([String: String].self, forKey: .sources) ?? [:]
+        fetchedAt = try c.decodeIfPresent(Date.self, forKey: .fetchedAt)
+        modelWarning = try c.decodeIfPresent(ModelWarning.self, forKey: .modelWarning)
+    }
+
+    /// Warning text to show in Settings > Models when the server recorded a rejected model.
+    public var warningText: String? {
+        modelWarning?.displayText
+    }
+}
+
+/// One choice in a model or effort picker.
+public struct ModelPickerOption: Equatable, Hashable, Sendable, Identifiable {
+    public var value: String
+    public var label: String
+    public var isStale: Bool
+
+    public var id: String { value }
+
+    public init(value: String, label: String, isStale: Bool = false) {
+        self.value = value
+        self.label = label
+        self.isStale = isStale
+    }
+}
+
+/// Pure helpers for building model and effort picker options in Settings > Models.
+public enum ModelPicker {
+    public static let defaultModelLabel = "Default (runner)"
+    public static let staleSuffix = "no longer available"
+
+    /// Builds picker options for a model field: the empty default option, every non-empty
+    /// model in `available` (deduplicated, preserving order), plus the currently configured
+    /// value marked "no longer available" when it is not in `available`.
+    public static func modelOptions(available: [String], current: String) -> [ModelPickerOption] {
+        var options = [ModelPickerOption(value: "", label: defaultModelLabel)]
+        var seen: Set<String> = [""]
+        for model in available where !model.isEmpty && seen.insert(model).inserted {
+            options.append(ModelPickerOption(value: model, label: model))
+        }
+        let trimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty && !seen.contains(trimmed) {
+            options.append(ModelPickerOption(
+                value: current,
+                label: "\(trimmed) (\(staleSuffix))",
+                isStale: true
+            ))
+        }
+        return options
+    }
+
+    /// Builds picker options for an effort field using the agent's available efforts,
+    /// falling back to `ModelEffort.all` when the agent list is empty.
+    public static func effortOptions(available: [String], current: String) -> [ModelPickerOption] {
+        let levels = available.isEmpty ? ModelEffort.all.filter { !$0.isEmpty } : available
+        var options = [ModelPickerOption(value: "", label: ModelEffort.label(""))]
+        var seen: Set<String> = [""]
+        for level in levels where !level.isEmpty && seen.insert(level).inserted {
+            options.append(ModelPickerOption(value: level, label: ModelEffort.label(level)))
+        }
+        let trimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty && !seen.contains(trimmed) {
+            options.append(ModelPickerOption(
+                value: current,
+                label: "\(trimmed) (\(staleSuffix))",
+                isStale: true
+            ))
+        }
+        return options
+    }
+}
