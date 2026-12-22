@@ -26,32 +26,37 @@ public struct InboxTaskGroup: Identifiable, Hashable, Sendable {
     public var app: String { task?.app ?? questions.first?.app ?? "" }
 }
 
-/// The Next segment's sections: tasks with open questions, questions with no task, running
-/// (and completing) tasks, then draft tasks (not yet approved or queued) that have no open
-/// question.
+/// The Next segment's sections: tasks that need review (stuck: a merge conflict, a failed
+/// check, a task that could not start), tasks with open questions, questions with no task,
+/// running (and completing) tasks, then draft tasks (not yet approved or queued) that have no
+/// open question.
 public struct InboxSections: Hashable, Sendable {
+    public var needsReview: [ClaudioTask]
     public var taskGroups: [InboxTaskGroup]
     public var taskless: [Question]
     public var running: [ClaudioTask]
     public var drafts: [ClaudioTask]
 
     public init(
+        needsReview: [ClaudioTask] = [],
         taskGroups: [InboxTaskGroup],
         taskless: [Question],
         running: [ClaudioTask] = [],
         drafts: [ClaudioTask] = []
     ) {
+        self.needsReview = needsReview
         self.taskGroups = taskGroups
         self.taskless = taskless
         self.running = running
         self.drafts = drafts
     }
 
-    public var isEmpty: Bool { taskGroups.isEmpty && taskless.isEmpty && running.isEmpty && drafts.isEmpty }
+    public var isEmpty: Bool { needsReview.isEmpty && taskGroups.isEmpty && taskless.isEmpty && running.isEmpty && drafts.isEmpty }
 
     /// Groups the open questions by task_id. Answered questions are dropped, so a task with
     /// no open question gets no group. Groups are ordered by their oldest open question, and
-    /// questions inside each group and in the taskless list by id. Running (and completing)
+    /// questions inside each group and in the taskless list by id. Tasks that need review and
+    /// have no open question come first (picked by NextReviewTasks.select). Running (and completing)
     /// tasks without an open question follow (picked by NextRunningTasks.select), then draft
     /// tasks without an open question (picked by NextDraftTasks.select).
     public static func group(open: [Question], tasks: [ClaudioTask]) -> InboxSections {
@@ -71,11 +76,27 @@ public struct InboxSections: Hashable, Sendable {
         .sorted { ($0.questions.first?.id ?? 0) < ($1.questions.first?.id ?? 0) }
         let groupedTaskIds = Set(groups.map(\.taskId))
         return InboxSections(
+            needsReview: NextReviewTasks.select(from: tasks, excluding: groupedTaskIds),
             taskGroups: groups,
             taskless: taskless.sorted { $0.id < $1.id },
             running: NextRunningTasks.select(from: tasks, excluding: groupedTaskIds),
             drafts: NextDraftTasks.select(from: tasks, excluding: groupedTaskIds)
         )
+    }
+}
+
+/// Selects the tasks listed in the Next segment's Needs review section, at the top of the list.
+public enum NextReviewTasks {
+    /// Returns tasks whose status is "needs_review", deduped by id, excluding any id in
+    /// `excluding` (tasks already listed under their open questions), oldest first, by id on ties.
+    public static func select(from tasks: [ClaudioTask], excluding: Set<Int64> = []) -> [ClaudioTask] {
+        var seen = Set<Int64>()
+        return tasks
+            .filter { $0.status == "needs_review" && !excluding.contains($0.id) && seen.insert($0.id).inserted }
+            .sorted { lhs, rhs in
+                if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
+                return lhs.id < rhs.id
+            }
     }
 }
 
@@ -180,8 +201,8 @@ public enum AppTab: Hashable, Sendable, CaseIterable {
     }
 }
 
-/// The Inbox screen's two soft tabs: what needs you next (open questions grouped by task,
-/// running tasks, and draft tasks) and answered questions.
+/// The Inbox screen's two soft tabs: what needs you next (tasks that need review, open
+/// questions grouped by task, running tasks, and draft tasks) and answered questions.
 public enum InboxSegment: String, CaseIterable, Hashable, Sendable, Identifiable {
     case next
     case answered

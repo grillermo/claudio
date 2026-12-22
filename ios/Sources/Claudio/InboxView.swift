@@ -168,14 +168,23 @@ struct QuestionList: View {
     }
 }
 
-/// The Next segment: tasks with open questions, open questions with no task, running tasks,
-/// then draft tasks.
+/// The Next segment: tasks that need review, tasks with open questions, open questions with
+/// no task, running tasks, then draft tasks.
 struct OpenInboxList: View {
     var sections: InboxSections
     @Environment(InboxStore.self) private var store
 
     var body: some View {
         List {
+            if !sections.needsReview.isEmpty {
+                Section("Needs review") {
+                    ForEach(sections.needsReview) { task in
+                        NavigationLink(value: InboxRoute.taskDetail(task.id)) {
+                            RunningTaskRow(task: task, projectTitle: store.projectTitle(for: task))
+                        }
+                    }
+                }
+            }
             if !sections.taskGroups.isEmpty {
                 Section("Tasks") {
                     ForEach(sections.taskGroups) { group in
@@ -424,7 +433,7 @@ struct TaskGroupRow: View {
     }
 }
 
-/// A running or completing task in the Next segment: its title, subtitle, app, status pill,
+/// A running, completing or needs-review task in the Next segment: its title, subtitle, app, status pill,
 /// and tmux session name so it can be resumed.
 struct RunningTaskRow: View {
     var task: ClaudioTask
