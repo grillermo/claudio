@@ -6,6 +6,7 @@ require (
 	github.com/coder/websocket v1.8.17
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/sideshow/apns2 v0.25.0
+	github.com/yuin/goldmark v1.8.8
 	modernc.org/sqlite v1.64.0
 )
 
