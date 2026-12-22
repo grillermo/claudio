@@ -34,6 +34,9 @@ struct VoiceTaskSheet: View {
     @State private var text = ""
     @State private var apps: [String] = []
     @State private var filter = ""
+    /// The App dropdown is open, and what its filter field holds.
+    @State private var appPickerOpen = false
+    @State private var appQuery = ""
     @State private var lastApp: String?
     /// The app the task goes to; nil lets Send ask the picker.
     @State private var selectedApp: String?
@@ -157,28 +160,81 @@ struct VoiceTaskSheet: View {
                 ProgressView().controlSize(.small)
             }
             Spacer()
-            Menu {
-                Button {
-                    chooseApp(nil)
-                } label: {
-                    if selectedApp == nil { Label("Automatic", systemImage: "checkmark") } else { Text("Automatic") }
-                }
-                Divider()
-                ForEach(VoiceAppAutoPick.menuApps(folders: apps, selected: selectedApp), id: \.self) { app in
-                    Button {
-                        chooseApp(app)
-                    } label: {
-                        if app == selectedApp { Label(app, systemImage: "checkmark") } else { Text(app) }
-                    }
-                }
+            Button {
+                appPickerOpen = true
             } label: {
                 HStack(spacing: 4) {
                     Text(selectedApp ?? "Automatic").lineLimit(1)
                     Image(systemName: "chevron.up.chevron.down").font(.caption)
                 }
             }
+            .popover(isPresented: $appPickerOpen, arrowEdge: .top) {
+                appPicker.presentationCompactAdaptation(.popover)
+            }
+            .onChange(of: appPickerOpen) { _, open in
+                if !open { appQuery = "" }
+            }
             .disabled(isBusy)
         }
+    }
+
+    /// The dropdown's open state: a filter field over Automatic and the app folders. The field
+    /// is not focused on open, so the editor keeps the keyboard and dictation keeps going.
+    private var appPicker: some View {
+        let shown = VoiceAppAutoPick.filteredApps(
+            VoiceAppAutoPick.menuApps(folders: apps, selected: selectedApp), query: appQuery)
+        let showsAutomatic = VoiceAppAutoPick.showsAutomatic(query: appQuery)
+        return VStack(alignment: .leading, spacing: 0) {
+            TextField("Filter apps", text: $appQuery)
+                .textFieldStyle(.roundedBorder)
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
+                .padding(10)
+            Divider()
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if showsAutomatic {
+                        appPickerRow("Automatic", checked: selectedApp == nil) { pickFromDropdown(nil) }
+                        if !shown.isEmpty { Divider() }
+                    }
+                    ForEach(shown, id: \.self) { app in
+                        appPickerRow(app, checked: app == selectedApp) { pickFromDropdown(app) }
+                    }
+                    if shown.isEmpty && !showsAutomatic {
+                        Text("No matching apps")
+                            .foregroundStyle(.secondary)
+                            .padding(12)
+                    }
+                }
+            }
+            .frame(maxHeight: 320)
+        }
+        .frame(minWidth: 240, idealWidth: 280)
+    }
+
+    private func appPickerRow(_ title: String, checked: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Image(systemName: "checkmark")
+                    .opacity(checked ? 1 : 0)
+                    .foregroundStyle(Color.accentColor)
+                Text(title).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// A row tapped in the dropdown: close it, clear the filter, then choose as before.
+    private func pickFromDropdown(_ app: String?) {
+        appPickerOpen = false
+        appQuery = ""
+        chooseApp(app)
     }
 
     /// A choice made in the dropdown: an app is kept whatever the text says next; Automatic

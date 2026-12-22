@@ -297,6 +297,19 @@ public enum VoiceAppAutoPick {
         guard let selected, !selected.isEmpty, !folders.contains(selected) else { return folders }
         return [selected] + folders
     }
+
+    /// The dropdown's entries that match its filter field: a case-insensitive substring match
+    /// on the trimmed query, in the original order; an empty query keeps them all.
+    public static func filteredApps(_ apps: [String], query: String) -> [String] {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return apps }
+        return apps.filter { $0.range(of: query, options: .caseInsensitive) != nil }
+    }
+
+    /// Whether the dropdown's "Automatic" entry still shows under the filter.
+    public static func showsAutomatic(query: String) -> Bool {
+        !filteredApps(["Automatic"], query: query).isEmpty
+    }
 }
 
 /// Pause and Resume in the voice New Task sheet. Pause stops the microphone and the live stream
