@@ -3,6 +3,7 @@
 The code is a Swift package (`Package.swift`):
 
 - `Sources/ClaudioCore`: models, answer rules, and quick-action URL mapping, plain Foundation.
+  - `Review.swift`: async document review wire models and the Inbox rules; the review screen itself is the server's `/r/{id}` page in `ReviewWebView`.
 - `Sources/Claudio`: the SwiftUI app, `@main` included.
 
 ## Build and test
