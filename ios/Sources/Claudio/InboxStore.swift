@@ -239,6 +239,11 @@ final class InboxStore {
         try await client.modelSettings()
     }
 
+    /// Settings' Models section: nil when the server has no available-models endpoint.
+    func availableModels() async throws -> AvailableModels? {
+        try await client.availableModels()
+    }
+
     func updateModelSettings(_ update: ModelSettingsUpdate) async throws -> ModelSettings {
         try await client.updateModelSettings(update)
     }

@@ -160,6 +160,17 @@ struct APIClient: Sendable {
         return try JSON.decoder.decode(ModelSettings.self, from: data)
     }
 
+    /// Available models and efforts discovered from the agent CLIs, or nil when the server
+    /// does not expose the endpoint yet.
+    func availableModels() async throws -> AvailableModels? {
+        let (data, response) = try await URLSession.shared.data(from: APIRoutes.availableModels(baseURL))
+        if let http = response as? HTTPURLResponse, ModelSettingsEdit.isMissingEndpoint(statusCode: http.statusCode) {
+            return nil
+        }
+        try check(response, data)
+        return try JSON.decoder.decode(AvailableModels.self, from: data)
+    }
+
     /// Saves the keys the update sets; the server answers the full settings.
     func updateModelSettings(_ update: ModelSettingsUpdate) async throws -> ModelSettings {
         var req = URLRequest(url: APIRoutes.modelSettings(baseURL))
