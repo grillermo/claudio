@@ -646,11 +646,12 @@ func (s *Store) ClaimTask(id int64, req model.ClaimRequest) (model.Task, error) 
 }
 
 // CompleteTask marks a running (or needs_review) task as completing with an optional handoff summary.
+// An empty summary keeps the one already stored, so retrying a failed merge does not erase it.
 func (s *Store) CompleteTask(id int64, summary string) (model.Task, error) {
 	if _, err := s.GetTask(id); err != nil {
 		return model.Task{}, err
 	}
-	_, err := s.db.Exec(`UPDATE tasks SET status='completing', summary=? WHERE id=? AND status IN ('running','needs_review')`,
+	_, err := s.db.Exec(`UPDATE tasks SET status='completing', summary=COALESCE(NULLIF(?, ''), summary) WHERE id=? AND status IN ('running','needs_review')`,
 		strings.TrimSpace(summary), id)
 	if err != nil {
 		return model.Task{}, err

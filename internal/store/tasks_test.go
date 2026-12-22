@@ -496,3 +496,23 @@ func TestDeleteTaskQueuesSessionKillOnlyForLiveSessions(t *testing.T) {
 		t.Fatalf("want the kill taken once, got %+v, %v", k, err)
 	}
 }
+
+// Retrying the merge of a needs_review task with no summary (`claudio done 89`) must keep the
+// handoff summary the agent left: downstream tasks read it.
+func TestRecompleteWithoutSummaryKeepsTheSummary(t *testing.T) {
+	s, _ := newStore(t)
+	task, _ := s.CreateTask(model.CreateTaskRequest{App: "claudio", Title: "Spec", Prompt: "go"})
+	queued := model.TaskStatusQueued
+	s.UpdateTask(task.ID, model.UpdateTaskRequest{Status: &queued})
+	s.ClaimTask(task.ID, model.ClaimRequest{RunnerMachine: "pc"})
+	s.CompleteTask(task.ID, "spec at docs/x.md; open questions: 1, 2")
+	s.MarkMerged(task.ID, model.MergedRequest{OK: false, Error: "main repo has uncommitted changes"})
+
+	recomp, err := s.CompleteTask(task.ID, "  ")
+	if err != nil || recomp.Status != model.TaskStatusCompleting {
+		t.Fatalf("re-complete failed: %+v, %v", recomp, err)
+	}
+	if recomp.Summary != "spec at docs/x.md; open questions: 1, 2" {
+		t.Fatalf("summary = %q, want the original kept", recomp.Summary)
+	}
+}
