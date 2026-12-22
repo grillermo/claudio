@@ -202,3 +202,40 @@ func TestOpenCount(t *testing.T) {
 		t.Fatalf("want 1, got %d (%v)", n, err)
 	}
 }
+
+func TestDeleteQuestionRefusesOpenAndRemovesAnsweredWithItsEdges(t *testing.T) {
+	s, _ := newStore(t)
+	qs, _, err := s.Ask(ask("s1", "Which color?"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := qs[0].ID
+	task, _ := s.CreateTask(model.CreateTaskRequest{App: "claudio", Title: "T", Prompt: "p"})
+	if _, err := s.AddDependency(task.ID, model.AddDependencyRequest{DepKind: "question", DepID: id}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.DeleteQuestion(id); !errors.Is(err, ErrQuestionOpen) {
+		t.Fatalf("open question: want ErrQuestionOpen, got %v", err)
+	}
+	if got, _ := s.Get([]int64{id}); len(got) != 1 {
+		t.Fatalf("open question must survive a refused delete")
+	}
+
+	if _, err := s.Answer(id, model.Answer{Selected: []string{"Red"}, Source: "app"}); err != nil {
+		t.Fatal(err)
+	}
+	deleted, err := s.DeleteQuestion(id)
+	if err != nil || deleted.ID != id {
+		t.Fatalf("DeleteQuestion: %+v, %v", deleted, err)
+	}
+	if got, _ := s.Get([]int64{id}); len(got) != 0 {
+		t.Fatalf("question still stored: %+v", got)
+	}
+	if edges, _ := s.edgesOf(task.ID); len(edges) != 0 {
+		t.Fatalf("edges waiting on the question must go too, got %+v", edges)
+	}
+	if _, err := s.DeleteQuestion(id); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("second delete: want ErrNotFound, got %v", err)
+	}
+}

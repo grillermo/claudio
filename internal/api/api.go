@@ -53,6 +53,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/questions", s.ask)
 	mux.HandleFunc("GET /api/questions", s.list)
 	mux.HandleFunc("POST /api/questions/{id}/answer", s.answer)
+	mux.HandleFunc("DELETE /api/questions/{id}", s.deleteQuestion)
 	mux.HandleFunc("POST /api/devices", s.registerDevice)
 	mux.HandleFunc("DELETE /api/devices/{token}", s.deleteDevice)
 	mux.HandleFunc("GET /api/apps", s.listApps)
@@ -210,6 +211,28 @@ func (s *Server) answer(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		writeJSON(w, 200, q)
+	}
+}
+
+// deleteQuestion: DELETE /api/questions/{id} removes an answered question. An open one gets 409
+// (and the question), since its session may still be waiting on it.
+func (s *Server) deleteQuestion(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, 400, "bad id")
+		return
+	}
+	q, err := s.Store.DeleteQuestion(id)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeErr(w, 404, err.Error())
+	case errors.Is(err, store.ErrQuestionOpen):
+		writeErr(w, 409, err.Error())
+	case err != nil:
+		writeErr(w, 500, err.Error())
+	default:
+		s.Hub.Publish(model.Event{Type: "question.deleted", Question: &q})
+		w.WriteHeader(204)
 	}
 }
 

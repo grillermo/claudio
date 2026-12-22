@@ -78,6 +78,14 @@ struct APIClient: Sendable {
         try await sendJSON(method: "PATCH", path: "api/tasks/\(id)", body: body)
     }
 
+    /// Deletes an answered question; the server answers 409 for an open one.
+    func deleteQuestion(_ id: Int64) async throws {
+        var req = URLRequest(url: APIRoutes.question(baseURL, id: id))
+        req.httpMethod = "DELETE"
+        let (data, response) = try await URLSession.shared.data(for: req)
+        try check(response, data)
+    }
+
     func deleteTask(_ id: Int64) async throws {
         var req = URLRequest(url: baseURL.appending(path: "api/tasks/\(id)"))
         req.httpMethod = "DELETE"

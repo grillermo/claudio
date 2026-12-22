@@ -19,6 +19,10 @@ import (
 // ErrAlreadyAnswered is returned by Answer when the question already has an answer.
 var ErrAlreadyAnswered = errors.New("question already answered")
 
+// ErrQuestionOpen is returned when deleting a question that is still open: its session may be
+// waiting on it, and a deleted card would never be answered.
+var ErrQuestionOpen = errors.New("question is still open; answer it before deleting")
+
 // ErrNotFound is returned when a question, task, dependency or project id does not exist.
 var ErrNotFound = errors.New("not found")
 
@@ -224,6 +228,36 @@ func (s *Store) Answer(id int64, a model.Answer) (model.Question, error) {
 	}
 	if n == 0 {
 		return qs[0], ErrAlreadyAnswered
+	}
+	return qs[0], nil
+}
+
+// DeleteQuestion removes an answered question and any dependency edges that wait on it, and
+// returns it as it was. Open questions are refused with ErrQuestionOpen.
+func (s *Store) DeleteQuestion(id int64) (model.Question, error) {
+	qs, err := s.Get([]int64{id})
+	if err != nil {
+		return model.Question{}, err
+	}
+	if len(qs) == 0 {
+		return model.Question{}, ErrNotFound
+	}
+	if qs[0].Status == model.StatusOpen {
+		return qs[0], ErrQuestionOpen
+	}
+	tx, err := s.begin()
+	if err != nil {
+		return model.Question{}, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM task_dependencies WHERE dep_kind='question' AND dep_id=?`, id); err != nil {
+		return model.Question{}, err
+	}
+	if _, err := tx.Exec(`DELETE FROM questions WHERE id=? AND status!='open'`, id); err != nil {
+		return model.Question{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return model.Question{}, err
 	}
 	return qs[0], nil
 }
