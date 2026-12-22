@@ -20,7 +20,7 @@ struct TaskDetailsView: View {
     var app: String? = nil
     /// "Show in app graph": opens the task's app graph with its node in view.
     var onShowInGraph: (GraphFocusTarget) -> Void = { _ in }
-    /// Gets the follow-up task created from a done task, once the follow-up sheet has closed.
+    /// Gets the follow-up or fix task created from this one, once its New Task sheet has closed.
     var onFollowUpCreated: (ClaudioTask) -> Void = { _ in }
     /// Called after the task was deleted and this screen dismissed itself.
     var onDelete: (Int64) -> Void = { _ in }
@@ -122,6 +122,7 @@ struct TaskDetailsView: View {
             if layout.showsRuntime {
                 runtimeSection(for: task, layout: layout)
             }
+            FixProblemButton(task: task, onCreated: onFollowUpCreated)
             actionsSection(for: task, actions: layout.actions)
             dependenciesSection(for: task, showsDependsOn: layout.showsDependsOn)
             if layout.showsShowInGraph, let target = GraphFocusTarget(task: task) {

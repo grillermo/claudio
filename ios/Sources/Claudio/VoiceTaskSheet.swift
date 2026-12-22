@@ -8,13 +8,18 @@ import SwiftUI
 /// "project" or "app", until the user chooses one by hand; with no app selected, Send asks the
 /// server (or which app, when it can't tell).
 struct VoiceTaskSheet: View {
-    var followUpTo: ClaudioTask?
+    /// The task this one follows up or fixes; nil for a plain New Task.
+    var origin: NewTaskOrigin?
     var onCreated: (ClaudioTask) -> Void
 
     init(followUpTo: ClaudioTask? = nil, onCreated: @escaping (ClaudioTask) -> Void) {
-        self.followUpTo = followUpTo
+        self.init(origin: followUpTo.map(NewTaskOrigin.followUp), onCreated: onCreated)
+    }
+
+    init(origin: NewTaskOrigin?, onCreated: @escaping (ClaudioTask) -> Void) {
+        self.origin = origin
         self.onCreated = onCreated
-        let preselected = VoiceAppAutoPick.normalizedApp(followUpTo?.app)
+        let preselected = origin?.preselectedApp
         _selectedApp = State(initialValue: preselected)
         _autoPick = State(initialValue: VoiceAppAutoPick.State(preselectedApp: preselected))
     }
@@ -69,7 +74,7 @@ struct VoiceTaskSheet: View {
             }
             .padding()
             .background { commandReturnShortcut }
-            .navigationTitle(followUpTo == nil ? "New Task" : "Follow-up Task")
+            .navigationTitle(origin?.sheetTitle ?? "New Task")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -289,7 +294,7 @@ struct VoiceTaskSheet: View {
             selectedApp = VoiceAppAutoPick.initialApp(
                 remembered: store.lastNewTaskApp,
                 folders: folders,
-                followUpApp: followUpTo?.app
+                followUpApp: origin?.task.app
             )
         }
     }
@@ -584,7 +589,7 @@ struct VoiceTaskSheet: View {
         lastApp = app
         phase = .creating(app: app)
         do {
-            let prompt = followUpTo.map { FollowUpContext.compose(userText: text, from: $0) } ?? text
+            let prompt = origin?.compose(userText: text) ?? text
             let task = try await store.createTask(app: app, title: nil, prompt: prompt)
             store.rememberNewTaskApp(app)
             onCreated(task)
