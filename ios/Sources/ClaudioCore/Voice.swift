@@ -221,3 +221,80 @@ public enum Mema {
         }
     }
 }
+
+/// The voice New Task sheet's app dropdown: once the text says "project" or "app", the server is
+/// asked which app it is about and the dropdown follows its answer, until the user picks an
+/// app by hand. One request at a time; answers that went stale are dropped.
+public enum VoiceAppAutoPick {
+    /// How long the text has to stay unchanged before it is (re)sent to the picker.
+    public static let debounce: Duration = .milliseconds(700)
+    public static let triggerWords: Set<String> = ["project", "app"]
+
+    /// True when `text` holds "project" or "app" as a whole word, in any case.
+    public static func containsTrigger(_ text: String) -> Bool {
+        text.split { !($0.isLetter || $0.isNumber) }
+            .contains { triggerWords.contains($0.lowercased()) }
+    }
+
+    /// The text as the picker gets it.
+    public static func normalized(_ text: String) -> String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public struct State: Equatable, Sendable {
+        /// The user chose an app (or Automatic) by hand: true stops auto-switching.
+        public private(set) var manual = false
+        /// The text of the last request sent, so the same text isn't asked twice.
+        public private(set) var lastAsked: String?
+        /// The ticket of the request in flight, if any.
+        public private(set) var inFlight: Int?
+        /// Bumped on every request and on anything that makes earlier answers stale.
+        public private(set) var generation = 0
+
+        public init() {}
+
+        /// Whether to ask the picker about `text` now: auto mode, nothing in flight, the text
+        /// has a trigger word, is sendable, and changed since the last request.
+        public func shouldAsk(_ text: String) -> Bool {
+            let text = VoiceAppAutoPick.normalized(text)
+            guard !manual, inFlight == nil, text != lastAsked, containsTrigger(text) else { return false }
+            if case .success = VoicePrompt.validate(text) { return true }
+            return false
+        }
+
+        /// Records a request for `text` and returns its ticket.
+        public mutating func begin(_ text: String) -> Int {
+            generation += 1
+            inFlight = generation
+            lastAsked = VoiceAppAutoPick.normalized(text)
+            return generation
+        }
+
+        /// The answer to request `ticket` arrived: true if the dropdown should take it, false
+        /// when it is stale (a newer request, a manual pick or a send came after it).
+        public mutating func finish(_ ticket: Int) -> Bool {
+            if inFlight == ticket { inFlight = nil }
+            return ticket == generation && !manual
+        }
+
+        /// Drops the answer still in flight (the task is being sent). The request still counts
+        /// as in flight until it returns, so no second one starts.
+        public mutating func invalidate() {
+            generation += 1
+        }
+
+        /// The user picked in the dropdown: an app stops auto-switching for good; nil
+        /// (Automatic) turns it back on and asks again about the current text.
+        public mutating func choose(_ app: String?) {
+            generation += 1
+            manual = app != nil
+            lastAsked = nil
+        }
+    }
+
+    /// The dropdown's entries: the app folders, plus the selected app if the list lacks it.
+    public static func menuApps(folders: [String], selected: String?) -> [String] {
+        guard let selected, !selected.isEmpty, !folders.contains(selected) else { return folders }
+        return [selected] + folders
+    }
+}

@@ -2,8 +2,10 @@ import ClaudioCore
 import SwiftUI
 
 /// "New Task" by voice: records the moment it opens and writes what is said into the field
-/// live (mema's stream), lets the server pick the app on Send (or asks which one), and queues
-/// the task for the orchestrator to place. The field stays editable while recording.
+/// live (mema's stream) and queues the task for the orchestrator to place. The field stays
+/// editable while recording. The App dropdown follows the server's pick as soon as the text says
+/// "project" or "app", until the user chooses one by hand; with no app selected, Send asks the
+/// server (or which app, when it can't tell).
 struct VoiceTaskSheet: View {
     var onQueued: (ClaudioTask) -> Void
 
@@ -28,6 +30,10 @@ struct VoiceTaskSheet: View {
     @State private var apps: [String] = []
     @State private var filter = ""
     @State private var lastApp: String?
+    /// The app the task goes to; nil lets Send ask the picker.
+    @State private var selectedApp: String?
+    @State private var autoPick = VoiceAppAutoPick.State()
+    @State private var autoPickWait: Task<Void, Never>?
     @FocusState private var editorFocused: Bool
     /// Shift+Return was pressed: the line break it types stays in the field.
     @State private var allowNewline = false
@@ -36,6 +42,7 @@ struct VoiceTaskSheet: View {
         NavigationStack {
             VStack(spacing: 16) {
                 editor
+                appMenu
                 content
                 Spacer(minLength: 0)
                 bottom
@@ -58,8 +65,14 @@ struct VoiceTaskSheet: View {
         }
         .presentationDetents([.medium, .large])
         .interactiveDismissDisabled(isBusy)
-        .task { await startRecording() }
-        .onDisappear { dictation.cancel() }
+        .task {
+            await startRecording()
+            if apps.isEmpty { apps = await store.appFolders() }
+        }
+        .onDisappear {
+            dictation.cancel()
+            autoPickWait?.cancel()
+        }
     }
 
     private var isBusy: Bool {
@@ -110,7 +123,72 @@ struct VoiceTaskSheet: View {
                     return
                 }
                 dictation.userEdited(typed)
+                scheduleAutoPick()
             }
+    }
+
+    private var appMenu: some View {
+        HStack(spacing: 8) {
+            Text("App").foregroundStyle(.secondary)
+            if autoPick.inFlight != nil && !autoPick.manual {
+                ProgressView().controlSize(.small)
+            }
+            Spacer()
+            Menu {
+                Button {
+                    chooseApp(nil)
+                } label: {
+                    if selectedApp == nil { Label("Automatic", systemImage: "checkmark") } else { Text("Automatic") }
+                }
+                Divider()
+                ForEach(VoiceAppAutoPick.menuApps(folders: apps, selected: selectedApp), id: \.self) { app in
+                    Button {
+                        chooseApp(app)
+                    } label: {
+                        if app == selectedApp { Label(app, systemImage: "checkmark") } else { Text(app) }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(selectedApp ?? "Automatic").lineLimit(1)
+                    Image(systemName: "chevron.up.chevron.down").font(.caption)
+                }
+            }
+            .disabled(isBusy)
+        }
+    }
+
+    /// A choice made in the dropdown: an app is kept whatever the text says next; Automatic
+    /// hands the choice back to the picker.
+    private func chooseApp(_ app: String?) {
+        autoPick.choose(app)
+        selectedApp = app
+        if app == nil { scheduleAutoPick() } else { autoPickWait?.cancel() }
+        // Already asked "Which app?": the dropdown answers it like the list does.
+        if case .chooseApp = phase, let app { Task { await create(app: app) } }
+    }
+
+    /// Asks the picker about the text once it has stayed the same for the debounce interval.
+    private func scheduleAutoPick() {
+        autoPickWait?.cancel()
+        guard editable, autoPick.shouldAsk(text) else { return }
+        autoPickWait = Task {
+            try? await Task.sleep(for: VoiceAppAutoPick.debounce)
+            guard !Task.isCancelled else { return }
+            await autoPickNow()
+        }
+    }
+
+    private func autoPickNow() async {
+        let asked = text
+        guard editable, autoPick.shouldAsk(asked) else { return }
+        let ticket = autoPick.begin(asked)
+        let pick = await store.pickApp(text: VoiceAppAutoPick.normalized(asked))
+        if autoPick.finish(ticket), let app = pick.app {
+            selectedApp = app
+        }
+        // The text may have moved on while the request was out.
+        scheduleAutoPick()
     }
 
     private var returnState: VoiceReturnKey.State {
@@ -217,7 +295,7 @@ struct VoiceTaskSheet: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(shown, id: \.self) { app in
                         Button {
-                            Task { await create(app: app) }
+                            chooseApp(app)
                         } label: {
                             Text(app).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
                         }
@@ -283,6 +361,12 @@ struct VoiceTaskSheet: View {
             return
         }
         text = prompt
+        autoPickWait?.cancel()
+        autoPick.invalidate()
+        if let app = selectedApp {
+            await create(app: app)
+            return
+        }
         phase = .picking
         let pick = await store.pickApp(text: prompt)
         if let app = pick.app {
