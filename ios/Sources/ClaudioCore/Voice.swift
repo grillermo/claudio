@@ -257,7 +257,11 @@ public enum VoiceAppAutoPick {
         /// Bumped on every request and on anything that makes earlier answers stale.
         public private(set) var generation = 0
 
-        public init() {}
+        public init(preselectedApp: String? = nil) {
+            if let app = preselectedApp?.trimmingCharacters(in: .whitespacesAndNewlines), !app.isEmpty {
+                self.manual = true
+            }
+        }
 
         /// Whether to ask the picker about `text` now: auto mode, nothing in flight, the text
         /// has a trigger word, is sendable, and changed since the last request.
