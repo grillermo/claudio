@@ -2,16 +2,14 @@ import SwiftUI
 import ClaudioCore
 
 struct InboxView: View {
-    private enum AppTab: Hashable {
-        case inbox, apps, settings
-    }
-
     @Environment(InboxStore.self) private var store
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @State private var selectedTab: AppTab = .inbox
     @State private var inboxSegment: InboxSegment = .pending
     @State private var openPath: [InboxRoute] = []
+    /// The Completed tab's stack: a task id opens that task's details.
+    @State private var completedPath: [CompletedRoute] = []
     /// The Apps tab's stack: an app name opens that app's graph.
     @State private var appsPath: [String] = []
     @State private var updateChecker = UpdateChecker()
@@ -35,6 +33,13 @@ struct InboxView: View {
                     }
                 }
                 .badge(store.open.count)
+                Tab("Completed", systemImage: "checkmark.circle", value: AppTab.completed) {
+                    NavigationStack(path: $completedPath) {
+                        CompletedTasksView()
+                            .navigationTitle("Completed")
+                            .toolbar { ConnectionBadge(connected: store.connected) }
+                    }
+                }
                 Tab("Apps", systemImage: "point.3.connected.trianglepath.dotted", value: AppTab.apps) {
                     NavigationStack(path: $appsPath) {
                         AppsView()
@@ -78,13 +83,14 @@ struct InboxView: View {
     #if canImport(UIKit)
     private func openPendingPush() async {
         guard let route = PushManager.shared.pendingRoute else { return }
+        let tab = AppTab.tab(for: route)
         switch route {
         case .question(let id):
             if !store.open.contains(where: { $0.id == id }) {
                 try? await store.refresh()
             }
             guard !Task.isCancelled else { return }
-            selectedTab = .inbox
+            selectedTab = tab
             if let question = store.open.first(where: { $0.id == id })
                 ?? store.answered.first(where: { $0.id == id }) {
                 inboxSegment = InboxSegment.segment(for: question)
@@ -96,9 +102,8 @@ struct InboxView: View {
                 try? await store.refresh()
             }
             guard !Task.isCancelled else { return }
-            selectedTab = .inbox
-            inboxSegment = .pending
-            openPath = [.taskDetail(id)]
+            selectedTab = tab
+            completedPath = [.taskDetail(id)]
         }
         if PushManager.shared.pendingRoute == route {
             PushManager.shared.pendingRoute = nil
@@ -123,10 +128,7 @@ struct InboxSegmentsView: View {
             .padding(.vertical, 8)
             switch segment {
             case .pending:
-                OpenInboxList(
-                    sections: store.inboxSections,
-                    recentlyCompleted: store.recentlyCompletedTasks
-                )
+                OpenInboxList(sections: store.inboxSections)
             case .answered:
                 QuestionList(questions: store.answered, empty: "Nothing answered yet")
             }
@@ -134,7 +136,6 @@ struct InboxSegmentsView: View {
         .navigationDestination(for: InboxRoute.self) { route in
             switch route {
             case .task(let id): TaskQuestionsView(taskId: id)
-            case .taskDetail(let id): TaskDetailView(taskId: id)
             case .question(let q): QuestionDetailView(question: q)
             }
         }
@@ -153,11 +154,9 @@ struct QuestionList: View {
     }
 }
 
-/// The Pending segment: tasks with open questions, open questions with no task,
-/// and recently completed tasks at the bottom.
+/// The Pending segment: tasks with open questions, then open questions with no task.
 struct OpenInboxList: View {
     var sections: InboxSections
-    var recentlyCompleted: [ClaudioTask]
 
     var body: some View {
         List {
@@ -177,19 +176,37 @@ struct OpenInboxList: View {
                     if !sections.taskGroups.isEmpty { Text("Other questions") }
                 }
             }
-            if !recentlyCompleted.isEmpty {
-                Section("Recently completed") {
-                    ForEach(recentlyCompleted) { task in
-                        NavigationLink(value: InboxRoute.taskDetail(task.id)) {
-                            CompletedTaskRow(task: task)
-                        }
-                    }
-                }
+        }
+        .overlay {
+            if sections.isEmpty {
+                ContentUnavailableView("No open questions", systemImage: "tray")
+            }
+        }
+    }
+}
+
+/// The Completed tab's root: recently completed tasks, newest first.
+struct CompletedTasksView: View {
+    @Environment(InboxStore.self) private var store
+
+    var body: some View {
+        let tasks = store.recentlyCompletedTasks
+        List(tasks) { task in
+            NavigationLink(value: CompletedRoute.taskDetail(task.id)) {
+                CompletedTaskRow(task: task)
             }
         }
         .overlay {
-            if sections.isEmpty && recentlyCompleted.isEmpty {
-                ContentUnavailableView("No open questions", systemImage: "tray")
+            if tasks.isEmpty {
+                ContentUnavailableView("No recently completed tasks", systemImage: "checkmark.circle")
+            }
+        }
+        .refreshable {
+            try? await store.refresh()
+        }
+        .navigationDestination(for: CompletedRoute.self) { route in
+            switch route {
+            case .taskDetail(let id): TaskDetailView(taskId: id)
             }
         }
     }
@@ -224,7 +241,7 @@ struct CompletedTaskRow: View {
     }
 }
 
-/// Read-only details view for a task opened from Recently completed or a task push notification.
+/// Read-only details view for a task opened from the Completed tab or a task push notification.
 struct TaskDetailView: View {
     var taskId: Int64
     @Environment(InboxStore.self) private var store

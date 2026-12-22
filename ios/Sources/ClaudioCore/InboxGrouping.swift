@@ -60,7 +60,7 @@ public struct InboxSections: Hashable, Sendable {
     }
 }
 
-/// Selects recently completed tasks for the Inbox Pending segment.
+/// Selects the tasks listed in the Completed tab.
 public enum RecentlyCompletedTasks {
     public static let defaultLimit = 10
     public static let defaultMaxAge: TimeInterval = 7 * 24 * 60 * 60
@@ -93,7 +93,6 @@ public enum RecentlyCompletedTasks {
 /// Where a tap or a push notification lands in the Inbox tab's navigation stack.
 public enum InboxRoute: Hashable, Sendable {
     case task(Int64)
-    case taskDetail(Int64)
     case question(Question)
 
     /// The path that opens a question: through its task's screen when it has a task.
@@ -102,6 +101,24 @@ public enum InboxRoute: Hashable, Sendable {
             return [.task(tid), .question(question)]
         }
         return [.question(question)]
+    }
+}
+
+/// Where a tap or a push notification lands in the Completed tab's navigation stack.
+public enum CompletedRoute: Hashable, Sendable {
+    case taskDetail(Int64)
+}
+
+/// The app's bottom tabs, in the order they are shown.
+public enum AppTab: Hashable, Sendable, CaseIterable {
+    case inbox, completed, apps, settings
+
+    /// The tab a tapped push opens in: questions in the Inbox, task pushes in Completed.
+    public static func tab(for route: PushRoute) -> AppTab {
+        switch route {
+        case .question: .inbox
+        case .taskDetail: .completed
+        }
     }
 }
 
