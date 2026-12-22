@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// The recording bar every voice surface shares: cancel, a pulsing red dot, the timer, a live
-/// waveform, Pause (when the surface supports it), and Send.
+/// waveform, Pause (when the surface supports it), and Send. Cmd+Return is left to the host
+/// sheet, which sends from every phase.
 struct RecordingBar: View {
     var recorder: VoiceRecorder
     var onCancel: () -> Void
@@ -57,7 +58,6 @@ struct RecordingBar: View {
                     .background(.tint, in: .circle)
             }
             .buttonStyle(.plain)
-            .keyboardShortcut(.return, modifiers: .command)
             .accessibilityLabel("Send")
         }
     }
@@ -69,7 +69,7 @@ struct RecordingBar: View {
 }
 
 /// RecordingBar's stand-in while listening is paused: cancel, a "Paused" label, Resume, and
-/// Send, which sends the field as it is (Cmd+Return too).
+/// Send, which sends the field as it is. Cmd+Return is the host sheet's shortcut, not the bar's.
 struct PausedBar: View {
     var canSend: Bool
     var onCancel: () -> Void
@@ -115,7 +115,6 @@ struct PausedBar: View {
             .buttonStyle(.plain)
             .disabled(!canSend)
             .opacity(canSend ? 1 : 0.4)
-            .keyboardShortcut(.return, modifiers: .command)
             .accessibilityLabel("Send")
         }
     }
