@@ -16,6 +16,32 @@ import (
 	"claudio/internal/model"
 )
 
+// Default Claude model overrides by task kind (for clauton).
+const (
+	DefaultPlanModel    = "opus"
+	DefaultExecuteModel = "sonnet"
+)
+
+// TaskModels configures per-task-kind Claude model overrides for clauton.
+// An empty field disables the override for that kind (falling back to clauton's default).
+type TaskModels struct {
+	Plan    string
+	Execute string
+}
+
+// modelForKind returns the Claude model to pass to clauton for a task of the given kind,
+// or "" to use clauton's default.
+func modelForKind(kind string, cfg TaskModels) string {
+	switch kind {
+	case model.TaskKindPlan:
+		return cfg.Plan
+	case model.TaskKindExecute:
+		return cfg.Execute
+	default:
+		return ""
+	}
+}
+
 // Runner polls claudio-server and executes orchestrate, run, and merge jobs.
 type Runner struct {
 	Client       *Client
@@ -27,9 +53,10 @@ type Runner struct {
 	// AgentCmdAgy or AgentCmdClauto. Empty means AgentCmdClauto.
 	AgentCmd     string
 	ClautonBin   string
-	AgyBin       string // agy binary for agy tasks; "agy" when empty
-	AgyTaskModel string // agy --model for tasks; agy's own default when empty
-	PickerBin    string // claude-menu, asked "--auto --unattended --with-agy" in agent mode
+	TaskModels   TaskModels // per-kind Claude --model overrides for clauton (empty disables)
+	AgyBin       string     // agy binary for agy tasks; "agy" when empty
+	AgyTaskModel string     // agy --model for tasks; agy's own default when empty
+	PickerBin    string     // claude-menu, asked "--auto --unattended --with-agy" in agent mode
 	TmuxBin      string
 	PollTimeoutS int
 	CheckTimeout time.Duration // limit for an app's .claudio/check; <= 0 means defaultCheckTimeout
@@ -205,7 +232,7 @@ func (r *Runner) handleRun(ctx context.Context, task model.Task, upTasks []model
 		return err
 	}
 	prompt := ComposeTaskPrompt(task, upTasks, upQs)
-	session, err := r.launchTask(ctx, wtPath, branch, task.ID, prompt)
+	session, err := r.launchTask(ctx, wtPath, branch, task.ID, task.Kind, prompt)
 	if err != nil {
 		_, _ = r.Client.MarkMerged(ctx, task.ID, model.MergedRequest{OK: false, Error: err.Error()})
 		return err
@@ -279,25 +306,29 @@ func launchPrompt(ctx context.Context, worktreePath string, taskID int64, prompt
 }
 
 // launchTask starts the task's agent in its own tmux session and returns the session name.
-func (r *Runner) launchTask(ctx context.Context, worktreePath, branch string, taskID int64, prompt string) (string, error) {
+func (r *Runner) launchTask(ctx context.Context, worktreePath, branch string, taskID int64, taskKind, prompt string) (string, error) {
 	agent := r.pickAgent(ctx)
 	log.Printf("task #%d: launching on %s", taskID, agent)
 	if agent == AgentCmdAgy {
 		return r.launchAgy(ctx, worktreePath, branch, taskID, prompt)
 	}
-	return r.launchClauton(ctx, worktreePath, taskID, prompt)
+	return r.launchClauton(ctx, worktreePath, taskID, taskKind, prompt)
 }
 
-func (r *Runner) launchClauton(ctx context.Context, worktreePath string, taskID int64, prompt string) (string, error) {
+func (r *Runner) launchClauton(ctx context.Context, worktreePath string, taskID int64, taskKind, prompt string) (string, error) {
 	arg, err := launchPrompt(ctx, worktreePath, taskID, prompt)
 	if err != nil {
 		return "", err
 	}
-	cmd := exec.CommandContext(ctx, r.ClautonBin,
+	args := []string{
 		"--unattended", "--detached",
 		"-e", fmt.Sprintf("CLAUDIO_TASK_ID=%d", taskID),
-		"--", arg,
-	)
+	}
+	if mdl := modelForKind(taskKind, r.TaskModels); mdl != "" {
+		args = append(args, "--model", mdl)
+	}
+	args = append(args, "--", arg)
+	cmd := exec.CommandContext(ctx, r.ClautonBin, args...)
 	cmd.Dir = worktreePath
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

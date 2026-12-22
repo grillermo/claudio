@@ -213,7 +213,7 @@ func TestLaunchAgyOwnsTheTmuxSession(t *testing.T) {
 	r := &Runner{AgentCmd: AgentCmdAgy, AgyBin: agy, AgyTaskModel: "gemini-4-neon-low", TmuxBin: fakeAgyTmux(t, bin, "agy-task-7-claudio-task-7")}
 	r.init()
 
-	session, err := r.launchTask(context.Background(), wt, "claudio/task-7", 7, "do the work")
+	session, err := r.launchTask(context.Background(), wt, "claudio/task-7", 7, model.TaskKindTask, "do the work")
 	if err != nil {
 		t.Fatalf("launchTask: %v", err)
 	}
@@ -292,7 +292,7 @@ func TestAgentModeLaunchesOnClautonWhenClaudeWins(t *testing.T) {
 	picker := writeScript(t, filepath.Join(bin, "claude-menu"), "echo someone@example.com\n")
 	r := &Runner{AgentCmd: AgentCmdAgent, PickerBin: picker, ClautonBin: clauton, TmuxBin: fakeAgyTmux(t, bin, "")}
 	r.init()
-	session, err := r.launchTask(context.Background(), t.TempDir(), "b", 3, "p")
+	session, err := r.launchTask(context.Background(), t.TempDir(), "b", 3, model.TaskKindTask, "p")
 	if err != nil || session != "claude-x-y" {
 		t.Fatalf("launchTask = %q, %v", session, err)
 	}
