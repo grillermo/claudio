@@ -71,4 +71,37 @@ import ClaudioCore
         #expect(tab(["task_id": 15, "event": "needs_review"]) == .completed)
         #expect(tab(["aps": ["badge": 3]]) == nil)
     }
+
+    @Test func parsesReviewIDFromEveryNumberShape() {
+        #expect(PushPayload.reviewID(from: ["review_id": 42]) == 42)
+        #expect(PushPayload.reviewID(from: ["review_id": Int64(9)]) == 9)
+        #expect(PushPayload.reviewID(from: ["review_id": NSNumber(value: 5)]) == 5)
+        #expect(PushPayload.reviewID(from: ["review_id": "12"]) == 12)
+        #expect(PushPayload.reviewID(from: [:]) == nil)
+        #expect(PushPayload.reviewID(from: ["review_id": "nope"]) == nil)
+    }
+
+    @Test func reviewPushRoutesToTheReview() {
+        let created: [AnyHashable: Any] = ["review_id": 42, "version": 1, "event": "review_created"]
+        let revised: [AnyHashable: Any] = ["review_id": 43, "version": 2, "event": "review_revised"]
+        #expect(PushPayload.route(from: created) == .review(42))
+        #expect(PushPayload.route(from: revised) == .review(43))
+        #expect(PushPayload.target(from: created) == .review(42))
+    }
+
+    @Test func reviewWinsOverQuestionAndTaskKeys() {
+        let info: [AnyHashable: Any] = ["review_id": 42, "question_id": 1, "task_id": 2]
+        #expect(PushPayload.route(from: info) == .review(42))
+    }
+
+    @Test func existingRoutesAreUnchanged() {
+        #expect(PushPayload.route(from: ["question_id": 42]) == .question(42))
+        #expect(PushPayload.route(from: ["task_id": 15]) == .taskDetail(15))
+        #expect(PushPayload.route(from: ["aps": ["badge": 3]]) == nil)
+    }
+
+    @Test func reviewPushesOpenInTheInbox() {
+        #expect(AppTab.tab(for: .review(42)) == .inbox)
+        #expect(InboxRoute.review(42) == InboxRoute.review(42))
+    }
 }
