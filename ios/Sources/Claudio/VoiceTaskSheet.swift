@@ -1,8 +1,9 @@
 import ClaudioCore
 import SwiftUI
 
-/// "New Task" by voice: records the moment it opens, transcribes with mema on Send, lets the
-/// server pick the app (or asks which one), and queues the task for the orchestrator to place.
+/// "New Task" by voice: records the moment it opens and writes what is said into the field
+/// live (mema's stream), lets the server pick the app on Send (or asks which one), and queues
+/// the task for the orchestrator to place. The field stays editable while recording.
 struct VoiceTaskSheet: View {
     var onQueued: (ClaudioTask) -> Void
 
@@ -21,7 +22,7 @@ struct VoiceTaskSheet: View {
 
     @Environment(InboxStore.self) private var store
     @Environment(\.dismiss) private var dismiss
-    @State private var recorder = VoiceRecorder()
+    @State private var dictation = LiveDictation()
     @State private var phase: Phase = .starting
     @State private var text = ""
     @State private var apps: [String] = []
@@ -55,12 +56,8 @@ struct VoiceTaskSheet: View {
         }
         .presentationDetents([.medium, .large])
         .interactiveDismissDisabled(isBusy)
-        .task {
-            async let folders = store.appFolders()
-            await startRecording()
-            apps = await folders
-        }
-        .onDisappear { recorder.cancel() }
+        .task { await startRecording() }
+        .onDisappear { dictation.cancel() }
     }
 
     private var isBusy: Bool {
@@ -78,13 +75,18 @@ struct VoiceTaskSheet: View {
     }
 
     private var editor: some View {
-        TextField("Say what the task is…", text: $text, axis: .vertical)
+        TextField(phase == .recording ? "Listening… say what the task is" : "Say what the task is…",
+                  text: $text, axis: .vertical)
             .font(.title3)
             .lineLimit(3...10)
             .focused($editorFocused)
             .disabled(!editable)
             .padding(12)
             .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 12))
+            .onChange(of: dictation.text) { _, live in
+                if dictation.isRecording { text = live }
+            }
+            .onChange(of: text) { _, typed in dictation.userEdited(typed) }
     }
 
     @ViewBuilder
@@ -109,9 +111,9 @@ struct VoiceTaskSheet: View {
         case .starting:
             ProgressView()
         case .recording:
-            RecordingBar(recorder: recorder, onCancel: cancel, onSend: send)
+            RecordingBar(recorder: dictation.recorder, onCancel: cancel, onSend: send)
         case .transcribing:
-            status("Processing · Transcribing audio")
+            status("Finishing the transcript…")
         case .picking:
             status("Finding the app…")
         case .creating(let app):
@@ -187,8 +189,11 @@ struct VoiceTaskSheet: View {
     private func startRecording() async {
         phase = .starting
         do {
-            _ = try MemaClient.configured()
-            try await recorder.start()
+            try await dictation.start(draft: text) {
+                let folders = await store.appFolders()
+                apps = folders
+                return folders
+            }
             phase = .recording
         } catch {
             phase = .recordError(error.localizedDescription)
@@ -196,25 +201,21 @@ struct VoiceTaskSheet: View {
     }
 
     private func cancel() {
-        recorder.cancel()
+        dictation.cancel()
         dismiss()
     }
 
     private func send() {
-        guard phase == .recording, let file = recorder.stop() else { return }
+        guard phase == .recording else { return }
         editorFocused = false
         phase = .transcribing
         Task {
-            var transcript = ""
             do {
-                transcript = try await VoiceTranscriber.transcribe(file, vocabulary: apps)
-            } catch Mema.Failure.noSpeech {
-                // Nothing heard: what was typed still counts.
+                text = try await dictation.finish()
             } catch {
                 phase = .recordError(error.localizedDescription)
                 return
             }
-            text = VoicePrompt.merge(draft: text, transcript: transcript)
             await submit(text)
         }
     }
