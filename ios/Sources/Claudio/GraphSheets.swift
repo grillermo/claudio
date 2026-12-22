@@ -52,6 +52,7 @@ struct TaskInspectorSheet: View {
     @State private var busy = false
     @State private var saving = false
     @State private var errorMessage: String?
+    @State private var confirmingDelete = false
 
     private var graph: AppGraph? {
         store.graphs[app]
@@ -147,6 +148,40 @@ struct TaskInspectorSheet: View {
 
             statusSections(for: task)
             dependenciesSection(for: task)
+            deleteSection(for: task)
+        }
+    }
+
+    /// Deleting a task whose agent is live also stops it: the runner kills its tmux session.
+    private func deleteSection(for task: ClaudioTask) -> some View {
+        let hasSession = !(task.tmuxSession ?? "").isEmpty && task.status != "done"
+        return Section {
+            Button("Delete Task", role: .destructive) {
+                confirmingDelete = true
+            }
+            .disabled(busy)
+            .confirmationDialog(
+                "Delete task #\(task.id)?",
+                isPresented: $confirmingDelete,
+                titleVisibility: .visible
+            ) {
+                Button("Delete", role: .destructive) {
+                    Task {
+                        await runAction {
+                            try await store.deleteTask(task.id, app: app)
+                            dismiss()
+                        }
+                    }
+                }
+            } message: {
+                Text(hasSession
+                    ? "This stops the agent and kills its tmux session. Its worktree and branch are kept."
+                    : "This removes the task and its dependency links.")
+            }
+        } footer: {
+            if hasSession {
+                Text("Stops the agent and kills its tmux session.")
+            }
         }
     }
 
