@@ -366,3 +366,104 @@ func TestDefaultTitle(t *testing.T) {
 		}
 	}
 }
+
+func commentBody() map[string]any {
+	return map[string]any{"kind": "comment", "start_block": "b2", "end_block": "b2", "start_offset": 0, "end_offset": 5,
+		"quote": "Intro", "prefix": "", "suffix": " paragraph.", "line_start": 3, "line_end": 3,
+		"body": "Say more.", "source": "ios"}
+}
+
+func TestAnnotationRoutes(t *testing.T) {
+	e := newReviewEnv(t)
+	var r model.Review
+	e.call(t, "POST", "/api/reviews", newReviewBody(specV1), &r)
+	base := "/api/reviews/" + itoa(r.ID) + "/annotations"
+	events := e.events()
+
+	var a model.ReviewAnnotation
+	if c := e.call(t, "POST", base, commentBody(), &a); c != 201 {
+		t.Fatalf("add: %d", c)
+	}
+	if a.ID == 0 || a.ReviewID != r.ID || a.Quote != "Intro" || a.Source != "ios" {
+		t.Fatalf("annotation: %+v", a)
+	}
+	var patched model.ReviewAnnotation
+	if c := e.call(t, "PATCH", base+"/"+itoa(a.ID), map[string]string{"body": "Say much more."}, &patched); c != 200 || patched.Body != "Say much more." {
+		t.Fatalf("patch: %d %+v", c, patched)
+	}
+	bad := commentBody()
+	bad["kind"] = "bogus"
+	if c := e.call(t, "POST", base, bad, nil); c != 422 {
+		t.Fatalf("invalid annotation: want 422, got %d", c)
+	}
+	if c := e.call(t, "DELETE", base+"/"+itoa(a.ID), nil, nil); c != 204 {
+		t.Fatalf("delete: %d", c)
+	}
+	if c := e.call(t, "DELETE", base+"/"+itoa(a.ID), nil, nil); c != 404 {
+		t.Fatalf("delete twice: want 404, got %d", c)
+	}
+	if got := eventTypes(events()); got != "review.annotation.created,review.annotation.updated,review.annotation.deleted" {
+		t.Fatalf("events: %s", got)
+	}
+}
+
+func TestAnnotationOfAnotherReviewIs404(t *testing.T) {
+	e := newReviewEnv(t)
+	var a, b model.Review
+	e.call(t, "POST", "/api/reviews", newReviewBody(specV1), &a)
+	other := newReviewBody(specV1)
+	other["path"] = "docs/other.md"
+	e.call(t, "POST", "/api/reviews", other, &b)
+	var ann model.ReviewAnnotation
+	e.call(t, "POST", "/api/reviews/"+itoa(a.ID)+"/annotations", commentBody(), &ann)
+	wrong := "/api/reviews/" + itoa(b.ID) + "/annotations/" + itoa(ann.ID)
+	if c := e.call(t, "PATCH", wrong, map[string]string{"body": "x"}, nil); c != 404 {
+		t.Fatalf("patch via wrong review: want 404, got %d", c)
+	}
+	if c := e.call(t, "DELETE", wrong, nil, nil); c != 404 {
+		t.Fatalf("delete via wrong review: want 404, got %d", c)
+	}
+}
+
+func TestAnnotationsLockedOnceNotOpen(t *testing.T) {
+	e := newReviewEnv(t)
+	var r model.Review
+	e.call(t, "POST", "/api/reviews", newReviewBody(specV1), &r)
+	var ann model.ReviewAnnotation
+	base := "/api/reviews/" + itoa(r.ID) + "/annotations"
+	e.call(t, "POST", base, commentBody(), &ann)
+	next := map[string]any{"review_id": r.ID, "content": specV1 + "\nmore\n"}
+	e.call(t, "POST", "/api/reviews", next, nil) // r is superseded
+	if c := e.call(t, "POST", base, commentBody(), nil); c != 409 {
+		t.Fatalf("add on superseded: want 409, got %d", c)
+	}
+	if c := e.call(t, "PATCH", base+"/"+itoa(ann.ID), map[string]string{"body": "late"}, nil); c != 409 {
+		t.Fatalf("patch on superseded: want 409, got %d", c)
+	}
+	if c := e.call(t, "DELETE", base+"/"+itoa(ann.ID), nil, nil); c != 409 {
+		t.Fatalf("delete on superseded: want 409, got %d", c)
+	}
+}
+
+func TestDeleteReviewRoute(t *testing.T) {
+	e := newReviewEnv(t)
+	var v1, v2 model.Review
+	e.call(t, "POST", "/api/reviews", newReviewBody(specV1), &v1)
+	e.call(t, "POST", "/api/reviews", map[string]any{"review_id": v1.ID, "content": specV1 + "\nmore\n"}, &v2)
+	if c := e.call(t, "DELETE", "/api/reviews/"+itoa(v2.ID), nil, nil); c != 409 {
+		t.Fatalf("delete open: want 409, got %d", c)
+	}
+	events := e.events()
+	if c := e.call(t, "DELETE", "/api/reviews/"+itoa(v1.ID), nil, nil); c != 204 {
+		t.Fatalf("delete superseded: want 204, got %d", c)
+	}
+	if got := eventTypes(events()); got != "review.deleted" {
+		t.Fatalf("events: %s", got)
+	}
+	if c := e.call(t, "GET", "/api/reviews/"+itoa(v1.ID), nil, nil); c != 404 {
+		t.Fatalf("deleted review: want 404, got %d", c)
+	}
+	if c := e.call(t, "DELETE", "/api/reviews/"+itoa(v1.ID), nil, nil); c != 404 {
+		t.Fatalf("delete again: want 404, got %d", c)
+	}
+}

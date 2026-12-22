@@ -265,3 +265,98 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 	s.notifyReview(rev, event)
 	writeJSON(w, 201, s.withURL(brief(rev)))
 }
+
+func (s *Server) addAnnotation(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var in model.AnnotationInput
+	if !readJSON(w, r, &in) {
+		return
+	}
+	a, err := s.Store.AddAnnotation(id, in)
+	if err != nil {
+		reviewErr(w, err)
+		return
+	}
+	s.Hub.Publish(model.Event{Type: "review.annotation.created", ReviewAnnotation: &a})
+	writeJSON(w, 201, a)
+}
+
+// annotationOf finds annotation aid among the annotations of review id; 404 when it belongs
+// to another review (or none), so a URL cannot reach across reviews.
+func (s *Server) annotationOf(w http.ResponseWriter, r *http.Request) (int64, model.ReviewAnnotation, bool) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return 0, model.ReviewAnnotation{}, false
+	}
+	aid, ok := pathID(w, r, "aid")
+	if !ok {
+		return 0, model.ReviewAnnotation{}, false
+	}
+	list, err := s.Store.ListAnnotations(id)
+	if err != nil {
+		reviewErr(w, err)
+		return 0, model.ReviewAnnotation{}, false
+	}
+	for _, a := range list {
+		if a.ID == aid {
+			return id, a, true
+		}
+	}
+	writeErr(w, 404, "annotation not found")
+	return 0, model.ReviewAnnotation{}, false
+}
+
+func (s *Server) patchAnnotation(w http.ResponseWriter, r *http.Request) {
+	_, found, ok := s.annotationOf(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Body string `json:"body"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	a, err := s.Store.UpdateAnnotation(found.ID, body.Body)
+	if err != nil {
+		reviewErr(w, err)
+		return
+	}
+	s.Hub.Publish(model.Event{Type: "review.annotation.updated", ReviewAnnotation: &a})
+	writeJSON(w, 200, a)
+}
+
+func (s *Server) deleteAnnotation(w http.ResponseWriter, r *http.Request) {
+	_, found, ok := s.annotationOf(w, r)
+	if !ok {
+		return
+	}
+	if err := s.Store.DeleteAnnotation(found.ID); err != nil {
+		reviewErr(w, err)
+		return
+	}
+	s.Hub.Publish(model.Event{Type: "review.annotation.deleted", ReviewAnnotation: &found})
+	w.WriteHeader(204)
+}
+
+// deleteReview removes a decided or superseded review (409 while open or revising).
+func (s *Server) deleteReview(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	rev, err := s.Store.GetReview(id)
+	if err != nil {
+		reviewErr(w, err)
+		return
+	}
+	if err := s.Store.DeleteReview(id); err != nil {
+		reviewErr(w, err)
+		return
+	}
+	s.publishReview("review.deleted", rev)
+	w.WriteHeader(204)
+}
