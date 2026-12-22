@@ -26,21 +26,25 @@ public struct InboxTaskGroup: Identifiable, Hashable, Sendable {
     public var app: String { task?.app ?? questions.first?.app ?? "" }
 }
 
-/// The Pending segment's two sections: tasks with open questions, then questions with no task.
+/// The Next segment's sections: tasks with open questions, questions with no task, then
+/// draft tasks (not yet approved or queued) that have no open question.
 public struct InboxSections: Hashable, Sendable {
     public var taskGroups: [InboxTaskGroup]
     public var taskless: [Question]
+    public var drafts: [ClaudioTask]
 
-    public init(taskGroups: [InboxTaskGroup], taskless: [Question]) {
+    public init(taskGroups: [InboxTaskGroup], taskless: [Question], drafts: [ClaudioTask] = []) {
         self.taskGroups = taskGroups
         self.taskless = taskless
+        self.drafts = drafts
     }
 
-    public var isEmpty: Bool { taskGroups.isEmpty && taskless.isEmpty }
+    public var isEmpty: Bool { taskGroups.isEmpty && taskless.isEmpty && drafts.isEmpty }
 
     /// Groups the open questions by task_id. Answered questions are dropped, so a task with
     /// no open question gets no group. Groups are ordered by their oldest open question, and
-    /// questions inside each group and in the taskless list by id.
+    /// questions inside each group and in the taskless list by id. Draft tasks without an open
+    /// question follow, picked by NextDraftTasks.select.
     public static func group(open: [Question], tasks: [ClaudioTask]) -> InboxSections {
         let byId = Dictionary(tasks.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         var buckets: [Int64: [Question]] = [:]
@@ -56,7 +60,26 @@ public struct InboxSections: Hashable, Sendable {
             InboxTaskGroup(taskId: tid, task: byId[tid], questions: qs.sorted { $0.id < $1.id })
         }
         .sorted { ($0.questions.first?.id ?? 0) < ($1.questions.first?.id ?? 0) }
-        return InboxSections(taskGroups: groups, taskless: taskless.sorted { $0.id < $1.id })
+        return InboxSections(
+            taskGroups: groups,
+            taskless: taskless.sorted { $0.id < $1.id },
+            drafts: NextDraftTasks.select(from: tasks, excluding: Set(groups.map(\.taskId)))
+        )
+    }
+}
+
+/// Selects the draft tasks listed in the Next segment's Drafts section.
+public enum NextDraftTasks {
+    /// Returns tasks whose status is "draft" (so never cancelled ones) and whose id is not in
+    /// `excluding` (tasks already listed under their open questions), oldest first, by id on ties.
+    public static func select(from tasks: [ClaudioTask], excluding: Set<Int64> = []) -> [ClaudioTask] {
+        var seen = Set<Int64>()
+        return tasks
+            .filter { $0.status == "draft" && !excluding.contains($0.id) && seen.insert($0.id).inserted }
+            .sorted { lhs, rhs in
+                if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
+                return lhs.id < rhs.id
+            }
     }
 }
 
@@ -94,6 +117,8 @@ public enum RecentlyCompletedTasks {
 public enum InboxRoute: Hashable, Sendable {
     case task(Int64)
     case question(Question)
+    /// A task's details screen, opened from a draft row in the Next segment.
+    case taskDetail(Int64)
 
     /// The path that opens a question: through its task's screen when it has a task.
     public static func path(to question: Question) -> [InboxRoute] {
@@ -122,22 +147,23 @@ public enum AppTab: Hashable, Sendable, CaseIterable {
     }
 }
 
-/// The Inbox screen's two soft tabs: open questions (grouped by task) and answered ones.
+/// The Inbox screen's two soft tabs: what needs you next (open questions grouped by task, and
+/// draft tasks) and answered questions.
 public enum InboxSegment: String, CaseIterable, Hashable, Sendable, Identifiable {
-    case pending
+    case next
     case answered
 
     public var id: String { rawValue }
 
     public var title: String {
         switch self {
-        case .pending: "Pending"
+        case .next: "Next"
         case .answered: "Answered"
         }
     }
 
-    /// The segment that lists a question: Pending while it is open, Answered otherwise.
+    /// The segment that lists a question: Next while it is open, Answered otherwise.
     public static func segment(for question: Question) -> InboxSegment {
-        question.isOpen ? .pending : .answered
+        question.isOpen ? .next : .answered
     }
 }
