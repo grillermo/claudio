@@ -126,3 +126,67 @@ func TestPrepareWorktreeReusesALeftoverWorktreeOrBranch(t *testing.T) {
 		t.Fatalf("worktree not checked out again: %v", err)
 	}
 }
+
+// addGitlink makes dir/<name> a nested repo recorded in dir as a gitlink, the way daisolar
+// tracks bot/ (no .gitmodules entry), and returns the nested repo's path.
+func addGitlink(t *testing.T, dir, name string) string {
+	t.Helper()
+	sub := filepath.Join(dir, name)
+	os.MkdirAll(sub, 0755)
+	runGit(t, sub, "init", "-b", "main")
+	runGit(t, sub, "config", "user.email", "test@example.com")
+	runGit(t, sub, "config", "user.name", "Test")
+	runGit(t, sub, "commit", "--allow-empty", "-m", "sub initial")
+	runGit(t, dir, "add", name)
+	runGit(t, dir, "commit", "-m", "add "+name)
+	return sub
+}
+
+// A nested repo that moved ahead of the commit main records ("M bot (new commits)") is the
+// user's own work in another repo, not uncommitted work in main: it must not block a merge
+// that does not touch it, and must be left exactly as it was.
+func TestMergeIgnoresSubmoduleWithNewCommits(t *testing.T) {
+	repo := initTestRepo(t)
+	ctx := context.Background()
+	sub := addGitlink(t, repo, "bot")
+
+	wtPath, branch, err := PrepareWorktree(ctx, repo, 9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(wtPath, "spec.md"), []byte("spec\n"), 0644)
+	runGit(t, wtPath, "add", "spec.md")
+	runGit(t, wtPath, "commit", "-m", "spec")
+
+	runGit(t, sub, "commit", "--allow-empty", "-m", "sub moved on")
+	subHead := runGit(t, sub, "rev-parse", "HEAD")
+
+	if err := MergeAndCleanup(ctx, repo, wtPath, branch, time.Minute); err != nil {
+		t.Fatalf("MergeAndCleanup: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, "spec.md")); err != nil {
+		t.Fatalf("merged file missing on main: %v", err)
+	}
+	if got := runGit(t, sub, "rev-parse", "HEAD"); got != subHead {
+		t.Fatalf("nested repo HEAD changed: %s -> %s", subHead, got)
+	}
+	if st := runGit(t, repo, "status", "--porcelain"); st != "M bot" {
+		t.Fatalf("main status = %q, want the untouched bot pointer", st)
+	}
+}
+
+// Real uncommitted files in main still block the merge.
+func TestMergeRejectsDirtyMainEvenWithSubmodule(t *testing.T) {
+	repo := initTestRepo(t)
+	ctx := context.Background()
+	addGitlink(t, repo, "bot")
+	wtPath, branch, err := PrepareWorktree(ctx, repo, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(repo, "README.md"), []byte("edited\n"), 0644)
+	err = MergeAndCleanup(ctx, repo, wtPath, branch, time.Minute)
+	if err == nil || !strings.Contains(err.Error(), "main repo has uncommitted changes") {
+		t.Fatalf("want dirty main error, got %v", err)
+	}
+}
