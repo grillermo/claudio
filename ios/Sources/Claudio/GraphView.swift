@@ -305,6 +305,7 @@ struct GraphView: View {
                 handleNodeTap(kind: "task", id: task.id, question: nil)
             }
             .contextMenu {
+                CopySessionMenuItem(task: task)
                 Button(role: .destructive) {
                     Task { await deleteTask(task.id) }
                 } label: {

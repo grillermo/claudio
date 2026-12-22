@@ -136,8 +136,16 @@ struct TaskGroupRow: View {
                 Text(group.questions.count == 1 ? "1 question" : "\(group.questions.count) questions")
                     .font(.caption).foregroundStyle(.orange)
             }
+            if let task = group.task {
+                TaskSessionLabel(task: task)
+            }
         }
         .padding(.vertical, 2)
+        .contextMenu {
+            if let task = group.task {
+                CopySessionMenuItem(task: task)
+            }
+        }
     }
 }
 
@@ -161,6 +169,19 @@ struct TaskQuestionsView: View {
                             Text(group.app).font(.subheadline).foregroundStyle(.secondary)
                             if let task = group.task {
                                 StatusPill(text: taskStatusLabel(task.displayStatus), color: taskStatusColor(task.displayStatus))
+                            }
+                        }
+                        if let task = group.task, let session = task.resumeSessionLabel {
+                            HStack(spacing: 6) {
+                                TaskSessionLabel(task: task, selectable: true)
+                                Button {
+                                    copySessionName(session)
+                                } label: {
+                                    Image(systemName: "doc.on.doc")
+                                }
+                                .buttonStyle(.borderless)
+                                .font(.caption)
+                                .accessibilityLabel("Copy session name")
                             }
                         }
                     }
