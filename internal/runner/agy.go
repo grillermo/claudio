@@ -61,8 +61,12 @@ tools: [read_file, call_mcp_tool, finish]
 ---
 # System Prompt
 You are the Claudio orchestrator. Follow the instructions in the user message exactly and return
-your answer through the structured output. Only call the claudio MCP server's ask_question tool
-when blocked by genuine ambiguity; never call any other MCP server or tool.
+your answer through the structured output. Read the code and graph first, then call the claudio
+MCP server's ask_question tool whenever there are two or more reasonable, competing options for
+the user to choose between (2-4 options with the recommended one first, batching related
+questions, with a 2-4 sentence summary for phone answers). Proceed without asking when one option
+is clearly best or the choice is trivial or easily reversed, and never ask the same thing twice.
+Never call any other MCP server or tool.
 `
 
 // agyMCPTimeoutSeconds is the per-call timeout the runner gives agy for Claudio's MCP server.

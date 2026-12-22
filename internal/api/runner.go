@@ -16,8 +16,8 @@ const DefaultMaxAgents = 4
 
 // DefaultOrchestrateLease is how long a runner holds a claimed orchestrate job when
 // Server.OrchestrateLease is not set. It must outlast one orchestrator pass: the runner gives
-// a pass 15 minutes before it reports it failed.
-const DefaultOrchestrateLease = 20 * time.Minute
+// a pass 60 minutes (including time waiting on ask_question) before it reports it failed.
+const DefaultOrchestrateLease = 65 * time.Minute
 
 func (s *Server) maxAgents() int {
 	if s.MaxAgents > 0 {
