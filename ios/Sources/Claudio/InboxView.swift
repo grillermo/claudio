@@ -9,13 +9,13 @@ struct InboxView: View {
     @Environment(InboxStore.self) private var store
     @Environment(\.scenePhase) private var scenePhase
     @State private var selectedTab: AppTab = .open
-    @State private var openPath: [Question] = []
+    @State private var openPath: [InboxRoute] = []
 
     var body: some View {
         TabView(selection: $selectedTab) {
             Tab("Open", systemImage: "tray", value: AppTab.open) {
                 NavigationStack(path: $openPath) {
-                    QuestionList(questions: store.open, empty: "No open questions")
+                    OpenInboxList(sections: store.inboxSections)
                         .navigationTitle("Inbox")
                         .toolbar { ConnectionBadge(connected: store.connected) }
                 }
@@ -63,7 +63,8 @@ struct InboxView: View {
         selectedTab = .open
         if let question = store.open.first(where: { $0.id == id })
             ?? store.answered.first(where: { $0.id == id }) {
-            openPath = [question]
+            // A question with a task opens through that task's screen, so Back lands there.
+            openPath = InboxRoute.path(to: question)
         }
         if PushManager.shared.pendingQuestionID == id {
             PushManager.shared.pendingQuestionID = nil
@@ -82,6 +83,98 @@ struct QuestionList: View {
         }
         .overlay { if questions.isEmpty { ContentUnavailableView(empty, systemImage: "tray") } }
         .navigationDestination(for: Question.self) { QuestionDetailView(question: $0) }
+    }
+}
+
+/// The Open tab: tasks with open questions first, then the open questions that have no task.
+struct OpenInboxList: View {
+    var sections: InboxSections
+
+    var body: some View {
+        List {
+            if !sections.taskGroups.isEmpty {
+                Section("Tasks") {
+                    ForEach(sections.taskGroups) { group in
+                        NavigationLink(value: InboxRoute.task(group.taskId)) { TaskGroupRow(group: group) }
+                    }
+                }
+            }
+            if !sections.taskless.isEmpty {
+                Section {
+                    ForEach(sections.taskless) { q in
+                        NavigationLink(value: InboxRoute.question(q)) { QuestionRow(question: q) }
+                    }
+                } header: {
+                    if !sections.taskGroups.isEmpty { Text("Other questions") }
+                }
+            }
+        }
+        .overlay { if sections.isEmpty { ContentUnavailableView("No open questions", systemImage: "tray") } }
+        .navigationDestination(for: InboxRoute.self) { route in
+            switch route {
+            case .task(let id): TaskQuestionsView(taskId: id)
+            case .question(let q): QuestionDetailView(question: q)
+            }
+        }
+    }
+}
+
+struct TaskGroupRow: View {
+    var group: InboxTaskGroup
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(group.title).font(.headline).lineLimit(2)
+            HStack(spacing: 6) {
+                Text(group.app).font(.caption).foregroundStyle(.secondary)
+                if let task = group.task {
+                    StatusPill(text: taskStatusLabel(task.displayStatus), color: taskStatusColor(task.displayStatus))
+                }
+                Spacer()
+                Text(group.questions.count == 1 ? "1 question" : "\(group.questions.count) questions")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+/// One task's open questions. Reads the store so answering one drops it from the list.
+struct TaskQuestionsView: View {
+    var taskId: Int64
+    @Environment(InboxStore.self) private var store
+
+    private var group: InboxTaskGroup? {
+        store.inboxSections.taskGroups.first { $0.taskId == taskId }
+    }
+
+    var body: some View {
+        let questions = group?.questions ?? []
+        List {
+            if let group {
+                Section {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(group.title).font(.title3.bold())
+                        HStack(spacing: 6) {
+                            Text(group.app).font(.subheadline).foregroundStyle(.secondary)
+                            if let task = group.task {
+                                StatusPill(text: taskStatusLabel(task.displayStatus), color: taskStatusColor(task.displayStatus))
+                            }
+                        }
+                    }
+                }
+            }
+            Section("Open questions") {
+                ForEach(questions) { q in
+                    NavigationLink(value: InboxRoute.question(q)) { QuestionRow(question: q) }
+                }
+            }
+        }
+        .overlay { if questions.isEmpty { ContentUnavailableView("No open questions", systemImage: "checkmark.circle") } }
+        .navigationTitle(group?.title ?? "Task #\(taskId)")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
     }
 }
 
