@@ -26,8 +26,8 @@ private func question(_ id: Int64, task: Int64? = nil, status: String = "open", 
 
 @Test func tasksWithoutOpenQuestionsAreNotListed() {
     let tasks = [
-        ClaudioTask(id: 10, app: "claudio", title: "Has none", prompt: "p"),
-        ClaudioTask(id: 11, app: "claudio", title: "Only answered", prompt: "p"),
+        ClaudioTask(id: 10, app: "claudio", title: "Has none", prompt: "p", status: "running"),
+        ClaudioTask(id: 11, app: "claudio", title: "Only answered", prompt: "p", status: "queued"),
     ]
     let s = InboxSections.group(open: [question(1, task: 11, status: "answered")], tasks: tasks)
     #expect(s.taskGroups.isEmpty)
@@ -62,16 +62,66 @@ private func question(_ id: Int64, task: Int64? = nil, status: String = "open", 
     #expect(APIRoutes.tasks(base).absoluteString == "http://192.168.1.1:4610/api/tasks")
 }
 
-@Test func openQuestionsLandInPendingAndOthersInAnswered() {
-    #expect(InboxSegment.segment(for: question(1)) == .pending)
-    #expect(InboxSegment.segment(for: question(2, task: 5)) == .pending)
+@Test func openQuestionsLandInNextAndOthersInAnswered() {
+    #expect(InboxSegment.segment(for: question(1)) == .next)
+    #expect(InboxSegment.segment(for: question(2, task: 5)) == .next)
     #expect(InboxSegment.segment(for: question(3, status: "answered")) == .answered)
     #expect(InboxSegment.segment(for: question(4, task: 5, status: "answered")) == .answered)
 }
 
-@Test func inboxSegmentsAreOrderedPendingFirstWithTitles() {
-    #expect(InboxSegment.allCases == [.pending, .answered])
-    #expect(InboxSegment.allCases.map(\.title) == ["Pending", "Answered"])
+@Test func inboxSegmentsAreOrderedNextFirstWithTitles() {
+    #expect(InboxSegment.allCases == [.next, .answered])
+    #expect(InboxSegment.allCases.map(\.title) == ["Next", "Answered"])
+    #expect(InboxSegment.next.title == "Next")
+}
+
+private func task(_ id: Int64, status: String, created: Double) -> ClaudioTask {
+    ClaudioTask(id: id, app: "claudio", title: "T\(id)", prompt: "p", status: status,
+                createdAt: Date(timeIntervalSince1970: created))
+}
+
+@Test func nextDraftsKeepOnlyDraftTasksOldestFirst() {
+    let tasks = [
+        task(1, status: "draft", created: 30),
+        task(2, status: "queued", created: 5),
+        task(3, status: "cancelled", created: 1),
+        task(4, status: "draft", created: 10),
+        task(5, status: "running", created: 2),
+        task(6, status: "done", created: 3),
+        task(7, status: "draft", created: 10),
+    ]
+    #expect(NextDraftTasks.select(from: tasks).map(\.id) == [4, 7, 1])
+}
+
+@Test func nextDraftsSkipTasksAlreadyGroupedUnderOpenQuestions() {
+    let tasks = [task(1, status: "draft", created: 1), task(2, status: "draft", created: 2)]
+    #expect(NextDraftTasks.select(from: tasks, excluding: [1]).map(\.id) == [2])
+    #expect(NextDraftTasks.select(from: []).isEmpty)
+}
+
+@Test func groupListsADraftWithOpenQuestionsOnlyInItsTaskGroup() {
+    let tasks = [
+        task(10, status: "draft", created: 1),
+        task(11, status: "draft", created: 2),
+        task(12, status: "cancelled", created: 0),
+    ]
+    let s = InboxSections.group(open: [question(1, task: 10)], tasks: tasks)
+    #expect(s.taskGroups.map(\.taskId) == [10])
+    #expect(s.drafts.map(\.id) == [11])
+    #expect(!s.isEmpty)
+}
+
+@Test func sectionsWithOnlyDraftsAreNotEmptyAndNoDraftsLeavesTheSectionEmpty() {
+    let onlyDrafts = InboxSections.group(open: [], tasks: [task(1, status: "draft", created: 1)])
+    #expect(onlyDrafts.drafts.map(\.id) == [1])
+    #expect(!onlyDrafts.isEmpty)
+    let none = InboxSections.group(open: [], tasks: [task(2, status: "queued", created: 1)])
+    #expect(none.drafts.isEmpty)
+    #expect(none.isEmpty)
+}
+
+@Test func draftDetailRouteIsDistinctFromTaskQuestionsRoute() {
+    #expect(InboxRoute.taskDetail(5) != InboxRoute.task(5))
 }
 
 @Test func recentlyCompletedSelectsOnlyDoneTasksWithinWindowSortedNewestFirst() {

@@ -41,7 +41,7 @@ final class InboxStore {
 
     private var client: APIClient { APIClient(baseURL: serverURL) }
 
-    /// The Open tab: tasks with open questions, then questions with no task.
+    /// The Next segment: tasks with open questions, questions with no task, then draft tasks.
     var inboxSections: InboxSections {
         InboxSections.group(open: open, tasks: tasks)
     }

@@ -6,7 +6,7 @@ struct InboxView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @State private var selectedTab: AppTab = .inbox
-    @State private var inboxSegment: InboxSegment = .pending
+    @State private var inboxSegment: InboxSegment = .next
     @State private var openPath: [InboxRoute] = []
     /// The Completed tab's stack: a task id opens that task's details.
     @State private var completedPath: [CompletedRoute] = []
@@ -112,7 +112,7 @@ struct InboxView: View {
     #endif
 }
 
-/// The Inbox tab's root: a Pending / Answered segmented control over the matching list.
+/// The Inbox tab's root: a Next / Answered segmented control over the matching list.
 /// Both segments push InboxRoute values, so one destination here serves either of them.
 struct InboxSegmentsView: View {
     @Binding var segment: InboxSegment
@@ -127,7 +127,7 @@ struct InboxSegmentsView: View {
             .padding(.horizontal)
             .padding(.vertical, 8)
             switch segment {
-            case .pending:
+            case .next:
                 OpenInboxList(sections: store.inboxSections)
             case .answered:
                 QuestionList(questions: store.answered, empty: "Nothing answered yet")
@@ -137,6 +137,7 @@ struct InboxSegmentsView: View {
             switch route {
             case .task(let id): TaskQuestionsView(taskId: id)
             case .question(let q): QuestionDetailView(question: q)
+            case .taskDetail(let id): TaskDetailView(taskId: id)
             }
         }
     }
@@ -154,7 +155,7 @@ struct QuestionList: View {
     }
 }
 
-/// The Pending segment: tasks with open questions, then open questions with no task.
+/// The Next segment: tasks with open questions, open questions with no task, then draft tasks.
 struct OpenInboxList: View {
     var sections: InboxSections
 
@@ -176,10 +177,17 @@ struct OpenInboxList: View {
                     if !sections.taskGroups.isEmpty { Text("Other questions") }
                 }
             }
+            if !sections.drafts.isEmpty {
+                Section("Drafts") {
+                    ForEach(sections.drafts) { task in
+                        NavigationLink(value: InboxRoute.taskDetail(task.id)) { DraftTaskRow(task: task) }
+                    }
+                }
+            }
         }
         .overlay {
             if sections.isEmpty {
-                ContentUnavailableView("No open questions", systemImage: "tray")
+                ContentUnavailableView("Nothing next", systemImage: "tray")
             }
         }
     }
@@ -407,6 +415,28 @@ struct TaskGroupRow: View {
                 CopySessionMenuItem(task: task)
             }
         }
+    }
+}
+
+/// A draft task in the Next segment: its title, app and status.
+struct DraftTaskRow: View {
+    var task: ClaudioTask
+
+    private var displayTitle: String {
+        let trimmed = task.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "Task #\(task.id)" : trimmed
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(displayTitle).font(.headline).lineLimit(2)
+            HStack(spacing: 6) {
+                Text(task.app).font(.caption).foregroundStyle(.secondary)
+                StatusPill(text: taskStatusLabel(task.displayStatus), color: taskStatusColor(task.displayStatus))
+                Spacer()
+            }
+        }
+        .padding(.vertical, 2)
     }
 }
 
