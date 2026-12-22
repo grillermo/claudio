@@ -38,6 +38,7 @@ func (c *Client) NextWork(ctx context.Context, runner string, canRun bool, timeo
 	q := url.Values{}
 	if runner != "" {
 		q.Set("runner", runner)
+		q.Set("kills", "1") // this runner handles "kill" work
 	}
 	if !canRun {
 		q.Set("can_run", "0")

@@ -41,7 +41,11 @@ func (s *Server) orchestrateLease() time.Duration {
 func (s *Server) runnerNext(w http.ResponseWriter, r *http.Request) {
 	canRun := r.URL.Query().Get("can_run") != "0"
 	runner := runnerName(r)
-	machine := strings.TrimSpace(r.URL.Query().Get("runner"))
+	// Only a runner that asks for kills gets them: an older one would take a kill and drop it.
+	killsFor := ""
+	if r.URL.Query().Get("kills") == "1" {
+		killsFor = strings.TrimSpace(r.URL.Query().Get("runner"))
+	}
 	timeout := s.MaxWait
 	if secs, err := strconv.Atoi(r.URL.Query().Get("timeout")); err == nil && secs > 0 && time.Duration(secs)*time.Second < timeout {
 		timeout = time.Duration(secs) * time.Second
@@ -49,8 +53,8 @@ func (s *Server) runnerNext(w http.ResponseWriter, r *http.Request) {
 	deadline := time.After(timeout)
 	for {
 		changed := s.Hub.Changed()
-		if machine != "" {
-			if k, err := s.Store.NextSessionKill(machine); err != nil {
+		if killsFor != "" {
+			if k, err := s.Store.NextSessionKill(killsFor); err != nil {
 				writeErr(w, 500, err.Error())
 				return
 			} else if k != nil {
