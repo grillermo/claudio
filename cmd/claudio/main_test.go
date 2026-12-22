@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -113,5 +116,110 @@ func TestCLIUsageErrors(t *testing.T) {
 		if err := run(srv.URL, srv.Client(), args, ""); err == nil {
 			t.Fatalf("expected usage error for args %v, got nil", args)
 		}
+	}
+}
+
+// reviewFixture returns a fake server, a cwd under a fake ~/c/claudio holding docs/a.md, and
+// the bodies the server received. It points HOME at an empty dir and chdirs into the cwd.
+func reviewFixture(t *testing.T, answer func(model.PostReviewRequest) (int, any)) (*httptest.Server, *[]model.PostReviewRequest) {
+	t.Helper()
+	var got []model.PostReviewRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.URL.Path != "/api/reviews" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+		var req model.PostReviewRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("decode: %v", err)
+		}
+		got = append(got, req)
+		code, body := answer(req)
+		w.WriteHeader(code)
+		_ = json.NewEncoder(w).Encode(body)
+	}))
+	t.Cleanup(srv.Close)
+	base := t.TempDir()
+	cwd := filepath.Join(base, "c", "claudio")
+	if err := os.MkdirAll(filepath.Join(cwd, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cwd, "docs", "a.md"), []byte("# Alpha\n\ntext\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", filepath.Join(base, "home"))
+	t.Setenv("CLAUDIO_MACHINE", "pc")
+	t.Chdir(cwd)
+	return srv, &got
+}
+
+func okReview(model.PostReviewRequest) (int, any) {
+	return 201, model.Review{ID: 9, Version: 1, Status: "open", URL: "/r/9"}
+}
+
+func TestCLIReviewPostsFileAndPrintsURL(t *testing.T) {
+	srv, got := reviewFixture(t, okReview)
+	var out bytes.Buffer
+	stdout = &out
+	t.Cleanup(func() { stdout = os.Stdout })
+
+	// Flags after the file name work too.
+	args := []string{"review", "docs/a.md", "--summary", "The alpha doc", "--attention", "badge"}
+	if err := run(srv.URL, srv.Client(), args, "12"); err != nil {
+		t.Fatal(err)
+	}
+	r := (*got)[0]
+	if r.Path != "docs/a.md" || r.Title != "Alpha" || r.App != "claudio" || r.Summary != "The alpha doc" || r.Attention != "badge" ||
+		r.Machine != "pc" || r.Content != "# Alpha\n\ntext\n" || r.TaskID == nil || *r.TaskID != 12 {
+		t.Fatalf("unexpected body: %+v", r)
+	}
+	if want := "review #9 v1 (open)\n" + srv.URL + "/r/9\n"; out.String() != want {
+		t.Fatalf("output = %q, want %q", out.String(), want)
+	}
+}
+
+func TestCLIReviewJSONAndRevision(t *testing.T) {
+	srv, got := reviewFixture(t, func(model.PostReviewRequest) (int, any) {
+		return 201, model.Review{ID: 10, Version: 2, Status: "open", URL: "/r/10"}
+	})
+	var out bytes.Buffer
+	stdout = &out
+	t.Cleanup(func() { stdout = os.Stdout })
+
+	args := []string{"review", "--review-id", "9", "--change-summary", "Rewrote part 2", "--task-id", "3", "--json", "docs/a.md"}
+	if err := run(srv.URL, srv.Client(), args, ""); err != nil {
+		t.Fatal(err)
+	}
+	r := (*got)[0]
+	if r.ReviewID != 9 || r.ChangeSummary != "Rewrote part 2" || r.Summary != "" || r.TaskID == nil || *r.TaskID != 3 {
+		t.Fatalf("unexpected body: %+v", r)
+	}
+	var rv model.Review
+	if err := json.Unmarshal(out.Bytes(), &rv); err != nil || rv.ID != 10 || rv.Version != 2 {
+		t.Fatalf("--json must print the server's review on one line, got %q (%v)", out.String(), err)
+	}
+}
+
+func TestCLIReviewErrors(t *testing.T) {
+	srv, got := reviewFixture(t, func(model.PostReviewRequest) (int, any) {
+		return 409, map[string]string{"error": "review 9 is already decided"}
+	})
+	for name, c := range map[string]struct {
+		args []string
+		want string
+	}{
+		"no file":           {[]string{"review", "--summary", "s"}, "usage"},
+		"two files":         {[]string{"review", "docs/a.md", "docs/a.md", "--summary", "s"}, "usage"},
+		"no summary":        {[]string{"review", "docs/a.md"}, "--summary"},
+		"bad attention":     {[]string{"review", "docs/a.md", "--summary", "s", "--attention", "loud"}, "attention"},
+		"outside the roots": {[]string{"review", "/etc/hosts", "--summary", "s"}, "outside"},
+		"server says no":    {[]string{"review", "docs/a.md", "--summary", "s"}, "already decided"},
+	} {
+		err := run(srv.URL, srv.Client(), c.args, "")
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: error = %v, want it to mention %q", name, err, c.want)
+		}
+	}
+	if len(*got) != 1 {
+		t.Errorf("only the last case may reach the server, got %d requests", len(*got))
 	}
 }
