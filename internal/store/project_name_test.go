@@ -1,0 +1,180 @@
+package store
+
+import (
+	"testing"
+
+	"claudio/internal/model"
+)
+
+func TestEveryTaskReadPathCarriesItsProjectTitle(t *testing.T) {
+	s, _ := newStore(t)
+	p := newProject(t, s, "claudio", "Voice task sorting")
+	in := addTask(t, s, model.CreateTaskRequest{Title: "in", Prompt: "sort voice tasks", ProjectID: &p.ID})
+	out := addTask(t, s, model.CreateTaskRequest{Title: "out", Prompt: "sort voice notes"})
+	check := func(where string, ts []model.Task) {
+		t.Helper()
+		seen := 0
+		for _, task := range ts {
+			want := ""
+			if task.ID == in.ID {
+				want = "Voice task sorting"
+			}
+			if task.ID == in.ID || task.ID == out.ID {
+				seen++
+			}
+			if task.ProjectTitle != want {
+				t.Errorf("%s: task %d has project_title %q, want %q", where, task.ID, task.ProjectTitle, want)
+			}
+		}
+		if seen == 0 {
+			t.Errorf("%s: no task read", where)
+		}
+	}
+	got, err := s.GetTask(in.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("get", []model.Task{got})
+	if in.ProjectTitle != "Voice task sorting" {
+		t.Errorf("create: project_title %q", in.ProjectTitle)
+	}
+	list, err := s.ListTasks("", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("list", list)
+	g, err := s.AppGraph("claudio")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var nodes []model.Task
+	for _, n := range g.Nodes {
+		if n.Task != nil {
+			nodes = append(nodes, *n.Task)
+		}
+	}
+	check("graph", nodes)
+	for _, id := range []int64{in.ID, out.ID} {
+		setStatus(t, s, id, model.TaskStatusDone)
+	}
+	page, err := s.ListDoneTasksPage(10, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("page", page.Tasks)
+	found, err := s.SearchDoneTasks("sort", 10, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found.Tasks) != 2 {
+		t.Fatalf("search found %+v", found.Tasks)
+	}
+	check("search", found.Tasks)
+}
+
+func TestAPassTaskWithoutAProjectJoinsTheOneProjectItIsWiredTo(t *testing.T) {
+	s, _ := newStore(t)
+	p := newProject(t, s, "claudio", "Live")
+	a := addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID})
+	res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
+		NewTasks: []model.SuggestedTask{{ClientID: "n", Title: "N", Prompt: "n"}},
+		Edges:    []model.SuggestedEdge{{FromKind: "task", FromID: a.ID, ToClientID: "n", Reason: "n needs a"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := s.GetTask(res.Tasks[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n.ProjectID == nil || *n.ProjectID != p.ID || n.ProjectTitle != "Live" {
+		t.Fatalf("want task in project %d (Live), got %+v", p.ID, n)
+	}
+	if res.Tasks[0].ProjectID == nil || *res.Tasks[0].ProjectID != p.ID {
+		t.Fatalf("the pass result should show the project: %+v", res.Tasks[0])
+	}
+	checkFinalTask(t, s, p.ID, a.ID, n.ID)
+}
+
+func TestAPassTaskWiredToTwoProjectsStaysWithoutOne(t *testing.T) {
+	s, _ := newStore(t)
+	p1, p2 := newProject(t, s, "claudio", "One"), newProject(t, s, "claudio", "Two")
+	a := addTask(t, s, model.CreateTaskRequest{ProjectID: &p1.ID})
+	b := addTask(t, s, model.CreateTaskRequest{ProjectID: &p2.ID})
+	res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
+		NewTasks: []model.SuggestedTask{{ClientID: "n", Title: "N", Prompt: "n"}},
+		Edges: []model.SuggestedEdge{
+			{FromKind: "task", FromID: a.ID, ToClientID: "n", Reason: "r"},
+			{FromKind: "task", FromID: b.ID, ToClientID: "n", Reason: "r"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, _ := s.GetTask(res.Tasks[0].ID)
+	if n.ProjectID != nil || n.ProjectTitle != "" {
+		t.Fatalf("want no project, got %+v", n)
+	}
+}
+
+func TestAPassTaskDoesNotJoinADoneProject(t *testing.T) {
+	s, _ := newStore(t)
+	p := newProject(t, s, "claudio", "M7")
+	a := addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID})
+	setStatus(t, s, a.ID, model.TaskStatusDone)
+	res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
+		NewTasks: []model.SuggestedTask{{ClientID: "n", Title: "N", Prompt: "n"}},
+		Edges:    []model.SuggestedEdge{{FromKind: "task", FromID: a.ID, ToClientID: "n", Reason: "r"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, _ := s.GetTask(res.Tasks[0].ID)
+	if n.ProjectID != nil {
+		t.Fatalf("a done project takes no task, got %+v", n)
+	}
+}
+
+func TestAHandDrawnEdgeGivesAHandTaskItsProject(t *testing.T) {
+	s, _ := newStore(t)
+	p := newProject(t, s, "claudio", "Live")
+	a := addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID})
+	final := addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID, Kind: model.TaskKindDeploy})
+	hand := addTask(t, s, model.CreateTaskRequest{Title: "by hand"})
+	if hand.ProjectID != nil {
+		t.Fatalf("a hand task starts without a project: %+v", hand)
+	}
+	_, joined, err := s.AddUserDependency(a.ID, model.AddDependencyRequest{DepKind: model.DepKindTask, DepID: hand.ID, Reason: "a needs it"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(joined) != 1 || joined[0].ID != hand.ID || joined[0].ProjectTitle != "Live" {
+		t.Fatalf("want the hand task to join Live, got %+v", joined)
+	}
+	if got := checkFinalTask(t, s, p.ID, a.ID, hand.ID); got.ID != final.ID {
+		t.Fatalf("want the existing deploy task %d, got %d", final.ID, got.ID)
+	}
+
+	// A task that waits on a project's deploy task follows the project up: it does not join it.
+	after := addTask(t, s, model.CreateTaskRequest{Title: "after"})
+	_, joined, err = s.AddUserDependency(after.ID, model.AddDependencyRequest{DepKind: model.DepKindTask, DepID: final.ID})
+	if err != nil || len(joined) != 0 {
+		t.Fatalf("want no join, got %+v, %v", joined, err)
+	}
+
+	// Two projects involved: nothing joins.
+	q := newProject(t, s, "claudio", "Other")
+	b := addTask(t, s, model.CreateTaskRequest{ProjectID: &q.ID})
+	loose := addTask(t, s, model.CreateTaskRequest{Title: "loose"})
+	free := addTask(t, s, model.CreateTaskRequest{Title: "free"})
+	if _, joined, err = s.AddUserDependency(loose.ID, model.AddDependencyRequest{DepKind: model.DepKindTask, DepID: free.ID}); err != nil || len(joined) != 0 {
+		t.Fatalf("both ends without a project: %+v, %v", joined, err)
+	}
+	if _, err := s.AddDependency(loose.ID, model.AddDependencyRequest{DepKind: model.DepKindTask, DepID: b.ID}); err != nil {
+		t.Fatal(err)
+	}
+	c := addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID})
+	if _, joined, err = s.AddUserDependency(c.ID, model.AddDependencyRequest{DepKind: model.DepKindTask, DepID: loose.ID}); err != nil || len(joined) != 0 {
+		t.Fatalf("want no join with two projects, got %+v, %v", joined, err)
+	}
+}

@@ -940,3 +940,133 @@ func (p *pass) addEdge(e model.SuggestedEdge, source string) error {
 func (p *pass) skip(e model.SuggestedEdge, why string) {
 	p.res.SkippedEdges = append(p.res.SkippedEdges, model.SkippedEdge{SuggestedEdge: e, Why: why})
 }
+
+// adoptEdgeProject puts a task that has no project into the project of the tasks it is wired
+// to, so that it shows that project's name. It does so only when exactly one project is
+// involved, that project can still take a task, and the task does not wait on that project's
+// deploy task (it then follows up the project instead of being part of it). It returns the
+// project the task joined, or nil when it joined none. A draft that no pass waits for joins an
+// approved project approved, as insertTask would have queued it.
+func (s *Store) adoptEdgeProject(taskID int64) (*int64, error) {
+	t, err := s.GetTask(taskID)
+	if err != nil {
+		return nil, err
+	}
+	if t.ProjectID != nil || t.Kind == model.TaskKindDeploy || t.Status == model.TaskStatusCancelled {
+		return nil, nil
+	}
+	rows, err := s.db.Query(`SELECT DISTINCT o.project_id, MAX(d.task_id=? AND o.kind='deploy')
+		FROM task_dependencies d
+		JOIN tasks o ON o.id = CASE WHEN d.task_id=? THEN d.dep_id ELSE d.task_id END
+		WHERE d.dep_kind='task' AND (d.task_id=? OR d.dep_id=?) AND o.id!=?
+			AND o.status!='cancelled' AND o.project_id IS NOT NULL
+		GROUP BY o.project_id`, taskID, taskID, taskID, taskID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	var ids []int64
+	var waitsOnDeploy bool
+	for rows.Next() {
+		var id int64
+		var deploy bool
+		if err := rows.Scan(&id, &deploy); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+		waitsOnDeploy = waitsOnDeploy || deploy
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(ids) != 1 || waitsOnDeploy {
+		return nil, nil
+	}
+	projectID := ids[0]
+	if proj, err := s.GetProject(projectID); err != nil || proj.App != t.App {
+		return nil, err
+	}
+	if open, err := s.canStillJoin(projectID); err != nil || !open {
+		return nil, err
+	}
+	status := t.Status
+	if status == model.TaskStatusDraft && !t.OrchestratorNeeded {
+		approved, err := s.projectApproved(projectID)
+		if err != nil {
+			return nil, err
+		}
+		if approved {
+			status = model.TaskStatusQueued
+		}
+	}
+	if _, err := s.db.Exec(`UPDATE tasks SET project_id=?, status=? WHERE id=? AND project_id IS NULL`, projectID, status, taskID); err != nil {
+		return nil, err
+	}
+	return &projectID, nil
+}
+
+// AddUserDependency adds an edge that the user drew. A task at either end that has no project
+// joins the project of the tasks it is wired to when exactly one is involved (adoptEdgeProject),
+// and that project's deploy task is made to wait for it. It returns the edge and the tasks that
+// joined a project.
+func (s *Store) AddUserDependency(taskID int64, req model.AddDependencyRequest) (model.Dependency, []model.Task, error) {
+	var dep model.Dependency
+	var joined []model.Task
+	err := s.inTx(func(tx *Store) error {
+		var err error
+		if dep, err = tx.AddDependency(taskID, req); err != nil {
+			return err
+		}
+		if dep.DepKind != model.DepKindTask {
+			return nil
+		}
+		for _, id := range []int64{dep.DepID, dep.TaskID} {
+			projectID, err := tx.adoptEdgeProject(id)
+			if err != nil {
+				return err
+			}
+			if projectID == nil {
+				continue
+			}
+			if _, _, err := tx.wireFinalTask(*projectID, nil); err != nil {
+				return err
+			}
+			t, err := tx.GetTask(id)
+			if err != nil {
+				return err
+			}
+			joined = append(joined, t)
+		}
+		return nil
+	})
+	if err != nil {
+		return model.Dependency{}, nil, err
+	}
+	return dep, joined, nil
+}
+
+// adoptEdgeProjects gives each task of the pass that ended up with no project the project of
+// the tasks it is wired to, when exactly one is involved. It runs after the pass's edges are
+// added and before the projects it joined are wired.
+func (p *pass) adoptEdgeProjects() error {
+	for i, t := range p.res.Tasks {
+		if t.ProjectID != nil {
+			continue
+		}
+		projectID, err := p.s.adoptEdgeProject(t.ID)
+		if err != nil {
+			return err
+		}
+		if projectID == nil {
+			continue
+		}
+		if !slices.Contains(p.joined, *projectID) {
+			p.joined = append(p.joined, *projectID)
+		}
+		if p.res.Tasks[i], err = p.s.GetTask(t.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}

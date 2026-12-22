@@ -181,7 +181,7 @@ func (s *Server) addDependency(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	dep, err := s.Store.AddDependency(id, req)
+	dep, joined, err := s.Store.AddUserDependency(id, req)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, 404, err.Error())
@@ -191,6 +191,9 @@ func (s *Server) addDependency(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 	default:
 		s.Hub.Publish(model.Event{Type: "dependency.created", Dependency: &dep})
+		for i := range joined {
+			s.Hub.Publish(model.Event{Type: "task.updated", Task: &joined[i]})
+		}
 		writeJSON(w, 200, dep)
 	}
 }
