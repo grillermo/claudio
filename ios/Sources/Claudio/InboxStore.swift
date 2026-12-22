@@ -398,6 +398,14 @@ final class InboxStore {
         return t
     }
 
+    /// Creates a task from a New Task, Follow-up or Fix problem sheet and remembers its app as
+    /// the next New Task's default. The sheets share this so they create tasks the same way.
+    func createTaskFromSheet(_ request: CreateTaskRequest) async throws -> ClaudioTask {
+        let task = try await createTask(app: request.app, title: request.title, prompt: request.prompt)
+        rememberNewTaskApp(request.app)
+        return task
+    }
+
     private static let appFoldersKey = "voiceAppFolders"
 
     /// The last app folders fetched from the server, cached on this device.

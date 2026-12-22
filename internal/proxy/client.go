@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +27,9 @@ type Client struct {
 	TaskID  *int64
 	// MaxBackoff caps the delay between retries.
 	MaxBackoff time.Duration
+	// Home overrides the user's home directory, whose "c" folder is an allowed review root.
+	// Tests set it; empty means os.UserHomeDir.
+	Home string
 }
 
 // errPermanent marks a failure that retrying cannot fix (a 4xx answer).
@@ -154,5 +158,29 @@ func (c *Client) OrchestrateApp(ctx context.Context, app, documentPath, summary 
 	var out model.OrchestrateJob
 	path := "/api/apps/" + url.PathEscape(app) + "/orchestrate"
 	_, err := c.do(ctx, "POST", path, model.OrchestrateRequest{DocumentPath: documentPath, Summary: summary}, &out)
+	return out, err
+}
+
+// home is the directory whose "c" folder holds every app; empty Home means the user's home.
+func (c *Client) home() string {
+	if c.Home != "" {
+		return c.Home
+	}
+	h, _ := os.UserHomeDir()
+	return h
+}
+
+// CreateReview posts a document as version 1, or as the next version of req.ReviewID. It
+// returns as soon as the server has stored it; nothing waits for a decision.
+func (c *Client) CreateReview(ctx context.Context, req model.PostReviewRequest) (model.Review, error) {
+	var out model.Review
+	_, err := c.do(ctx, "POST", "/api/reviews", req, &out)
+	return out, err
+}
+
+// GetReview fetches one review with its annotations.
+func (c *Client) GetReview(ctx context.Context, id int64) (model.Review, error) {
+	var out model.Review
+	_, err := c.do(ctx, "GET", fmt.Sprintf("/api/reviews/%d", id), nil, &out)
 	return out, err
 }

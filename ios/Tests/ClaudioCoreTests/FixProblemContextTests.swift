@@ -74,15 +74,50 @@ private func task(
     #expect(!result.contains(String(repeating: "e", count: FixProblemContext.maxErrorCharacters + 1)))
 }
 
-@Test func originPreselectsTheTaskAppAndComposesByKind() {
+@Test func followUpOriginPreselectsTheTaskAppAndComposes() {
     let t = task(status: "done", summary: "Done.")
-    let fix = NewTaskOrigin.fixProblem(task(error: "boom"))
     let followUp = NewTaskOrigin.followUp(t)
 
-    #expect(fix.preselectedApp == "claudio")
     #expect(followUp.preselectedApp == "claudio")
-    #expect(fix.sheetTitle == "Fix Problem")
     #expect(followUp.sheetTitle == "Follow-up Task")
-    #expect(fix.compose(userText: "Go").contains("Fix a problem in task #153"))
     #expect(followUp.compose(userText: "Go") == FollowUpContext.compose(userText: "Go", from: t))
+}
+
+@Test func fixSheetRequestWithEmptyInstructionsUsesDefaultLineAndTaskApp() {
+    let t = task(error: "boom")
+    let request = FixProblemSheetModel.request(instructions: "  \n ", for: t)
+
+    #expect(request?.app == "claudio")
+    #expect(request?.title == nil)
+    #expect(request?.prompt == FixProblemContext.compose(userText: "", from: t))
+    #expect(request?.prompt.hasPrefix("Fix the problem in task #153.\n\nFix a problem in task #153") == true)
+}
+
+@Test func fixSheetRequestPutsTrimmedInstructionsFirst() {
+    let t = task(error: "boom")
+    let request = FixProblemSheetModel.request(instructions: "\n Merge main first. \n", for: t)
+
+    #expect(request?.prompt.hasPrefix("Merge main first.\n\nFix a problem in task #153") == true)
+    #expect(request?.prompt.contains("Error:\nboom") == true)
+}
+
+@Test func fixSheetRequestNeedsAnApp() {
+    let t = ClaudioTask(id: 9, app: "  ", title: "x", prompt: "p", status: "needs_review")
+    #expect(FixProblemSheetModel.request(instructions: "", for: t) == nil)
+}
+
+@Test func fixSheetTrimsInstructions() {
+    #expect(FixProblemSheetModel.trimmedInstructions("  \n ") == "")
+    #expect(FixProblemSheetModel.trimmedInstructions(" Do it.\n") == "Do it.")
+}
+
+@Test func fixSheetShowsTitleAndShortErrorPreview() {
+    #expect(FixProblemSheetModel.displayTitle(for: task(title: " ")) == "Task #153")
+    #expect(FixProblemSheetModel.displayTitle(for: task()) == "Execute plan 6")
+    #expect(FixProblemSheetModel.errorPreview(for: task(error: " \n")) == nil)
+    #expect(FixProblemSheetModel.errorPreview(for: task(error: " boom \n")) == "boom")
+
+    let long = String(repeating: "e", count: FixProblemSheetModel.maxErrorPreviewCharacters + 10)
+    let preview = FixProblemSheetModel.errorPreview(for: task(error: long))
+    #expect(preview == String(repeating: "e", count: FixProblemSheetModel.maxErrorPreviewCharacters) + FollowUpContext.truncationMarker)
 }

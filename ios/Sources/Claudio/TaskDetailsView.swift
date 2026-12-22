@@ -117,6 +117,7 @@ struct TaskDetailsView: View {
                 Section("Summary") {
                     Text(summary)
                         .textSelection(.enabled)
+                        .copyOnTap(CopyOnTap.text(for: summary, field: .summary, editable: false))
                 }
             }
             if layout.showsRuntime {
@@ -145,20 +146,26 @@ struct TaskDetailsView: View {
 
     private func statusSection(for task: ClaudioTask) -> some View {
         Section("Status") {
+            let statusText = TaskStatusText.detailsPill(task.displayStatus)
             LabeledContent("State") {
-                StatusPill(text: TaskStatusText.detailsPill(task.displayStatus), color: taskStatusColor(task.displayStatus))
+                StatusPill(text: statusText, color: taskStatusColor(task.displayStatus))
             }
+            .copyOnTap(CopyOnTap.text(for: statusText, field: .status, editable: false))
             LabeledContent("App", value: task.app)
+                .copyOnTap(CopyOnTap.text(for: task.app, field: .app, editable: false))
             LabeledContent("Kind", value: task.taskKind.rawValue)
+                .copyOnTap(CopyOnTap.text(for: task.taskKind.rawValue, field: .kind, editable: false))
             ForEach(TaskDetails.times(for: task), id: \.label) { time in
                 LabeledContent(time.label) {
                     Text(time.date, format: .relative(presentation: .named))
                 }
+                .copyOnTap(CopyOnTap.text(for: time.date))
             }
             if let orchErr = task.orchestratorError, !orchErr.isEmpty {
                 Label(orchErr, systemImage: "exclamationmark.triangle")
                     .font(.caption)
                     .foregroundStyle(.orange)
+                    .copyOnTap(CopyOnTap.text(for: orchErr, field: .orchestratorError, editable: false))
             }
         }
     }
@@ -214,11 +221,13 @@ struct TaskDetailsView: View {
                     Text(trimmedTitle)
                         .font(.headline)
                         .textSelection(.enabled)
+                        .copyOnTap(CopyOnTap.text(for: trimmedTitle, field: .title, editable: editable))
                 }
                 if !task.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Text(task.prompt)
                         .font(.body)
                         .textSelection(.enabled)
+                        .copyOnTap(CopyOnTap.text(for: task.prompt, field: .prompt, editable: editable))
                 }
             }
         }
@@ -231,6 +240,7 @@ struct TaskDetailsView: View {
                     .font(.callout)
                     .foregroundStyle(.red)
                     .textSelection(.enabled)
+                    .copyOnTap(CopyOnTap.text(for: err, field: .error, editable: false))
             }
             ForEach(TaskDetails.runtimeRows(for: task), id: \.field) { row in
                 if row.field == .tmux {
@@ -239,6 +249,7 @@ struct TaskDetailsView: View {
                             Text(row.value)
                                 .font(.callout.monospaced())
                                 .textSelection(.enabled)
+                                .copyOnTap(CopyOnTap.text(for: row.value, field: .tmux, editable: false))
                             Button {
                                 copySessionName(row.value)
                             } label: {
@@ -250,6 +261,7 @@ struct TaskDetailsView: View {
                     }
                 } else {
                     LabeledContent(row.label, value: row.value)
+                        .copyOnTap(CopyOnTap.text(for: row.value, field: CopyOnTap.field(for: row.field), editable: false))
                 }
             }
             if layout.showsOpenInVVTerm {

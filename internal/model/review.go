@@ -151,3 +151,22 @@ type ReviewDecision struct {
 	// annotations, built by the caller). Empty means "use Note".
 	ApprovalNote string `json:"-"`
 }
+
+// PostReviewRequest is the body of POST /api/reviews, sent by claudio-proxy and the claudio CLI.
+// With ReviewID set it publishes the next version of that review (App, Path, Title and TaskID
+// then default to the previous version's); without it, it creates version 1. The server
+// computes diff_summary itself and never reads the filesystem (spec D4).
+type PostReviewRequest struct {
+	ReviewID      int64  `json:"review_id,omitempty"`
+	SessionID     string `json:"session_id,omitempty"`
+	TaskID        *int64 `json:"task_id,omitempty"`
+	Machine       string `json:"machine,omitempty"`
+	Cwd           string `json:"cwd,omitempty"`
+	App           string `json:"app,omitempty"`
+	Path          string `json:"path,omitempty"`
+	Title         string `json:"title,omitempty"`
+	Summary       string `json:"summary,omitempty"`
+	ChangeSummary string `json:"change_summary,omitempty"`
+	Attention     string `json:"attention,omitempty"`
+	Content       string `json:"content"`
+}

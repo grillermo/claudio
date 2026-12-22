@@ -1,9 +1,9 @@
 import SwiftUI
 import ClaudioCore
 
-/// "Fix this problem": shown on a task in needs_review or with an error. It opens the voice
-/// New Task sheet with the task's app preselected and the problem's context appended to the
-/// prompt; once that sheet has closed on a created task, `onCreated` gets it.
+/// "Fix this problem": shown on a task in needs_review or with an error. It opens the Fix
+/// problem sheet (optional typed instructions, the task's app, the problem's context appended
+/// to the prompt); once that sheet has closed on a created task, `onCreated` gets it.
 struct FixProblemButton: View {
     var task: ClaudioTask
     var onCreated: (ClaudioTask) -> Void
@@ -33,7 +33,7 @@ struct FixProblemButton: View {
                 created = nil
                 onCreated(task)
             }) {
-                VoiceTaskSheet(origin: .fixProblem(task)) { task in
+                FixProblemSheet(task: task) { task in
                     created = task
                 }
             }
