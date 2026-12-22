@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -261,5 +262,72 @@ func TestLaunchPromptPassesShortPromptsInlineAndLongOnesByFile(t *testing.T) {
 	// The file lives in the worktree's git dir, so the worktree stays clean for the merge.
 	if out := runGit(t, wtPath, "status", "--porcelain"); strings.TrimSpace(out) != "" {
 		t.Fatalf("worktree dirty after writing the prompt file: %q", out)
+	}
+}
+
+func TestModelForKind(t *testing.T) {
+	defaults := TaskModels{Plan: DefaultPlanModel, Execute: DefaultExecuteModel}
+	cases := []struct {
+		name string
+		kind string
+		cfg  TaskModels
+		want string
+	}{
+		{"plan uses opus", model.TaskKindPlan, defaults, "opus"},
+		{"execute uses sonnet", model.TaskKindExecute, defaults, "sonnet"},
+		{"task uses default", model.TaskKindTask, defaults, ""},
+		{"deploy uses default", model.TaskKindDeploy, defaults, ""},
+		{"empty kind uses default", "", defaults, ""},
+		{"empty plan disables override", model.TaskKindPlan, TaskModels{Plan: "", Execute: "sonnet"}, ""},
+		{"empty execute disables override", model.TaskKindExecute, TaskModels{Plan: "opus", Execute: ""}, ""},
+		{"custom models", model.TaskKindPlan, TaskModels{Plan: "claude-opus-4-6", Execute: "claude-sonnet-4-6"}, "claude-opus-4-6"},
+	}
+	for _, c := range cases {
+		if got := modelForKind(c.kind, c.cfg); got != c.want {
+			t.Errorf("%s: modelForKind(%q, %+v) = %q, want %q", c.name, c.kind, c.cfg, got, c.want)
+		}
+	}
+}
+
+func TestLaunchClautonArgsByTaskKind(t *testing.T) {
+	cases := []struct {
+		name      string
+		kind      string
+		models    TaskModels
+		wantModel string
+	}{
+		{"plan passes opus", model.TaskKindPlan, TaskModels{Plan: DefaultPlanModel, Execute: DefaultExecuteModel}, "opus"},
+		{"execute passes sonnet", model.TaskKindExecute, TaskModels{Plan: DefaultPlanModel, Execute: DefaultExecuteModel}, "sonnet"},
+		{"task omits --model", model.TaskKindTask, TaskModels{Plan: DefaultPlanModel, Execute: DefaultExecuteModel}, ""},
+		{"deploy omits --model", model.TaskKindDeploy, TaskModels{Plan: DefaultPlanModel, Execute: DefaultExecuteModel}, ""},
+		{"disabled plan override omits --model", model.TaskKindPlan, TaskModels{Plan: "", Execute: DefaultExecuteModel}, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			bin := t.TempDir()
+			clauton := writeScript(t, filepath.Join(bin, "clauton"), `dir=$(dirname "$0")
+printf '%s\0' "$@" > "$dir/args"
+echo claude-task-42
+`)
+			r := &Runner{
+				AgentCmd:   AgentCmdClauto,
+				ClautonBin: clauton,
+				TaskModels: c.models,
+			}
+			r.init()
+			session, err := r.launchTask(context.Background(), t.TempDir(), "claudio/task-42", 42, c.kind, "do the thing")
+			if err != nil || session != "claude-task-42" {
+				t.Fatalf("launchTask = %q, %v", session, err)
+			}
+			got := readNUL(t, filepath.Join(bin, "args"))
+			want := []string{"--unattended", "--detached", "-e", "CLAUDIO_TASK_ID=42"}
+			if c.wantModel != "" {
+				want = append(want, "--model", c.wantModel)
+			}
+			want = append(want, "--", "do the thing")
+			if !slices.Equal(got, want) {
+				t.Fatalf("clauton args = %q, want %q", got, want)
+			}
+		})
 	}
 }

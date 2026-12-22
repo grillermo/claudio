@@ -38,6 +38,8 @@ func main() {
 		"agent to run: agent (each task on Claude or agy by headroom, orchestrator on Claude), agy (everything on agy) or clauto (everything on Claude); env CLAUDIO_AGENT_CMD")
 	clautoBin := flag.String("clauto", "clauto", "path to clauto executable")
 	clautonBin := flag.String("clauton", "clauton", "path to clauton executable")
+	planModel := flag.String("plan-model", envDefault("CLAUDIO_PLAN_MODEL", runner.DefaultPlanModel), "Claude --model for plan tasks (empty disables override); env CLAUDIO_PLAN_MODEL")
+	executeModel := flag.String("execute-model", envDefault("CLAUDIO_EXECUTE_MODEL", runner.DefaultExecuteModel), "Claude --model for execute tasks (empty disables override); env CLAUDIO_EXECUTE_MODEL")
 	agyBin := flag.String("agy", "agy", "path to the agy binary (the real one, not the zsh wrapper)")
 	agyTaskModel := flag.String("agy-task-model", "", "agy --model for tasks (empty = agy's own default)")
 	pickerBin := flag.String("agent-picker", filepath.Join(home, "c", "claude-menu", "claude-menu"), "claude-menu picker that -agent-cmd agent asks for the agent with the most headroom")
@@ -81,8 +83,12 @@ func main() {
 		PickerBin:    *pickerBin,
 		AppsDir:      *appsDir,
 		Machine:      *machine,
-		Slots:        *slots,
-		ClautonBin:   *clautonBin,
+		Slots:      *slots,
+		ClautonBin: *clautonBin,
+		TaskModels: runner.TaskModels{
+			Plan:    *planModel,
+			Execute: *executeModel,
+		},
 		CheckTimeout: *checkTimeout,
 		ReapInterval: *reapInterval,
 		IdleTimeout:  *idleTimeout,
@@ -92,6 +98,15 @@ func main() {
 	if err := r.Run(ctx); err != nil && ctx.Err() == nil {
 		log.Fatalf("claudio-runner exited: %v", err)
 	}
+}
+
+// envDefault returns the value of key when set in the environment (even if empty),
+// or def when unset.
+func envDefault(key, def string) string {
+	if v, ok := os.LookupEnv(key); ok {
+		return v
+	}
+	return def
 }
 
 // appsDirFlag defines -apps-dir and its old name -projects-dir on fs, both setting the
