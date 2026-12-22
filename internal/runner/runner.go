@@ -23,7 +23,13 @@ type Runner struct {
 	AppsDir      string // e.g. ~/c
 	Machine      string
 	Slots        int // soft cap on this runner's tasks; <= 0 leaves the cap to the server (CLAUDIO_MAX_AGENTS)
+	// AgentCmd picks the agent each task runs on: AgentCmdAgent (per task, by headroom),
+	// AgentCmdAgy or AgentCmdClauto. Empty means AgentCmdClauto.
+	AgentCmd     string
 	ClautonBin   string
+	AgyBin       string // agy binary for agy tasks; "agy" when empty
+	AgyTaskModel string // agy --model for tasks; agy's own default when empty
+	PickerBin    string // claude-menu, asked "--auto --unattended --with-agy" in agent mode
 	TmuxBin      string
 	PollTimeoutS int
 	CheckTimeout time.Duration // limit for an app's .claudio/check; <= 0 means defaultCheckTimeout
@@ -46,6 +52,9 @@ func (r *Runner) init() {
 	}
 	if r.ClautonBin == "" {
 		r.ClautonBin = "clauton"
+	}
+	if r.AgyBin == "" {
+		r.AgyBin = "agy"
 	}
 	if r.TmuxBin == "" {
 		r.TmuxBin = "tmux"
@@ -196,7 +205,7 @@ func (r *Runner) handleRun(ctx context.Context, task model.Task, upTasks []model
 		return err
 	}
 	prompt := ComposeTaskPrompt(task, upTasks, upQs)
-	session, err := r.launchClauton(ctx, wtPath, task.ID, prompt)
+	session, err := r.launchTask(ctx, wtPath, branch, task.ID, prompt)
 	if err != nil {
 		_, _ = r.Client.MarkMerged(ctx, task.ID, model.MergedRequest{OK: false, Error: err.Error()})
 		return err
@@ -242,8 +251,8 @@ func (r *Runner) freeSlot(taskID int64) {
 	r.mu.Unlock()
 }
 
-// maxInlinePrompt is the largest prompt passed to clauton as an argument. clauton hands
-// it to tmux new-session, which refuses commands over about 16 KB ("command too long"),
+// maxInlinePrompt is the largest prompt passed to the agent as an argument. clauton (and the
+// agy launch) hands it to tmux new-session, which refuses commands over about 16 KB ("command too long"),
 // so longer prompts (a task with many upstream summaries) go through a file instead.
 const maxInlinePrompt = 8 * 1024
 
@@ -252,7 +261,7 @@ const maxInlinePrompt = 8 * 1024
 // is removed with the worktree.
 const promptFileName = "claudio-task-prompt.md"
 
-// launchPrompt returns the prompt to pass to clauton: the prompt itself when it is short,
+// launchPrompt returns the prompt to pass to the agent: the prompt itself when it is short,
 // or a short pointer to a file holding it.
 func launchPrompt(ctx context.Context, worktreePath string, taskID int64, prompt string) (string, error) {
 	if len(prompt) <= maxInlinePrompt {
@@ -267,6 +276,16 @@ func launchPrompt(ctx context.Context, worktreePath string, taskID int64, prompt
 		return "", fmt.Errorf("write prompt file: %w", err)
 	}
 	return fmt.Sprintf("You are Claudio task #%d. Your full task prompt is too long to pass inline, so it is in %s. Read that whole file first and follow it exactly: it is your task, including its upstream context and how to finish (complete_task).", taskID, path), nil
+}
+
+// launchTask starts the task's agent in its own tmux session and returns the session name.
+func (r *Runner) launchTask(ctx context.Context, worktreePath, branch string, taskID int64, prompt string) (string, error) {
+	agent := r.pickAgent(ctx)
+	log.Printf("task #%d: launching on %s", taskID, agent)
+	if agent == AgentCmdAgy {
+		return r.launchAgy(ctx, worktreePath, branch, taskID, prompt)
+	}
+	return r.launchClauton(ctx, worktreePath, taskID, prompt)
 }
 
 func (r *Runner) launchClauton(ctx context.Context, worktreePath string, taskID int64, prompt string) (string, error) {

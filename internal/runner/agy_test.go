@@ -1,0 +1,302 @@
+package runner
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"claudio/internal/model"
+)
+
+func writeScript(t *testing.T, path, body string) string {
+	t.Helper()
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestParseAgentCmd(t *testing.T) {
+	for in, want := range map[string]string{"agent": "agent", "agy": "agy", "clauto": "clauto", "/usr/local/bin/agy": "agy", " clauto ": "clauto"} {
+		if got, err := ParseAgentCmd(in); err != nil || got != want {
+			t.Errorf("ParseAgentCmd(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"", "claude", "clauton"} {
+		if _, err := ParseAgentCmd(in); err == nil {
+			t.Errorf("ParseAgentCmd(%q) accepted it", in)
+		}
+	}
+}
+
+func TestEnsureAgySetupInstallsTheAgentAndRaisesTheMCPTimeout(t *testing.T) {
+	dir := t.TempDir()
+	mcp := filepath.Join(dir, "mcp_config.json")
+	if err := os.WriteFile(mcp, []byte(`{"mcpServers":{"claudio":{"command":"/bin/claudio-proxy","timeoutSeconds":60},"email":{"command":"ruby","args":["x.rb"]}}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // the second run finds everything in place
+		if err := EnsureAgySetup(dir); err != nil {
+			t.Fatalf("EnsureAgySetup: %v", err)
+		}
+	}
+	agent, err := os.ReadFile(filepath.Join(dir, "agents", "claudio-orchestrator", "agent.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"name: claudio-orchestrator", "inheritMcp: false", "tools: [read_file, finish]"} {
+		if !strings.Contains(string(agent), want) {
+			t.Errorf("agent file lacks %q:\n%s", want, agent)
+		}
+	}
+	var cfg struct {
+		MCPServers map[string]map[string]any `json:"mcpServers"`
+	}
+	data, _ := os.ReadFile(mcp)
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.MCPServers["claudio"]["timeoutSeconds"]; got != float64(agyMCPTimeoutSeconds) {
+		t.Errorf("claudio timeoutSeconds = %v, want %d", got, agyMCPTimeoutSeconds)
+	}
+	if cfg.MCPServers["claudio"]["command"] != "/bin/claudio-proxy" || cfg.MCPServers["email"]["command"] != "ruby" {
+		t.Errorf("other MCP settings changed: %s", data)
+	}
+}
+
+func TestEnsureAgySetupFailsWithoutTheClaudioServer(t *testing.T) {
+	dir := t.TempDir()
+	if err := EnsureAgySetup(dir); err == nil || !strings.Contains(err.Error(), "agy mcp add claudio") {
+		t.Fatalf("no MCP config: err = %v", err)
+	}
+	os.WriteFile(filepath.Join(dir, "mcp_config.json"), []byte(`{"mcpServers":{"email":{"command":"ruby"}}}`), 0o644)
+	if err := EnsureAgySetup(dir); err == nil || !strings.Contains(err.Error(), "no claudio server") {
+		t.Fatalf("no claudio server: err = %v", err)
+	}
+}
+
+func TestAgyOrchestratorArgsStdinAndResult(t *testing.T) {
+	bin, repo := t.TempDir(), t.TempDir()
+	// Records its arguments (NUL-separated), working directory and stdin, then prints a
+	// stream-json run: an init event, a message, and the final result.
+	fake := writeScript(t, filepath.Join(bin, "agy"), `dir=$(dirname "$0")
+printf '%s\0' "$@" > "$dir/args"
+pwd -P > "$dir/pwd"
+cat > "$dir/stdin"
+echo '{"event":"init","tools":["run_command"]}'
+echo '{"event":"message","text":"thinking"}'
+echo '{"event":"result","result":{"status":"SUCCESS","structured_output":{"summary":"from agy","new_tasks":[],"edges":[]}}}'
+`)
+	o := &Orchestrator{AgentCmd: AgentCmdAgy, AgyBin: fake}
+	req, err := o.Run(context.Background(), repo, model.AppGraph{App: "claudio"}, model.OrchestrateJob{ID: 9, App: "claudio"})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if req.JobID != 9 {
+		t.Errorf("job id = %d", req.JobID)
+	}
+
+	raw, _ := os.ReadFile(filepath.Join(bin, "args"))
+	args := strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00")
+	want := []string{"--no-server", "--agent", "claudio-orchestrator", "--model", DefaultAgyModel,
+		"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", orchestratorJSONSchema, "-p", ""}
+	if !slices.Equal(args, want) {
+		t.Errorf("agy args:\n%q\nwant\n%q", args, want)
+	}
+	for _, claudeOnly := range []string{"--unattended", "--tools", "--strict-mcp-config", "sonnet"} {
+		if slices.Contains(args, claudeOnly) {
+			t.Errorf("agy got the Claude-only argument %q", claudeOnly)
+		}
+	}
+
+	pwd, _ := os.ReadFile(filepath.Join(bin, "pwd"))
+	wantDir, _ := filepath.EvalSymlinks(repo)
+	if got := strings.TrimSpace(string(pwd)); got != wantDir {
+		t.Errorf("agy ran in %s, want %s", got, wantDir)
+	}
+
+	stdin, _ := os.ReadFile(filepath.Join(bin, "stdin"))
+	if !strings.HasSuffix(string(stdin), "\n") || strings.Count(string(stdin), "\n") != 1 {
+		t.Errorf("stdin is not one NDJSON line: %q", stdin)
+	}
+	var ev struct {
+		Event   string `json:"event"`
+		Message struct {
+			Role    string `json:"role"`
+			Content string `json:"content"`
+		} `json:"message"`
+	}
+	if err := json.Unmarshal(stdin, &ev); err != nil {
+		t.Fatalf("stdin: %v", err)
+	}
+	if ev.Event != "user" || ev.Message.Role != "user" || !strings.Contains(ev.Message.Content, "## Job\nApp: claudio") {
+		t.Errorf("stdin event = %+v", ev)
+	}
+	if !strings.Contains(ev.Message.Content, orchestratorToolsAgy) || strings.Contains(ev.Message.Content, orchestratorToolsClaude) {
+		t.Error("the agy prompt should name read_file, not Read, Grep and Glob")
+	}
+}
+
+func TestAgentModeOrchestratorStaysOnClauto(t *testing.T) {
+	bin, repo := t.TempDir(), t.TempDir()
+	clauto := writeScript(t, filepath.Join(bin, "clauto"), `echo '{"structured_output":{"summary":"ok","new_tasks":[],"edges":[]}}'`)
+	agy := writeScript(t, filepath.Join(bin, "agy"), `touch "$(dirname "$0")/agy-ran"; exit 1`)
+	o := &Orchestrator{AgentCmd: AgentCmdAgent, ClautoBin: clauto, AgyBin: agy}
+	if _, err := o.Run(context.Background(), repo, model.AppGraph{App: "x"}, model.OrchestrateJob{ID: 1, App: "x"}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(bin, "agy-ran")); err == nil {
+		t.Error("agent mode ran the orchestrator on agy")
+	}
+}
+
+func TestAgyOrchestratorFailures(t *testing.T) {
+	repo := t.TempDir()
+	cases := map[string]struct{ script, want string }{
+		"status error": {
+			`echo '{"event":"result","result":{"status":"ERROR","error":"quota exhausted"}}'`,
+			`status "ERROR": quota exhausted`,
+		},
+		"no structured output": {
+			`echo '{"event":"result","result":{"status":"SUCCESS","response":"done"}}'`,
+			"no structured_output",
+		},
+		"non-zero exit": {
+			`echo 'error: model sonnet is not recognized' >&2; exit 1`,
+			"model sonnet is not recognized",
+		},
+		"no result event": {
+			`echo '{"event":"init"}'`,
+			"no result event",
+		},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			fake := writeScript(t, filepath.Join(t.TempDir(), "agy"), "cat >/dev/null\n"+c.script+"\n")
+			_, err := (&Orchestrator{AgentCmd: AgentCmdAgy, AgyBin: fake}).Run(context.Background(), repo, model.AppGraph{App: "x"}, model.OrchestrateJob{ID: 1, App: "x"})
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("err = %v, want it to mention %q", err, c.want)
+			}
+		})
+	}
+}
+
+// fakeAgyTmux is a tmux that says the session named taken exists, and records the arguments
+// of new-session, NUL-separated, in <dir>/new-session.
+func fakeAgyTmux(t *testing.T, dir, taken string) string {
+	return writeScript(t, filepath.Join(dir, "tmux"), `dir=$(dirname "$0")
+case "$1" in
+has-session) [ "$3" = "=`+taken+`" ] ;;
+new-session) printf '%s\0' "$@" > "$dir/new-session" ;;
+esac
+`)
+}
+
+func readNUL(t *testing.T, path string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00")
+}
+
+func TestLaunchAgyOwnsTheTmuxSession(t *testing.T) {
+	bin := t.TempDir()
+	wt := filepath.Join(t.TempDir(), "task-7")
+	os.MkdirAll(wt, 0o755)
+	agy := writeScript(t, filepath.Join(bin, "agy"), "exit 0\n")
+	r := &Runner{AgentCmd: AgentCmdAgy, AgyBin: agy, AgyTaskModel: "gemini-4-neon-low", TmuxBin: fakeAgyTmux(t, bin, "agy-task-7-claudio-task-7")}
+	r.init()
+
+	session, err := r.launchTask(context.Background(), wt, "claudio/task-7", 7, "do the work")
+	if err != nil {
+		t.Fatalf("launchTask: %v", err)
+	}
+	if session != "agy-task-7-claudio-task-7-1" {
+		t.Errorf("session = %q, want the -1 suffix because the base name is taken", session)
+	}
+	args := readNUL(t, filepath.Join(bin, "new-session"))
+	trust, _ := json.Marshal(map[string][]string{"trustedWorkspaces": {wt}})
+	wantHead := []string{
+		"new-session", "-d", "-s", session, "-c", wt,
+		"zsh", "-c", agyKeepPane, "_agy_launch",
+		"env", "CLAUDIO_TASK_ID=7",
+		agy, "--no-server", "--dangerously-skip-permissions",
+		"--settings", string(trust),
+		"--model", "gemini-4-neon-low",
+		"-i",
+	}
+	if len(args) != len(wantHead)+1 || !slices.Equal(args[:len(wantHead)], wantHead) {
+		t.Fatalf("tmux args:\n%q\nwant\n%q + prompt", args, wantHead)
+	}
+	prompt := args[len(args)-1]
+	if !strings.HasPrefix(prompt, "do the work") || !strings.Contains(prompt, "complete_task") || !strings.Contains(prompt, "claudio done --summary \"...\" 7") || !strings.Contains(prompt, "Commit your work yourself") {
+		t.Errorf("agy prompt does not spell out how to finish:\n%s", prompt)
+	}
+}
+
+func TestLaunchAgyWithoutModelAndMissingBinary(t *testing.T) {
+	bin := t.TempDir()
+	wt := t.TempDir()
+	agy := writeScript(t, filepath.Join(bin, "agy"), "exit 0\n")
+	r := &Runner{AgyBin: agy, TmuxBin: fakeAgyTmux(t, bin, "")}
+	r.init()
+	if _, err := r.launchAgy(context.Background(), wt, "b", 1, "p"); err != nil {
+		t.Fatal(err)
+	}
+	if args := readNUL(t, filepath.Join(bin, "new-session")); slices.Contains(args, "--model") {
+		t.Errorf("--model passed with no AgyTaskModel: %q", args)
+	}
+
+	r.AgyBin = filepath.Join(bin, "no-such-agy")
+	if _, err := r.launchAgy(context.Background(), wt, "b", 1, "p"); err == nil || !strings.Contains(err.Error(), "agy not found") {
+		t.Fatalf("missing agy: err = %v", err)
+	}
+}
+
+func TestPickAgent(t *testing.T) {
+	bin := t.TempDir()
+	picker := func(name, body string) string { return writeScript(t, filepath.Join(bin, name), body) }
+	called := filepath.Join(bin, "called")
+	cases := []struct {
+		name, mode, picker, want string
+	}{
+		{"agy has headroom", AgentCmdAgent, picker("agy-pick", `[ "$*" = "--auto --unattended --with-agy" ] || exit 9
+echo 'Launching as agy (10% 5h, 20% 7d)' >&2; echo agy`), AgentCmdAgy},
+		{"a Claude account has headroom", AgentCmdAgent, picker("claude-pick", "echo someone@example.com\n"), AgentCmdClauto},
+		{"picker fails", AgentCmdAgent, picker("fail-pick", "exit 1\n"), AgentCmdClauto},
+		{"picker missing", AgentCmdAgent, filepath.Join(bin, "missing"), AgentCmdClauto},
+		{"clauto never asks", AgentCmdClauto, picker("touch-pick", "touch '"+called+"'; echo agy\n"), AgentCmdClauto},
+		{"agy never asks", AgentCmdAgy, picker("touch-pick2", "touch '"+called+"'\n"), AgentCmdAgy},
+		{"empty means clauto", "", picker("touch-pick3", "touch '"+called+"'; echo agy\n"), AgentCmdClauto},
+	}
+	for _, c := range cases {
+		r := &Runner{AgentCmd: c.mode, PickerBin: c.picker}
+		if got := r.pickAgent(context.Background()); got != c.want {
+			t.Errorf("%s: pickAgent = %q, want %q", c.name, got, c.want)
+		}
+	}
+	if _, err := os.Stat(called); err == nil {
+		t.Error("the picker ran outside agent mode")
+	}
+}
+
+func TestAgentModeLaunchesOnClautonWhenClaudeWins(t *testing.T) {
+	bin := t.TempDir()
+	clauton := writeScript(t, filepath.Join(bin, "clauton"), "echo claude-x-y\n")
+	picker := writeScript(t, filepath.Join(bin, "claude-menu"), "echo someone@example.com\n")
+	r := &Runner{AgentCmd: AgentCmdAgent, PickerBin: picker, ClautonBin: clauton, TmuxBin: fakeAgyTmux(t, bin, "")}
+	r.init()
+	session, err := r.launchTask(context.Background(), t.TempDir(), "b", 3, "p")
+	if err != nil || session != "claude-x-y" {
+		t.Fatalf("launchTask = %q, %v", session, err)
+	}
+	if _, err := os.Stat(filepath.Join(bin, "new-session")); err == nil {
+		t.Error("the runner started an agy session although the picker chose Claude")
+	}
+}
