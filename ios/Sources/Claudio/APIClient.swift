@@ -70,6 +70,14 @@ struct APIClient: Sendable {
         return try JSON.decoder.decode([ClaudioTask].self, from: data)
     }
 
+    /// A page of done tasks, newest first; a server without paging answers its plain list.
+    func doneTasksPage(limit: Int, before: String?) async throws -> TaskPageResponse {
+        let url = APIRoutes.doneTasksPage(baseURL, limit: limit, before: before)
+        let (data, response) = try await URLSession.shared.data(from: url)
+        try check(response, data)
+        return try TaskPageResponse.decode(data)
+    }
+
     func createTask(_ body: CreateTaskRequest) async throws -> ClaudioTask {
         try await sendJSON(method: "POST", path: "api/tasks", body: body)
     }
