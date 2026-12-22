@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,6 +32,19 @@ func TestAddToQueue(t *testing.T) {
 	tk := out.Task
 	if tk.ID == 0 || tk.App != "claudio" || tk.Prompt != "Add a dark mode toggle" || tk.Status != model.TaskStatusDraft || tk.ProjectID != nil || !tk.OrchestratorNeeded {
 		t.Fatalf("unexpected task: %s", b)
+	}
+
+	if !strings.Contains(out.Message, "Do not implement it in this session") {
+		t.Errorf("the result must tell the session not to do the work: %q", out.Message)
+	}
+	tools, err := h.session.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tl := range tools.Tools {
+		if tl.Name == "add_to_queue" && !strings.Contains(tl.Description, "Rule: after calling this, do not implement the task") {
+			t.Errorf("add_to_queue's description lost its do-not-implement rule: %q", tl.Description)
+		}
 	}
 
 	resp, err := http.Get(h.srv.URL + "/api/orchestrate/jobs")
