@@ -7,6 +7,7 @@ import (
 	"flag"
 	"log"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strconv"
@@ -38,6 +39,8 @@ func main() {
 		"agent to run: agent (each task on Claude or agy by headroom, orchestrator on Claude), agy (everything on agy) or clauto (everything on Claude); env CLAUDIO_AGENT_CMD")
 	clautoBin := flag.String("clauto", "clauto", "path to clauto executable")
 	clautonBin := flag.String("clauton", "clauton", "path to clauton executable")
+	claudeBin := flag.String("claude", "claude", "path to claude, asked for its model aliases and effort levels (`claude --help`) and to probe full model names; empty disables")
+	modelsTTL := flag.Duration("models-ttl", 5*time.Minute, "how long the discovered agent model lists are cached before they are fetched and published again")
 	planModel := flag.String("plan-model", envDefault("CLAUDIO_PLAN_MODEL", runner.DefaultPlanModel), "Claude --model for plan tasks (empty disables override); env CLAUDIO_PLAN_MODEL")
 	planEffort := flag.String("plan-effort", envDefault("CLAUDIO_PLAN_EFFORT", ""), "Claude --effort for plan tasks (low|medium|high|xhigh|max; empty omits --effort); env CLAUDIO_PLAN_EFFORT")
 	executeModel := flag.String("execute-model", envDefault("CLAUDIO_EXECUTE_MODEL", runner.DefaultExecuteModel), "Claude --model for execute tasks (empty disables override); env CLAUDIO_EXECUTE_MODEL")
@@ -71,6 +74,11 @@ func main() {
 		}
 	}
 
+	models := &runner.ModelCatalog{ClaudeBin: *claudeBin, TTL: *modelsTTL}
+	if _, err := exec.LookPath(*agyBin); err == nil {
+		models.AgyBin = *agyBin
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -92,9 +100,9 @@ func main() {
 			ExecuteModel:  *agyExecuteModel,
 			ExecuteEffort: *agyExecuteEffort,
 		},
-		PickerBin:    *pickerBin,
-		AppsDir:      *appsDir,
-		Machine:      *machine,
+		PickerBin:  *pickerBin,
+		AppsDir:    *appsDir,
+		Machine:    *machine,
 		Slots:      *slots,
 		ClautonBin: *clautonBin,
 		TaskModels: runner.TaskModels{
@@ -103,6 +111,7 @@ func main() {
 			Execute:       *executeModel,
 			ExecuteEffort: *executeEffort,
 		},
+		Models:       models,
 		CheckTimeout: *checkTimeout,
 		ReapInterval: *reapInterval,
 		IdleTimeout:  *idleTimeout,

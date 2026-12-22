@@ -266,6 +266,8 @@ func (r *Runner) launchAgyWithSettings(ctx context.Context, worktreePath, branch
 	}
 	fallback, effective := mergeAgyConfig(r.AgyTaskModel, r.AgyTaskModels, overrides)
 	mdl, effort := agyConfigForKind(taskKind, fallback, effective)
+	flagModel, _ := agyConfigForKind(taskKind, r.AgyTaskModel, r.AgyTaskModels)
+	mdl = r.vetModel(ctx, model.AgentAgy, taskID, mdl, flagModel)
 	if mdl != "" {
 		args = append(args, "--model", mdl)
 	}

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -73,18 +74,21 @@ type Runner struct {
 	Slots        int // soft cap on this runner's tasks; <= 0 leaves the cap to the server (CLAUDIO_MAX_AGENTS)
 	// AgentCmd picks the agent each task runs on: AgentCmdAgent (per task, by headroom),
 	// AgentCmdAgy or AgentCmdClauto. Empty means AgentCmdClauto.
-	AgentCmd     string
-	ClautonBin   string
-	TaskModels   TaskModels // per-kind Claude --model overrides for clauton (empty disables)
+	AgentCmd   string
+	ClautonBin string
+	TaskModels TaskModels // per-kind Claude --model overrides for clauton (empty disables)
+	// Models discovers the models each agent offers, publishes them to the server, and vets
+	// configured models before a launch. nil skips all of that.
+	Models        *ModelCatalog
 	AgyBin        string        // agy binary for agy tasks; "agy" when empty
 	AgyTaskModel  string        // agy --model for tasks; agy's own default when empty
 	AgyTaskModels AgyTaskModels // per-kind agy --model and --effort overrides (empty falls back to AgyTaskModel / omits --effort)
-	PickerBin    string     // claude-menu, asked "--auto --unattended --with-agy" in agent mode
-	TmuxBin      string
-	PollTimeoutS int
-	CheckTimeout time.Duration // limit for an app's .claudio/check; <= 0 means defaultCheckTimeout
-	ReapInterval time.Duration // how often Run looks for stuck sessions; <= 0 never does
-	IdleTimeout  time.Duration // idle time after which a session is stuck; <= 0 only flags gone sessions
+	PickerBin     string        // claude-menu, asked "--auto --unattended --with-agy" in agent mode
+	TmuxBin       string
+	PollTimeoutS  int
+	CheckTimeout  time.Duration // limit for an app's .claudio/check; <= 0 means defaultCheckTimeout
+	ReapInterval  time.Duration // how often Run looks for stuck sessions; <= 0 never does
+	IdleTimeout   time.Duration // idle time after which a session is stuck; <= 0 only flags gone sessions
 
 	mu     sync.Mutex
 	active map[int64]string // taskID -> tmux_session
@@ -153,6 +157,9 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 	if r.ReapInterval > 0 {
 		go r.reapLoop(ctx)
+	}
+	if r.Models != nil {
+		go r.modelsLoop(ctx)
 	}
 	defer r.WaitOrchestrator()
 	for {
@@ -362,27 +369,50 @@ func (r *Runner) launchClautonWithSettings(ctx context.Context, worktreePath str
 	}
 	effective := mergeTaskModels(r.TaskModels, overrides)
 	mdl, effort := claudeConfigForKind(taskKind, effective)
+	flagModel, _ := claudeConfigForKind(taskKind, r.TaskModels)
+	mdl = r.vetModel(ctx, model.AgentClaude, taskID, mdl, flagModel)
+	stdout, stderr, err := r.runClauton(ctx, worktreePath, args, mdl, effort, arg)
+	if err != nil && mdl != "" && IsModelRejection(stderr+stdout) {
+		// The model passed the check but clauton still refused it: launch once more on the
+		// runner's own model for this kind, or Claude's default, rather than fail the task.
+		fallback := ""
+		if flagModel != mdl {
+			fallback = flagModel
+		}
+		msg := fmt.Sprintf("Claude Code rejected model %q: %s. Task #%d launched with %s instead; pick another model in Settings.",
+			mdl, firstRejectionLine(stderr+stdout), taskID, cmp.Or(fallback, "Claude's default model"))
+		log.Printf("task #%d: %s", taskID, msg)
+		r.recordModelWarning(ctx, model.ModelWarning{Agent: model.AgentClaude, Model: mdl, Fallback: fallback, TaskID: taskID, Message: msg})
+		stdout, stderr, err = r.runClauton(ctx, worktreePath, args, fallback, effort, arg)
+	}
+	if err != nil {
+		return "", fmt.Errorf("clauton failed: %v (stderr: %s)", err, strings.TrimSpace(stderr))
+	}
+	lines := strings.Split(strings.TrimSpace(stdout), "\n")
+	session := strings.TrimSpace(lines[len(lines)-1])
+	if session == "" {
+		return "", fmt.Errorf("clauton did not print a tmux session name")
+	}
+	return session, nil
+}
+
+// runClauton runs clauton with the base args plus --model/--effort when set and the prompt.
+func (r *Runner) runClauton(ctx context.Context, worktreePath string, base []string, mdl, effort, prompt string) (stdout, stderr string, err error) {
+	args := slices.Clone(base)
 	if mdl != "" {
 		args = append(args, "--model", mdl)
 	}
 	if effort != "" {
 		args = append(args, "--effort", effort)
 	}
-	args = append(args, "--", arg)
+	args = append(args, "--", prompt)
 	cmd := exec.CommandContext(ctx, r.ClautonBin, args...)
 	cmd.Dir = worktreePath
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("clauton failed: %v (stderr: %s)", err, strings.TrimSpace(stderr.String()))
-	}
-	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
-	session := strings.TrimSpace(lines[len(lines)-1])
-	if session == "" {
-		return "", fmt.Errorf("clauton did not print a tmux session name")
-	}
-	return session, nil
+	var out, errb bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errb
+	err = cmd.Run()
+	return out.String(), errb.String(), err
 }
 
 func (r *Runner) tmuxHasSession(ctx context.Context, session string) bool {
