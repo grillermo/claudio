@@ -11,6 +11,8 @@ struct GraphView: View {
     var app: String
 
     @State private var direction: GraphDirection = .topBottom
+    /// Off by default: the graph shows only tasks that are not done.
+    @State private var showDoneTasks = false
     @State private var cachedLayout = GraphLayout(
         size: GraphSize(width: 0, height: 0),
         nodes: [],
@@ -34,6 +36,11 @@ struct GraphView: View {
         store.graphs[app] ?? AppGraph(app: app)
     }
 
+    /// The graph as drawn, after the done-tasks filter.
+    private var visibleGraph: AppGraph {
+        showDoneTasks ? graph : graph.hidingDoneTasks()
+    }
+
     var body: some View {
         Group {
             if loading && store.graphs[app] == nil {
@@ -47,6 +54,17 @@ struct GraphView: View {
                 } actions: {
                     Button("Add Task") {
                         showingAddTask = true
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+            } else if visibleGraph.nodes.isEmpty {
+                ContentUnavailableView {
+                    Label("All tasks done", systemImage: "checkmark.circle")
+                } description: {
+                    Text("Every task in \(app) is done.")
+                } actions: {
+                    Button("Show Done Tasks") {
+                        showDoneTasks = true
                     }
                     .buttonStyle(.borderedProminent)
                 }
@@ -87,6 +105,17 @@ struct GraphView: View {
                     )
                 }
 
+                Menu {
+                    Toggle("Show done tasks", isOn: $showDoneTasks)
+                } label: {
+                    Label(
+                        "Filter",
+                        systemImage: showDoneTasks
+                            ? "line.3.horizontal.decrease.circle"
+                            : "line.3.horizontal.decrease.circle.fill"
+                    )
+                }
+
                 Button {
                     resetViewport()
                 } label: {
@@ -101,6 +130,9 @@ struct GraphView: View {
             recomputeLayout()
         }
         .onChange(of: direction) {
+            recomputeLayout()
+        }
+        .onChange(of: showDoneTasks) {
             recomputeLayout()
         }
         .task(id: app) {
@@ -249,7 +281,7 @@ struct GraphView: View {
     }
 
     private func recomputeLayout() {
-        cachedLayout = (try? GraphLayout.compute(for: graph, direction: direction))
+        cachedLayout = (try? GraphLayout.compute(for: visibleGraph, direction: direction))
             ?? GraphLayout(size: GraphSize(width: 0, height: 0), nodes: [], edges: [])
     }
 
