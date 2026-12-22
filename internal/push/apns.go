@@ -128,7 +128,8 @@ func (s *Service) NotifyTask(ctx context.Context, task model.Task, event string)
 	s.sendAll(ctx, devices, n)
 }
 
-// BuildTaskNotification builds the alert for a task event, or nil for an unknown event.
+// BuildTaskNotification builds the alert for a task event, or nil for an unknown event and for
+// task_done, which is no longer pushed (only deploys and errors reach the phone).
 // Besides "aps" the payload has task_id, event and, when the task has a project, project_id:
 // the app opens the project for project_done and the task otherwise.
 func BuildTaskNotification(task model.Task, event, projectTitle, topic string) *apns2.Notification {
@@ -140,9 +141,6 @@ func BuildTaskNotification(task model.Task, event, projectTitle, topic string) *
 	case model.TaskEventMergeFailed:
 		title, subtitle = task.Title, task.App+" · merge failed"
 		body = orDefault(task.Error, "The branch could not be merged.")
-	case model.TaskEventDone:
-		title, subtitle = task.Title, task.App+" · done"
-		body = orDefault(task.Summary, "Done.")
 	case model.TaskEventProjectDone:
 		title, subtitle = orDefault(projectTitle, task.Title), task.App+" · deployed"
 		body = orDefault(task.Summary, "Deployed.")

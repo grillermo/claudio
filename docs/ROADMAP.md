@@ -122,6 +122,7 @@ Execute wave by wave (tasks in the same wave can run in parallel in isolated wor
 - [x] **Plan 2, project → app in iOS:** the Projects tab is now Apps; `ClaudioCore` builds the `/api/apps` routes (`APIRoutes`) so tests cover them.
 - [x] **Plan 4, orchestrator v2:** one pass turns a spec into plan/execute pairs plus a deploy task, each with a placement; `CheckSuggestions` rejects output that breaks the prompt's rules. The orchestrator runs with `--strict-mcp-config --tools Read,Grep,Glob`.
 - [x] **Plan 8, iOS project clusters and queue view:** each project is drawn as a cluster on the graph (SwiftDagre's compound layout), task cards carry plan/execute/deploy badges, and the Orchestrator Queue screen (Apps tab toolbar) shows agent load, jobs and Retry.
+- [x] **Fewer pushes (task #241):** the phone only gets deploys and errors (`project_done`, `needs_review`, `merge_failed`) plus open-question and review pushes; `task_done` for ordinary tasks is no longer sent.
 - [x] **Plan 9, test gate and stuck sessions:** `.claudio/check` gates merges; the reaper flags gone or idle sessions (see section 2).
 - [x] **Plan 10, runner-aware skills and PC runner pane:** `brainstorming` is the only caller of `orchestrate_app`; skills inside a Claudio task only commit and call `complete_task`. `~/c/server/after-reboot.linux.sh` starts `claudio-runner` on the PC at boot.
 - [x] **Deploy (2026-12-21):** server, runner, proxy and CLI on `860dd4b` (macmini server, PC runner); iOS `claudio-ota-v0.2.0`. `CLAUDIO_MAX_AGENTS` left at its default of 4.
