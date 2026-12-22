@@ -109,7 +109,7 @@ type AddToQueueOutput struct {
 	Message string     `json:"message"`
 }
 
-const addToQueueDescription = `Add a prompt to an app's Claudio task queue. It becomes a draft task with no project, and the orchestrator's next pass places it: as a dependency of an existing project's unstarted tasks, as a follow-up to one, or as a new project. Nothing runs until the user approves it, unless it lands in an approved project. Do not do the work yourself after calling this.`
+const addToQueueDescription = `Add a prompt to an app's Claudio task queue. It becomes a draft task with no project, and the orchestrator's next pass places it: as a dependency of an existing project's unstarted tasks, as a follow-up to one, or as a new project. A one-off (a new project with only this task, nothing it waits on and nothing waiting on it) is approved and queued at once; a task with dependencies or dependents waits for the user's approval, unless it lands in an approved project. Do not do the work yourself after calling this.`
 
 const askDescription = `Ask the user one or more questions through their Claudio inbox (phone and Mac app) and wait for the answers. Use this instead of AskUserQuestion for every question to the user.
 Before calling, print each question with its options in the terminal and say you are waiting on the inbox. The call blocks until the user answers every question, from the app or the terminal. Do not continue the task until it returns.
@@ -201,7 +201,7 @@ func addToQueue(ctx context.Context, c *Client, in AddToQueueInput) (AddToQueueO
 		return AddToQueueOutput{}, err
 	}
 	return AddToQueueOutput{Task: task, Message: fmt.Sprintf(
-		"Queued as draft task %d in %s. The orchestrator's next pass places it as a dependency, a follow-up or a new project.", task.ID, app)}, nil
+		"Added task %d to %s. The orchestrator's next pass places it: as a one-off it is queued at once; as a dependency or follow-up of other tasks it waits for approval.", task.ID, app)}, nil
 }
 
 // appFromCwd names the app a session runs in: the folder right under the "c" directory that

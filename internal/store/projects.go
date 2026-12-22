@@ -714,6 +714,55 @@ func (s *Store) edgesOf(taskID int64) ([]model.Dependency, error) {
 	return out, rows.Err()
 }
 
+// approveOneOffs approves each project this pass started that is a one-off: one piece of work
+// (plus its deploy task) that waits on nothing outside the project, task or question, and that
+// nothing outside it waits on. Such a task has no ordering for the user to review, so it is queued
+// at once. A spec's project and a follow-up linked to a finished project still wait for approval.
+func (p *pass) approveOneOffs() error {
+	for _, id := range slices.Sorted(maps.Values(p.started)) {
+		if p.links[id] != 0 || (p.specProject != nil && *p.specProject == id) {
+			continue
+		}
+		oneOff, err := p.s.isOneOff(id)
+		if err != nil {
+			return err
+		}
+		if !oneOff {
+			continue
+		}
+		approved, err := p.s.ApproveProject(id)
+		if err != nil {
+			return err
+		}
+		for _, t := range approved.Tasks {
+			for i := range p.res.Tasks {
+				if p.res.Tasks[i].ID == t.ID {
+					p.res.Tasks[i] = t
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// isOneOff reports whether a project holds exactly one live task besides its deploy task and
+// has no edge that crosses its border.
+func (s *Store) isOneOff(projectID int64) (bool, error) {
+	var work int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM tasks WHERE project_id=? AND kind!='deploy' AND status!='cancelled'`, projectID).Scan(&work); err != nil {
+		return false, err
+	}
+	if work != 1 {
+		return false, nil
+	}
+	var crosses bool
+	err := s.db.QueryRow(`WITH mine AS (SELECT id FROM tasks WHERE project_id=? AND status!='cancelled')
+		SELECT EXISTS(SELECT 1 FROM task_dependencies d WHERE
+			(d.task_id IN mine AND (d.dep_kind!='task' OR d.dep_id NOT IN mine)) OR
+			(d.dep_kind='task' AND d.dep_id IN mine AND d.task_id NOT IN mine))`, projectID).Scan(&crosses)
+	return !crosses, err
+}
+
 // wireFinalTasks gives every project that got a task its final task, and makes that task wait
 // for all the others.
 func (p *pass) wireFinalTasks() error {
