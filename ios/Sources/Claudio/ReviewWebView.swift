@@ -53,7 +53,7 @@ struct ReviewWebView: UIViewRepresentable {
         func webView(
             _ webView: WKWebView,
             decidePolicyFor action: WKNavigationAction,
-            decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+            decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
         ) {
             guard let url = action.request.url, action.navigationType == .linkActivated else {
                 decisionHandler(.allow)

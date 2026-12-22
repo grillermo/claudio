@@ -32,7 +32,7 @@ struct InboxView: View {
                             .toolbar { ConnectionBadge(connected: store.connected) }
                     }
                 }
-                .badge(store.open.count)
+                .badge(store.badgeCount)
                 Tab("Completed", systemImage: "checkmark.circle", value: AppTab.completed) {
                     NavigationStack(path: $completedPath) {
                         CompletedTasksView(onCreated: showCreatedTask, onShowInGraph: showInGraph)
@@ -102,6 +102,17 @@ struct InboxView: View {
                 // A question with a task opens through that task's screen, so Back lands there.
                 openPath = InboxRoute.path(to: question)
             }
+        case .review(let id):
+            if store.review(id: id) == nil {
+                try? await store.refresh()
+            }
+            guard !Task.isCancelled else { return }
+            selectedTab = tab
+            if let review = store.review(id: id) {
+                inboxSegment = review.status == .open || review.status == .revising ? .next : .answered
+            }
+            // Open the page even when the list is missing it: the page loads by id.
+            openPath = [.review(id)]
         case .taskDetail(let id):
             if !store.tasks.contains(where: { $0.id == id }) {
                 try? await store.refresh()
@@ -137,7 +148,7 @@ struct InboxSegmentsView: View {
             case .next:
                 OpenInboxList(sections: store.inboxSections)
             case .answered:
-                QuestionList(questions: store.answered, empty: "Nothing answered yet")
+                AnsweredInboxList()
             }
         }
         .navigationDestination(for: InboxRoute.self) { route in
@@ -151,20 +162,44 @@ struct InboxSegmentsView: View {
                     onFollowUpCreated: onCreated
                 )
             case .question(let q): QuestionDetailView(question: q)
+            case .review(let id):
+                #if canImport(UIKit)
+                ReviewScreen(reviewID: id)
+                #endif
             }
         }
     }
 }
 
-struct QuestionList: View {
-    var questions: [Question]
-    var empty: String
+/// The Answered segment: decided and superseded reviews above answered questions.
+struct AnsweredInboxList: View {
+    @Environment(InboxStore.self) private var store
 
     var body: some View {
-        List(questions) { q in
-            NavigationLink(value: InboxRoute.question(q)) { QuestionRow(question: q) }
+        List {
+            if !store.answeredReviews.isEmpty {
+                Section("Reviews") {
+                    ForEach(store.answeredReviews) { review in
+                        NavigationLink(value: InboxRoute.review(review.id)) { ReviewRow(review: review) }
+                            .swipeActions {
+                                Button(role: .destructive) {
+                                    Task { try? await store.deleteReview(review) }
+                                } label: { Label("Delete", systemImage: "trash") }
+                            }
+                    }
+                }
+            }
+            Section(store.answeredReviews.isEmpty ? "" : "Questions") {
+                ForEach(store.answered) { q in
+                    NavigationLink(value: InboxRoute.question(q)) { QuestionRow(question: q) }
+                }
+            }
         }
-        .overlay { if questions.isEmpty { ContentUnavailableView(empty, systemImage: "tray") } }
+        .overlay {
+            if store.answered.isEmpty && store.answeredReviews.isEmpty {
+                ContentUnavailableView("Nothing answered yet", systemImage: "tray")
+            }
+        }
     }
 }
 
@@ -176,6 +211,13 @@ struct OpenInboxList: View {
 
     var body: some View {
         List {
+            if !store.pendingReviews.isEmpty {
+                Section("Reviews") {
+                    ForEach(store.pendingReviews) { review in
+                        NavigationLink(value: InboxRoute.review(review.id)) { ReviewRow(review: review) }
+                    }
+                }
+            }
             if !sections.taskGroups.isEmpty {
                 Section("Tasks") {
                     ForEach(sections.taskGroups) { group in
@@ -210,7 +252,7 @@ struct OpenInboxList: View {
             }
         }
         .overlay {
-            if sections.isEmpty {
+            if sections.isEmpty && store.pendingReviews.isEmpty {
                 ContentUnavailableView("Nothing next", systemImage: "tray")
             }
         }
@@ -479,6 +521,40 @@ struct TaskSubtitle: View {
     var body: some View {
         if let subtitle = TaskDisplay.subtitle(for: task, projectTitle: projectTitle) {
             Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+        }
+    }
+}
+
+/// One review in the Next or Answered segment: document icon, title, app, version, annotations.
+/// A revising review shows a spinner (an agent is on it); a decided one shows its decision.
+struct ReviewRow: View {
+    var review: Review
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "doc.text").foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(review.title).lineLimit(2)
+                HStack(spacing: 6) {
+                    Text(review.label)
+                    Text("v\(review.version)")
+                    if review.annotationCount > 0 {
+                        Label("\(review.annotationCount)", systemImage: "text.bubble")
+                    }
+                }
+                .font(.caption).foregroundStyle(.secondary)
+                if review.status == .revising {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.mini)
+                        Text(review.revisionTaskId.map { "Revising · task #\($0)" } ?? "Revising")
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                } else if review.status == .superseded {
+                    Text("Superseded").font(.caption).foregroundStyle(.secondary)
+                } else if let decision = review.decision {
+                    Text(decision.title).font(.caption).foregroundStyle(.secondary)
+                }
+            }
         }
     }
 }
