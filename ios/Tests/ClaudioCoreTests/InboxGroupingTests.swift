@@ -28,10 +28,10 @@ private func question(_ id: Int64, task: Int64? = nil, status: String = "open", 
     let tasks = [
         ClaudioTask(id: 10, app: "claudio", title: "Has none", prompt: "p", status: "done"),
         ClaudioTask(id: 11, app: "claudio", title: "Only answered", prompt: "p", status: "queued"),
-        ClaudioTask(id: 12, app: "claudio", title: "Needs review", prompt: "p", status: "needs_review"),
         ClaudioTask(id: 13, app: "claudio", title: "Cancelled", prompt: "p", status: "cancelled"),
     ]
     let s = InboxSections.group(open: [question(1, task: 11, status: "answered")], tasks: tasks)
+    #expect(s.needsReview.isEmpty)
     #expect(s.taskGroups.isEmpty)
     #expect(s.taskless.isEmpty)
     #expect(s.running.isEmpty)
@@ -126,7 +126,32 @@ private func task(_ id: Int64, status: String, created: Double, started: Double?
     let s = InboxSections.group(open: [question(1, task: 10)], tasks: tasks)
     #expect(s.taskGroups.map(\.taskId) == [10])
     #expect(s.running.map(\.id) == [12, 11])
+    #expect(s.needsReview.map(\.id) == [15])
     #expect(!s.isEmpty)
+}
+
+@Test func nextReviewKeepsOnlyNeedsReviewOldestFirstDedupedAndExcluded() {
+    let tasks = [
+        task(1, status: "needs_review", created: 30),
+        task(2, status: "running", created: 1),
+        task(3, status: "needs_review", created: 10),
+        task(3, status: "needs_review", created: 10),
+        task(4, status: "done", created: 2),
+        task(5, status: "needs_review", created: 10),
+        task(6, status: "needs_review", created: 5),
+    ]
+    #expect(NextReviewTasks.select(from: tasks).map(\.id) == [6, 3, 5, 1])
+    #expect(NextReviewTasks.select(from: tasks, excluding: [6]).map(\.id) == [3, 5, 1])
+    #expect(NextReviewTasks.select(from: []).isEmpty)
+}
+
+@Test func sectionsWithOnlyNeedsReviewAreNotEmptyAndAReviewTaskWithQuestionsStaysInItsGroup() {
+    let only = InboxSections.group(open: [], tasks: [task(1, status: "needs_review", created: 1)])
+    #expect(only.needsReview.map(\.id) == [1])
+    #expect(!only.isEmpty)
+    let grouped = InboxSections.group(open: [question(1, task: 1)], tasks: [task(1, status: "needs_review", created: 1)])
+    #expect(grouped.needsReview.isEmpty)
+    #expect(grouped.taskGroups.map(\.taskId) == [1])
 }
 
 @Test func sectionsWithOnlyRunningAreNotEmpty() {
