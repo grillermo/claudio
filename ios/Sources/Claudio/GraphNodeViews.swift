@@ -143,6 +143,8 @@ struct TaskNodeCard: View {
     var task: ClaudioTask
     var isSelected: Bool = false
     var isConnectTarget: Bool = false
+    /// Flashed for a moment when the graph opens on this task (just created).
+    var isHighlighted: Bool = false
     var onApprove: (@MainActor () -> Void)? = nil
 
     private var statusColor: Color {
@@ -161,11 +163,12 @@ struct TaskNodeCard: View {
     }
 
     private var borderColor: Color {
-        if isConnectTarget || isSelected { return .accentColor }
+        if isConnectTarget || isSelected || isHighlighted { return .accentColor }
         return statusColor.opacity(0.35)
     }
 
     private var borderWidth: CGFloat {
+        if isHighlighted { return 3 }
         if isConnectTarget { return 2.5 }
         if isSelected { return 2 }
         return 1
@@ -224,6 +227,8 @@ struct TaskNodeCard: View {
         .overlay(shape.strokeBorder(borderColor, lineWidth: borderWidth))
         .contentShape(shape)
         .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
+        .shadow(color: isHighlighted ? Color.accentColor.opacity(0.6) : .clear, radius: 12)
+        .scaleEffect(isHighlighted ? 1.06 : 1)
     }
 }
 

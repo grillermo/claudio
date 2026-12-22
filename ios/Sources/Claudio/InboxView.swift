@@ -10,27 +10,29 @@ struct InboxView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var selectedTab: AppTab = .open
     @State private var openPath: [InboxRoute] = []
+    /// The Apps tab's stack: an app name opens that app's graph.
+    @State private var appsPath: [String] = []
 
     var body: some View {
         TabView(selection: $selectedTab) {
             Tab("Open", systemImage: "tray", value: AppTab.open) {
                 NavigationStack(path: $openPath) {
                     OpenInboxList(sections: store.inboxSections)
-                        .newTaskButton()
+                        .newTaskButton(onCreated: showCreatedTask)
                         .navigationTitle("Inbox")
                         .toolbar { ConnectionBadge(connected: store.connected) }
                 }
             }
             .badge(store.open.count)
             Tab("Apps", systemImage: "point.3.connected.trianglepath.dotted", value: AppTab.apps) {
-                NavigationStack {
+                NavigationStack(path: $appsPath) {
                     AppsView()
                 }
             }
             Tab("Answered", systemImage: "checkmark.circle", value: AppTab.answered) {
                 NavigationStack {
                     QuestionList(questions: store.answered, empty: "Nothing answered yet")
-                        .newTaskButton()
+                        .newTaskButton(onCreated: showCreatedTask)
                         .navigationTitle("Answered")
                 }
             }
@@ -53,6 +55,15 @@ struct InboxView: View {
             await openPendingQuestion()
         }
         #endif
+    }
+
+    /// A task was just created from the New Task sheet: open its app's graph in the Apps tab,
+    /// where GraphView refreshes the graph, then centers and highlights the new node.
+    private func showCreatedTask(_ task: ClaudioTask) {
+        let target = GraphFocusTarget(createdTask: task)
+        store.graphFocus = target
+        selectedTab = .apps
+        appsPath = [target.app]
     }
 
     #if canImport(UIKit)

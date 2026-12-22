@@ -13,6 +13,8 @@ final class InboxStore {
     var tasks: [ClaudioTask] = []
     var graphs: [String: AppGraph] = [:]
     var activeApp: String?
+    /// A task node to bring into view (one just created); GraphView for its app takes it.
+    var graphFocus: GraphFocusTarget?
     /// The orchestrator queue, loaded by OrchestratorQueueView; nil until its first load.
     var orchestrateQueue: OrchestrateQueue?
     var queueError: String?

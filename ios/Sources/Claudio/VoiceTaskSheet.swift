@@ -8,7 +8,7 @@ import SwiftUI
 /// "project" or "app", until the user chooses one by hand; with no app selected, Send asks the
 /// server (or which app, when it can't tell).
 struct VoiceTaskSheet: View {
-    var onQueued: (ClaudioTask) -> Void
+    var onCreated: (ClaudioTask) -> Void
 
     private enum Phase: Equatable {
         case starting
@@ -432,7 +432,7 @@ struct VoiceTaskSheet: View {
         phase = .creating(app: app)
         do {
             let task = try await store.createTask(app: app, title: nil, prompt: text)
-            onQueued(task)
+            onCreated(task)
             dismiss()
         } catch {
             phase = .failed("Could not queue the task in \(app): \(error.localizedDescription)")

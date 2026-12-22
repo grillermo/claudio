@@ -22,6 +22,13 @@ struct GraphView: View {
     @State private var lastScale: CGFloat = 1.0
     @State private var offset: CGSize = .zero
     @State private var lastOffset: CGSize = .zero
+    /// The canvas's on-screen size, for centering a node.
+    @State private var viewportSize: CGSize = .zero
+    /// A focus taken from the store once the graph is refreshed, waiting for the canvas to
+    /// have a size.
+    @State private var pendingFocus: GraphFocusTarget?
+    /// The task node flashed after it was brought into view.
+    @State private var highlightedTaskID: Int64?
 
     @State private var selectedTask: TaskSelection?
     @State private var selectedQuestion: Question?
@@ -129,6 +136,18 @@ struct GraphView: View {
                 errorAlert = error.localizedDescription
             }
         }
+        .task(id: store.graphFocus) {
+            await takeFocus()
+        }
+        .onChange(of: viewportSize) {
+            applyPendingFocus()
+        }
+        .task(id: highlightedTaskID) {
+            guard highlightedTaskID != nil else { return }
+            try? await Task.sleep(for: .seconds(2.5))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.4)) { highlightedTaskID = nil }
+        }
         .onDisappear {
             if store.activeApp == app {
                 store.activeApp = nil
@@ -222,7 +241,47 @@ struct GraphView: View {
             .clipped()
             .gesture(panGesture)
             .simultaneousGesture(zoomGesture(viewportSize: proxy.size))
+            .onGeometryChange(for: CGSize.self, of: { $0.size }) { size in
+                viewportSize = size
+            }
         }
+    }
+
+    /// Takes the store's focus when it is for this app: refreshes the graph so the new node is
+    /// in it, then centers it once the canvas has a size.
+    private func takeFocus() async {
+        guard let focus = store.graphFocus, focus.app == app else { return }
+        try? await store.loadGraph(app: app)
+        guard !Task.isCancelled else { return }
+        // A done task is hidden by default; show done tasks rather than miss the node.
+        if !showDoneTasks,
+           graph.nodes.contains(where: { $0.nodeKey == focus.nodeKey }),
+           !visibleGraph.nodes.contains(where: { $0.nodeKey == focus.nodeKey }) {
+            showDoneTasks = true
+        }
+        recomputeLayout()
+        pendingFocus = focus
+        applyPendingFocus()
+        // Last: clearing it changes this task's id, which cancels it.
+        if store.graphFocus == focus { store.graphFocus = nil }
+    }
+
+    /// Centers and highlights the pending task node. Without a node on the graph it just stays
+    /// on the graph as it is.
+    private func applyPendingFocus() {
+        guard let focus = pendingFocus, viewportSize.width > 0, viewportSize.height > 0 else { return }
+        pendingFocus = nil
+        guard let target = GraphViewport.focusOffset(
+            forTask: focus.taskID,
+            in: cachedLayout,
+            scale: Double(scale),
+            viewport: GraphSize(width: Double(viewportSize.width), height: Double(viewportSize.height))
+        ) else { return }
+        withAnimation(.easeInOut(duration: 0.35)) {
+            offset = CGSize(width: target.x, height: target.y)
+            highlightedTaskID = focus.taskID
+        }
+        lastOffset = offset
     }
 
     private var panGesture: some Gesture {
@@ -284,6 +343,7 @@ struct GraphView: View {
                 task: task,
                 isSelected: selectedTask?.id == task.id || connectingForTaskID == task.id,
                 isConnectTarget: connectingForTaskID != nil && connectingForTaskID != task.id,
+                isHighlighted: highlightedTaskID == task.id,
                 onApprove: approveHandler(for: task.id)
             )
             .onTapGesture {
