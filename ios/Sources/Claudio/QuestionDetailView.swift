@@ -9,6 +9,8 @@ struct QuestionDetailView: View {
     @State private var sending = false
     @State private var alert: String?
     @State private var dismissOnAlert = false
+    @State private var confirmingDelete = false
+    @State private var deleting = false
 
     /// The live copy, so an answer from the terminal shows up while this screen is open.
     private var current: Question {
@@ -30,6 +32,16 @@ struct QuestionDetailView: View {
             }
             if let a = current.answer {
                 Section("Answer") { Text(AnswerSummary.text(a)) }
+                if QuestionDeletion.canDelete(current) {
+                    Section {
+                        Button(role: .destructive) {
+                            confirmingDelete = true
+                        } label: {
+                            Label(deleting ? "Deleting…" : "Delete Question", systemImage: "trash")
+                        }
+                        .disabled(deleting)
+                    }
+                }
             } else {
                 if !current.options.isEmpty {
                     Section(current.multiSelect ? "Choose any" : "Choose one") {
@@ -85,10 +97,30 @@ struct QuestionDetailView: View {
             }
         }
         .navigationTitle(current.header)
+        .confirmationDialog(QuestionDeletion.confirmTitle(current), isPresented: $confirmingDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) {
+                Task { await delete() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The question and its answer are removed from Claudio.")
+        }
         .alert(alert ?? "", isPresented: Binding(get: { alert != nil }, set: { if !$0 { alert = nil } })) {
             Button("OK") {
                 if dismissOnAlert { dismiss() }
             }
+        }
+    }
+
+    private func delete() async {
+        deleting = true
+        defer { deleting = false }
+        do {
+            try await store.deleteQuestion(current)
+            dismiss()
+        } catch {
+            dismissOnAlert = false
+            alert = "Could not delete: \(error.localizedDescription)"
         }
     }
 

@@ -120,8 +120,18 @@ final class InboxStore {
         return result
     }
 
+    /// Deletes an answered question, drops its card, and refreshes the lists.
+    func deleteQuestion(_ q: Question) async throws {
+        try await client.deleteQuestion(q.id)
+        remove(questionID: q.id)
+        scheduleAppSync()
+        try? await refresh()
+    }
+
     func apply(_ event: ServerEvent) {
-        if let q = event.question {
+        if QuestionDeletion.isDeletion(event), let q = event.question {
+            remove(questionID: q.id)
+        } else if let q = event.question {
             apply(q)
         }
         // Any task, dependency, or question event may affect app counts and the open graph.
@@ -316,6 +326,14 @@ final class InboxStore {
     }
 
     /// Puts a card in the right list.
+    private func remove(questionID id: Int64) {
+        open.removeAll { $0.id == id }
+        answered.removeAll { $0.id == id }
+        #if canImport(UIKit)
+        PushManager.shared.syncBadge(open.count)
+        #endif
+    }
+
     func apply(_ q: Question) {
         open.removeAll { $0.id == q.id }
         answered.removeAll { $0.id == q.id }
