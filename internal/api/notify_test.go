@@ -23,6 +23,8 @@ func TestTaskEvent(t *testing.T) {
 		review     = model.TaskStatusNeedsReview
 		done       = model.TaskStatusDone
 		plain      = model.TaskKindTask
+		plan       = model.TaskKindPlan
+		execute    = model.TaskKindExecute
 		deploy     = model.TaskKindDeploy
 	)
 	cases := []struct {
@@ -34,11 +36,14 @@ func TestTaskEvent(t *testing.T) {
 		{"session gone or idle", task(running, plain), task(review, plain), model.TaskEventNeedsReview},
 		{"merge failed", task(completing, plain), task(review, plain), model.TaskEventMergeFailed},
 		{"deploy merged", task(completing, deploy), task(done, deploy), model.TaskEventProjectDone},
-		{"task merged", task(completing, plain), task(done, plain), ""},
+		{"task merged", task(completing, plain), task(done, plain), model.TaskEventDone},
+		{"plan merged", task(completing, plan), task(done, plan), model.TaskEventDone},
+		{"execute merged", task(completing, execute), task(done, execute), model.TaskEventDone},
 		{"completed", task(running, plain), task(completing, plain), ""},
 		{"completed after review", task(review, deploy), task(completing, deploy), ""},
 		{"already in review", task(review, plain), task(review, plain), ""},
 		{"already done", task(done, deploy), task(done, deploy), ""},
+		{"already done task", task(done, plain), task(done, plain), ""},
 	}
 	for _, c := range cases {
 		if got := taskEvent(c.before, c.after); got != c.want {
@@ -98,7 +103,7 @@ func TestCompleteAndMergedNotifyTaskEvents(t *testing.T) {
 	// A session that dies: the runner flags the running task.
 	stuck := startTask(t, srv.URL, model.TaskKindTask)
 	step(stuck, "merged", model.MergedRequest{OK: false, Error: "tmux session gone"})
-	// A task whose merge fails, then is fixed and merges: only the failure is pushed.
+	// A task whose merge fails, then is fixed and merges: both the failure and completion are pushed.
 	conflict := startTask(t, srv.URL, model.TaskKindTask)
 	step(conflict, "complete", model.CompleteRequest{Summary: "built it"})
 	step(conflict, "merged", model.MergedRequest{OK: false, Error: "conflict"})
@@ -114,7 +119,7 @@ func TestCompleteAndMergedNotifyTaskEvents(t *testing.T) {
 	step(deploy, "merged", model.MergedRequest{OK: true})
 
 	got := map[string]taskNote{}
-	for len(got) < 3 {
+	for len(got) < 4 {
 		select {
 		case note := <-n.tasks:
 			if _, dup := got[note.event]; dup {
@@ -122,7 +127,7 @@ func TestCompleteAndMergedNotifyTaskEvents(t *testing.T) {
 			}
 			got[note.event] = note
 		case <-time.After(time.Second):
-			t.Fatalf("want 3 task pushes, got %+v", got)
+			t.Fatalf("want 4 task pushes, got %+v", got)
 		}
 	}
 	if note := got[model.TaskEventNeedsReview]; note.task.ID != stuck.ID || note.task.Error != "tmux session gone" {
@@ -130,6 +135,9 @@ func TestCompleteAndMergedNotifyTaskEvents(t *testing.T) {
 	}
 	if note := got[model.TaskEventMergeFailed]; note.task.ID != conflict.ID || note.task.Error != "conflict" {
 		t.Fatalf("merge_failed: %+v", note)
+	}
+	if note := got[model.TaskEventDone]; note.task.ID != conflict.ID || note.task.Summary != "fixed it" {
+		t.Fatalf("task_done: %+v", note)
 	}
 	if note := got[model.TaskEventProjectDone]; note.task.ID != deploy.ID || note.task.Summary != "New: task pushes. Try: break a merge." {
 		t.Fatalf("project_done: %+v", note)

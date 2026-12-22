@@ -422,5 +422,6 @@ type RunnerWork struct {
 const (
 	TaskEventNeedsReview = "needs_review" // a task could not start, or stopped without completing (its session is gone or idle)
 	TaskEventMergeFailed = "merge_failed" // a completed task could not be merged: a conflict or a failed check
+	TaskEventDone        = "task_done"    // a non-deploy task was merged
 	TaskEventProjectDone = "project_done" // a deploy task was merged: the project is live
 )

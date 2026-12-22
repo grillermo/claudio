@@ -23,6 +23,7 @@ func taskEvent(before, after model.Task) string {
 		if after.Kind == model.TaskKindDeploy {
 			return model.TaskEventProjectDone
 		}
+		return model.TaskEventDone
 	}
 	return ""
 }

@@ -200,6 +200,7 @@ func TestBuildTaskNotificationByEvent(t *testing.T) {
 	}{
 		{model.TaskEventNeedsReview, "Task pushes", "claudio · needs review", "merge conflict in api.go"},
 		{model.TaskEventMergeFailed, "Task pushes", "claudio · merge failed", "merge conflict in api.go"},
+		{model.TaskEventDone, "Task pushes", "claudio · done", "Pushes for tasks. Try: break a merge."},
 		{model.TaskEventProjectDone, "M8", "claudio · deployed", "Pushes for tasks. Try: break a merge."},
 	}
 	for _, c := range cases {
@@ -229,6 +230,7 @@ func TestBuildTaskNotificationDefaults(t *testing.T) {
 	cases := map[string][2]string{
 		model.TaskEventNeedsReview: {"Deploy", "The session stopped without completing."},
 		model.TaskEventMergeFailed: {"Deploy", "The branch could not be merged."},
+		model.TaskEventDone:        {"Deploy", "Done."},
 		model.TaskEventProjectDone: {"Deploy", "Deployed."},
 	}
 	for event, want := range cases {
