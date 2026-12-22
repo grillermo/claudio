@@ -1,0 +1,65 @@
+import Testing
+import ClaudioCore
+
+@Test func triggerWordsAreWholeWordsInAnyCase() {
+    #expect(VoiceAppAutoPick.containsTrigger("fix the login in the yosubee app"))
+    #expect(VoiceAppAutoPick.containsTrigger("In the PROJECT claudio, add a button"))
+    #expect(VoiceAppAutoPick.containsTrigger("App: claudio"))
+    #expect(VoiceAppAutoPick.containsTrigger("the app's settings"))
+    #expect(VoiceAppAutoPick.containsTrigger("line one\nproject\n"))
+    #expect(!VoiceAppAutoPick.containsTrigger("list my apps"))
+    #expect(!VoiceAppAutoPick.containsTrigger("make it happen"))
+    #expect(!VoiceAppAutoPick.containsTrigger("the projects page"))
+    #expect(!VoiceAppAutoPick.containsTrigger("apply the patch"))
+    #expect(!VoiceAppAutoPick.containsTrigger(""))
+}
+
+@Test func asksOnlyAfterTheTriggerAndWhenTheTextChanged() {
+    var s = VoiceAppAutoPick.State()
+    #expect(!s.shouldAsk("fix the login"))
+    #expect(s.shouldAsk("fix the login in the app"))
+    let t = s.begin("fix the login in the app ")
+    // One request in flight: nothing else starts until it returns.
+    #expect(!s.shouldAsk("fix the login in the app yosubee"))
+    let okt = s.finish(t)
+    #expect(okt)
+    // The same text (trimmed) is not asked twice; new text is.
+    #expect(!s.shouldAsk("fix the login in the app"))
+    #expect(s.shouldAsk("fix the login in the app yosubee"))
+    // Too long to send is not asked either.
+    #expect(!s.shouldAsk("app " + String(repeating: "a", count: VoicePrompt.maxCharacters)))
+}
+
+@Test func staleAnswersAreDropped() {
+    var s = VoiceAppAutoPick.State()
+    let first = s.begin("the app")
+    s.invalidate()
+    let okfirst = s.finish(first)
+    #expect(!okfirst)
+    // It no longer counts as in flight once it returned.
+    #expect(s.inFlight == nil)
+    #expect(s.shouldAsk("the app claudio"))
+}
+
+@Test func aManualPickIsNeverOverwritten() {
+    var s = VoiceAppAutoPick.State()
+    let t = s.begin("the app")
+    s.choose("claudio")
+    #expect(s.manual)
+    let okt = s.finish(t)
+    #expect(!okt)
+    #expect(!s.shouldAsk("the app yosubee"))
+    // Choosing Automatic turns auto-picking back on and re-asks the same text.
+    s.choose(nil)
+    #expect(!s.manual)
+    #expect(s.shouldAsk("the app"))
+    let t2 = s.begin("the app")
+    let okt2 = s.finish(t2)
+    #expect(okt2)
+}
+
+@Test func menuListsTheSelectedAppEvenWhenMissing() {
+    #expect(VoiceAppAutoPick.menuApps(folders: ["a", "b"], selected: nil) == ["a", "b"])
+    #expect(VoiceAppAutoPick.menuApps(folders: ["a", "b"], selected: "b") == ["a", "b"])
+    #expect(VoiceAppAutoPick.menuApps(folders: ["a", "b"], selected: "c") == ["c", "a", "b"])
+}
