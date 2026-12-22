@@ -72,3 +72,31 @@ private func deployTask(prompt: String = boilerplate, status: String = "queued",
     let done = deployTask(status: "done", summary: "Deploy: Voice input")
     #expect(TaskDisplay.subtitle(for: done, projectTitle: "Voice input") == nil)
 }
+
+@Test func projectNamePrefersTheTasksOwnProjectTitle() {
+    let task = ClaudioTask(id: 1, app: "claudio", projectId: 3, projectTitle: "  Voice task sorting ", prompt: "p")
+    #expect(TaskDisplay.projectName(for: task, fallback: "Old name") == "Voice task sorting")
+}
+
+@Test func projectNameFallsBackToTheStoresTitle() {
+    let task = ClaudioTask(id: 1, app: "claudio", projectId: 3, prompt: "p")
+    #expect(TaskDisplay.projectName(for: task, fallback: " Inbox badges\n") == "Inbox badges")
+    let blank = ClaudioTask(id: 1, app: "claudio", projectId: 3, projectTitle: " \n ", prompt: "p")
+    #expect(TaskDisplay.projectName(for: blank, fallback: "Inbox badges") == "Inbox badges")
+}
+
+@Test func projectNameIsNilWhenBlankOrMissing() {
+    let task = ClaudioTask(id: 1, app: "claudio", prompt: "p")
+    #expect(TaskDisplay.projectName(for: task, fallback: nil) == nil)
+    #expect(TaskDisplay.projectName(for: task, fallback: "   ") == nil)
+    let blank = ClaudioTask(id: 1, app: "claudio", projectTitle: "", prompt: "p")
+    #expect(TaskDisplay.projectName(for: blank, fallback: "") == nil)
+}
+
+@Test func taskDecodesItsProjectTitle() throws {
+    let base = #""id": 5, "app": "claudio", "title": "t", "prompt": "p", "status": "queued", "waiting_for_answer": false, "orchestrator_needed": false, "created_at": "2026-12-21T12:00:00Z""#
+    let with = try JSON.decoder.decode(ClaudioTask.self, from: Data("{\(base), \"project_id\": 3, \"project_title\": \"Voice task sorting\"}".utf8))
+    #expect(with.projectTitle == "Voice task sorting" && with.projectId == 3)
+    let without = try JSON.decoder.decode(ClaudioTask.self, from: Data("{\(base)}".utf8))
+    #expect(without.projectTitle == nil)
+}

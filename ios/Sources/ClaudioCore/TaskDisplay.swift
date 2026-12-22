@@ -26,6 +26,14 @@ public enum TaskDisplay {
         return own.isEmpty ? "Task #\(task.id)" : own
     }
 
+    /// The short name of the task's project shown on its row: the task's own project_title,
+    /// else `fallback` (the store's loaded project titles), each trimmed; nil when neither has
+    /// any text, so the result is never empty.
+    public static func projectName(for task: ClaudioTask, fallback: String?) -> String? {
+        nonEmpty(task.projectTitle?.trimmingCharacters(in: .whitespacesAndNewlines))
+            ?? nonEmpty(fallback?.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
     /// The first meaningful line of the summary when the task is done (cut to its first
     /// sentence and about 120 characters), otherwise of the prompt, skipping the "Final task of
     /// the project" boilerplate. A line that only repeats the title is skipped; nil when no

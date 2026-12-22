@@ -15,6 +15,9 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
     public var app: String
     /// The project (group of tasks inside the app) this task belongs to, if any.
     public var projectId: Int64?
+    /// The name of that project (project_title), sent by servers that have it; read it through
+    /// TaskDisplay.projectName.
+    public var projectTitle: String?
     /// "task", "plan", "execute" or "deploy". Optional so a server from before M8 still decodes;
     /// read it through taskKind.
     public var kind: String?
@@ -44,6 +47,7 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         id: Int64,
         app: String,
         projectId: Int64? = nil,
+        projectTitle: String? = nil,
         kind: String? = nil,
         planPath: String? = nil,
         title: String = "",
@@ -67,6 +71,7 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         self.id = id
         self.app = app
         self.projectId = projectId
+        self.projectTitle = projectTitle
         self.kind = kind
         self.planPath = planPath
         self.title = title

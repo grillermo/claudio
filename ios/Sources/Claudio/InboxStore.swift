@@ -72,9 +72,10 @@ final class InboxStore {
 
     private var client: APIClient { APIClient(baseURL: serverURL) }
 
-    /// The title of the task's project, when its app's projects are loaded.
+    /// The name of the task's project: its own project_title, else the title from its app's
+    /// loaded projects (TaskDisplay.projectName).
     func projectTitle(for task: ClaudioTask) -> String? {
-        task.projectId.flatMap { projectTitles[$0] }
+        TaskDisplay.projectName(for: task, fallback: task.projectId.flatMap { projectTitles[$0] })
     }
 
     /// Fetches the projects of every app with a listed deploy task whose project title is not
