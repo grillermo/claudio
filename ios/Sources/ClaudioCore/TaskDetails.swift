@@ -1,0 +1,164 @@
+import Foundation
+
+/// Where the shared task details screen (TaskDetailsView) is shown. The screen is the same
+/// everywhere; the context only hides what makes no sense there.
+public enum TaskDetailsContext: Hashable, Sendable {
+    /// A sheet over the task's own app graph, opened by tapping its node. "Show in app graph"
+    /// is hidden (the graph is already behind the sheet) and "Depends on…" is offered, since
+    /// picking the other node happens on that graph.
+    case appGraph
+    /// Pushed in the Inbox or Completed tab: a draft row, a task with open questions, a done
+    /// task, or a task push notification.
+    case list
+}
+
+/// A status-change button on the task details screen.
+public enum TaskDetailsAction: Hashable, Sendable {
+    /// Draft → queued.
+    case approve
+    /// Queued → draft.
+    case moveToDraft
+    /// Draft or queued → cancelled.
+    case cancel
+    /// Running → done, with an optional summary field.
+    case markDone
+    /// Needs review → done through the merge again.
+    case retryMerge
+    /// Needs review → done without merging.
+    case markResolved
+}
+
+/// One label/value row of the Runtime (or Review Details) section.
+public struct TaskDetailsRow: Hashable, Sendable {
+    public enum Field: Hashable, Sendable {
+        case runner, branch, worktree, plan, tmux
+    }
+
+    public var field: Field
+    public var label: String
+    public var value: String
+
+    public init(field: Field, label: String, value: String) {
+        self.field = field
+        self.label = label
+        self.value = value
+    }
+}
+
+/// One timestamp row of the Status section.
+public struct TaskDetailsTime: Hashable, Sendable {
+    public var label: String
+    public var date: Date
+
+    public init(label: String, date: Date) {
+        self.label = label
+        self.date = date
+    }
+}
+
+/// Which sections and actions the task details screen shows for a task in a context.
+public struct TaskDetailsLayout: Hashable, Sendable {
+    /// Title and prompt are text fields with Save (draft and queued); otherwise read-only text.
+    public var isEditable: Bool
+    public var actions: [TaskDetailsAction]
+    /// The runtime section's title: "Review Details" for a task that needs review, else "Runtime".
+    public var runtimeTitle: String
+    public var showsRuntime: Bool
+    public var showsSummary: Bool
+    public var showsShowInGraph: Bool
+    public var showsFollowUp: Bool
+    public var showsOpenInVVTerm: Bool
+    /// The "Depends on…" button, which starts connect mode on the graph.
+    public var showsDependsOn: Bool
+    public var showsDelete: Bool
+
+    public init(task: ClaudioTask, context: TaskDetailsContext) {
+        isEditable = TaskDetails.isEditable(task)
+        actions = TaskDetails.actions(for: task)
+        runtimeTitle = task.status == "needs_review" ? "Review Details" : "Runtime"
+        let hasError = !(task.error ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        showsRuntime = task.status == "needs_review" || hasError || !TaskDetails.runtimeRows(for: task).isEmpty
+        showsSummary = !(task.summary ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        showsShowInGraph = context == .list && GraphFocusTarget(task: task) != nil
+        showsFollowUp = FollowUpContext.offersFollowUp(for: task)
+        showsOpenInVVTerm = VVTermLink.url(for: task) != nil
+        showsDependsOn = context == .appGraph
+        showsDelete = true
+    }
+}
+
+/// Pure decisions behind TaskDetailsView.
+public enum TaskDetails {
+    /// Title and prompt can be edited until the task starts.
+    public static func isEditable(_ task: ClaudioTask) -> Bool {
+        task.status == "draft" || task.status == "queued"
+    }
+
+    /// The status-change buttons for the task's status.
+    public static func actions(for task: ClaudioTask) -> [TaskDetailsAction] {
+        switch task.status {
+        case "draft": [.approve, .cancel]
+        case "queued": [.moveToDraft, .cancel]
+        case "running": [.markDone]
+        case "needs_review": [.retryMerge, .markResolved]
+        default: []
+        }
+    }
+
+    /// The runner machine, branch, worktree, plan and tmux session rows, leaving out empty values.
+    public static func runtimeRows(for task: ClaudioTask) -> [TaskDetailsRow] {
+        let candidates: [(TaskDetailsRow.Field, String, String?)] = [
+            (.runner, "Runner", task.runnerMachine),
+            (.branch, "Branch", task.branch),
+            (.worktree, "Worktree", task.worktreePath),
+            (.plan, "Plan", task.planPath),
+            (.tmux, "tmux", task.tmuxSession),
+        ]
+        return candidates.compactMap { field, label, raw in
+            guard let value = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+            return TaskDetailsRow(field: field, label: label, value: value)
+        }
+    }
+
+    /// Created, then started and completed when they happened.
+    public static func times(for task: ClaudioTask) -> [TaskDetailsTime] {
+        var times = [TaskDetailsTime(label: "Created", date: task.createdAt)]
+        if let started = task.startedAt { times.append(TaskDetailsTime(label: "Started", date: started)) }
+        if let completed = task.completedAt { times.append(TaskDetailsTime(label: "Completed", date: completed)) }
+        return times
+    }
+
+    /// The screen's title: the task's title, or "Task #id" when it has none or is not loaded.
+    public static func navigationTitle(for task: ClaudioTask?, id: Int64) -> String {
+        let title = task?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return title.isEmpty ? "Task #\(id)" : title
+    }
+
+    /// Finds the task among the store's lists: the live task list first, then the app's graph
+    /// (which also holds cancelled tasks), then the Completed tab's pages.
+    public static func task(
+        id: Int64,
+        tasks: [ClaudioTask],
+        graph: AppGraph?,
+        completed: [ClaudioTask]
+    ) -> ClaudioTask? {
+        tasks.first { $0.id == id }
+            ?? graph?.nodes.first { $0.kind == "task" && $0.id == id }?.task
+            ?? completed.first { $0.id == id }
+    }
+
+    /// The task's open questions, oldest first.
+    public static func openQuestions(forTask id: Int64, in questions: [Question]) -> [Question] {
+        questions.filter { $0.isOpen && $0.taskId == id }.sorted { $0.id < $1.id }
+    }
+
+    /// The edges into the task that it depends on (not the questions it asked).
+    public static func dependencies(ofTask id: Int64, in graph: AppGraph?) -> [GraphEdge] {
+        (graph?.edges ?? []).filter { $0.toKind == "task" && $0.toId == id && !$0.isAskedBy }
+    }
+
+    /// Deleting a task whose agent is live also stops it: the runner kills its tmux session.
+    public static func deleteStopsAgent(_ task: ClaudioTask) -> Bool {
+        !(task.tmuxSession ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && task.status != "done"
+    }
+}

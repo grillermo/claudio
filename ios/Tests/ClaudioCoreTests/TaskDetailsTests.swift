@@ -1,0 +1,155 @@
+import Foundation
+import Testing
+import ClaudioCore
+
+private func task(
+    id: Int64 = 1,
+    app: String = "claudio",
+    status: String,
+    title: String = "",
+    runner: String? = nil,
+    branch: String? = nil,
+    worktree: String? = nil,
+    plan: String? = nil,
+    tmux: String? = nil,
+    summary: String? = nil,
+    error: String? = nil
+) -> ClaudioTask {
+    ClaudioTask(
+        id: id, app: app, planPath: plan, title: title, prompt: "p", status: status,
+        runnerMachine: runner, worktreePath: worktree, branch: branch, tmuxSession: tmux,
+        summary: summary, error: error
+    )
+}
+
+private func question(id: Int64, taskId: Int64?, status: String = "open") -> Question {
+    Question(id: id, sessionId: "s", taskId: taskId, machine: "pc", cwd: "/c/x", app: "claudio", question: "?",
+             header: "H", options: [], multiSelect: false, summary: "", attention: "silent",
+             status: status, stale: false, answer: nil, createdAt: .now, answeredAt: nil)
+}
+
+@Test func onlyDraftAndQueuedTasksAreEditable() {
+    for status in ["draft", "queued"] {
+        #expect(TaskDetails.isEditable(task(status: status)))
+    }
+    for status in ["running", "completing", "needs_review", "done", "cancelled"] {
+        #expect(!TaskDetails.isEditable(task(status: status)))
+    }
+}
+
+@Test func actionsFollowTheStatus() {
+    #expect(TaskDetails.actions(for: task(status: "draft")) == [.approve, .cancel])
+    #expect(TaskDetails.actions(for: task(status: "queued")) == [.moveToDraft, .cancel])
+    #expect(TaskDetails.actions(for: task(status: "running")) == [.markDone])
+    #expect(TaskDetails.actions(for: task(status: "needs_review")) == [.retryMerge, .markResolved])
+    for status in ["done", "cancelled", "completing"] {
+        #expect(TaskDetails.actions(for: task(status: status)).isEmpty)
+    }
+}
+
+@Test func showInGraphIsHiddenWhenOpenedFromTheGraph() {
+    let done = task(status: "done")
+    #expect(TaskDetailsLayout(task: done, context: .list).showsShowInGraph)
+    #expect(!TaskDetailsLayout(task: done, context: .appGraph).showsShowInGraph)
+    #expect(!TaskDetailsLayout(task: task(app: " ", status: "done"), context: .list).showsShowInGraph)
+}
+
+@Test func dependsOnIsOfferedOnlyOnTheGraph() {
+    let queued = task(status: "queued")
+    #expect(TaskDetailsLayout(task: queued, context: .appGraph).showsDependsOn)
+    #expect(!TaskDetailsLayout(task: queued, context: .list).showsDependsOn)
+}
+
+@Test func followUpAndDeleteAreTheSameInEveryContext() {
+    for context in [TaskDetailsContext.appGraph, .list] {
+        #expect(TaskDetailsLayout(task: task(status: "done"), context: context).showsFollowUp)
+        #expect(!TaskDetailsLayout(task: task(status: "running"), context: context).showsFollowUp)
+        #expect(TaskDetailsLayout(task: task(status: "running"), context: context).showsDelete)
+        #expect(TaskDetailsLayout(task: task(status: "done"), context: context).showsDelete)
+    }
+}
+
+@Test func runtimeRowsSkipEmptyValues() {
+    let t = task(status: "running", runner: "pc", branch: " ", worktree: "/w", tmux: "claudio-1")
+    #expect(TaskDetails.runtimeRows(for: t).map(\.field) == [.runner, .worktree, .tmux])
+    #expect(TaskDetails.runtimeRows(for: t).last?.value == "claudio-1")
+    #expect(TaskDetails.runtimeRows(for: task(status: "draft")).isEmpty)
+}
+
+@Test func runtimeSectionShowsForMetadataErrorsAndReview() {
+    let bare = TaskDetailsLayout(task: task(status: "draft"), context: .list)
+    #expect(!bare.showsRuntime)
+    #expect(bare.runtimeTitle == "Runtime")
+    #expect(TaskDetailsLayout(task: task(status: "done", branch: "b"), context: .list).showsRuntime)
+    #expect(TaskDetailsLayout(task: task(status: "queued", error: "boom"), context: .list).showsRuntime)
+    let review = TaskDetailsLayout(task: task(status: "needs_review"), context: .appGraph)
+    #expect(review.showsRuntime)
+    #expect(review.runtimeTitle == "Review Details")
+}
+
+@Test func openInVVTermNeedsARunnerAndASession() {
+    #expect(TaskDetailsLayout(task: task(status: "running", runner: "pc", tmux: "claudio-1"), context: .list).showsOpenInVVTerm)
+    #expect(!TaskDetailsLayout(task: task(status: "running", tmux: "claudio-1"), context: .list).showsOpenInVVTerm)
+}
+
+@Test func summaryShowsWhenPresentInAnyStatus() {
+    #expect(TaskDetailsLayout(task: task(status: "done", summary: "did it"), context: .list).showsSummary)
+    #expect(TaskDetailsLayout(task: task(status: "needs_review", summary: "did it"), context: .appGraph).showsSummary)
+    #expect(!TaskDetailsLayout(task: task(status: "done", summary: "  "), context: .list).showsSummary)
+}
+
+@Test func timesListCreatedThenStartedAndCompleted() {
+    var t = task(status: "draft")
+    #expect(TaskDetails.times(for: t).map(\.label) == ["Created"])
+    t.startedAt = .now
+    t.completedAt = .now
+    #expect(TaskDetails.times(for: t).map(\.label) == ["Created", "Started", "Completed"])
+}
+
+@Test func navigationTitleFallsBackToTheID() {
+    #expect(TaskDetails.navigationTitle(for: task(id: 4, status: "done", title: " Fix it "), id: 4) == "Fix it")
+    #expect(TaskDetails.navigationTitle(for: task(id: 4, status: "done"), id: 4) == "Task #4")
+    #expect(TaskDetails.navigationTitle(for: nil, id: 9) == "Task #9")
+}
+
+@Test func taskLookupPrefersTheLiveListThenGraphThenCompleted() {
+    let live = task(id: 1, status: "running", title: "live")
+    let inGraph = task(id: 1, status: "running", title: "graph")
+    let cancelled = task(id: 2, status: "cancelled")
+    let done = task(id: 3, status: "done")
+    let graph = AppGraph(app: "claudio", nodes: [
+        GraphNode(kind: "task", id: 1, task: inGraph),
+        GraphNode(kind: "task", id: 2, task: cancelled),
+    ])
+    #expect(TaskDetails.task(id: 1, tasks: [live], graph: graph, completed: [])?.title == "live")
+    #expect(TaskDetails.task(id: 2, tasks: [live], graph: graph, completed: [done]) == cancelled)
+    #expect(TaskDetails.task(id: 3, tasks: [live], graph: graph, completed: [done]) == done)
+    #expect(TaskDetails.task(id: 4, tasks: [live], graph: nil, completed: [done]) == nil)
+}
+
+@Test func openQuestionsAreTheTasksOpenOnesOldestFirst() {
+    let questions = [
+        question(id: 5, taskId: 1),
+        question(id: 2, taskId: 1),
+        question(id: 3, taskId: 1, status: "answered"),
+        question(id: 4, taskId: 2),
+        question(id: 6, taskId: nil),
+    ]
+    #expect(TaskDetails.openQuestions(forTask: 1, in: questions).map(\.id) == [2, 5])
+}
+
+@Test func dependenciesLeaveOutAskedByEdges() {
+    let graph = AppGraph(app: "claudio", edges: [
+        GraphEdge(id: 1, fromKind: "task", fromId: 2, toKind: "task", toId: 1, source: "user"),
+        GraphEdge(id: 2, fromKind: "question", fromId: 9, toKind: "task", toId: 1, source: "asked_by"),
+        GraphEdge(id: 3, fromKind: "task", fromId: 1, toKind: "task", toId: 3, source: "orchestrator"),
+    ])
+    #expect(TaskDetails.dependencies(ofTask: 1, in: graph).compactMap(\.id) == [1])
+    #expect(TaskDetails.dependencies(ofTask: 1, in: nil).isEmpty)
+}
+
+@Test func deleteStopsTheAgentOnlyForALiveSession() {
+    #expect(TaskDetails.deleteStopsAgent(task(status: "running", tmux: "claudio-1")))
+    #expect(!TaskDetails.deleteStopsAgent(task(status: "done", tmux: "claudio-1")))
+    #expect(!TaskDetails.deleteStopsAgent(task(status: "queued")))
+}
