@@ -251,6 +251,24 @@ final class InboxStore {
         try? await refreshApp(app)
     }
 
+    /// Holds a task while it is edited (also the heartbeat that refreshes the hold). The
+    /// task.updated event that follows refreshes the graph and app counts.
+    func holdTask(_ id: Int64) async throws {
+        replaceLocal(try await client.holdTask(id))
+    }
+
+    /// Ends the hold taken while editing.
+    func releaseTask(_ id: Int64) async throws {
+        replaceLocal(try await client.releaseTask(id))
+    }
+
+    /// Swaps in the server's copy of a task already in the task list, so the screen shows the
+    /// new status before the next sync.
+    private func replaceLocal(_ task: ClaudioTask) {
+        guard let index = tasks.firstIndex(where: { $0.id == task.id }) else { return }
+        tasks[index] = task
+    }
+
     func deleteTask(_ id: Int64, app: String) async throws {
         try await client.deleteTask(id)
         try? await refreshApp(app)

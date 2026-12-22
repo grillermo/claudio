@@ -348,7 +348,7 @@ struct DraftTaskRow: View {
             Text(displayTitle).font(.headline).lineLimit(2)
             HStack(spacing: 6) {
                 Text(task.app).font(.caption).foregroundStyle(.secondary)
-                StatusPill(text: taskStatusLabel(task.displayStatus), color: taskStatusColor(task.displayStatus))
+                StatusPill(text: TaskStatusText.detailsPill(task.displayStatus), color: taskStatusColor(task.displayStatus))
                 Spacer()
             }
         }

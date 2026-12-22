@@ -1,5 +1,8 @@
 import SwiftUI
 import ClaudioCore
+import os
+
+private let holdLog = Logger(subsystem: "Claudio", category: "TaskHold")
 
 /// The one screen for a single task, wherever it is opened: a sheet over the app graph
 /// (TaskDetailsSheet), or pushed in the Inbox (a draft, a task with open questions) and the
@@ -8,6 +11,7 @@ import ClaudioCore
 struct TaskDetailsView: View {
     @Environment(InboxStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
 
     var taskID: Int64
     var context: TaskDetailsContext
@@ -33,6 +37,19 @@ struct TaskDetailsView: View {
     @State private var saving = false
     @State private var errorMessage: String?
     @State private var confirmingDelete = false
+    /// Which editable field has the keyboard; focusing one starts an edit session.
+    @FocusState private var focusedField: EditField?
+    /// True from the first focus on the title or prompt until Save, Cancel, leaving the screen
+    /// or the app going to the background. The task is held on the server meanwhile.
+    @State private var editing = false
+    /// Repeats the hold every TaskHold.heartbeatInterval while editing.
+    @State private var heartbeat: Task<Void, Never>?
+    /// The hold was refused with 409: the task started, so its fields turn read-only.
+    @State private var startedWhileOpen = false
+
+    private enum EditField: Hashable {
+        case title, prompt
+    }
 
     private var task: ClaudioTask? {
         TaskDetails.task(
@@ -68,6 +85,13 @@ struct TaskDetailsView: View {
         #endif
         .onAppear { syncFields() }
         .onChange(of: task) { syncFields() }
+        .onChange(of: focusedField) {
+            if focusedField != nil { beginEditing() }
+        }
+        .onChange(of: scenePhase) {
+            if scenePhase == .background { endEditing(release: true) }
+        }
+        .onDisappear { endEditing(release: true) }
         .task(id: task?.app) {
             // Outside the graph its app's graph may not be loaded yet; dependencies come from it.
             guard context == .list, let app = task?.app else { return }
@@ -84,7 +108,7 @@ struct TaskDetailsView: View {
             if !questions.isEmpty {
                 questionsSection
             }
-            detailsSection(for: task, editable: layout.isEditable)
+            detailsSection(for: task, editable: layout.isEditable && !startedWhileOpen)
             if layout.showsSummary, let summary = task.summary {
                 Section("Summary") {
                     Text(summary)
@@ -117,7 +141,7 @@ struct TaskDetailsView: View {
     private func statusSection(for task: ClaudioTask) -> some View {
         Section("Status") {
             LabeledContent("State") {
-                StatusPill(text: taskStatusLabel(task.displayStatus), color: taskStatusColor(task.displayStatus))
+                StatusPill(text: TaskStatusText.detailsPill(task.displayStatus), color: taskStatusColor(task.displayStatus))
             }
             LabeledContent("App", value: task.app)
             LabeledContent("Kind", value: task.taskKind.rawValue)
@@ -154,17 +178,32 @@ struct TaskDetailsView: View {
             let hasChanges = trimmedTitle != task.title || trimmedPrompt != task.prompt
             Section("Details") {
                 TextField("Title", text: $title)
+                    .focused($focusedField, equals: .title)
                     .dictation($title)
                 TextField("Prompt", text: $prompt, axis: .vertical)
                     .lineLimit(3...10)
+                    .focused($focusedField, equals: .prompt)
                     .dictation($prompt)
-                Button(saving ? "Saving…" : "Save") {
-                    Task { await saveEdits(for: task) }
+                HStack {
+                    Button(saving ? "Saving…" : "Save") {
+                        Task { await saveEdits(for: task) }
+                    }
+                    .disabled(busy || !hasChanges || trimmedPrompt.isEmpty)
+                    if editing {
+                        Spacer()
+                        Button("Cancel", role: .cancel) { cancelEdits(for: task) }
+                            .disabled(busy)
+                    }
                 }
-                .disabled(busy || !hasChanges || trimmedPrompt.isEmpty)
+                .buttonStyle(.borderless)
             }
         } else {
             Section("Details") {
+                if startedWhileOpen {
+                    Label(TaskHold.alreadyStartedNotice, systemImage: "lock.fill")
+                        .font(.callout)
+                        .foregroundStyle(.orange)
+                }
                 let trimmedTitle = task.title.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmedTitle.isEmpty {
                     Text(trimmedTitle)
@@ -261,6 +300,8 @@ struct TaskDetailsView: View {
                     case .markDone, .retryMerge: try await store.completeTask(task.id, app: task.app, summary: nil)
                     case .markResolved: try await store.updateTask(task.id, app: task.app, status: "done")
                     }
+                    // The status change ended the hold on the server; stop refreshing it.
+                    endEditing(release: false)
                 }
             }
         }
@@ -337,6 +378,7 @@ struct TaskDetailsView: View {
                     Task {
                         await runAction {
                             try await store.deleteTask(task.id, app: task.app)
+                            endEditing(release: false)
                             dismiss()
                             onDelete(task.id)
                         }
@@ -365,6 +407,8 @@ struct TaskDetailsView: View {
             lastSyncedPrompt = task.prompt
             completionSummary = ""
             errorMessage = nil
+            if loadedTaskID != nil { endEditing(release: true) }
+            startedWhileOpen = false
             loadedTaskID = task.id
             return
         }
@@ -389,6 +433,72 @@ struct TaskDetailsView: View {
             prompt = trimmedPrompt
             lastSyncedTitle = trimmedTitle
             lastSyncedPrompt = trimmedPrompt
+            endEditing(release: true)
+        }
+    }
+
+    /// Cancel: drops the local edits and ends the edit session.
+    private func cancelEdits(for task: ClaudioTask) {
+        title = task.title
+        prompt = task.prompt
+        lastSyncedTitle = task.title
+        lastSyncedPrompt = task.prompt
+        endEditing(release: true)
+    }
+
+    // MARK: Hold while editing
+
+    /// Starts an edit session on the first focus: holds the task on the server so the
+    /// orchestrator and runner leave it alone, and refreshes the hold until editing ends.
+    /// Hold failures never block editing; they are only logged.
+    private func beginEditing() {
+        guard !editing, !startedWhileOpen, let task, TaskHold.canHold(status: task.status) else { return }
+        editing = true
+        let id = task.id
+        heartbeat?.cancel()
+        heartbeat = Task {
+            while !Task.isCancelled {
+                guard await hold(id) else { return }
+                try? await Task.sleep(for: .seconds(TaskHold.heartbeatInterval))
+            }
+        }
+    }
+
+    /// One hold call. Returns false when the task already started (409), which ends the
+    /// session and turns the fields read-only.
+    private func hold(_ id: Int64) async -> Bool {
+        do {
+            try await store.holdTask(id)
+            return true
+        } catch let error as APIError where TaskHold.isAlreadyStarted(httpStatus: error.statusCode) {
+            guard !Task.isCancelled else { return false }
+            holdLog.info("task \(id) already started; editing locked")
+            startedWhileOpen = true
+            endEditing(release: false)
+            return false
+        } catch {
+            if !(error is CancellationError) {
+                holdLog.error("hold task \(id) failed: \(error.localizedDescription)")
+            }
+            return true
+        }
+    }
+
+    /// Ends the edit session: stops the heartbeat and, when `release`, lets the task go back
+    /// to its previous status. A failed release is only logged; the lease lapses by itself.
+    private func endEditing(release: Bool) {
+        heartbeat?.cancel()
+        heartbeat = nil
+        guard editing else { return }
+        editing = false
+        focusedField = nil
+        guard release, let id = loadedTaskID else { return }
+        Task {
+            do {
+                try await store.releaseTask(id)
+            } catch {
+                holdLog.error("release task \(id) failed: \(error.localizedDescription)")
+            }
         }
     }
 
