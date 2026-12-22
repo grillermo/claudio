@@ -65,7 +65,7 @@ type AskRequest struct {
 
 // Event is pushed to app clients over the WebSocket.
 type Event struct {
-	Type       string      `json:"type"` // question.{created,updated}, task.{created,updated}, dependency.{created,deleted}, orchestrate.{queued,updated}
+	Type       string      `json:"type"` // question.{created,updated,deleted}, task.{created,updated}, dependency.{created,deleted}, orchestrate.{queued,updated}
 	Question   *Question   `json:"question,omitempty"`
 	Task       *Task       `json:"task,omitempty"`
 	Dependency *Dependency `json:"dependency,omitempty"`

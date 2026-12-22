@@ -246,3 +246,31 @@ func TestAskAndAnswerTriggerNotifier(t *testing.T) {
 		t.Fatal("Notifier.NotifyBadge not called")
 	}
 }
+
+func TestDeleteQuestion(t *testing.T) {
+	srv := newServer(t)
+	q := askOne(t, srv)
+	del := func() int {
+		req, _ := http.NewRequest("DELETE", fmt.Sprintf("%s/api/questions/%d", srv.URL, q.ID), nil)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if code := del(); code != 409 {
+		t.Fatalf("open question: want 409, got %d", code)
+	}
+	resp := post(t, fmt.Sprintf("%s/api/questions/%d/answer", srv.URL, q.ID), model.Answer{Selected: []string{"Red"}, Source: "app"})
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("answer: %d", resp.StatusCode)
+	}
+	if code := del(); code != 204 {
+		t.Fatalf("answered question: want 204, got %d", code)
+	}
+	if code := del(); code != 404 {
+		t.Fatalf("deleted question: want 404, got %d", code)
+	}
+}
