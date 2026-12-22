@@ -124,6 +124,11 @@ func (s *Store) ApproveProject(id int64) (model.ApproveProjectResult, error) {
 		if _, err := tx.db.Exec(`UPDATE projects SET approved=1 WHERE id=?`, id); err != nil {
 			return err
 		}
+		// A held draft is not queued while the user edits it; its release queues it.
+		if _, err := tx.db.Exec(`UPDATE tasks SET prev_status='queued'
+			WHERE project_id=? AND status='on_hold' AND prev_status='draft'`, id); err != nil {
+			return err
+		}
 		queued := model.TaskStatusQueued
 		out.Tasks = []model.Task{}
 		for _, d := range drafts {
@@ -216,7 +221,7 @@ func projectStatus(n projectTaskCounts) (status string, ok bool) {
 func (s *Store) queryProjects(where string, args ...any) ([]model.Project, error) {
 	rows, err := s.db.Query(`SELECT p.id, p.app, p.title, p.spec_path, p.status, p.linked_project_id, p.approved, p.created_at,
 		COUNT(t.id),
-		COUNT(CASE WHEN t.status='draft' THEN 1 END),
+		COUNT(CASE WHEN t.status='draft' OR (t.status='on_hold' AND t.prev_status='draft') THEN 1 END),
 		COUNT(CASE WHEN t.kind!='deploy' THEN 1 END),
 		COUNT(CASE WHEN t.kind!='deploy' AND t.status='done' THEN 1 END),
 		COUNT(CASE WHEN t.kind='deploy' AND t.status='done' THEN 1 END)
@@ -911,7 +916,7 @@ func (p *pass) edgeProblem(e model.SuggestedEdge) (string, error) {
 // canStillWait reports whether a task can be given something new to wait for: it must not
 // have started.
 func canStillWait(t model.Task) bool {
-	return t.Status == model.TaskStatusDraft || t.Status == model.TaskStatusQueued
+	return t.Status == model.TaskStatusDraft || t.Status == model.TaskStatusQueued || t.Status == model.TaskStatusOnHold
 }
 
 // addEdge adds an edge whose ids are resolved. One that can't be added is recorded, not an error.
