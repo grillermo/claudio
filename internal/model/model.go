@@ -272,8 +272,9 @@ type Task struct {
 	App                string     `json:"app"`
 	LegacyProject      string     `json:"project,omitempty"` // old name of App; see compat.go
 	ProjectID          *int64     `json:"project_id,omitempty"`
-	Kind               string     `json:"kind"`                // TaskKind*
-	PlanPath           string     `json:"plan_path,omitempty"` // the plan a plan task writes or an execute task reads
+	ProjectTitle       string     `json:"project_title,omitempty"` // read only: the title of its project, the project's name
+	Kind               string     `json:"kind"`                    // TaskKind*
+	PlanPath           string     `json:"plan_path,omitempty"`     // the plan a plan task writes or an execute task reads
 	Title              string     `json:"title"`
 	Prompt             string     `json:"prompt"`
 	Status             string     `json:"status"`

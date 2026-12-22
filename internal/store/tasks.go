@@ -589,12 +589,12 @@ func (s *Store) DeleteDependency(id int64) (model.Dependency, error) {
 }
 
 func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
-	rows, err := s.db.Query(`SELECT t.id, t.app, t.project_id, t.kind, t.plan_path, t.title, t.prompt, t.status, t.prev_status, t.hold_until, t.orchestrator_needed,
+	rows, err := s.db.Query(`SELECT t.id, t.app, t.project_id, COALESCE(tp.title, ''), t.kind, t.plan_path, t.title, t.prompt, t.status, t.prev_status, t.hold_until, t.orchestrator_needed,
 		t.orchestrator_error, t.runner_machine, t.worktree_path, t.branch, t.tmux_session,
 		t.summary, t.error, t.created_at, t.started_at, t.completed_at,
 		t.approval_status, t.approval_note, t.approved_at,
 		EXISTS(SELECT 1 FROM questions q WHERE q.task_id=t.id AND q.status='open')
-		FROM tasks t `+where, args...)
+		FROM tasks t LEFT JOIN projects tp ON tp.id=t.project_id `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -605,7 +605,7 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 		var created int64
 		var projectID, started, completed, holdUntil, approved sql.NullInt64
 		var waiting bool
-		if err := rows.Scan(&t.ID, &t.App, &projectID, &t.Kind, &t.PlanPath, &t.Title, &t.Prompt, &t.Status, &t.PrevStatus, &holdUntil, &t.OrchestratorNeeded,
+		if err := rows.Scan(&t.ID, &t.App, &projectID, &t.ProjectTitle, &t.Kind, &t.PlanPath, &t.Title, &t.Prompt, &t.Status, &t.PrevStatus, &holdUntil, &t.OrchestratorNeeded,
 			&t.OrchestratorError, &t.RunnerMachine, &t.WorktreePath, &t.Branch, &t.TmuxSession,
 			&t.Summary, &t.Error, &created, &started, &completed, &t.ApprovalStatus, &t.ApprovalNote, &approved, &waiting); err != nil {
 			return nil, err
@@ -919,6 +919,9 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 		if err := p.addPlanEdge(st); err != nil {
 			return p.res, err
 		}
+	}
+	if err := p.adoptEdgeProjects(); err != nil {
+		return p.res, err
 	}
 	if err := p.wireFinalTasks(); err != nil {
 		return p.res, err

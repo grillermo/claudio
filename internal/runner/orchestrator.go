@@ -30,6 +30,9 @@ The attached document is a spec the user has approved. Turn it into implementati
    Add an edge exec-J -> exec-K only when plan K's code needs plan J's merged code. A plan task waits on another task only when it cannot be written without that task's result.
 3. Set the top-level project to {"title": <a short title for the feature>, "spec_path": <the attached document's path>}, and place every task made from the spec, the deploy task included, as independent with new_project_title equal to that title. Leave project out when no spec is attached.
 
+## Name every project you start
+Every project you start, the top-level project's title and every new_project_title, is a short name of two or three words that is shown on each of its tasks, in the inbox and in the completed list: for example "Voice task sorting", not a sentence or a task title. A name longer than four words or 40 characters fails the pass. A task that depends on, or is depended on by, a task of a project joins that project, so that they share its name.
+
 ## Place every new task
 Give every task in new_tasks a placement with a one-line reason:
 - independent: it starts a new project. Set new_project_title; tasks that start the same project use the same title.
@@ -421,6 +424,15 @@ func CheckSuggestions(req model.SuggestionsRequest, graph model.AppGraph) error 
 	if req.Project != nil && !slices.Contains(newProjects, req.Project.Title) {
 		fail("project %q is not started by any new task (placement independent with that new_project_title)", req.Project.Title)
 	}
+	named := slices.Clone(newProjects)
+	if req.Project != nil && !slices.Contains(named, req.Project.Title) {
+		named = append(named, req.Project.Title)
+	}
+	for _, title := range named {
+		if why := projectNameProblem(title); why != "" {
+			fail("new project %q %s: name it in two or three words, like \"Voice task sorting\"", title, why)
+		}
+	}
 
 	for _, e := range req.Edges {
 		errs = append(errs, checkEdge(e, byClientID, tasks, questions, req.ReplaceTaskID)...)
@@ -569,6 +581,25 @@ func checkTask(t model.SuggestedTask, byClientID map[string]model.SuggestedTask,
 		}
 	}
 	return errs
+}
+
+// Project names are shown on every task of the project, so they must be short. Four words are
+// tolerated so that a slightly long name does not fail a whole pass.
+const (
+	maxProjectNameWords = 4
+	maxProjectNameChars = 40
+)
+
+// projectNameProblem says why a new project's title is too long to be its name, or "".
+func projectNameProblem(title string) string {
+	title = strings.TrimSpace(title)
+	if n := len(strings.Fields(title)); n > maxProjectNameWords {
+		return fmt.Sprintf("has %d words, more than %d", n, maxProjectNameWords)
+	}
+	if n := len([]rune(title)); n > maxProjectNameChars {
+		return fmt.Sprintf("has %d characters, more than %d", n, maxProjectNameChars)
+	}
+	return ""
 }
 
 // projectKey names the project a placement puts its task in: an existing one by id, a new one by title.

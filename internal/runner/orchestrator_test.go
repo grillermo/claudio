@@ -318,6 +318,18 @@ func TestCheckSuggestionsRejectsBrokenRules(t *testing.T) {
 		{"edge into a done task", model.SuggestionsRequest{Edges: []model.SuggestedEdge{
 			{FromKind: "task", FromID: 12, ToID: 20, Reason: "r"}}},
 			"edge into task 20, which is done"},
+		{"project name is a sentence", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Kind: model.TaskKindTask, Placement: &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "Sort voice tasks into the right app", Reason: "r"}},
+			{ClientID: "d", Kind: model.TaskKindDeploy, Placement: &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "Sort voice tasks into the right app", Reason: "r"}}}},
+			`new project "Sort voice tasks into the right app" has 7 words, more than 4: name it in two or three words`},
+		{"project name too long in characters", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Kind: model.TaskKindTask, Placement: &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "Internationalization-and-localization overhaul", Reason: "r"}},
+			{ClientID: "d", Kind: model.TaskKindDeploy, Placement: &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "Internationalization-and-localization overhaul", Reason: "r"}}}},
+			"has 46 characters, more than 40"},
+		{"spec project name too long", model.SuggestionsRequest{Project: &model.SuggestedProject{Title: "Spec", SpecPath: "s.md"}, NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Kind: model.TaskKindTask, Placement: &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "One two three four five", Reason: "r"}},
+			{ClientID: "d", Kind: model.TaskKindDeploy, Placement: &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "One two three four five", Reason: "r"}}}},
+			`new project "One two three four five" has 5 words`},
 		{"blank new_project_title", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
 			{ClientID: "a", Kind: model.TaskKindTask, Placement: &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "  ", Reason: "r"}}}},
 			"independent needs new_project_title and nothing else"},
@@ -551,6 +563,9 @@ func TestOrchestratorSystemPromptStatesTheRules(t *testing.T) {
 		"do not call orchestrate_app or orchestrate_project",
 		"use subagent-driven-development to execute <plan_path>",
 		"replace_task_id may only name a draft task",
+		"is a short name of two or three words",
+		`for example "Voice task sorting", not a sentence`,
+		"A task that depends on, or is depended on by, a task of a project joins that project, so that they share its name.",
 		"from_id and to_id only use ids that appear in the graph",
 		"Ask when there are competing options: you also have the claudio MCP server's ask_question tool.",
 		"Read the code and graph first, then call ask_question whenever there are two or more reasonable, competing options",
@@ -670,5 +685,16 @@ func TestOrchestratorRefusesAMissingAppRepo(t *testing.T) {
 				t.Fatal("clauto ran without an app repo")
 			}
 		})
+	}
+}
+
+func TestCheckSuggestionsToleratesFourWordProjectNames(t *testing.T) {
+	placed := &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "Voice task sorting fixes", Reason: "new"}
+	req := model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+		{ClientID: "a", Title: "A", Prompt: "a", Kind: model.TaskKindTask, Placement: placed},
+		{ClientID: "d", Title: "Deploy", Prompt: "ship", Kind: model.TaskKindDeploy, Placement: placed},
+	}}
+	if err := CheckSuggestions(req, checkGraph()); err != nil {
+		t.Fatalf("CheckSuggestions: %v", err)
 	}
 }
