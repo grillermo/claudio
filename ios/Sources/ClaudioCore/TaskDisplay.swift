@@ -1,0 +1,133 @@
+import Foundation
+
+/// The title and one-line subtitle a task row shows in the Inbox and Completed lists.
+///
+/// Every project ends with a deploy task titled "Integrate, deploy and notify" whose prompt
+/// opens with the same "Final task of the project ..." sentence, so rows built from the raw
+/// title and prompt all looked alike. These name the project instead and skip the boilerplate.
+public enum TaskDisplay {
+    /// Longest subtitle before it is cut with an ellipsis.
+    public static let subtitleLimit = 120
+
+    /// What opens a project's final task prompt (finalTaskPrompt in internal/store/projects.go).
+    static let finalTaskPrefix = "Final task of the project"
+
+    /// A deploy task is "Deploy: <project title>", the title coming from `projectTitle` (the
+    /// app's projects, when loaded) or else the prompt's opening "Final task of the project
+    /// "..."" sentence. Any other task keeps its own title; an empty one is "Task #id".
+    public static func title(for task: ClaudioTask, projectTitle: String?) -> String {
+        let own = task.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if task.taskKind == .deploy {
+            let fromProject = projectTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let name = nonEmpty(fromProject) ?? projectTitleInPrompt(task.prompt) {
+                return "Deploy: \(name)"
+            }
+        }
+        return own.isEmpty ? "Task #\(task.id)" : own
+    }
+
+    /// The first meaningful line of the summary when the task is done (cut to its first
+    /// sentence and about 120 characters), otherwise of the prompt, skipping the "Final task of
+    /// the project" boilerplate. A line that only repeats the title is skipped; nil when no
+    /// line is left.
+    public static func subtitle(for task: ClaudioTask, projectTitle: String? = nil) -> String? {
+        let title = title(for: task, projectTitle: projectTitle)
+        var sources: [String] = []
+        if task.status == "done", let summary = task.summary {
+            sources.append(summary)
+        }
+        sources.append(task.prompt)
+        for source in sources {
+            if let line = firstUsefulLine(source, notRepeating: [title, task.title]) {
+                return line
+            }
+        }
+        return nil
+    }
+
+    /// The project title quoted in a prompt that opens with `Final task of the project "..."`.
+    /// The server writes it with Go's %q, so \" and \\ are unescaped.
+    public static func projectTitleInPrompt(_ prompt: String) -> String? {
+        let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.hasPrefix(finalTaskPrefix) else { return nil }
+        var rest = text.dropFirst(finalTaskPrefix.count).drop(while: { $0 == " " })
+        guard rest.first == "\"" else { return nil }
+        rest = rest.dropFirst()
+        var name = ""
+        var escaped = false
+        for ch in rest {
+            if escaped {
+                name.append(ch)
+                escaped = false
+            } else if ch == "\\" {
+                escaped = true
+            } else if ch == "\"" {
+                return nonEmpty(name.trimmingCharacters(in: .whitespacesAndNewlines))
+            } else if ch.isNewline {
+                return nil
+            } else {
+                name.append(ch)
+            }
+        }
+        return nil
+    }
+
+    private static func firstUsefulLine(_ text: String, notRepeating titles: [String]) -> String? {
+        let repeated = Set(titles.map(comparable).filter { !$0.isEmpty })
+        for raw in text.split(whereSeparator: \.isNewline) {
+            var line = raw.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix(finalTaskPrefix) || line.hasPrefix("#") { continue }  // boilerplate, section headings
+            line = stripMarkdownMarker(line)
+            guard !line.isEmpty, line.contains(where: { $0.isLetter || $0.isNumber }) else { continue }
+            line = firstSentence(line)
+            if repeated.contains(comparable(line)) { continue }
+            return truncate(line)
+        }
+        return nil
+    }
+
+    /// Drops a leading, quote or "1." list marker.
+    private static func stripMarkdownMarker(_ line: String) -> String {
+        var s = Substring(line)
+        s = s.drop(while: { $0 == ">" })
+        if let first = s.first, "-*+".contains(first), s.dropFirst().first == " " {
+            s = s.dropFirst()
+        } else {
+            let digits = s.prefix(while: \.isNumber)
+            let after = s.dropFirst(digits.count)
+            if !digits.isEmpty, let mark = after.first, mark == "." || mark == ")", after.dropFirst().first == " " {
+                s = after.dropFirst()
+            }
+        }
+        return s.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// The line up to and including its first ". ", "! " or "? ".
+    private static func firstSentence(_ line: String) -> String {
+        var previous: Character?
+        for i in line.indices {
+            let ch = line[i]
+            if ch == " ", let p = previous, ".!?".contains(p) {
+                return String(line[..<i])
+            }
+            previous = ch
+        }
+        return line
+    }
+
+    private static func truncate(_ line: String) -> String {
+        guard line.count > subtitleLimit else { return line }
+        let cut = line.prefix(subtitleLimit - 1)
+        let atWord = cut.lastIndex(of: " ").map { cut[..<$0] } ?? cut
+        return atWord.trimmingCharacters(in: .whitespaces.union(.punctuationCharacters)) + "…"
+    }
+
+    private static func comparable(_ s: String) -> String {
+        s.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+    }
+
+    private static func nonEmpty(_ s: String?) -> String? {
+        guard let s, !s.isEmpty else { return nil }
+        return s
+    }
+}

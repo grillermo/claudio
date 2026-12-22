@@ -65,6 +65,13 @@ struct APIClient: Sendable {
         return try JSON.decoder.decode(AppGraph.self, from: data)
     }
 
+    /// The app's projects; task rows use their titles.
+    func projects(app: String) async throws -> [Project] {
+        let (data, response) = try await URLSession.shared.data(from: APIRoutes.projects(baseURL, app: app))
+        try check(response, data)
+        return try JSON.decoder.decode([Project].self, from: data)
+    }
+
     /// Every task that is not cancelled; the Inbox uses it to title and label task groups.
     func tasks() async throws -> [ClaudioTask] {
         let (data, response) = try await URLSession.shared.data(from: APIRoutes.tasks(baseURL))

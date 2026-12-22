@@ -1,0 +1,74 @@
+import Foundation
+import Testing
+import ClaudioCore
+
+private let boilerplate = #"Final task of the project "App graph: follow-up button" in the app claudio. Every other task of the project is merged into main, and this branch starts from it."#
+
+private func deployTask(prompt: String = boilerplate, status: String = "queued", summary: String? = nil) -> ClaudioTask {
+    ClaudioTask(id: 7, app: "claudio", projectId: 3, kind: "deploy", title: "Integrate, deploy and notify",
+                prompt: prompt, status: status, summary: summary)
+}
+
+@Test func deployTitleUsesTheProjectTitle() {
+    #expect(TaskDisplay.title(for: deployTask(), projectTitle: "Voice input") == "Deploy: Voice input")
+}
+
+@Test func deployTitleFallsBackToThePromptsProjectName() {
+    #expect(TaskDisplay.title(for: deployTask(), projectTitle: nil) == "Deploy: App graph: follow-up button")
+    #expect(TaskDisplay.title(for: deployTask(), projectTitle: "  ") == "Deploy: App graph: follow-up button")
+}
+
+@Test func promptParseUnescapesGoQuoting() {
+    let prompt = #"Final task of the project "Say \"hi\" to C:\\" (in the Claudio iOS app, ...). Your branch starts from main."#
+    #expect(TaskDisplay.projectTitleInPrompt(prompt) == #"Say "hi" to C:\"#)
+    #expect(TaskDisplay.projectTitleInPrompt("Do something else") == nil)
+    #expect(TaskDisplay.projectTitleInPrompt(#"Final task of the project "unterminated"#) == nil)
+}
+
+@Test func deployTitleWithNothingToParseKeepsItsOwnTitle() {
+    let task = deployTask(prompt: "Ship it.")
+    #expect(TaskDisplay.title(for: task, projectTitle: nil) == "Integrate, deploy and notify")
+}
+
+@Test func normalTaskKeepsItsTitle() {
+    let task = ClaudioTask(id: 1, app: "claudio", projectId: 3, kind: "task", title: "Build API", prompt: boilerplate)
+    #expect(TaskDisplay.title(for: task, projectTitle: "Voice input") == "Build API")
+    let untitled = ClaudioTask(id: 9, app: "claudio", title: "  ", prompt: "p")
+    #expect(TaskDisplay.title(for: untitled, projectTitle: nil) == "Task #9")
+}
+
+@Test func subtitleSkipsTheBoilerplateLine() {
+    let task = deployTask(prompt: boilerplate + "\n\n1. Run the app's tests and checks. Fix trivial breaks.")
+    #expect(TaskDisplay.subtitle(for: task) == "Run the app's tests and checks.")
+    #expect(TaskDisplay.subtitle(for: deployTask()) == nil)
+}
+
+@Test func doneTaskSubtitleIsTheSummarysFirstSentence() {
+    let task = deployTask(status: "done", summary: "## Summary\n\nShipped build 42 to the phone. Tests pass.")
+    #expect(TaskDisplay.subtitle(for: task) == "Shipped build 42 to the phone.")
+    let plain = deployTask(status: "done", summary: "\nShipped build 42 to the phone. Tests pass.\nMore.")
+    #expect(TaskDisplay.subtitle(for: plain) == "Shipped build 42 to the phone.")
+}
+
+@Test func summaryIsTruncatedToAbout120Characters() {
+    let long = String(repeating: "word ", count: 60)
+    let task = deployTask(status: "done", summary: long)
+    let sub = try! #require(TaskDisplay.subtitle(for: task))
+    #expect(sub.count <= TaskDisplay.subtitleLimit)
+    #expect(sub.hasSuffix("word…"))
+}
+
+@Test func summaryIsIgnoredUntilTheTaskIsDone() {
+    let task = ClaudioTask(id: 2, app: "claudio", title: "Fix login", prompt: "Make login retry on 401.",
+                           status: "running", summary: "Half done")
+    #expect(TaskDisplay.subtitle(for: task) == "Make login retry on 401.")
+}
+
+@Test func subtitleNeverRepeatsTheTitle() {
+    let task = ClaudioTask(id: 3, app: "claudio", title: "Fix login", prompt: "Fix login.\nRetry on 401 instead of logging out.")
+    #expect(TaskDisplay.subtitle(for: task) == "Retry on 401 instead of logging out.")
+    let only = ClaudioTask(id: 4, app: "claudio", title: "Fix login", prompt: "fix login")
+    #expect(TaskDisplay.subtitle(for: only) == nil)
+    let done = deployTask(status: "done", summary: "Deploy: Voice input")
+    #expect(TaskDisplay.subtitle(for: done, projectTitle: "Voice input") == nil)
+}

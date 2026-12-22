@@ -112,6 +112,13 @@ private func question(id: Int64, taskId: Int64?, status: String = "open") -> Que
     #expect(TaskDetails.navigationTitle(for: nil, id: 9) == "Task #9")
 }
 
+@Test func navigationTitleNamesADeployTasksProject() {
+    let deploy = ClaudioTask(id: 5, app: "claudio", projectId: 2, kind: "deploy",
+                             title: "Integrate, deploy and notify", prompt: "Ship it.")
+    #expect(TaskDetails.navigationTitle(for: deploy, id: 5, projectTitle: "Voice input") == "Deploy: Voice input")
+    #expect(TaskDetails.navigationTitle(for: deploy, id: 5) == "Integrate, deploy and notify")
+}
+
 @Test func taskLookupPrefersTheLiveListThenGraphThenCompleted() {
     let live = task(id: 1, status: "running", title: "live")
     let inGraph = task(id: 1, status: "running", title: "graph")

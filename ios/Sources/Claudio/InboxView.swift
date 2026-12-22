@@ -171,13 +171,14 @@ struct QuestionList: View {
 /// The Next segment: tasks with open questions, open questions with no task, then draft tasks.
 struct OpenInboxList: View {
     var sections: InboxSections
+    @Environment(InboxStore.self) private var store
 
     var body: some View {
         List {
             if !sections.taskGroups.isEmpty {
                 Section("Tasks") {
                     ForEach(sections.taskGroups) { group in
-                        NavigationLink(value: InboxRoute.task(group.taskId)) { TaskGroupRow(group: group) }
+                        NavigationLink(value: InboxRoute.task(group.taskId)) { TaskGroupRow(group: group, projectTitle: group.task.flatMap(store.projectTitle(for:))) }
                     }
                 }
             }
@@ -193,7 +194,7 @@ struct OpenInboxList: View {
             if !sections.drafts.isEmpty {
                 Section("Drafts") {
                     ForEach(sections.drafts) { task in
-                        NavigationLink(value: InboxRoute.taskDetail(task.id)) { DraftTaskRow(task: task) }
+                        NavigationLink(value: InboxRoute.taskDetail(task.id)) { DraftTaskRow(task: task, projectTitle: store.projectTitle(for: task)) }
                     }
                 }
             }
@@ -218,7 +219,7 @@ struct CompletedTasksView: View {
         List {
             ForEach(feed.tasks) { task in
                 NavigationLink(value: CompletedRoute.taskDetail(task.id)) {
-                    CompletedTaskRow(task: task)
+                    CompletedTaskRow(task: task, projectTitle: store.projectTitle(for: task))
                 }
                 .onAppear { store.completedRowAppeared(task.id) }
             }
@@ -279,17 +280,14 @@ struct CompletedRetryRow: View {
 
 struct CompletedTaskRow: View {
     var task: ClaudioTask
-
-    private var displayTitle: String {
-        let trimmed = task.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "Task #\(task.id)" : trimmed
-    }
+    var projectTitle: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(displayTitle)
+            Text(TaskDisplay.title(for: task, projectTitle: projectTitle))
                 .font(.headline)
                 .lineLimit(2)
+            TaskSubtitle(task: task, projectTitle: projectTitle)
             HStack(spacing: 6) {
                 Text(task.app)
                     .font(.caption)
@@ -308,10 +306,15 @@ struct CompletedTaskRow: View {
 
 struct TaskGroupRow: View {
     var group: InboxTaskGroup
+    var projectTitle: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(group.title).font(.headline).lineLimit(2)
+            Text(group.task.map { TaskDisplay.title(for: $0, projectTitle: projectTitle) } ?? group.title)
+                .font(.headline).lineLimit(2)
+            if let task = group.task {
+                TaskSubtitle(task: task, projectTitle: projectTitle)
+            }
             HStack(spacing: 6) {
                 Text(group.app).font(.caption).foregroundStyle(.secondary)
                 if let task = group.task {
@@ -334,18 +337,15 @@ struct TaskGroupRow: View {
     }
 }
 
-/// A draft task in the Next segment: its title, app and status.
+/// A draft task in the Next segment: its title, subtitle, app and status.
 struct DraftTaskRow: View {
     var task: ClaudioTask
-
-    private var displayTitle: String {
-        let trimmed = task.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "Task #\(task.id)" : trimmed
-    }
+    var projectTitle: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(displayTitle).font(.headline).lineLimit(2)
+            Text(TaskDisplay.title(for: task, projectTitle: projectTitle)).font(.headline).lineLimit(2)
+            TaskSubtitle(task: task, projectTitle: projectTitle)
             HStack(spacing: 6) {
                 Text(task.app).font(.caption).foregroundStyle(.secondary)
                 StatusPill(text: TaskStatusText.detailsPill(task.displayStatus), color: taskStatusColor(task.displayStatus))
@@ -353,6 +353,18 @@ struct DraftTaskRow: View {
             }
         }
         .padding(.vertical, 2)
+    }
+}
+
+/// A task row's one-line subtitle (TaskDisplay.subtitle); nothing when there is none.
+struct TaskSubtitle: View {
+    var task: ClaudioTask
+    var projectTitle: String?
+
+    var body: some View {
+        if let subtitle = TaskDisplay.subtitle(for: task, projectTitle: projectTitle) {
+            Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+        }
     }
 }
 
