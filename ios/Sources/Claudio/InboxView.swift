@@ -142,7 +142,7 @@ struct InboxSegmentsView: View {
         }
         .navigationDestination(for: InboxRoute.self) { route in
             switch route {
-            // A task with open questions and a draft open the same task details screen.
+            // A task with open questions, a running task, and a draft open the same task details screen.
             case .task(let id), .taskDetail(let id):
                 TaskDetailsView(
                     taskID: id,
@@ -168,7 +168,8 @@ struct QuestionList: View {
     }
 }
 
-/// The Next segment: tasks with open questions, open questions with no task, then draft tasks.
+/// The Next segment: tasks with open questions, open questions with no task, running tasks,
+/// then draft tasks.
 struct OpenInboxList: View {
     var sections: InboxSections
     @Environment(InboxStore.self) private var store
@@ -189,6 +190,15 @@ struct OpenInboxList: View {
                     }
                 } header: {
                     if !sections.taskGroups.isEmpty { Text("Other questions") }
+                }
+            }
+            if !sections.running.isEmpty {
+                Section("Running") {
+                    ForEach(sections.running) { task in
+                        NavigationLink(value: InboxRoute.taskDetail(task.id)) {
+                            RunningTaskRow(task: task, projectTitle: store.projectTitle(for: task))
+                        }
+                    }
                 }
             }
             if !sections.drafts.isEmpty {
@@ -340,6 +350,34 @@ struct TaskGroupRow: View {
             if let task = group.task {
                 CopySessionMenuItem(task: task)
             }
+        }
+    }
+}
+
+/// A running or completing task in the Next segment: its title, subtitle, app, status pill,
+/// and tmux session name so it can be resumed.
+struct RunningTaskRow: View {
+    var task: ClaudioTask
+    var projectTitle: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(TaskDisplay.title(for: task, projectTitle: projectTitle))
+                .font(.headline)
+                .lineLimit(2)
+            TaskSubtitle(task: task, projectTitle: projectTitle)
+            HStack(spacing: 6) {
+                Text(task.app)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                StatusPill(text: taskStatusLabel(task.displayStatus), color: taskStatusColor(task.displayStatus))
+                Spacer()
+            }
+            TaskSessionLabel(task: task)
+        }
+        .padding(.vertical, 2)
+        .contextMenu {
+            CopySessionMenuItem(task: task)
         }
     }
 }
