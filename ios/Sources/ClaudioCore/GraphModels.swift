@@ -319,3 +319,40 @@ extension AppGraph {
         }
     }
 }
+
+extension AppGraph {
+    /// The graph without done tasks, for the graph view's default filter. A question stays when
+    /// an edge ties it to a task still shown, or when no edge ties it to any task; one tied only to
+    /// done tasks goes with them. Edges lose a hidden end and go too, and so do projects left with
+    /// no task shown.
+    public func hidingDoneTasks() -> AppGraph {
+        let doneTaskKeys = Set(nodes.compactMap { node in
+            node.task?.displayStatus == "done" ? node.nodeKey : nil
+        })
+        guard !doneTaskKeys.isEmpty else { return self }
+
+        let taskKeys = Set(nodes.compactMap { $0.kind == "task" ? $0.nodeKey : nil })
+        var linkedTasks: [String: (any: Bool, visible: Bool)] = [:]
+        for edge in edges {
+            for (end, other) in [(edge.fromKey, edge.toKey), (edge.toKey, edge.fromKey)]
+            where end.hasPrefix("question:") && taskKeys.contains(other) {
+                let seen = linkedTasks[end] ?? (false, false)
+                linkedTasks[end] = (true, seen.visible || !doneTaskKeys.contains(other))
+            }
+        }
+
+        let kept = nodes.filter { node in
+            if doneTaskKeys.contains(node.nodeKey) { return false }
+            if node.kind == "question", let links = linkedTasks[node.nodeKey] { return links.visible }
+            return true
+        }
+        let keptKeys = Set(kept.map(\.nodeKey))
+        let shownProjects = Set(kept.compactMap { $0.task?.projectId })
+        return AppGraph(
+            app: app,
+            projects: projects.filter { shownProjects.contains($0.id) },
+            nodes: kept,
+            edges: edges.filter { keptKeys.contains($0.fromKey) && keptKeys.contains($0.toKey) }
+        )
+    }
+}

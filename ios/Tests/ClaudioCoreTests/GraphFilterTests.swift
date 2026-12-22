@@ -1,0 +1,61 @@
+import Foundation
+import Testing
+import ClaudioCore
+
+private func task(_ id: Int64, _ status: String, project: Int64? = nil, waiting: Bool = false) -> GraphNode {
+    GraphNode(kind: "task", id: id, task: ClaudioTask(
+        id: id, app: "a", projectId: project, title: "T\(id)", prompt: "", status: status,
+        waitingForAnswer: waiting, orchestratorNeeded: false
+    ))
+}
+
+private func question(_ id: Int64) -> GraphNode {
+    GraphNode(kind: "question", id: id, question: Question(
+        id: id, sessionId: "s", machine: "pc", cwd: "/c/a", app: "a", question: "?", header: "H",
+        options: [], multiSelect: false, summary: "", attention: "silent", status: "open",
+        stale: false, answer: nil, createdAt: .now, answeredAt: nil
+    ))
+}
+
+private func edge(_ from: String, _ fromID: Int64, _ to: String, _ toID: Int64, _ source: String = "orchestrator") -> GraphEdge {
+    GraphEdge(fromKind: from, fromId: fromID, toKind: to, toId: toID, source: source)
+}
+
+private func keys(_ g: AppGraph) -> [String] { g.nodes.map(\.nodeKey).sorted() }
+
+@Test func hidingDoneTasksDropsDoneTasksAndTheirEdges() {
+    let g = AppGraph(app: "a", nodes: [task(1, "done"), task(2, "queued"), task(3, "running", waiting: true)],
+                     edges: [edge("task", 1, "task", 2), edge("task", 2, "task", 3)])
+    let f = g.hidingDoneTasks()
+    #expect(keys(f) == ["task:2", "task:3"])
+    #expect(f.edges.map(\.edgeKey) == [edge("task", 2, "task", 3).edgeKey])
+}
+
+@Test func hidingDoneTasksKeepsQuestionsOfVisibleTasksAndLooseOnes() {
+    let g = AppGraph(app: "a",
+                     nodes: [task(1, "done"), task(2, "running"), question(10), question(11), question(12), question(13)],
+                     edges: [
+                        edge("task", 1, "question", 10, "asked_by"), // only a done task: hidden
+                        edge("task", 2, "question", 11, "asked_by"), // visible task: kept
+                        edge("task", 1, "question", 12, "asked_by"), // done and visible: kept
+                        edge("question", 12, "task", 2),
+                     ]) // question 13 has no task: kept
+    let f = g.hidingDoneTasks()
+    #expect(keys(f) == ["question:11", "question:12", "question:13", "task:2"])
+    #expect(f.edges.count == 2)
+}
+
+@Test func hidingDoneTasksDropsProjectsWithNoVisibleTask() {
+    let g = AppGraph(app: "a",
+                     projects: [Project(id: 1, app: "a", title: "Done one"), Project(id: 2, app: "a", title: "Live")],
+                     nodes: [task(1, "done", project: 1), task(2, "done", project: 2), task(3, "draft", project: 2)])
+    let f = g.hidingDoneTasks()
+    #expect(f.projects.map(\.id) == [2])
+    #expect(keys(f) == ["task:3"])
+}
+
+@Test func hidingDoneTasksLeavesAGraphWithoutDoneTasksAlone() {
+    let g = AppGraph(app: "a", projects: [Project(id: 1, app: "a", title: "P")],
+                     nodes: [task(1, "queued", project: 1), question(5)], edges: [edge("question", 5, "task", 1)])
+    #expect(g.hidingDoneTasks() == g)
+}
