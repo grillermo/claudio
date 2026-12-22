@@ -1,0 +1,325 @@
+// Command devserver serves the embedded review pages against an in-memory fake of the review
+// API (spec sections 7.2 and 8), so the page can be tried in a browser or on the phone before
+// the real routes exist. Review 1 is a superseded v1, review 2 the open v2 of the same
+// document. Nothing persists. Deciding prints review.Feedback to stdout.
+//
+//	go run ./internal/api/reviewui/devserver -addr 127.0.0.1:4611
+package main
+
+import (
+	"embed"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"log"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+
+	"claudio/internal/api/reviewui"
+	"claudio/internal/review"
+)
+
+//go:embed testdata/v1.md testdata/v2.md
+var fixtures embed.FS
+
+type annotation struct {
+	ID          int64  `json:"id"`
+	ReviewID    int64  `json:"review_id"`
+	Kind        string `json:"kind"`
+	StartBlock  string `json:"start_block"`
+	EndBlock    string `json:"end_block"`
+	StartOffset int    `json:"start_offset"`
+	EndOffset   int    `json:"end_offset"`
+	Quote       string `json:"quote"`
+	Prefix      string `json:"prefix,omitempty"`
+	Suffix      string `json:"suffix,omitempty"`
+	LineStart   int    `json:"line_start"`
+	LineEnd     int    `json:"line_end"`
+	Body        string `json:"body,omitempty"`
+	Source      string `json:"source"`
+}
+
+type rev struct {
+	ID               int64          `json:"id"`
+	PreviousReviewID *int64         `json:"previous_review_id,omitempty"`
+	NextReviewID     *int64         `json:"next_review_id,omitempty"`
+	Version          int            `json:"version"`
+	RevisionTaskID   *int64         `json:"revision_task_id,omitempty"`
+	Machine          string         `json:"machine,omitempty"`
+	App              string         `json:"app"`
+	Path             string         `json:"path,omitempty"`
+	Title            string         `json:"title"`
+	Summary          string         `json:"summary"`
+	ChangeSummary    string         `json:"change_summary,omitempty"`
+	DiffSummary      string         `json:"diff_summary,omitempty"`
+	Status           string         `json:"status"`
+	Decision         string         `json:"decision,omitempty"`
+	Note             string         `json:"note,omitempty"`
+	DecidedSource    string         `json:"decided_source,omitempty"`
+	AnnotationCount  int            `json:"annotation_count"`
+	URL              string         `json:"url"`
+	Content          string         `json:"content,omitempty"`
+	Blocks           []review.Block `json:"blocks,omitempty"`
+	Annotations      []annotation   `json:"annotations,omitempty"`
+}
+
+type server struct {
+	mu      sync.Mutex
+	revs    map[int64]*rev
+	anns    map[int64][]annotation
+	nextAnn int64
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, code int, msg string) {
+	writeJSON(w, code, map[string]string{"error": msg})
+}
+
+func must[T any](v T, err error) T {
+	if err != nil {
+		log.Fatal(err)
+	}
+	return v
+}
+
+func newServer() *server {
+	v1 := string(must(fixtures.ReadFile("testdata/v1.md")))
+	v2 := string(must(fixtures.ReadFile("testdata/v2.md")))
+	id1, id2 := int64(1), int64(2)
+	s := &server{revs: map[int64]*rev{}, anns: map[int64][]annotation{}, nextAnn: 1}
+	s.revs[1] = &rev{
+		ID: 1, NextReviewID: &id2, Version: 1, App: "claudio", Machine: "pc", Path: "docs/pocket-gardens.md",
+		Title: "Pocket Gardens — design", Summary: "A fake spec for trying the review page.",
+		Status: "superseded", URL: "/r/1", Content: v1, Blocks: must(review.Render(v1)),
+	}
+	s.revs[2] = &rev{
+		ID: 2, PreviousReviewID: &id1, Version: 2, App: "claudio", Machine: "pc", Path: "docs/pocket-gardens.md",
+		Title: "Pocket Gardens — design", Summary: "A fake spec for trying the review page.",
+		ChangeSummary: "Added the relative-date goal and a season factor.",
+		DiffSummary:   review.Summarize(v1, v2).String(),
+		Status:        "open", URL: "/r/2", Content: v2, Blocks: must(review.Render(v2)),
+	}
+	return s
+}
+
+// get returns a copy of review id, or false. Callers hold s.mu.
+func (s *server) get(id int64, full bool) (rev, bool) {
+	r, ok := s.revs[id]
+	if !ok {
+		return rev{}, false
+	}
+	c := *r
+	c.AnnotationCount = len(s.anns[id])
+	if full {
+		c.Annotations = append([]annotation{}, s.anns[id]...)
+	} else {
+		c.Content, c.Blocks = "", nil
+	}
+	return c, true
+}
+
+func pathID(r *http.Request, name string) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue(name), 10, 64)
+	return id, err == nil
+}
+
+func (s *server) handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/reviews", func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		out := []rev{}
+		for id := int64(2); id >= 1; id-- {
+			c, _ := s.get(id, false)
+			out = append(out, c)
+		}
+		writeJSON(w, 200, out)
+	})
+	mux.HandleFunc("GET /api/reviews/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id, _ := pathID(r, "id")
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		c, ok := s.get(id, true)
+		if !ok {
+			writeErr(w, 404, "no such review")
+			return
+		}
+		writeJSON(w, 200, c)
+	})
+	mux.HandleFunc("GET /api/reviews/{id}/diff", func(w http.ResponseWriter, r *http.Request) {
+		id, _ := pathID(r, "id")
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		cur, ok := s.revs[id]
+		if !ok || cur.PreviousReviewID == nil {
+			writeErr(w, 404, "no previous version")
+			return
+		}
+		prev := s.revs[*cur.PreviousReviewID]
+		writeJSON(w, 200, map[string]any{"from": prev.ID, "to": cur.ID, "hunks": review.Diff(prev.Content, cur.Content)})
+	})
+	mux.HandleFunc("POST /api/reviews/{id}/annotations", s.jsonOnly(s.addAnnotation))
+	mux.HandleFunc("PATCH /api/reviews/{id}/annotations/{aid}", s.jsonOnly(s.patchAnnotation))
+	mux.HandleFunc("DELETE /api/reviews/{id}/annotations/{aid}", s.jsonOnly(s.deleteAnnotation))
+	mux.HandleFunc("POST /api/reviews/{id}/decision", s.jsonOnly(s.decide))
+	reviewui.Mount(mux)
+	return mux
+}
+
+// jsonOnly enforces the CSRF rule of spec section 12 so the page's headers are checked too.
+func (s *server) jsonOnly(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+			writeErr(w, 415, "Content-Type must be application/json")
+			return
+		}
+		h(w, r)
+	}
+}
+
+func (s *server) addAnnotation(w http.ResponseWriter, r *http.Request) {
+	id, _ := pathID(r, "id")
+	var a annotation
+	if err := json.NewDecoder(r.Body).Decode(&a); err != nil {
+		writeErr(w, 422, "bad json")
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rv, ok := s.revs[id]
+	if !ok {
+		writeErr(w, 404, "no such review")
+		return
+	}
+	if rv.Status != "open" {
+		writeErr(w, 409, "review is not open")
+		return
+	}
+	if (a.Kind != "comment" && a.Kind != "deletion") || a.StartBlock == "" || a.EndBlock == "" || a.Quote == "" {
+		writeErr(w, 422, "kind, start_block, end_block and quote are required")
+		return
+	}
+	a.ID, a.ReviewID = s.nextAnn, id
+	s.nextAnn++
+	s.anns[id] = append(s.anns[id], a)
+	writeJSON(w, 201, a)
+}
+
+func (s *server) patchAnnotation(w http.ResponseWriter, r *http.Request) {
+	id, _ := pathID(r, "id")
+	aid, _ := pathID(r, "aid")
+	var in struct {
+		Body string `json:"body"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeErr(w, 422, "bad json")
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if rv, ok := s.revs[id]; !ok || rv.Status != "open" {
+		writeErr(w, 409, "review is not open")
+		return
+	}
+	for i := range s.anns[id] {
+		if s.anns[id][i].ID == aid {
+			s.anns[id][i].Body = in.Body
+			writeJSON(w, 200, s.anns[id][i])
+			return
+		}
+	}
+	writeErr(w, 404, "no such annotation")
+}
+
+func (s *server) deleteAnnotation(w http.ResponseWriter, r *http.Request) {
+	id, _ := pathID(r, "id")
+	aid, _ := pathID(r, "aid")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if rv, ok := s.revs[id]; !ok || rv.Status != "open" {
+		writeErr(w, 409, "review is not open")
+		return
+	}
+	list := s.anns[id]
+	for i := range list {
+		if list[i].ID == aid {
+			s.anns[id] = append(list[:i:i], list[i+1:]...)
+			w.WriteHeader(204)
+			return
+		}
+	}
+	writeErr(w, 404, "no such annotation")
+}
+
+func (s *server) decide(w http.ResponseWriter, r *http.Request) {
+	id, _ := pathID(r, "id")
+	var in struct {
+		Decision, Note, Source string
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeErr(w, 422, "bad json")
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rv, ok := s.revs[id]
+	if !ok {
+		writeErr(w, 404, "no such review")
+		return
+	}
+	if rv.Status != "open" {
+		c, _ := s.get(id, false)
+		writeJSON(w, 409, c)
+		return
+	}
+	note := strings.TrimSpace(in.Note)
+	n := len(s.anns[id])
+	switch in.Decision {
+	case "approved":
+		if note != "" || n > 0 { // D7
+			in.Decision = "approved_with_note"
+		}
+	case "approved_with_note", "changes_requested":
+		if note == "" && n == 0 {
+			writeErr(w, 422, "a note or at least one annotation is required")
+			return
+		}
+	case "rejected":
+	default:
+		writeErr(w, 422, "unknown decision")
+		return
+	}
+	rv.Decision, rv.Note, rv.DecidedSource = in.Decision, note, in.Source
+	rv.Status = "decided"
+	if in.Decision == "changes_requested" {
+		rv.Status = "revising"
+		task := int64(99)
+		rv.RevisionTaskID = &task
+	}
+	var anns []review.Annotation
+	for _, a := range s.anns[id] {
+		anns = append(anns, review.Annotation{
+			Kind: a.Kind, StartBlock: a.StartBlock, EndBlock: a.EndBlock, StartOffset: a.StartOffset, EndOffset: a.EndOffset,
+			Quote: a.Quote, Body: a.Body, LineStart: a.LineStart, LineEnd: a.LineEnd,
+		})
+	}
+	fmt.Printf("---- feedback for review %d ----\n%s\n", id, review.Feedback(review.FeedbackInput{
+		Path: rv.Path, Version: rv.Version, Decision: in.Decision, Note: note, Annotations: anns,
+	}))
+	c, _ := s.get(id, false)
+	writeJSON(w, 200, c)
+}
+
+func main() {
+	addr := flag.String("addr", "127.0.0.1:4611", "listen address (use 0.0.0.0:4611 to try it on a phone)")
+	flag.Parse()
+	log.Printf("review page dev server on http://%s/r/2  (v1 superseded: /r/1, list: /r/)", *addr)
+	log.Fatal(http.ListenAndServe(*addr, newServer().handler()))
+}
