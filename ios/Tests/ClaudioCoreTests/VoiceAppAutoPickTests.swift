@@ -63,3 +63,28 @@ import ClaudioCore
     #expect(VoiceAppAutoPick.menuApps(folders: ["a", "b"], selected: "b") == ["a", "b"])
     #expect(VoiceAppAutoPick.menuApps(folders: ["a", "b"], selected: "c") == ["c", "a", "b"])
 }
+
+@Test func filterWithAnEmptyQueryKeepsEveryApp() {
+    let apps = ["claudio", "yosubee", "patatube"]
+    #expect(VoiceAppAutoPick.filteredApps(apps, query: "") == apps)
+    #expect(VoiceAppAutoPick.filteredApps(apps, query: "   ") == apps)
+}
+
+@Test func filterIgnoresCaseAndMatchesSubstrings() {
+    let apps = ["claudio", "Yosubee", "patatube", "vvterm"]
+    #expect(VoiceAppAutoPick.filteredApps(apps, query: "YOSU") == ["Yosubee"])
+    #expect(VoiceAppAutoPick.filteredApps(apps, query: "ube") == ["Yosubee", "patatube"])
+    #expect(VoiceAppAutoPick.filteredApps(apps, query: "  Term\n") == ["vvterm"])
+}
+
+@Test func filterWithNoMatchIsEmpty() {
+    #expect(VoiceAppAutoPick.filteredApps(["claudio", "yosubee"], query: "zzz").isEmpty)
+    #expect(VoiceAppAutoPick.filteredApps([], query: "a").isEmpty)
+}
+
+@Test func automaticShowsOnlyWhenTheFilterAllowsIt() {
+    #expect(VoiceAppAutoPick.showsAutomatic(query: ""))
+    #expect(VoiceAppAutoPick.showsAutomatic(query: " auto "))
+    #expect(VoiceAppAutoPick.showsAutomatic(query: "MATIC"))
+    #expect(!VoiceAppAutoPick.showsAutomatic(query: "claudio"))
+}
