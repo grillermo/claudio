@@ -81,7 +81,10 @@ struct GraphView: View {
         ]
     }
 
-    var body: some View {
+    /// The graph, or a placeholder while it loads or has nothing to show.
+    /// Kept out of `body` so the Release build type-checks it in time.
+    @ViewBuilder
+    private var graphContent: some View {
         Group {
             if loading && store.graphs[app] == nil {
                 ProgressView()
@@ -107,6 +110,75 @@ struct GraphView: View {
                 graphCanvas
             }
         }
+    }
+
+    @ToolbarContentBuilder
+    private var graphToolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            Menu {
+                Picker("Layout", selection: $layoutMode) {
+                    Label("Column", systemImage: "list.bullet.rectangle").tag(GraphLayoutMode.column)
+                    Label("Graph", systemImage: "point.3.connected.trianglepath.dotted").tag(GraphLayoutMode.branching)
+                }
+                if layoutMode == .branching {
+                    Picker("Direction", selection: $direction) {
+                        Label("Top-Bottom", systemImage: "arrow.down.square").tag(GraphDirection.topBottom)
+                        Label("Left-Right", systemImage: "arrow.right.square").tag(GraphDirection.leftRight)
+                    }
+                }
+            } label: {
+                Label(
+                    "Layout: \(layoutMode.title)",
+                    systemImage: layoutMode == .column
+                        ? "list.bullet.rectangle"
+                        : "point.3.connected.trianglepath.dotted"
+                )
+            }
+
+            Menu {
+                Toggle("Show done tasks", isOn: $showDoneTasks)
+            } label: {
+                Label(
+                    "Filter",
+                    systemImage: showDoneTasks
+                        ? "line.3.horizontal.decrease.circle"
+                        : "line.3.horizontal.decrease.circle.fill"
+                )
+            }
+
+            Button {
+                resetViewport()
+            } label: {
+                Label("Reset Zoom", systemImage: "viewfinder")
+            }
+        }
+    }
+
+    /// Loads this app's graph, with a spinner only when nothing is cached yet.
+    private func loadAppGraph() async {
+        let needsSpinner = store.graphs[app] == nil
+        DevLog.event("graph.appTask.start", logFields.merging(["spinner": String(needsSpinner)]) { a, _ in a })
+        if needsSpinner { loading = true }
+        defer { if needsSpinner { loading = false } }
+        do {
+            try await store.loadGraph(app: app)
+            DevLog.event("graph.appTask.end", logFields)
+        } catch is CancellationError {
+            DevLog.event("graph.appTask.cancelled", logFields)
+            return
+        } catch let urlError as URLError where urlError.code == .cancelled {
+            DevLog.event("graph.appTask.cancelled", logFields.merging(["error": "URLError.cancelled"]) { a, _ in a })
+            return
+        } catch {
+            DevLog.event("graph.appTask.error", logFields.merging(["error": String(describing: error)]) { a, _ in a })
+            errorAlert = error.localizedDescription
+        }
+    }
+
+    /// The graph with its chrome and lifecycle hooks; `body` adds the sheets and alerts.
+    /// Split from `body` so the Release build type-checks each half in time.
+    private var graphScreen: some View {
+        graphContent
         .safeAreaInset(edge: .top, spacing: 0) {
             if let connectID = connectingForTaskID {
                 connectBanner(for: connectID)
@@ -116,46 +188,7 @@ struct GraphView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                Menu {
-                    Picker("Layout", selection: $layoutMode) {
-                        Label("Column", systemImage: "list.bullet.rectangle").tag(GraphLayoutMode.column)
-                        Label("Graph", systemImage: "point.3.connected.trianglepath.dotted").tag(GraphLayoutMode.branching)
-                    }
-                    if layoutMode == .branching {
-                        Picker("Direction", selection: $direction) {
-                            Label("Top-Bottom", systemImage: "arrow.down.square").tag(GraphDirection.topBottom)
-                            Label("Left-Right", systemImage: "arrow.right.square").tag(GraphDirection.leftRight)
-                        }
-                    }
-                } label: {
-                    Label(
-                        "Layout: \(layoutMode.title)",
-                        systemImage: layoutMode == .column
-                            ? "list.bullet.rectangle"
-                            : "point.3.connected.trianglepath.dotted"
-                    )
-                }
-
-                Menu {
-                    Toggle("Show done tasks", isOn: $showDoneTasks)
-                } label: {
-                    Label(
-                        "Filter",
-                        systemImage: showDoneTasks
-                            ? "line.3.horizontal.decrease.circle"
-                            : "line.3.horizontal.decrease.circle.fill"
-                    )
-                }
-
-                Button {
-                    resetViewport()
-                } label: {
-                    Label("Reset Zoom", systemImage: "viewfinder")
-                }
-            }
-        }
+        .toolbar { graphToolbar }
         .onAppear {
             DevLog.event("graph.appear", logFields)
             recomputeLayout()
@@ -175,25 +208,11 @@ struct GraphView: View {
         .onChange(of: showDoneTasks) {
             recomputeLayout()
         }
-        .task(id: app) {
-            let needsSpinner = store.graphs[app] == nil
-            DevLog.event("graph.appTask.start", logFields.merging(["spinner": String(needsSpinner)]) { a, _ in a })
-            if needsSpinner { loading = true }
-            defer { if needsSpinner { loading = false } }
-            do {
-                try await store.loadGraph(app: app)
-                DevLog.event("graph.appTask.end", logFields)
-            } catch is CancellationError {
-                DevLog.event("graph.appTask.cancelled", logFields)
-                return
-            } catch let urlError as URLError where urlError.code == .cancelled {
-                DevLog.event("graph.appTask.cancelled", logFields.merging(["error": "URLError.cancelled"]) { a, _ in a })
-                return
-            } catch {
-                DevLog.event("graph.appTask.error", logFields.merging(["error": String(describing: error)]) { a, _ in a })
-                errorAlert = error.localizedDescription
-            }
-        }
+        .task(id: app) { await loadAppGraph() }
+    }
+
+    var body: some View {
+        graphScreen
         .task(id: store.graphFocus) {
             await takeFocus()
         }
