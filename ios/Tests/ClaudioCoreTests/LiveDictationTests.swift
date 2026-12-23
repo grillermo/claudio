@@ -160,7 +160,7 @@ struct MemaLiveTranscriptTests {
     }
 }
 
-struct LiveDictationBufferTests {
+struct LiveDictationAppenderTests {
     private func transcript(_ events: MemaStreamEvent...) -> MemaLiveTranscript {
         var transcript = MemaLiveTranscript()
         events.forEach { transcript.apply($0) }
@@ -168,260 +168,186 @@ struct LiveDictationBufferTests {
     }
 
     @Test
-    func partialFillsAndReplacesTheTail() {
-        var buffer = LiveDictationBuffer()
-        buffer.apply(transcript(.partial(segment: 0, text: "ship the")))
-        #expect(buffer.text == "ship the")
-        #expect(buffer.tailStart == 0)
-
-        buffer.apply(transcript(.partial(segment: 0, text: "ship the feature")))
-        #expect(buffer.text == "ship the feature")
-        #expect(buffer.tailStart == 0)
+    func emptyFieldTakesThePartialAndItsRevisions() {
+        var appender = LiveDictationAppender()
+        var field = appender.merge(transcript(.partial(segment: 0, text: "ship the")), into: "")
+        #expect(field == "ship the")
+        field = appender.merge(transcript(.partial(segment: 0, text: "ship the feature")), into: field)
+        #expect(field == "ship the feature")
+        #expect(appender.openTail == "ship the feature")
     }
 
     @Test
-    func finalCommitsAndSeparatesNextPartialWithSpace() {
-        var buffer = LiveDictationBuffer()
-        buffer.apply(transcript(.partial(segment: 0, text: "ship it")))
-        buffer.apply(transcript(
+    func speechGoesAfterTheDraft() {
+        var appender = LiveDictationAppender()
+        let field = appender.merge(transcript(.partial(segment: 0, text: "and test it")), into: "Fix the login.")
+        #expect(field == "Fix the login. and test it")
+    }
+
+    @Test
+    func finalReplacesItsPartialAndNextPartialIsSeparated() {
+        var appender = LiveDictationAppender()
+        var field = appender.merge(transcript(.partial(segment: 0, text: "ship it")), into: "")
+        field = appender.merge(transcript(
             .committed(segment: 0, text: "Ship it."),
             .partial(segment: 1, text: "then test")
-        ))
-        #expect(buffer.text == "Ship it. then test")
-        #expect(buffer.tailStart == ("Ship it." as NSString).length)
-        #expect(buffer.dictatedWordCount == 2)
+        ), into: field)
+        #expect(field == "Ship it. then test")
+        #expect(appender.dictatedWordCount == 2)
+    }
+
+    /// The reported bug: the caret moved into the middle, a word typed there, then more speech.
+    @Test
+    func editInTheMiddleThenSpeakAppendsAtTheEnd() {
+        var appender = LiveDictationAppender()
+        var field = appender.merge(transcript(.committed(segment: 0, text: "Fix the login page.")), into: "")
+        field = "Fix the broken login page."
+        field = appender.merge(transcript(
+            .committed(segment: 0, text: "Fix the login page."),
+            .partial(segment: 1, text: "and add a test")
+        ), into: field)
+        #expect(field == "Fix the broken login page. and add a test")
     }
 
     @Test
-    func caretAtEndFollowsIncomingText() {
-        var buffer = LiveDictationBuffer()
-        buffer.apply(transcript(.partial(segment: 0, text: "hello")))
-        #expect(buffer.selection == NSRange(location: 5, length: 0))
-
-        buffer.apply(transcript(.partial(segment: 0, text: "hello world")))
-        #expect(buffer.selection == NSRange(location: 11, length: 0))
+    func editInTheMiddleOfTheDraftKeepsItAcrossPartialsAndFinal() {
+        var appender = LiveDictationAppender()
+        var field = appender.merge(transcript(.partial(segment: 0, text: "please")), into: "Deploy the app.")
+        #expect(field == "Deploy the app. please")
+        field = "Deploy the iOS app. please"
+        field = appender.merge(transcript(.partial(segment: 0, text: "please hurry")), into: field)
+        #expect(field == "Deploy the iOS app. please hurry")
+        field = appender.merge(transcript(.committed(segment: 0, text: "Please hurry.")), into: field)
+        #expect(field == "Deploy the iOS app. Please hurry.")
+        #expect(appender.openTail == "")
     }
 
     @Test
-    func caretInCommittedTextStaysPut() {
-        var buffer = LiveDictationBuffer()
-        buffer.apply(transcript(
-            .committed(segment: 0, text: "Hello."),
-            .partial(segment: 1, text: "wor")
-        ))
-        buffer.selectionMoved(NSRange(location: 2, length: 0))
-
-        buffer.apply(transcript(
-            .committed(segment: 0, text: "Hello."),
-            .partial(segment: 1, text: "world again")
-        ))
-        #expect(buffer.text == "Hello. world again")
-        #expect(buffer.selection == NSRange(location: 2, length: 0))
-    }
-
-    @Test
-    func selectionBeforeTailStaysIntact() {
-        var buffer = LiveDictationBuffer()
-        buffer.apply(transcript(
-            .committed(segment: 0, text: "Hello world."),
-            .partial(segment: 1, text: "more")
-        ))
-        buffer.selectionMoved(NSRange(location: 0, length: 5))
-
-        buffer.apply(transcript(
-            .committed(segment: 0, text: "Hello world."),
-            .partial(segment: 1, text: "more words here")
-        ))
-        #expect(buffer.selection == NSRange(location: 0, length: 5))
-    }
-
-    @Test
-    func editBeforeTailSurvivesSubsequentPartials() {
-        var buffer = LiveDictationBuffer()
-        buffer.apply(transcript(
+    func editDuringAnActivePartialBeforeItIsKept() {
+        var appender = LiveDictationAppender()
+        var field = appender.merge(transcript(
             .committed(segment: 0, text: "Hello."),
             .partial(segment: 1, text: "run")
-        ))
-        buffer.userReplaced(range: NSRange(location: 0, length: 5), with: "Hi")
-        #expect(buffer.text == "Hi. run")
-
-        buffer.apply(transcript(
+        ), into: "")
+        field = "Hi. run"
+        field = appender.merge(transcript(
             .committed(segment: 0, text: "Hello."),
             .partial(segment: 1, text: "run tests")
-        ))
-        #expect(buffer.text == "Hi. run tests")
+        ), into: field)
+        #expect(field == "Hi. run tests")
     }
 
     @Test
-    func editInsideTailTakesOverWithoutRepeatingWords() {
-        var buffer = LiveDictationBuffer()
-        buffer.apply(transcript(.partial(segment: 0, text: "ship the fixture")))
-        buffer.userReplaced(range: NSRange(location: 9, length: 7), with: "feature")
-        #expect(buffer.text == "ship the feature")
-        #expect(buffer.adoption == LiveDictationBuffer.Adoption(segment: 0, wordCount: 3))
+    func editInsideThePartialAdoptsItWithoutRepeatingWords() {
+        var appender = LiveDictationAppender()
+        var field = appender.merge(transcript(.partial(segment: 0, text: "ship the fixture")), into: "")
+        field = "ship the feature"
+        field = appender.merge(transcript(.partial(segment: 0, text: "ship the fixture now")), into: field)
+        #expect(field == "ship the feature now")
+        #expect(appender.adoption == LiveDictationAppender.Adoption(segment: 0, wordCount: 3))
 
-        buffer.apply(transcript(.partial(segment: 0, text: "ship the fixture now")))
-        #expect(buffer.text == "ship the feature now")
+        field = appender.merge(transcript(.committed(segment: 0, text: "Ship the fixture now.")), into: field)
+        #expect(field == "ship the feature now.")
+        #expect(appender.adoption == nil)
+        #expect(appender.dictatedWordCount == 4)
     }
 
     @Test
-    func typingAtEndOfTailAdoptsIt() {
-        var buffer = LiveDictationBuffer()
-        buffer.apply(transcript(.partial(segment: 0, text: "hello")))
-        buffer.userReplaced(range: NSRange(location: 5, length: 0), with: " world")
-        #expect(buffer.text == "hello world")
-        #expect(buffer.adoption == LiveDictationBuffer.Adoption(segment: 0, wordCount: 1))
-
-        buffer.apply(transcript(.partial(segment: 0, text: "hello there")))
-        #expect(buffer.text == "hello world there")
+    func typingAfterThePartialAdoptsItAndSpeechContinuesAfterTheTyping() {
+        var appender = LiveDictationAppender()
+        var field = appender.merge(transcript(.partial(segment: 0, text: "hello")), into: "")
+        field = "hello world"
+        field = appender.merge(transcript(.partial(segment: 0, text: "hello there")), into: field)
+        #expect(field == "hello world there")
     }
 
     @Test
-    func finalForAdoptedSegmentOnlyAddsNewWords() {
-        var buffer = LiveDictationBuffer()
-        buffer.apply(transcript(.partial(segment: 0, text: "ship the fixture")))
-        buffer.userReplaced(range: NSRange(location: 9, length: 7), with: "feature")
-
-        buffer.apply(transcript(.committed(segment: 0, text: "Ship the fixture now.")))
-        #expect(buffer.text == "ship the feature now.")
-        #expect(buffer.adoption == nil)
-        #expect(buffer.dictatedWordCount == 4)
+    func deletingTheWholeFieldDuringSpeechKeepsItDeleted() {
+        var appender = LiveDictationAppender()
+        var field = appender.merge(transcript(.committed(segment: 0, text: "Wrong start.")), into: "")
+        field = ""
+        field = appender.merge(transcript(
+            .committed(segment: 0, text: "Wrong start."),
+            .partial(segment: 1, text: "right one")
+        ), into: field)
+        #expect(field == "right one")
     }
 
     @Test
-    func insertionAtStartOfTailLandsInCommittedTextAndKeepsTailSeparator() {
-        var buffer = LiveDictationBuffer()
-        buffer.apply(transcript(
-            .committed(segment: 0, text: "Hello"),
-            .partial(segment: 1, text: "world")
-        ))
-        #expect(buffer.text == "Hello world")
-        #expect(buffer.tailStart == 5)
-
-        buffer.userReplaced(range: NSRange(location: 5, length: 0), with: ",")
-        #expect(buffer.text == "Hello, world")
-        #expect(buffer.tailStart == 6)
-
-        buffer.apply(transcript(
-            .committed(segment: 0, text: "Hello"),
-            .partial(segment: 1, text: "world!")
-        ))
-        #expect(buffer.text == "Hello, world!")
+    func finalizedSpeechIsNeverLostWhenTheFieldChanges() {
+        var appender = LiveDictationAppender()
+        var field = appender.merge(transcript(.partial(segment: 0, text: "first part")), into: "Note:")
+        field = "Edited note:" + field.dropFirst("Note:".count)
+        field = appender.merge(transcript(
+            .committed(segment: 0, text: "First part."),
+            .committed(segment: 1, text: "Second part."),
+            .partial(segment: 2, text: "third")
+        ), into: field)
+        #expect(field == "Edited note: First part. Second part. third")
     }
 
     @Test
-    func typingIntoEmptyTailExtendsCommittedText() {
-        var buffer = LiveDictationBuffer()
-        buffer.apply(transcript(.committed(segment: 0, text: "Hello.")))
-        buffer.userReplaced(range: NSRange(location: 6, length: 0), with: " Note:")
-        #expect(buffer.text == "Hello. Note:")
-        #expect(buffer.tailStart == 12)
-        #expect(buffer.adoption == nil)
+    func emptyTranscriptKeepsTheOpenPartialAsText() {
+        var appender = LiveDictationAppender()
+        let field = appender.merge(transcript(.partial(segment: 0, text: "keep me")), into: "")
+        #expect(appender.merge(MemaLiveTranscript(), into: field) == "keep me")
+        #expect(appender.openTail == "")
+        #expect(appender.dictatedWordCount == 2)
     }
 
     @Test
-    func userCaretIsPlacedAfterInsertion() {
-        var buffer = LiveDictationBuffer()
-        buffer.userReplaced(range: NSRange(location: 0, length: 0), with: "abc")
-        #expect(buffer.selection == NSRange(location: 3, length: 0))
+    func pauseThenResumeAppendsAfterEditsMadeWhilePaused() {
+        var first = LiveDictationAppender()
+        var field = first.merge(transcript(.partial(segment: 0, text: "build the app")), into: "")
+        field = first.finish(merging: "Build the app.", into: field)
+        #expect(field == "build the app")
 
-        buffer.userReplaced(range: NSRange(location: 1, length: 1), with: "XYZ")
-        #expect(buffer.text == "aXYZc")
-        #expect(buffer.selection == NSRange(location: 4, length: 0))
-    }
-
-    @Test
-    func emptyTranscriptCommitsTailWithoutDeleting() {
-        var buffer = LiveDictationBuffer()
-        buffer.apply(transcript(.partial(segment: 0, text: "keep me")))
-        buffer.apply(MemaLiveTranscript())
-
-        #expect(buffer.text == "keep me")
-        #expect(buffer.tailStart == 7)
-        #expect(buffer.tailSegment == nil)
-        #expect(buffer.dictatedWordCount == 2)
+        field = "Build the iOS app, " + "then"
+        var resumed = LiveDictationAppender()
+        field = resumed.merge(transcript(.partial(segment: 0, text: "deploy it")), into: field)
+        #expect(field == "Build the iOS app, then deploy it")
+        field = resumed.finish(merging: "deploy it", into: field)
+        #expect(field == "Build the iOS app, then deploy it")
     }
 
     @Test
     func finishAppendsOnlyLackingWords() {
-        var buffer = LiveDictationBuffer()
-        buffer.apply(transcript(.committed(segment: 0, text: "hello world")))
-
-        let result = buffer.finish(merging: "hello world please")
-        #expect(result == "hello world please")
-        #expect(buffer.dictatedWordCount == 3)
+        var appender = LiveDictationAppender()
+        let field = appender.merge(transcript(.committed(segment: 0, text: "hello world")), into: "")
+        #expect(appender.finish(merging: "hello world please", into: field) == "hello world please")
+        #expect(appender.dictatedWordCount == 3)
     }
 
     @Test
-    func finishKeepsUserEdits() {
-        var buffer = LiveDictationBuffer()
-        buffer.apply(transcript(.partial(segment: 0, text: "ship the fixture")))
-        buffer.userReplaced(range: NSRange(location: 9, length: 7), with: "feature")
-
-        let result = buffer.finish(merging: "Ship the fixture.")
-        #expect(result == "ship the feature")
+    func finishKeepsEditsMadeToThePartial() {
+        var appender = LiveDictationAppender()
+        _ = appender.merge(transcript(.partial(segment: 0, text: "ship the fixture")), into: "")
+        #expect(appender.finish(merging: "Ship the fixture.", into: "ship the feature") == "ship the feature")
     }
 
     @Test
-    func finishReturnsFinalTextWhenBlankAndNothingDictated() {
-        var buffer = LiveDictationBuffer()
-        buffer.userReplaced(range: NSRange(location: 0, length: 0), with: "   ")
-
-        let result = buffer.finish(merging: "  Hello world.  ")
-        #expect(result == "Hello world.")
+    func finishKeepsEditsInTheMiddle() {
+        var appender = LiveDictationAppender()
+        _ = appender.merge(transcript(.partial(segment: 0, text: "open tail")), into: "Draft.")
+        #expect(appender.finish(merging: "open tail now", into: "My draft. open tail") == "My draft. open tail now")
     }
 
     @Test
-    func finishMergesTypedTextWithUploadedTranscript() {
-        var buffer = LiveDictationBuffer()
-        buffer.userReplaced(range: NSRange(location: 0, length: 0), with: "Note:")
-
-        let result = buffer.finish(merging: "ship it")
-        #expect(result == "Note: ship it")
+    func finishReturnsTheTranscriptWhenTheFieldIsBlank() {
+        var appender = LiveDictationAppender()
+        #expect(appender.finish(merging: "  Hello world.  ", into: "   ") == "Hello world.")
     }
 
     @Test
-    func finishCommitsOpenTailItself() {
-        var buffer = LiveDictationBuffer()
-        buffer.apply(transcript(.partial(segment: 0, text: "open tail")))
-
-        let result = buffer.finish(merging: "open tail")
-        #expect(result == "open tail")
-        #expect(buffer.tailStart == 9)
-        #expect(buffer.tailSegment == nil)
-        #expect(buffer.dictatedWordCount == 2)
+    func finishAppendsTheUploadedTranscriptToTypedText() {
+        var appender = LiveDictationAppender()
+        #expect(appender.finish(merging: "ship it", into: "Note:") == "Note: ship it")
     }
 
     @Test
-    func reconcileTurnsViewSideChangeIntoUserEdit() {
-        var buffer = LiveDictationBuffer()
-        buffer.apply(transcript(.partial(segment: 0, text: "ship the fixture")))
-
-        buffer.reconcile(
-            withViewText: "ship the feature",
-            selection: NSRange(location: 16, length: 0)
-        )
-        #expect(buffer.text == "ship the feature")
-        #expect(buffer.adoption == LiveDictationBuffer.Adoption(segment: 0, wordCount: 3))
-        #expect(buffer.selection == NSRange(location: 16, length: 0))
-    }
-
-    @Test
-    func resetEmptiesEverything() {
-        var buffer = LiveDictationBuffer()
-        buffer.apply(transcript(
-            .committed(segment: 0, text: "Hello."),
-            .partial(segment: 1, text: "world")
-        ))
-        buffer.reset()
-
-        #expect(buffer == LiveDictationBuffer())
-        #expect(buffer.text == "")
-        #expect(buffer.selection == NSRange(location: 0, length: 0))
-        #expect(buffer.dictatedWordCount == 0)
-        #expect(buffer.tailStart == 0)
-        #expect(buffer.tailSegment == nil)
-        #expect(buffer.adoption == nil)
+    func finishWithNothingSaidLeavesTheFieldAlone() {
+        var appender = LiveDictationAppender()
+        #expect(appender.finish(merging: "", into: "Just typed") == "Just typed")
     }
 }
 
@@ -470,14 +396,13 @@ struct LiveDictationBufferTests {
 }
 
 @Test func typedDraftStaysAndDictationFollowsIt() {
-    var buffer = LiveDictationBuffer()
-    buffer.reconcile(withViewText: "In claudio:", selection: NSRange(location: 11, length: 0))
+    var appender = LiveDictationAppender()
     var t = MemaLiveTranscript()
     t.apply(.partial(segment: 0, text: "add live"))
-    buffer.apply(t)
-    #expect(buffer.text == "In claudio: add live")
+    var field = appender.merge(t, into: "In claudio:")
+    #expect(field == "In claudio: add live")
     t.apply(.committed(segment: 0, text: "Add live writing."))
-    buffer.apply(t)
-    #expect(buffer.text == "In claudio: Add live writing.")
-    #expect(buffer.finish(merging: "Add live writing.") == "In claudio: Add live writing.")
+    field = appender.merge(t, into: field)
+    #expect(field == "In claudio: Add live writing.")
+    #expect(appender.finish(merging: "Add live writing.", into: field) == "In claudio: Add live writing.")
 }

@@ -1,7 +1,7 @@
 import Foundation
 
-// Live dictation: mema's /v1/stream events, the transcript they build, and the editable
-// buffer that merges that transcript with what the user types while speaking. Ported from
+// Live dictation: mema's /v1/stream events, the transcript they build, and the appender that
+// writes that transcript at the end of a field the user edits while speaking. Ported from
 // VVTerm (Features/VoiceInput and ClaudeSessionLaunch/Domain).
 
 /// The `error` codes of mema's `/v1/stream` protocol (server/README.md, "Server to client").
@@ -151,14 +151,17 @@ public struct MemaLiveTranscript: Equatable, Sendable {
     }
 }
 
-/// Merges live streaming dictation with concurrent user edits in a single text buffer.
+/// Writes live dictation into a text field the user may edit at any moment, always at the END
+/// of the field, wherever the caret is.
 ///
-/// Committed text (`0..<tailStart`) belongs to the user and is never rewritten by
-/// subsequent partial updates. Only the uncommitted tail (`tailStart...`) is replaced
-/// as the open segment revises. Editing inside the tail hands ownership of the tail
-/// over to the user and records how many words of that segment were adopted so the
-/// stream does not repeat them.
-public struct LiveDictationBuffer: Equatable, Sendable {
+/// The field is the source of truth: every update is merged into the field's text as it is
+/// right now (typed edits included), never into a copy kept here. The only text this ever
+/// replaces is the open partial it wrote last (`openTail`), and only while it is still intact
+/// at the end of the field. Finalized speech is appended once and then belongs to the user like
+/// anything they typed. When the user edits the open partial itself (or types after it), those
+/// words become theirs (`adoption`) and later revisions of that segment add only the words after
+/// them, so nothing is repeated or overwritten.
+public struct LiveDictationAppender: Equatable, Sendable {
     public struct Adoption: Equatable, Sendable {
         public let segment: Int
         public var wordCount: Int
@@ -169,239 +172,123 @@ public struct LiveDictationBuffer: Equatable, Sendable {
         }
     }
 
-    public private(set) var text = ""
-    public private(set) var selection = NSRange(location: 0, length: 0)
-    public private(set) var dictatedWordCount = 0
-    public private(set) var tailStart = 0
-    public private(set) var tailSegment: Int?
+    /// The open partial written at the end of the field, with its leading separator; "" when
+    /// nothing is open.
+    public private(set) var openTail = ""
+    public private(set) var openSegment: Int?
+    /// Words of a segment the user took over while it was still open.
     public private(set) var adoption: Adoption?
+    /// Spoken words now in the field for good (appended finals, adopted and kept partials), so
+    /// `finish` adds only what a whole-recording transcript says beyond them.
+    public private(set) var dictatedWordCount = 0
 
-    private var tailSeparator = ""
     private var appliedFinals = 0
 
     public init() {}
 
-    public mutating func apply(_ transcript: MemaLiveTranscript) {
+    /// The field's new text for `transcript`: `field` (the user's current text) with the
+    /// last open partial taken off its end, the new finals appended, then the new open partial.
+    public mutating func merge(_ transcript: MemaLiveTranscript, into field: String) -> String {
         if transcript.isEmpty {
-            commitTail()
+            keepTail(in: field)
             appliedFinals = 0
             adoption = nil
-            return
+            return field
         }
-
-        let nsText = text as NSString
-        let oldLength = nsText.length
-        let oldTailStart = tailStart
-        let oldSelection = selection
-        let wasAtEnd = oldSelection.location == oldLength && oldSelection.length == 0
-
-        var committedPrefix = nsText.substring(to: oldTailStart)
+        var base = releaseTail(from: field)
 
         for segment in transcript.committed.dropFirst(appliedFinals) {
-            let words = MemaLiveTranscript.words(segment.text)
-            let dropCount = adoptedWords(for: segment.index)
-            let remaining = words.dropFirst(min(dropCount, words.count))
+            let remaining = unadoptedWords(of: segment)
             if !remaining.isEmpty {
-                committedPrefix += separator(after: committedPrefix) + remaining.joined(separator: " ")
+                base += Self.separator(after: base) + remaining.joined(separator: " ")
                 dictatedWordCount += remaining.count
             }
-            if adoption?.segment == segment.index {
-                adoption = nil
-            }
-            if tailSegment == segment.index {
-                tailSegment = nil
-                tailSeparator = ""
-            }
+            if adoption?.segment == segment.index { adoption = nil }
         }
         appliedFinals = transcript.committed.count
 
-        let newTailStart = (committedPrefix as NSString).length
-        let newText: String
-
         if let partial = transcript.partial {
-            let words = MemaLiveTranscript.words(partial.text)
-            let dropCount = adoptedWords(for: partial.index)
-            let remaining = words.dropFirst(min(dropCount, words.count))
+            let remaining = unadoptedWords(of: partial)
             if !remaining.isEmpty {
-                let sep: String
-                if tailSegment == partial.index {
-                    sep = tailSeparator
-                } else {
-                    sep = separator(after: committedPrefix)
-                    tailSeparator = sep
-                    tailSegment = partial.index
-                }
-                newText = committedPrefix + sep + remaining.joined(separator: " ")
-            } else {
-                tailSegment = nil
-                tailSeparator = ""
-                newText = committedPrefix
-            }
-        } else {
-            tailSegment = nil
-            tailSeparator = ""
-            newText = committedPrefix
-        }
-
-        text = newText
-        tailStart = newTailStart
-        selection = selectionAfterApply(
-            oldSelection: oldSelection,
-            oldTailStart: oldTailStart,
-            wasAtEnd: wasAtEnd,
-            newLength: (newText as NSString).length
-        )
-    }
-
-    public mutating func userReplaced(range: NSRange, with replacement: String) {
-        let nsText = text as NSString
-        guard range.location != NSNotFound,
-              range.location >= 0,
-              range.length >= 0,
-              NSMaxRange(range) <= nsText.length else {
-            return
-        }
-
-        let oldTail = nsText.substring(from: tailStart)
-        text = nsText.replacingCharacters(in: range, with: replacement)
-        let replacementLength = (replacement as NSString).length
-        let delta = replacementLength - range.length
-
-        if (range.length == 0 && range.location <= tailStart) || NSMaxRange(range) <= tailStart {
-            tailStart += delta
-        } else {
-            takeOver(oldTail)
-            tailStart = (text as NSString).length
-        }
-
-        selection = NSRange(location: range.location + replacementLength, length: 0)
-    }
-
-    public mutating func selectionMoved(_ range: NSRange) {
-        selection = clamp(range, to: (text as NSString).length)
-    }
-
-    public mutating func reconcile(withViewText viewText: String, selection newSelection: NSRange) {
-        if viewText != text {
-            let oldUnits = Array(text.utf16)
-            let newUnits = Array(viewText.utf16)
-
-            var prefix = 0
-            while prefix < oldUnits.count && prefix < newUnits.count && oldUnits[prefix] == newUnits[prefix] {
-                prefix += 1
-            }
-
-            var suffix = 0
-            while suffix < (oldUnits.count - prefix)
-                    && suffix < (newUnits.count - prefix)
-                    && oldUnits[oldUnits.count - 1 - suffix] == newUnits[newUnits.count - 1 - suffix] {
-                suffix += 1
-            }
-
-            let replaceRange = NSRange(location: prefix, length: oldUnits.count - prefix - suffix)
-            let replacementSlice = newUnits[prefix..<(newUnits.count - suffix)]
-            let replacement = String(decoding: replacementSlice, as: UTF16.self)
-
-            let candidate = (text as NSString).replacingCharacters(in: replaceRange, with: replacement)
-            if candidate == viewText {
-                userReplaced(range: replaceRange, with: replacement)
-            } else {
-                let oldTail = (text as NSString).substring(from: tailStart)
-                takeOver(oldTail)
-                text = viewText
-                tailStart = (text as NSString).length
+                openTail = Self.separator(after: base) + remaining.joined(separator: " ")
+                openSegment = partial.index
             }
         }
-
-        selection = clamp(newSelection, to: (text as NSString).length)
+        return base + openTail
     }
 
-    public mutating func finish(merging finalText: String) -> String {
-        commitTail()
-        let trimmedFinal = finalText.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// The field's text once recording stops: `field` keeps the open partial as said, then gets
+    /// the words of `spoken` (the stream's or the upload's whole transcript) not in it yet.
+    public mutating func finish(merging spoken: String, into field: String) -> String {
+        keepTail(in: field)
+        let trimmedSpoken = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        if dictatedWordCount == 0 && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            text = trimmedFinal
-            dictatedWordCount = MemaLiveTranscript.words(trimmedFinal).count
-            tailStart = (text as NSString).length
-            selection = NSRange(location: tailStart, length: 0)
-            return trimmedFinal
+        if dictatedWordCount == 0 && field.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            dictatedWordCount = MemaLiveTranscript.words(trimmedSpoken).count
+            return trimmedSpoken
         }
 
-        let finalWords = MemaLiveTranscript.words(trimmedFinal)
-        let remaining = finalWords.dropFirst(min(dictatedWordCount, finalWords.count))
+        var text = field
+        let words = MemaLiveTranscript.words(trimmedSpoken)
+        let remaining = words.dropFirst(min(dictatedWordCount, words.count))
         if !remaining.isEmpty {
-            text += separator(after: text) + remaining.joined(separator: " ")
+            text += Self.separator(after: text) + remaining.joined(separator: " ")
             dictatedWordCount += remaining.count
-            tailStart = (text as NSString).length
-            selection = NSRange(location: tailStart, length: 0)
         }
-
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    public mutating func reset() {
-        self = LiveDictationBuffer()
-    }
-
-    // MARK: - Helpers
-
-    private mutating func commitTail() {
-        let nsText = text as NSString
-        if tailStart < nsText.length {
-            let tail = nsText.substring(from: tailStart)
-            dictatedWordCount += MemaLiveTranscript.words(tail).count
+    /// `field` without the open partial when it is still intact at the end. When the user
+    /// changed it (or typed after it), it stays as their text and its words count as adopted.
+    private mutating func releaseTail(from field: String) -> String {
+        defer { clearTail() }
+        guard !openTail.isEmpty else { return field }
+        if Self.endsIntact(field, with: openTail) {
+            let units = field.utf16
+            return String(decoding: units.prefix(units.count - openTail.utf16.count), as: UTF16.self)
         }
-        tailStart = nsText.length
-        tailSegment = nil
-        tailSeparator = ""
-    }
-
-    private mutating func takeOver(_ oldTail: String) {
-        let wordCount = MemaLiveTranscript.words(oldTail).count
-        dictatedWordCount += wordCount
-        if let segment = tailSegment {
+        let words = MemaLiveTranscript.words(openTail).count
+        dictatedWordCount += words
+        if let segment = openSegment {
             if var existing = adoption, existing.segment == segment {
-                existing.wordCount += wordCount
+                existing.wordCount += words
                 adoption = existing
             } else {
-                adoption = Adoption(segment: segment, wordCount: wordCount)
+                adoption = Adoption(segment: segment, wordCount: words)
             }
         }
-        tailSegment = nil
-        tailSeparator = ""
+        return field
     }
 
-    private func adoptedWords(for segment: Int) -> Int {
-        adoption?.segment == segment ? (adoption?.wordCount ?? 0) : 0
-    }
-
-    private func separator(after prefix: String) -> String {
-        guard let last = prefix.last, !last.isWhitespace else {
-            return ""
+    /// Leaves the open partial in the field as said: its words are dictated for good.
+    private mutating func keepTail(in field: String) {
+        if !openTail.isEmpty, Self.endsIntact(field, with: openTail) {
+            dictatedWordCount += MemaLiveTranscript.words(openTail).count
+            clearTail()
+        } else {
+            _ = releaseTail(from: field)
         }
+    }
+
+    private mutating func clearTail() {
+        openTail = ""
+        openSegment = nil
+    }
+
+    private func unadoptedWords(of segment: MemaLiveTranscript.Segment) -> ArraySlice<String> {
+        let words = MemaLiveTranscript.words(segment.text)
+        let drop = adoption?.segment == segment.index ? (adoption?.wordCount ?? 0) : 0
+        return words.dropFirst(min(drop, words.count))
+    }
+
+    private static func endsIntact(_ field: String, with tail: String) -> Bool {
+        let f = field.utf16, t = tail.utf16
+        return f.count >= t.count && f.suffix(t.count).elementsEqual(t)
+    }
+
+    private static func separator(after prefix: String) -> String {
+        guard let last = prefix.last, !last.isWhitespace else { return "" }
         return " "
-    }
-
-    private func selectionAfterApply(
-        oldSelection: NSRange,
-        oldTailStart: Int,
-        wasAtEnd: Bool,
-        newLength: Int
-    ) -> NSRange {
-        if wasAtEnd {
-            return NSRange(location: newLength, length: 0)
-        }
-        if NSMaxRange(oldSelection) <= oldTailStart {
-            return clamp(oldSelection, to: newLength)
-        }
-        return clamp(oldSelection, to: newLength)
-    }
-
-    private func clamp(_ range: NSRange, to length: Int) -> NSRange {
-        let loc = max(0, min(range.location, length))
-        let len = max(0, min(range.length, length - loc))
-        return NSRange(location: loc, length: len)
     }
 }
 

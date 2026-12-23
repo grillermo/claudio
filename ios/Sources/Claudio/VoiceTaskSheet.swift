@@ -7,7 +7,7 @@ import AppKit
 #endif
 
 /// "New Task" by voice: records the moment it opens and writes what is said into the field
-/// live (mema's stream) and queues the task for the orchestrator to place. The field stays
+/// live (mema's stream), always at the end of the field wherever the caret is, and queues the task for the orchestrator to place. The field stays
 /// editable while recording, and Pause stops listening so the rest can be typed (Resume dictates
 /// again after the text, keeping the edits). The App dropdown follows the server's pick as soon as the text says
 /// "project" or "app", until the user chooses one by hand; with no app selected, Send asks the
@@ -157,9 +157,6 @@ struct VoiceTaskSheet: View {
             .disabled(!editable)
             .padding(12)
             .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 12))
-            .onChange(of: dictation.text) { _, live in
-                if dictation.isRecording { text = live }
-            }
             // A hardware keyboard's Return sends and Shift+Return types a line break. Cmd+Return
             // is taken here too, since the focused field can keep it from the sheet's shortcut;
             // both run commandReturn, which does nothing once a send has started.
@@ -177,14 +174,13 @@ struct VoiceTaskSheet: View {
             .onChange(of: text) { old, typed in
                 // The software keyboard's Return reaches a multi-line field as a typed line
                 // break: take it back out and send instead. Dictation's own updates are not keys.
-                let fromDictation = dictation.isRecording && typed == dictation.text
+                let fromDictation = dictation.isRecording && typed == dictation.lastWritten
                 if allowNewline {
                     allowNewline = false
                 } else if !fromDictation, let kept = VoiceReturnKey.typedReturn(old: old, new: typed),
                           returnPressed(over: kept) {
                     return
                 }
-                dictation.userEdited(typed)
                 scheduleAutoPick()
             }
     }
@@ -494,7 +490,7 @@ struct VoiceTaskSheet: View {
     private func startRecording() async {
         phase = .starting
         do {
-            try await dictation.start(draft: text) {
+            try await dictation.start(into: $text) {
                 let folders = await store.appFolders()
                 applyAppFolders(folders)
                 return folders
