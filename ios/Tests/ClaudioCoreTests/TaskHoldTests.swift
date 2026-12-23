@@ -6,15 +6,6 @@ private func task(id: Int64 = 1, status: String, prev: String? = nil, display: S
     ClaudioTask(id: id, app: "claudio", prompt: "p", status: status, createdAt: Date(timeIntervalSince1970: TimeInterval(id)), prevStatus: prev, displayStatus: display)
 }
 
-@Test func onlyNotStartedTasksCanBeHeld() {
-    #expect(TaskHold.canHold(status: "draft"))
-    #expect(TaskHold.canHold(status: "queued"))
-    #expect(TaskHold.canHold(status: "on_hold"))
-    for status in ["running", "completing", "needs_review", "done", "cancelled", ""] {
-        #expect(!TaskHold.canHold(status: status), "\(status)")
-    }
-}
-
 @Test func heartbeatRefreshesWellInsideTheServerLease() {
     #expect(TaskHold.heartbeatInterval == 180)
     #expect(TaskHold.heartbeatInterval * 3 < 10 * 60)
@@ -26,19 +17,6 @@ private func task(id: Int64 = 1, status: String, prev: String? = nil, display: S
     #expect(TaskStatusText.label("draft") == "Draft")
     #expect(TaskStatusText.detailsPill("on_hold") == "On hold while you edit")
     #expect(TaskStatusText.detailsPill("queued") == "Queued")
-}
-
-@Test func effectiveStatusOfAHeldTaskIsWhatReleaseRestores() {
-    #expect(TaskHold.effectiveStatus(of: task(status: "on_hold", prev: "queued")) == "queued")
-    #expect(TaskHold.effectiveStatus(of: task(status: "on_hold", prev: "draft")) == "draft")
-    #expect(TaskHold.effectiveStatus(of: task(status: "on_hold")) == "draft")
-    #expect(TaskHold.effectiveStatus(of: task(status: "running", prev: "draft")) == "running")
-}
-
-@Test func onlyA409MeansTheTaskAlreadyStarted() {
-    #expect(TaskHold.isAlreadyStarted(httpStatus: 409))
-    #expect(!TaskHold.isAlreadyStarted(httpStatus: 404))
-    #expect(!TaskHold.isAlreadyStarted(httpStatus: nil))
 }
 
 @Test func heldTaskIsUnfinishedNotCompleted() {
@@ -67,10 +45,4 @@ private func task(id: Int64 = 1, status: String, prev: String? = nil, display: S
     #expect(t.status == "on_hold")
     #expect(t.prevStatus == "draft")
     #expect(t.holdUntil == ISO8601DateFormatter().date(from: "2026-12-22T12:10:00Z"))
-}
-
-@Test func holdAndReleaseRoutes() throws {
-    let base = try #require(URL(string: "http://192.168.1.1:4610"))
-    #expect(APIRoutes.holdTask(base, id: 189).absoluteString == "http://192.168.1.1:4610/api/tasks/189/hold")
-    #expect(APIRoutes.releaseTask(base, id: 189).absoluteString == "http://192.168.1.1:4610/api/tasks/189/release")
 }

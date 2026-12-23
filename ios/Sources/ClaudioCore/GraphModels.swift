@@ -364,12 +364,10 @@ public struct CreateTaskRequest: Codable, Hashable, Sendable {
 public struct UpdateTaskRequest: Codable, Hashable, Sendable {
     public var title: String?
     public var prompt: String?
-    public var status: String?
 
-    public init(title: String? = nil, prompt: String? = nil, status: String? = nil) {
+    public init(title: String? = nil, prompt: String? = nil) {
         self.title = title
         self.prompt = prompt
-        self.status = status
     }
 }
 
@@ -384,14 +382,6 @@ public struct AddDependencyRequest: Codable, Hashable, Sendable {
         self.depId = depId
         self.source = source
         self.reason = reason
-    }
-}
-
-public struct CompleteTaskRequest: Codable, Hashable, Sendable {
-    public var summary: String?
-
-    public init(summary: String? = nil) {
-        self.summary = summary
     }
 }
 

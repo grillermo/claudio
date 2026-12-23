@@ -128,25 +128,6 @@ struct APIClient: Sendable {
         return try JSON.decoder.decode(ClaudioTask.self, from: data)
     }
 
-    /// Puts a draft or queued task on hold while it is edited, or refreshes the hold's lease
-    /// (the server's default lease). Throws an APIError with statusCode 409 once the task started.
-    func holdTask(_ id: Int64) async throws -> ClaudioTask {
-        try await post(APIRoutes.holdTask(baseURL, id: id))
-    }
-
-    /// Ends a hold, restoring the task's previous status; a no-op when it is not on hold.
-    func releaseTask(_ id: Int64) async throws -> ClaudioTask {
-        try await post(APIRoutes.releaseTask(baseURL, id: id))
-    }
-
-    private func post<Resp: Decodable>(_ url: URL) async throws -> Resp {
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        let (data, response) = try await URLSession.shared.data(for: req)
-        try check(response, data)
-        return try JSON.decoder.decode(Resp.self, from: data)
-    }
-
     /// Deletes an answered question; the server answers 409 for an open one.
     func deleteQuestion(_ id: Int64) async throws {
         var req = URLRequest(url: APIRoutes.question(baseURL, id: id))
@@ -160,10 +141,6 @@ struct APIClient: Sendable {
         req.httpMethod = "DELETE"
         let (data, response) = try await URLSession.shared.data(for: req)
         try check(response, data)
-    }
-
-    func completeTask(_ id: Int64, summary: String? = nil) async throws -> ClaudioTask {
-        try await sendJSON(method: "POST", path: "api/tasks/\(id)/complete", body: CompleteTaskRequest(summary: summary))
     }
 
     func addDependency(taskId: Int64, _ body: AddDependencyRequest) async throws -> TaskDependency {
