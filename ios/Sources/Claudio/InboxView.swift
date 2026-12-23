@@ -648,7 +648,7 @@ struct QuestionRow: View {
 struct ConnectionBadge: View {
     var connected: Bool
     var body: some View {
-        Image(systemName: connected ? "wifi" : "wifi.slash")
+        Image(systemName: connected ? "powerplug.fill" : "powerplug")
             .foregroundStyle(connected ? .green : .red)
             .accessibilityLabel(connected ? "Connected" : "Disconnected")
     }
