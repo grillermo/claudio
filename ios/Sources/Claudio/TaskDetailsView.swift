@@ -151,7 +151,12 @@ struct TaskDetailsView: View {
                 StatusPill(text: statusText, color: taskStatusColor(task.displayStatus))
             }
             .copyOnTap(CopyOnTap.text(for: statusText, field: .status, editable: false))
-            LabeledContent("App", value: task.app)
+            LabeledContent("App") {
+                HStack(spacing: 6) {
+                    AwaitingOrchestratorTag(task: task)
+                    Text(task.app)
+                }
+            }
                 .copyOnTap(CopyOnTap.text(for: task.app, field: .app, editable: false))
             LabeledContent("Kind", value: task.taskKind.rawValue)
                 .copyOnTap(CopyOnTap.text(for: task.taskKind.rawValue, field: .kind, editable: false))

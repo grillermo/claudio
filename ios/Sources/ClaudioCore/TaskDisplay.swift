@@ -34,6 +34,16 @@ public enum TaskDisplay {
             ?? nonEmpty(fallback?.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
+    /// The tag shown on a task the orchestrator has not placed in a project yet.
+    public static let awaitingOrchestratorText = "Not placed yet"
+
+    /// True for a draft (or a held task) that still waits for an orchestrator pass to place it:
+    /// orchestrator_needed is set and it has no project yet.
+    public static func isAwaitingOrchestrator(_ task: ClaudioTask) -> Bool {
+        task.orchestratorNeeded && task.projectId == nil
+            && (task.status == "draft" || task.status == "on_hold")
+    }
+
     /// The first meaningful line of the summary when the task is done (cut to its first
     /// sentence and about 120 characters), otherwise of the prompt, skipping the "Final task of
     /// the project" boilerplate. A line that only repeats the title is skipped; nil when no
