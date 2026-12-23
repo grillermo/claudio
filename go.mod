@@ -5,6 +5,7 @@ go 1.27
 require (
 	github.com/coder/websocket v1.8.17
 	github.com/modelcontextprotocol/go-sdk v1.9.1
+	github.com/qmuntal/stateless v1.8.0
 	github.com/sideshow/apns2 v0.25.0
 	github.com/yuin/goldmark v1.8.8
 	modernc.org/sqlite v1.64.0
@@ -17,7 +18,6 @@ require (
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
-	github.com/qmuntal/stateless v1.8.0 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	github.com/segmentio/asm v1.1.3 // indirect
 	github.com/segmentio/encoding v0.5.4 // indirect
