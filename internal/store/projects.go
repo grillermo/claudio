@@ -974,8 +974,9 @@ func (p *pass) skip(e model.SuggestedEdge, why string) {
 // involved, that project can still take a task, and the task does not wait on that project's
 // deploy task (it then follows up the project instead of being part of it). It returns the
 // project the task joined, or nil when it joined none. A draft that no pass waits for joins an
-// approved project approved, as insertTask would have queued it.
-func (s *Store) adoptEdgeProject(taskID int64) (*int64, error) {
+// approved project approved, as insertTask would have queued it; actor is who that approve is
+// recorded for (the user who drew the edge, or the orchestrator pass).
+func (s *Store) adoptEdgeProject(taskID int64, actor string) (*int64, error) {
 	t, err := s.GetTask(taskID)
 	if err != nil {
 		return nil, err
@@ -1027,7 +1028,7 @@ func (s *Store) adoptEdgeProject(taskID int64) (*int64, error) {
 			return nil, err
 		}
 		if approved {
-			if _, err := s.fire(taskID, lifecycle.Approve, FireOpts{Actor: lifecycle.ActorUser}); err != nil {
+			if _, err := s.fire(taskID, lifecycle.Approve, FireOpts{Actor: actor}); err != nil {
 				return nil, err
 			}
 		}
@@ -1051,7 +1052,7 @@ func (s *Store) AddUserDependency(taskID int64, req model.AddDependencyRequest) 
 			return nil
 		}
 		for _, id := range []int64{dep.DepID, dep.TaskID} {
-			projectID, err := tx.adoptEdgeProject(id)
+			projectID, err := tx.adoptEdgeProject(id, lifecycle.ActorUser)
 			if err != nil {
 				return err
 			}
@@ -1083,7 +1084,7 @@ func (p *pass) adoptEdgeProjects() error {
 		if t.ProjectID != nil {
 			continue
 		}
-		projectID, err := p.s.adoptEdgeProject(t.ID)
+		projectID, err := p.s.adoptEdgeProject(t.ID, lifecycle.ActorOrchestrator)
 		if err != nil {
 			return err
 		}

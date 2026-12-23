@@ -178,3 +178,50 @@ func TestAHandDrawnEdgeGivesAHandTaskItsProject(t *testing.T) {
 		t.Fatalf("want no join with two projects, got %+v, %v", joined, err)
 	}
 }
+
+// A draft that joins an approved project is approved for whoever wired it: the orchestrator
+// for a pass, the user for a hand-drawn edge.
+func TestAnAdoptedDraftIsApprovedByWhoeverWiredIt(t *testing.T) {
+	s, _ := newStore(t)
+	p := newProject(t, s, "claudio", "Live")
+	a := addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID})
+	if _, err := s.ApproveProject(p.ID); err != nil {
+		t.Fatal(err)
+	}
+	approvedBy := func(id int64) string {
+		t.Helper()
+		got, err := s.ListTransitions(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tr := range got {
+			if tr.Trigger == "approve" {
+				return tr.Actor
+			}
+		}
+		t.Fatalf("task %d has no approve row: %+v", id, got)
+		return ""
+	}
+
+	res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
+		NewTasks: []model.SuggestedTask{{ClientID: "n", Title: "N", Prompt: "n"}},
+		Edges:    []model.SuggestedEdge{{FromKind: "task", FromID: a.ID, ToClientID: "n", Reason: "n needs a"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := approvedBy(res.Tasks[0].ID); got != "orchestrator" {
+		t.Fatalf("a pass approved as %q", got)
+	}
+
+	hand := addTask(t, s, model.CreateTaskRequest{Title: "by hand"})
+	if _, err := s.db.Exec(`UPDATE tasks SET orchestrator_needed=0 WHERE id=?`, hand.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, joined, err := s.AddUserDependency(a.ID, model.AddDependencyRequest{DepKind: model.DepKindTask, DepID: hand.ID}); err != nil || len(joined) != 1 {
+		t.Fatalf("%+v, %v", joined, err)
+	}
+	if got := approvedBy(hand.ID); got != "user" {
+		t.Fatalf("a hand-drawn edge approved as %q", got)
+	}
+}
