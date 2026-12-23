@@ -1,11 +1,17 @@
 # State machine libraries for task statuses: alternatives
 
-Status: proposal for review, version 3. Written 2026-12-22. Nothing in the code has changed yet.
+Status: proposal for review, version 4. Written 2026-12-22. Nothing in the code has changed yet.
 
 Decided in the version 2 review: the library is **qmuntal/stateless**; status changes go only
 through `POST /api/tasks/{id}/transitions/{trigger}` and PATCH is limited to title and prompt;
 of the odd transitions, **only `running → cancelled`** is allowed (no un-cancel, no reopening
-`done`). Sections 5 and 6 are written to those decisions.
+`done`).
+
+Decided in the version 3 review: every transition is recorded in a **`task_transitions` history
+table**; there is **no forced-jump command** (no repair path around the machine); the trigger
+name is **the one word used everywhere** (API, app button, CLI, history, pushes), with no
+per-action labels, only formatting such as capitalization; `needs_review` stays **one status**
+and the cause travels in `error`. Sections 5 and 6 are written to all of these decisions.
 
 Goal: replace the task status rules that are spread across the store, the runner and the iOS app
 with one formal state machine. It should enforce and validate every transition, and its own
@@ -161,7 +167,8 @@ Ordered by weight for this codebase:
    tell the app exactly which buttons to show and the app never computes it.
 6. **Entry/exit actions** for `completed_at`, deploy re-wiring, orchestrator queuing and pushes.
 7. **Visualization** (Mermaid preferred, since docs render it; Graphviz DOT acceptable).
-8. **Forcing a state** for repair and migration (an explicit admin path, not the normal flow).
+8. **Forcing a state** for repair and migration. Kept in the comparison for completeness, but
+   no longer a requirement: the version 3 review decided there is no forced-jump path.
 9. Maintenance, license, dependencies, Go version (ours is `go 1.27`), thread safety.
 
 ---
@@ -268,7 +275,7 @@ None is a good fit: the maintained ones (Stateful, workflow-swift) solve a diffe
 the best known one (Tinder) has had no release since 2021. Recommendation for iOS: **no library,
 and no status rules either**. The server sends the allowed actions; the app's `actions(for:)`
 switch and the other Swift rule copies are deleted, not kept as a fallback (a fallback is a second
-copy of the rules, which is what this refactor removes). See step 6 below.
+copy of the rules, which is what this refactor removes). See step 7 below.
 
 ---
 
@@ -280,9 +287,9 @@ actions it may offer and the status to display.
 
 Why stateless over looplab: our state lives in SQLite and our writes are compare-and-set
 updates. Stateless is designed for external storage, and it has the two features our lifecycle
-needs that looplab lacks: real guards and dynamic destinations (release). looplab's advantages,
-Mermaid export and `SetState`, are easy to cover (a test that checks the hand-kept Mermaid
-against `ToGraph`, and an explicit `force` trigger).
+needs that looplab lacks: real guards and dynamic destinations (release). looplab's advantages
+don't matter here: Mermaid export is covered by a test that checks the hand-kept Mermaid against
+`ToGraph`, and `SetState` is not wanted, since there is no forced jump.
 
 Decided in review: stateless. looplab/fsm is not a fallback.
 
@@ -312,16 +319,47 @@ Decided in review: stateless. looplab/fsm is not a fallback.
    and reopening `done`, both possible through PATCH today, go away. The only odd transition kept
    is `running → cancelled`, through `cancel`.
 
+   **The trigger name is the word.** It is what the API path takes, what the app's button says,
+   what the CLI prints, what the history table stores and what pushes refer to. There is no
+   separate label anywhere; the only change allowed on display is formatting (underscores to
+   spaces, capitalization): `move_to_draft` shows as "Move to draft", `retry_merge` as "Retry
+   merge". So today's "Mark Done" becomes "Complete" and "Mark Resolved" becomes "Resolve". A
+   trigger is named for how it should read to the user; renaming one is a server change plus a
+   history migration, never a label tweak.
+
 2. **Store.** A `fire(tx, id, trigger, args)` helper builds a machine per call with
    `NewStateMachineWithExternalStorage`: the accessor returns the status read in the tx; the
    mutator runs `UPDATE tasks SET status=? … WHERE id=? AND status=?` and fails with a conflict if
    no row changed. That keeps today's race safety, and it is fine with the single connection
    because everything runs inside one `inTx`. `HoldTask`, `ReleaseTask`, `ClaimTask`,
-   `CompleteTask`, `MarkMerged` and the new transitions handler call `fire`; `updateTask` no longer touches `status`. Bulk paths (`settleDrafts`,
-   `ApproveProject`, `ReleaseExpiredHolds`) loop over rows and fire per task, or keep their set
-   based `UPDATE` with a `WHERE status IN (lifecycle.Sources(trigger))` built from the table.
+   `CompleteTask`, `MarkMerged` and the new transitions handler call `fire`; `updateTask` no
+   longer touches `status`. Bulk paths (`settleDrafts`, `ApproveProject`, `ReleaseExpiredHolds`)
+   loop over rows and fire per task, so each change gets its history row (a set-based `UPDATE`
+   would skip it). `fire` also takes the actor, for the history.
 
-3. **Side effects as entry actions.** `completed_at` on entering `done`, deploy re-wiring on
+3. **History table.** A new migration adds:
+
+   ```sql
+   CREATE TABLE task_transitions (
+     id          INTEGER PRIMARY KEY,
+     task_id     INTEGER NOT NULL REFERENCES tasks(id),
+     trigger     TEXT NOT NULL,
+     from_status TEXT NOT NULL,
+     to_status   TEXT NOT NULL,
+     actor       TEXT NOT NULL,  -- user, agent, runner, reaper, orchestrator, system
+     created_at  DATETIME NOT NULL
+   );
+   CREATE INDEX task_transitions_task ON task_transitions(task_id, id);
+   ```
+
+   The mutator inserts the row in the same transaction as the status `UPDATE`, so a change and
+   its record commit or roll back together. A lease expiry is `release` with actor `system`; a
+   `refresh_hold` heartbeat is not recorded (it changes no status and would flood the table).
+   `ApproveProject` rewriting a held task's `prev_status` is not a transition either, so it is
+   not recorded. The table is for debugging the reaper and merges; nothing reads it in the normal
+   flow, and the app does not need it.
+
+4. **Side effects as entry actions.** `completed_at` on entering `done`, deploy re-wiring on
    entering `cancelled` (nothing leaves it any more), and orchestrator queuing on release.
    Cancelling a running task also has to stop its agent: the store only writes the status, and
    the runner's reaper, which already lists tmux sessions, kills the session of any task that is
@@ -330,28 +368,33 @@ Decided in review: stateless. looplab/fsm is not a fallback.
    machine: the API compares before and after as `taskEvent` does now, or reads the trigger
    (`merge_failed` → push), which is clearer.
 
-4. **API.** Every status change goes through `POST /api/tasks/{id}/transitions/{trigger}`,
+5. **API.** Every status change goes through `POST /api/tasks/{id}/transitions/{trigger}`,
    which answers **409** with the permitted triggers when the trigger isn't allowed. PATCH
    `/api/tasks/{id}` is limited to title and prompt and answers 400 when the body has `status`.
    `MarkMerged` takes `merged`, `merge_failed`, `session_lost` or
    `launch_failed` as distinct triggers, so the reaper can't overwrite a `completing` task.
    `/complete` answers 409 instead of a silent no-op.
 
-5. **Jumps:**
+   `needs_review` stays one status. The three ways in (`merge_failed`, `session_lost`,
+   `launch_failed`) write their cause as a message in the task's existing `error` field, and the
+   history row keeps the trigger itself, so the cause is never lost and no status is added. Leaving
+   `needs_review` (`retry_merge`, `resolve`) clears `error`.
+
+6. **Jumps:**
    - Hold/release: `hold` and `release` triggers; release uses `PermitDynamic` reading
      `prev_status`. `ApproveProject` rewriting a held task's `prev_status` stays a data update
      (not a transition), done in the same tx.
    - Retry merge: `retry_merge` (needs_review → completing); the runner merges as now.
    - Mark resolved: `resolve` (needs_review → done), skipping the merge on purpose.
-   - Repair: a `force` path for an admin CLI command that writes a status directly and logs it,
-     outside the machine, never reachable from the app.
+   - No forced jump. There is no repair command and no status write outside the machine; every
+     change, the CLI's included, is a trigger the table permits.
 
-6. **iOS becomes a renderer.** The server computes everything the app shows, in each task of
+7. **iOS becomes a renderer.** The server computes everything the app shows, in each task of
    every API response:
 
-   - `actions`: an ordered list of `{trigger, label, style}` (style is `default` or
-     `destructive`), built from `PermittedTriggers` with guards applied. The server decides the
-     labels ("Approve", "Move to Draft", "Retry Merge", …) and the order.
+   - `actions`: an ordered list of `{trigger, style}` (style is `default` or `destructive`),
+     built from `PermittedTriggers` with guards applied. The server decides the order. There is
+     no `label`: the button shows the trigger, formatted.
    - `display_status`: what a list shows, so a held draft reads as `draft` (today's
      `effectiveStatus`, including the empty-`prev_status` fallback, moves to Go).
    - `needs_approval`: always sent, true or false (today it is left out when false).
@@ -359,7 +402,9 @@ Decided in review: stateless. looplab/fsm is not a fallback.
 
    The app then:
 
-   - draws one button per entry in `actions` and, on tap, calls
+   - draws one button per entry in `actions`, titled with the trigger run through one generic
+     formatter (underscores to spaces, first letter capitalized; no per-trigger wording), and,
+     on tap, calls
      `POST /api/tasks/{id}/transitions/{trigger}` with the trigger string it was given. It has no
      trigger→endpoint map and no per-status switch.
    - takes the hold when `holdable` is true and keeps refreshing it on its timer; when to hold is a
@@ -370,16 +415,17 @@ Decided in review: stateless. looplab/fsm is not a fallback.
      status change.
 
    Deleted from `ClaudioCore`: `TaskDetails.actions(for:)`, `TaskHold.canHold` and
-   `effectiveStatus`, and `TaskApproval.isNeeded`'s fallback. `TaskStatusText` keeps formatting
-   labels only. There is no `GET /api/task-lifecycle` for the app: it never needs the table.
+   `effectiveStatus`, and `TaskApproval.isNeeded`'s fallback. `TaskStatusText` keeps only that
+   generic formatter, used for statuses and triggers alike. There is no `GET /api/task-lifecycle` for the app: it never needs the table.
    The only Swift tests left are decoding and "renders what it is given".
 
-7. **Tests and docs.** A table-driven test that fires every trigger from every status and checks
-   allowed or refused; a test that the Mermaid diagram in the docs matches `ToGraph()`'s edges;
+8. **Tests and docs.** A table-driven test that fires every trigger from every status and checks
+   allowed or refused, and that each allowed one writes exactly one history row (none for
+   `refresh_hold`); a test that the Mermaid diagram in the docs matches `ToGraph()`'s edges;
    existing store and runner tests keep passing unchanged where behaviour is unchanged.
 
 Touches: `internal/model` (types), new `internal/lifecycle`, `internal/store` (`tasks.go`,
-`hold.go`, `projects.go`, `review_decide.go`), `internal/api` (`tasks.go`, `notify.go`),
+`hold.go`, `projects.go`, `review_decide.go`, a migration for `task_transitions`), `internal/api` (`tasks.go`, `notify.go`),
 `internal/runner` (`runner.go`, `reaper.go`, `client.go`), and on iOS, mostly deletions:
 `ios/Sources/ClaudioCore` (`TaskDetails.swift`, `TaskHold.swift`, `GraphModels.swift`,
 `InboxGrouping.swift`, `APIRoutes.swift`), `TaskDetailsView.swift` and `InboxView.swift`.
@@ -398,6 +444,9 @@ Touches: `internal/model` (types), new `internal/lifecycle`, `internal/store` (`
   done from one immutable config to avoid drift; measure if the runner's polling path gets hot.
 - **Old data.** Rows already in odd states (e.g. `on_hold` with an empty `prev_status`, handled
   today by falling back to `draft`) must stay readable; the dynamic release keeps that fallback.
+  With no forced jump, a row stuck in a state the table cannot leave can only be fixed by a
+  one-off migration, reviewed like any other change. Rows that predate the history table have
+  no history; that is expected, not an error.
 - **iOS versions.** The installed app still sends PATCH `status`. Ship the server first with the
   new fields, the transitions endpoint and a temporary PATCH `status` → trigger mapping for the
   deploy window only; then ship the app, which uses the transitions endpoint and the new fields
@@ -415,15 +464,15 @@ Touches: `internal/model` (types), new `internal/lifecycle`, `internal/store` (`
 
 ## 6. Open questions
 
-Decided in the version 2 review, and no longer open: the library (stateless), PATCH `status`
-(replaced by `POST /transitions/{trigger}`, PATCH limited to title and prompt) and the odd
-transitions (only `running → cancelled`).
+None. Everything this document asked has been decided:
 
-1. Should transitions be recorded in a `task_transitions` history table (who, trigger, from, to,
-   when)? Entry actions make that easy, and it would help debugging the reaper and merges.
-2. Do you want a forced-jump command for repairs (e.g. `claudio task force 123 queued`), and
-   should it be CLI-only?
-3. Is a server-side `label` per action acceptable, or should the app keep its own wording for
-   each trigger? The proposal puts labels on the server, so a new trigger needs no app release.
-4. Should `needs_review` distinguish its causes (merge failed vs. session lost vs. launch failed)
-   as separate statuses, or keep one status and carry the cause in `error`?
+- Version 2 review: the library (stateless), PATCH `status` (replaced by
+  `POST /transitions/{trigger}`, PATCH limited to title and prompt) and the odd transitions
+  (only `running → cancelled`).
+- Version 3 review:
+  1. Transitions are recorded in a `task_transitions` history table (step 3).
+  2. No forced-jump command for repairs, CLI or otherwise (step 6).
+  3. No per-action labels: the trigger name is the word everywhere, and only formatting such as
+     capitalization is applied (step 1 and step 7).
+  4. `needs_review` stays one status; the cause goes in `error`, and the trigger in the history
+     (step 5).
