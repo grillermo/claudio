@@ -8,4 +8,5 @@ Claudio/VoiceTaskSheet.swift: TextField("Filter apps", text: $appQuery)   # app 
 Claudio/VoiceTaskSheet.swift: TextField("Filter apps", text: $filter)   # "Which app?" chooser filter
 Claudio/SettingsView.swift: TextField("Server URL"   # URL
 Claudio/SettingsView.swift: TextField("mema URL   # URL
+Claudio/SettingsView.swift: TextField("DevLog URL"   # URL
 Claudio/SettingsView.swift: TextField(ModelPicker.defaultModelLabel   # model name

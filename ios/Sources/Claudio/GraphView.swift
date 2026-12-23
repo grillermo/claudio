@@ -55,6 +55,32 @@ struct GraphView: View {
         return showDoneTasks ? shown : shown.hidingDoneTasks()
     }
 
+    /// Which of the body's branches is on screen, for DevLog.
+    private var contentState: String {
+        if loading && store.graphs[app] == nil { return "spinner" }
+        if graph.nodes.isEmpty { return store.graphs[app] == nil ? "empty(unloaded)" : "empty(noTasks)" }
+        if visibleGraph.nodes.isEmpty { return "allDone" }
+        return cachedLayout.nodes.isEmpty ? "canvas(emptyLayout)" : "canvas"
+    }
+
+    /// The state a DevLog record of this graph carries.
+    private var logFields: [String: String] {
+        [
+            "app": app,
+            "content": contentState,
+            "graph": DevLog.graphState(store, app: app),
+            "visibleNodes": String(visibleGraph.nodes.count),
+            "layoutNodes": String(cachedLayout.nodes.count),
+            "layoutSize": "\(Int(cachedLayout.size.width))x\(Int(cachedLayout.size.height))",
+            "viewport": "\(Int(viewportSize.width))x\(Int(viewportSize.height))",
+            "offset": "\(Int(offset.width)),\(Int(offset.height))",
+            "scale": String(format: "%.2f", Double(scale)),
+            "loading": String(loading),
+            "focus": DevLog.describe(store.graphFocus),
+            "pending": DevLog.describe(pendingFocus),
+        ]
+    }
+
     var body: some View {
         Group {
             if loading && store.graphs[app] == nil {
@@ -131,7 +157,11 @@ struct GraphView: View {
             }
         }
         .onAppear {
+            DevLog.event("graph.appear", logFields)
             recomputeLayout()
+        }
+        .onChange(of: contentState) { old, new in
+            DevLog.event("graph.content", logFields.merging(["from": old]) { a, _ in a })
         }
         .onChange(of: graph) {
             recomputeLayout()
@@ -147,15 +177,20 @@ struct GraphView: View {
         }
         .task(id: app) {
             let needsSpinner = store.graphs[app] == nil
+            DevLog.event("graph.appTask.start", logFields.merging(["spinner": String(needsSpinner)]) { a, _ in a })
             if needsSpinner { loading = true }
             defer { if needsSpinner { loading = false } }
             do {
                 try await store.loadGraph(app: app)
+                DevLog.event("graph.appTask.end", logFields)
             } catch is CancellationError {
+                DevLog.event("graph.appTask.cancelled", logFields)
                 return
             } catch let urlError as URLError where urlError.code == .cancelled {
+                DevLog.event("graph.appTask.cancelled", logFields.merging(["error": "URLError.cancelled"]) { a, _ in a })
                 return
             } catch {
+                DevLog.event("graph.appTask.error", logFields.merging(["error": String(describing: error)]) { a, _ in a })
                 errorAlert = error.localizedDescription
             }
         }
@@ -163,15 +198,18 @@ struct GraphView: View {
             await takeFocus()
         }
         .onChange(of: viewportSize) {
+            DevLog.event("graph.viewport", logFields)
             applyPendingFocus()
         }
         .task(id: highlightedTaskID) {
             guard highlightedTaskID != nil else { return }
             try? await Task.sleep(for: .seconds(2.5))
             guard !Task.isCancelled else { return }
+            DevLog.event("graph.highlight.cleared", ["app": app, "task": highlightedTaskID.map { String($0) } ?? "nil"])
             withAnimation(.easeOut(duration: 0.4)) { highlightedTaskID = nil }
         }
         .onDisappear {
+            DevLog.event("graph.disappear", logFields)
             if store.activeApp == app {
                 store.activeApp = nil
             }
@@ -290,38 +328,60 @@ struct GraphView: View {
     /// Takes the store's focus when it is for this app: refreshes the graph so the new node is
     /// in it, then centers it once the canvas has a size.
     private func takeFocus() async {
-        guard let focus = store.graphFocus, focus.app == app else { return }
+        guard let focus = store.graphFocus, focus.app == app else {
+            if store.graphFocus != nil {
+                DevLog.event("graph.takeFocus.otherApp", logFields)
+            }
+            return
+        }
+        DevLog.event("graph.takeFocus.start", logFields)
         try? await store.loadGraph(app: app)
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled else {
+            DevLog.event("graph.takeFocus.cancelled", logFields.merging(["target": DevLog.describe(focus)]) { a, _ in a })
+            return
+        }
         // A done task is hidden by default; show done tasks rather than miss the node.
-        if !showDoneTasks,
-           graph.nodes.contains(where: { $0.nodeKey == focus.nodeKey }),
+        let inGraph = graph.nodes.contains(where: { $0.nodeKey == focus.nodeKey })
+        if !showDoneTasks, inGraph,
            !visibleGraph.nodes.contains(where: { $0.nodeKey == focus.nodeKey }) {
+            DevLog.event("graph.takeFocus.showDone", ["app": app, "target": DevLog.describe(focus)])
             showDoneTasks = true
         }
         recomputeLayout()
         pendingFocus = focus
+        DevLog.event("graph.takeFocus.pending", logFields.merging(["nodeInGraph": String(inGraph)]) { a, _ in a })
         applyPendingFocus()
         // Last: clearing it changes this task's id, which cancels it.
         if store.graphFocus == focus { store.graphFocus = nil }
+        DevLog.event("graph.takeFocus.end", logFields)
     }
 
     /// Centers and highlights the pending task node. Without a node on the graph it just stays
     /// on the graph as it is.
     private func applyPendingFocus() {
-        guard let focus = pendingFocus, viewportSize.width > 0, viewportSize.height > 0 else { return }
+        guard let focus = pendingFocus else { return }
+        guard viewportSize.width > 0, viewportSize.height > 0 else {
+            DevLog.event("graph.focus.waitViewport", logFields)
+            return
+        }
         pendingFocus = nil
         guard let target = GraphViewport.focusOffset(
             forTask: focus.taskID,
             in: cachedLayout,
             scale: Double(scale),
             viewport: GraphSize(width: Double(viewportSize.width), height: Double(viewportSize.height))
-        ) else { return }
+        ) else {
+            DevLog.event("graph.focus.noNode", logFields.merging(["target": DevLog.describe(focus)]) { a, _ in a })
+            return
+        }
         withAnimation(.easeInOut(duration: 0.35)) {
             offset = CGSize(width: target.x, height: target.y)
             highlightedTaskID = focus.taskID
         }
         lastOffset = offset
+        DevLog.event("graph.focus.applied", logFields.merging([
+            "target": DevLog.describe(focus), "highlight": String(focus.taskID),
+        ]) { a, _ in a })
     }
 
     private var panGesture: some Gesture {
@@ -357,8 +417,16 @@ struct GraphView: View {
     }
 
     private func recomputeLayout() {
-        cachedLayout = (try? GraphLayout.compute(for: visibleGraph, mode: layoutMode, direction: direction))
-            ?? GraphLayout(size: GraphSize(width: 0, height: 0), nodes: [], edges: [])
+        do {
+            cachedLayout = try GraphLayout.compute(for: visibleGraph, mode: layoutMode, direction: direction)
+        } catch {
+            DevLog.event("graph.layout.error", ["app": app, "error": String(describing: error)])
+            cachedLayout = GraphLayout(size: GraphSize(width: 0, height: 0), nodes: [], edges: [])
+        }
+        DevLog.event("graph.layout", logFields.merging([
+            "edges": String(cachedLayout.edges.count), "empty": String(cachedLayout.nodes.isEmpty),
+            "mode": String(describing: layoutMode),
+        ]) { a, _ in a })
     }
 
     private func approveHandler(for taskID: Int64) -> (@MainActor () -> Void)? {

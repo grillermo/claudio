@@ -54,6 +54,13 @@ Set `CLAUDIO_UNSIGNED=1` to build an unsigned `Payload/` zip without signing.
 
 The server URL is set on the app's Settings tab (default `http://192.168.1.1:4610`).
 
+## DevLog (debug records)
+
+`Sources/Claudio/DevLog.swift` sends `DevLog.event(...)` records to claudio-runner's DevLog
+receiver. It is off until **Settings → Debug Logging → DevLog URL** names a runner
+(`<runner-host>:19480`) or `./deploy --devlog` bakes one in. See `../docs/devlog.md` for the
+receiver, how to tail the log and the events the Show in app graph flow logs.
+
 ## Open in VVTerm
 
 Tasks that have a runner machine and a tmux session show an **Open in VVTerm** button

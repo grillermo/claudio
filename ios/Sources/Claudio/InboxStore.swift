@@ -23,9 +23,19 @@ final class InboxStore {
     /// Project titles by id, from loaded graphs and GET /api/apps/{app}/projects. Task rows
     /// use them to name a project's deploy task.
     var projectTitles: [Int64: String] = [:]
-    var activeApp: String?
+    var activeApp: String? {
+        didSet {
+            if oldValue != activeApp {
+                DevLog.event("store.activeApp", ["from": oldValue ?? "nil", "to": activeApp ?? "nil"])
+            }
+        }
+    }
     /// A task node to bring into view (one just created); GraphView for its app takes it.
-    var graphFocus: GraphFocusTarget?
+    var graphFocus: GraphFocusTarget? {
+        didSet {
+            DevLog.event("store.graphFocus", ["from": DevLog.describe(oldValue), "to": DevLog.describe(graphFocus)])
+        }
+    }
     /// The orchestrator queue, loaded by OrchestratorQueueView; nil until its first load.
     var orchestrateQueue: OrchestrateQueue?
     var queueError: String?
@@ -383,7 +393,21 @@ final class InboxStore {
     func loadGraph(app: String) async throws {
         activeApp = app
         let gGen = nextGraphGen(for: app)
-        let graph = try await client.appGraph(app: app)
+        DevLog.event("loadGraph.start", ["app": app, "gen": String(gGen), "graph": DevLog.graphState(self, app: app)])
+        let graph: AppGraph
+        do {
+            graph = try await client.appGraph(app: app)
+        } catch {
+            DevLog.event("loadGraph.error", [
+                "app": app, "gen": String(gGen), "error": String(describing: error),
+                "cancelled": String(Task.isCancelled),
+            ])
+            throw error
+        }
+        DevLog.event("loadGraph.result", [
+            "app": app, "gen": String(gGen), "nodes": String(graph.nodes.count),
+            "current": String(gGen == graphGen[app]), "cancelled": String(Task.isCancelled),
+        ])
         setGraph(graph, for: app, generation: gGen)
     }
 
@@ -621,7 +645,13 @@ final class InboxStore {
     }
 
     private func setGraph(_ graph: AppGraph, for app: String, generation: UInt64) {
-        guard generation == graphGen[app] else { return }
+        guard generation == graphGen[app] else {
+            DevLog.event("store.setGraph.stale", [
+                "app": app, "gen": String(generation), "current": String(graphGen[app] ?? 0),
+                "nodes": String(graph.nodes.count),
+            ])
+            return
+        }
         graphs[app] = graph
         setProjectTitles(graph.projects)
     }

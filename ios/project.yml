@@ -33,6 +33,8 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         ClaudioOTAManifestURL: $(CLAUDIO_OTA_MANIFEST_URL)
+        # Only ./deploy --devlog fills it in: the claudio-runner DevLog receiver (docs/devlog.md).
+        ClaudioDevLogURL: $(CLAUDIO_DEVLOG_URL)
         LSApplicationQueriesSchemes:
           - vvterm-cfaccess
     dependencies:
