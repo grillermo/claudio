@@ -43,6 +43,16 @@ public enum TaskDisplay {
         task.orchestratorNeeded && task.projectId == nil && task.displayStatus == "draft"
     }
 
+    /// The trigger the Inbox's swipe-right action fires.
+    public static let approveTrigger = "approve"
+
+    /// True when an Inbox row may offer the swipe-right "Approve" action: the server lists
+    /// `approve` among the task's actions, and the task is not still waiting for the
+    /// orchestrator to place it (approving an unplaced draft races the orchestrator).
+    public static func canSwipeApprove(_ task: ClaudioTask) -> Bool {
+        task.actions.contains { $0.trigger == approveTrigger } && !isAwaitingOrchestrator(task)
+    }
+
     /// The first meaningful line of the summary when the task is done (cut to its first
     /// sentence and about 120 characters), otherwise of the prompt, skipping the "Final task of
     /// the project" boilerplate. A line that only repeats the title is skipped; nil when no
