@@ -188,6 +188,8 @@ func (s *Server) updateTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, err.Error())
 	case errors.Is(err, store.ErrInvalidTask):
 		writeErr(w, 422, err.Error())
+	case transitionErrCode(err) != 0:
+		writeErr(w, transitionErrCode(err), err.Error())
 	case err != nil:
 		writeErr(w, 500, err.Error())
 	default:
@@ -230,6 +232,8 @@ func (s *Server) addDependency(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, err.Error())
 	case errors.Is(err, store.ErrCycle), errors.Is(err, store.ErrInvalidTask):
 		writeErr(w, 422, err.Error())
+	case transitionErrCode(err) != 0:
+		writeErr(w, transitionErrCode(err), err.Error())
 	case err != nil:
 		writeErr(w, 500, err.Error())
 	default:
@@ -297,6 +301,8 @@ func (s *Server) applySuggestions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 409, err.Error())
 	case errors.Is(err, store.ErrInvalidTask), errors.Is(err, store.ErrInvalidProject):
 		writeErr(w, 422, err.Error())
+	case transitionErrCode(err) != 0:
+		writeErr(w, transitionErrCode(err), err.Error())
 	case err != nil:
 		writeErr(w, 500, err.Error())
 	default:
@@ -320,6 +326,8 @@ func (s *Server) claimTask(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 409, task)
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, 404, err.Error())
+	case transitionErrCode(err) != 0:
+		writeErr(w, transitionErrCode(err), err.Error())
 	case err != nil:
 		writeErr(w, 500, err.Error())
 	default:
@@ -348,6 +356,8 @@ func (s *Server) completeTask(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, 404, err.Error())
+	case transitionErrCode(err) != 0:
+		writeErr(w, transitionErrCode(err), err.Error())
 	case err != nil:
 		writeErr(w, 500, err.Error())
 	default:
@@ -375,6 +385,8 @@ func (s *Server) markMerged(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, 404, err.Error())
+	case transitionErrCode(err) != 0:
+		writeErr(w, transitionErrCode(err), err.Error())
 	case err != nil:
 		writeErr(w, 500, err.Error())
 	default:
@@ -410,6 +422,8 @@ func (s *Server) holdTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, err.Error())
 	case errors.Is(err, store.ErrTaskStarted):
 		writeErr(w, 409, err.Error())
+	case transitionErrCode(err) != 0:
+		writeErr(w, transitionErrCode(err), err.Error())
 	case err != nil:
 		writeErr(w, 500, err.Error())
 	default:
@@ -431,6 +445,8 @@ func (s *Server) releaseTask(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, 404, err.Error())
+	case transitionErrCode(err) != 0:
+		writeErr(w, transitionErrCode(err), err.Error())
 	case err != nil:
 		writeErr(w, 500, err.Error())
 	default:
@@ -439,6 +455,19 @@ func (s *Server) releaseTask(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, 200, task)
 	}
+}
+
+// transitionErrCode is the status for an error store.fire returned: 409 for a refused or
+// conflicted transition, 400 for an unknown trigger, 0 for any other error. Every route whose
+// store call can reach fire checks it before answering 500.
+func transitionErrCode(err error) int {
+	switch {
+	case errors.Is(err, store.ErrTransitionRefused), errors.Is(err, store.ErrConflict):
+		return http.StatusConflict
+	case errors.Is(err, store.ErrUnknownTrigger):
+		return http.StatusBadRequest
+	}
+	return 0
 }
 
 // releaseExpiredHolds releases the holds whose lease ran out and tells the app. Reads and
