@@ -17,7 +17,9 @@ targets:
     platform: iOS
     deploymentTarget: "18.0"
     sources:
-      - App
+      - path: App
+        excludes:
+          - AppIcon.svg # source of the app icon, not a bundle resource
     configFiles:
       Debug: Config/Claudio.xcconfig
       Release: Config/Claudio.xcconfig
