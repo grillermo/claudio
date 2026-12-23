@@ -15,8 +15,10 @@ public struct FollowUpEdge: Equatable, Sendable {
 
 /// Composes the prompt for a follow-up task so the orchestrator and runner receive context
 /// about the task that came before it, while keeping the user's text first so any title
-/// derived from the prompt stays meaningful. A follow-up to a task that is not done yet also
-/// gets a dependency edge, so it waits until the original completes.
+/// derived from the prompt stays meaningful. Every follow-up also gets a dependency edge from
+/// the original, so the graph always connects the two: a follow-up to a task that is not done
+/// yet waits until it completes, and one to a done task is ready at once (a done dependency is
+/// already satisfied).
 public enum FollowUpContext {
     public static let maxSummaryCharacters = 3000
     public static let maxPromptCharacters = 1500
@@ -32,10 +34,10 @@ public enum FollowUpContext {
         offersFollowUp(status: task.status)
     }
 
-    /// Whether a follow-up to a task in `status` needs an edge to wait on it: a done task has
-    /// nothing left to wait for.
+    /// Whether a follow-up to a task in `status` gets an edge from it: always, for every status
+    /// that offers a follow-up, so the follow-up is connected to its originator on the graph.
     public static func needsDependencyEdge(originalStatus status: String) -> Bool {
-        status != "done"
+        offersFollowUp(status: status)
     }
 
     /// The reason stored on the follow-up's dependency edge.
@@ -43,7 +45,13 @@ public enum FollowUpContext {
         "Follow-up to task #\(id)"
     }
 
-    /// The edge the follow-up to `original` gets, or nil when the original is already done.
+    /// Whether `edge` is the one a follow-up got from its originator, judged by its reason.
+    public static func isFollowUpEdge(_ edge: GraphEdge) -> Bool {
+        edge.fromKind == "task" && edge.toKind == "task"
+            && edge.reason == dependencyReason(originalID: edge.fromId)
+    }
+
+    /// The edge the follow-up to `original` gets, or nil when the original offers no follow-up.
     public static func dependencyEdge(for original: ClaudioTask) -> FollowUpEdge? {
         guard needsDependencyEdge(originalStatus: original.status) else { return nil }
         return FollowUpEdge(depId: original.id, reason: dependencyReason(originalID: original.id))
@@ -51,7 +59,7 @@ public enum FollowUpContext {
 
     /// The short notice shown when the follow-up was created but its edge could not be added.
     public static func edgeFailedNotice(originalID id: Int64) -> String {
-        "Follow-up created, but it could not be set to wait for task #\(id)."
+        "Follow-up created, but it could not be linked to task #\(id)."
     }
 
     /// Builds the full prompt for a follow-up task: the user's text first (if non-empty),

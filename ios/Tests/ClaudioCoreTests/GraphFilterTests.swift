@@ -54,6 +54,19 @@ private func keys(_ g: AppGraph) -> [String] { g.nodes.map(\.nodeKey).sorted() }
     #expect(keys(f) == ["task:3"])
 }
 
+@Test func hidingDoneTasksKeepsTheDoneOriginatorOfALiveFollowUp() {
+    var followUp = edge("task", 1, "task", 2, "user")
+    followUp.reason = "Follow-up to task #1"
+    var finished = edge("task", 3, "task", 4, "user")
+    finished.reason = "Follow-up to task #3"
+    let g = AppGraph(app: "a",
+                     nodes: [task(1, "done"), task(2, "queued"), task(3, "done"), task(4, "done"), task(5, "done")],
+                     edges: [followUp, finished, edge("task", 5, "task", 2)]) // 5 is a plain dependency
+    let f = g.hidingDoneTasks()
+    #expect(keys(f) == ["task:1", "task:2"])
+    #expect(f.edges.map(\.edgeKey) == [followUp.edgeKey])
+}
+
 @Test func hidingDoneTasksLeavesAGraphWithoutDoneTasksAlone() {
     let g = AppGraph(app: "a", projects: [Project(id: 1, app: "a", title: "P")],
                      nodes: [task(1, "queued", project: 1), question(5)], edges: [edge("question", 5, "task", 1)])

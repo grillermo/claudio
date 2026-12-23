@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"testing"
 
 	"claudio/internal/model"
@@ -223,5 +224,72 @@ func TestAnAdoptedDraftIsApprovedByWhoeverWiredIt(t *testing.T) {
 	}
 	if got := approvedBy(hand.ID); got != "user" {
 		t.Fatalf("a hand-drawn edge approved as %q", got)
+	}
+}
+
+// A follow-up always gets an edge from its originator, done or not (task #448). From a done
+// task that edge leaves the done task as it was, is already satisfied, and gives the follow-up
+// the originator's project only when that project can still take a task.
+func TestAFollowUpEdgeFromADoneTask(t *testing.T) {
+	s, _ := newStore(t)
+	follow := func(original model.Task) (model.Task, []model.Task) {
+		t.Helper()
+		f := addTask(t, s, model.CreateTaskRequest{Title: fmt.Sprintf("follow-up to %d", original.ID)})
+		_, joined, err := s.AddUserDependency(f.ID, model.AddDependencyRequest{DepKind: model.DepKindTask,
+			DepID: original.ID, Reason: fmt.Sprintf("Follow-up to task #%d", original.ID)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, _ = s.GetTask(f.ID)
+		after, _ := s.GetTask(original.ID)
+		if after.Status != model.TaskStatusDone || (after.ProjectID == nil) != (original.ProjectID == nil) ||
+			(after.ProjectID != nil && *after.ProjectID != *original.ProjectID) {
+			t.Fatalf("the done original changed: %+v", after)
+		}
+		return f, joined
+	}
+
+	// No project on either end: nothing joins, and the follow-up does not wait.
+	loose := addTask(t, s, model.CreateTaskRequest{Title: "loose"})
+	setStatus(t, s, loose.ID, model.TaskStatusDone)
+	loose, _ = s.GetTask(loose.ID)
+	f, joined := follow(loose)
+	if len(joined) != 0 || f.ProjectID != nil {
+		t.Fatalf("want no project, got %+v %+v", f, joined)
+	}
+	setStatus(t, s, f.ID, model.TaskStatusQueued)
+	if next, err := s.NextReadyTask(); err != nil || next == nil || next.ID != f.ID {
+		t.Fatalf("an edge from a done task is satisfied: want %d ready, got %+v, %v", f.ID, next, err)
+	}
+	setStatus(t, s, f.ID, model.TaskStatusDraft)
+
+	// A done project takes no task.
+	closed := newProject(t, s, "claudio", "Closed")
+	a := addTask(t, s, model.CreateTaskRequest{ProjectID: &closed.ID})
+	setStatus(t, s, a.ID, model.TaskStatusDone)
+	a, _ = s.GetTask(a.ID)
+	if p, _ := s.GetProject(closed.ID); p.Status != model.ProjectStatusDone {
+		t.Fatalf("setup: want a done project, got %+v", p)
+	}
+	if f, joined = follow(a); len(joined) != 0 || f.ProjectID != nil {
+		t.Fatalf("a done project takes no task, got %+v %+v", f, joined)
+	}
+	if p, _ := s.GetProject(closed.ID); p.Status != model.ProjectStatusDone {
+		t.Fatalf("the done project changed: %+v", p)
+	}
+
+	// A live project still takes it, and its deploy task waits on it.
+	live := newProject(t, s, "claudio", "Live")
+	b := addTask(t, s, model.CreateTaskRequest{ProjectID: &live.ID})
+	open := addTask(t, s, model.CreateTaskRequest{ProjectID: &live.ID})
+	final := addTask(t, s, model.CreateTaskRequest{ProjectID: &live.ID, Kind: model.TaskKindDeploy})
+	setStatus(t, s, b.ID, model.TaskStatusDone)
+	b, _ = s.GetTask(b.ID)
+	f, joined = follow(b)
+	if len(joined) != 1 || f.ProjectID == nil || *f.ProjectID != live.ID {
+		t.Fatalf("want the follow-up in Live, got %+v %+v", f, joined)
+	}
+	if got := checkFinalTask(t, s, live.ID, b.ID, open.ID, f.ID); got.ID != final.ID {
+		t.Fatalf("want the existing deploy task %d, got %d", final.ID, got.ID)
 	}
 }

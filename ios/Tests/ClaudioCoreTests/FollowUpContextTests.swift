@@ -104,11 +104,11 @@ import ClaudioCore
     #expect(!FollowUpContext.offersFollowUp(for: cancelled))
 }
 
-@Test func dependencyEdgeIsNeededUnlessTheOriginalIsDone() {
-    for status in ["draft", "queued", "on_hold", "running", "completing", "needs_review"] {
+@Test func dependencyEdgeIsNeededForEveryStatusOfferingAFollowUp() {
+    for status in ["draft", "queued", "on_hold", "running", "completing", "needs_review", "done"] {
         #expect(FollowUpContext.needsDependencyEdge(originalStatus: status), "status \(status)")
     }
-    #expect(!FollowUpContext.needsDependencyEdge(originalStatus: "done"))
+    #expect(!FollowUpContext.needsDependencyEdge(originalStatus: "cancelled"))
 }
 
 @Test func dependencyEdgeWaitsOnTheOriginalWithAReason() {
@@ -117,8 +117,23 @@ import ClaudioCore
     #expect(FollowUpContext.dependencyEdge(for: running)
         == FollowUpEdge(depKind: "task", depId: 57, reason: "Follow-up to task #57"))
     let done = ClaudioTask(id: 58, app: "claudio", title: "t", prompt: "p", status: "done")
-    #expect(FollowUpContext.dependencyEdge(for: done) == nil)
-    #expect(FollowUpContext.edgeFailedNotice(originalID: 57).contains("#57"))
+    #expect(FollowUpContext.dependencyEdge(for: done)
+        == FollowUpEdge(depKind: "task", depId: 58, reason: "Follow-up to task #58"))
+    let cancelled = ClaudioTask(id: 59, app: "claudio", title: "t", prompt: "p", status: "cancelled")
+    #expect(FollowUpContext.dependencyEdge(for: cancelled) == nil)
+    #expect(FollowUpContext.edgeFailedNotice(originalID: 57)
+        == "Follow-up created, but it could not be linked to task #57.")
+}
+
+@Test func followUpEdgeIsRecognisedByItsReason() {
+    let mine = GraphEdge(fromKind: "task", fromId: 7, toKind: "task", toId: 9, source: "user",
+                         reason: "Follow-up to task #7")
+    #expect(FollowUpContext.isFollowUpEdge(mine))
+    var other = mine
+    other.reason = "Follow-up to task #8"
+    #expect(!FollowUpContext.isFollowUpEdge(other))
+    other.reason = nil
+    #expect(!FollowUpContext.isFollowUpEdge(other))
 }
 
 @Test func composeForANotDoneTaskShowsStatusAndSummaryNotAvailable() {
