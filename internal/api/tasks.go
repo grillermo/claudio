@@ -479,3 +479,22 @@ func (s *Server) releaseExpiredHolds() error {
 	}
 	return err
 }
+
+// listTransitions serves GET /api/tasks/{id}/transitions: the task's status history, oldest
+// first. For debugging; nothing in the app calls it.
+func (s *Server) listTransitions(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, 400, "bad id")
+		return
+	}
+	out, err := s.Store.ListTransitions(id)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeErr(w, 404, err.Error())
+	case err != nil:
+		writeErr(w, 500, err.Error())
+	default:
+		writeJSON(w, 200, out)
+	}
+}
