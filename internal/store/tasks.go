@@ -82,6 +82,9 @@ func (s *Store) migrateTasks() error {
 	if _, err := s.db.Exec(projectSchema); err != nil {
 		return fmt.Errorf("project schema: %w", err)
 	}
+	if _, err := s.db.Exec(transitionSchema); err != nil {
+		return fmt.Errorf("transition schema: %w", err)
+	}
 	cols, err := s.columns("questions")
 	if err != nil {
 		return err
@@ -531,6 +534,9 @@ func (s *Store) DeleteTask(id int64) (model.Task, error) {
 		return model.Task{}, err
 	}
 	if _, err := tx.Exec(`UPDATE questions SET task_id=NULL WHERE task_id=?`, id); err != nil {
+		return model.Task{}, err
+	}
+	if _, err := tx.Exec(`DELETE FROM task_transitions WHERE task_id=?`, id); err != nil {
 		return model.Task{}, err
 	}
 	if _, err := tx.Exec(`DELETE FROM tasks WHERE id=?`, id); err != nil {

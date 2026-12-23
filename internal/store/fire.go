@@ -126,7 +126,10 @@ func (h *fireHooks) SetStatus(_ context.Context, from, to lifecycle.Status) erro
 		h.conflict = true
 		return ErrConflict
 	}
-	return nil
+	// The history row commits with the status change; a later hook error rolls both back.
+	_, err = h.tx.db.Exec(`INSERT INTO task_transitions(task_id, "trigger", from_status, to_status, actor, detail, created_at)
+		VALUES(?,?,?,?,?,?,?)`, h.before.ID, string(h.trigger), string(from), string(to), h.opts.Actor, h.opts.Args.Error, h.tx.Now().UnixMilli())
+	return err
 }
 
 // OnHold records the lease. Entering the hold also remembers the status to go back to; a
