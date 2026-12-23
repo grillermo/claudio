@@ -59,7 +59,7 @@
       return;
     }
     const t = e.target;
-    if ((t && /^(TEXTAREA|INPUT|SELECT)$/.test(t.tagName)) || e.metaKey || e.ctrlKey || e.altKey) return;
+    if ((t && (/^(TEXTAREA|INPUT|SELECT)$/.test(t.tagName) || (t.closest && t.closest('[role="menu"]')))) || e.metaKey || e.ctrlKey || e.altKey) return;
     switch (e.key) {
       case 'c': RV.actOnSelection('comment'); break;
       case 'd': RV.actOnSelection('deletion'); break;

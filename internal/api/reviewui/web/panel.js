@@ -119,8 +119,12 @@
   };
 
   // --- decision footer: built once so the note survives re-renders ---
+  // One bar: a Note toggle and a Decide button that opens a Mantine menu of the decisions
+  // (frontend/src/DecisionMenu.jsx, window.RVReact). Tapping a decision sends it right away.
   const noteKey = () => 'rv-note-' + (RV.state.review ? RV.state.review.id : '');
-  let rejectArmedUntil = 0;
+  let rejectArmed = false; // the first tap on Reject arms it for 4 s; the second one sends it
+  let rejectTimer = 0;
+  let busy = false;
 
   function setFooterHeight() {
     const box = $('#decide');
@@ -141,38 +145,46 @@
     ['rejected', 'Reject'],
   ];
 
-  function disarmReject() {
-    rejectArmedUntil = 0;
-    const b = $('#decide-submit');
-    if (b) b.textContent = 'Submit';
+  function renderMenu() {
+    const host = $('#decide-menu');
+    if (!host || !window.RVReact) return;
+    window.RVReact.renderDecisionMenu(host, {
+      decisions: DECISIONS, armed: rejectArmed, busy,
+      onDecide: (decision) => { RV.decide(decision); },
+      onClose: disarmReject,
+    });
   }
 
-  // One bar: Note, a decision picker and Submit. Picking only selects a decision; Submit sends it.
+  function armReject() {
+    rejectArmed = true;
+    clearTimeout(rejectTimer);
+    rejectTimer = setTimeout(disarmReject, 4000);
+    renderMenu();
+  }
+
+  function disarmReject() {
+    clearTimeout(rejectTimer);
+    if (!rejectArmed) return;
+    rejectArmed = false;
+    renderMenu();
+  }
+
   RV.buildDecide = function () {
     const ta = el('textarea', { id: 'note', rows: '3', maxlength: '30000', placeholder: 'General note (sent with your decision)', hidden: true });
     ta.addEventListener('input', () => {
       try { localStorage.setItem(noteKey(), ta.value); } catch (e) { /* private mode: the note is just not kept */ }
     });
-    const pick = el('select', { id: 'decision', class: 'btn pick', 'aria-label': 'Decision' },
-      el('option', { value: '', text: 'Decision…', disabled: true, selected: true }),
-      DECISIONS.map(([value, label]) => el('option', { value, text: label })));
-    const submit = el('button', { type: 'button', id: 'decide-submit', class: 'btn primary submit', text: 'Submit' });
-    pick.addEventListener('change', () => {
-      disarmReject();
-      submit.classList.toggle('bad', pick.value === 'rejected');
-      submit.classList.toggle('primary', pick.value !== 'rejected');
-    });
-    submit.addEventListener('click', () => {
-      if (!pick.value) { pick.focus(); RV.toast('Choose a decision first.'); return; }
-      RV.decide(pick.value);
-    });
-    $('#decide').replaceChildren(
+    const box = $('#decide');
+    box.replaceChildren(
       ta,
       el('div', { class: 'row' },
         el('button', { type: 'button', class: 'btn note-toggle', text: 'Note', onclick: () => { ta.hidden = !ta.hidden; setFooterHeight(); } }),
-        pick,
-        submit),
+        el('div', { id: 'decide-menu', class: 'menu-host' })),
     );
+    // React draws the Decide button after this returns. Keep --footer-h right whenever the bar
+    // changes size (the button appears, the note opens), so nothing is hidden under it.
+    if (window.ResizeObserver) new ResizeObserver(setFooterHeight).observe(box);
+    renderMenu();
   };
 
   RV.renderDecide = function () {
@@ -188,8 +200,10 @@
     requestAnimationFrame(setFooterHeight);
   };
 
-  function setBusy(busy) {
-    RV.$$('#decide .btn').forEach((b) => { b.disabled = busy; });
+  function setBusy(on) {
+    busy = on;
+    RV.$$('#decide .note-toggle').forEach((b) => { b.disabled = on; });
+    renderMenu();
   }
 
   function tellNative(r) {
@@ -200,7 +214,7 @@
   }
 
   RV.decide = async function (decision) {
-    if (!RV.isOpen()) return;
+    if (!RV.isOpen() || busy) return;
     const r = RV.state.review;
     const note = $('#note').value.trim();
     const n = RV.state.annotations.length;
@@ -209,16 +223,10 @@
       RV.toast(decision === 'changes_requested' ? 'Add a note, or select text to comment on, first.' : 'Add a note first.');
       return;
     }
-    if (decision === 'rejected') { // two taps, because alert/confirm do nothing inside a bare WKWebView
-      if (Date.now() > rejectArmedUntil) {
-        const armed = Date.now() + 4000;
-        rejectArmedUntil = armed;
-        $('#decide-submit').textContent = 'Tap again to reject';
-        setTimeout(() => { if (rejectArmedUntil === armed) disarmReject(); }, 4000);
-        return;
-      }
-      disarmReject();
-    }
+    // Reject takes two taps on its menu item, because alert/confirm do nothing inside a bare
+    // WKWebView: the first arms it (the item reads 'Tap again to reject' for 4 s).
+    if (decision === 'rejected' && !rejectArmed) { armReject(); return; }
+    disarmReject();
     setBusy(true);
     const res = await RV.api('POST', `/api/reviews/${r.id}/decision`, { decision, note, source: RV.state.source });
     setBusy(false);
