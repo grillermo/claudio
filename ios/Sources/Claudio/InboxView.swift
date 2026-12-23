@@ -51,7 +51,8 @@ struct InboxView: View {
                     }
                 }
                 // The number of rows in the Inbox's Next list (the app icon badge still
-                // counts open questions and reviews: see InboxStore.badgeCount).
+                // counts open questions and reviews: see InboxStore.badgeCount). Drawn in
+                // blue by UITabBarItem.appearance().badgeColor in ClaudioAppDelegate; hidden at 0.
                 .badge(store.inboxSections.itemCount)
                 Tab("Apps", systemImage: "point.3.connected.trianglepath.dotted", value: AppTab.apps) {
                     NavigationStack(path: $appsPath) {
