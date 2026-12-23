@@ -84,6 +84,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/tasks/{id}", s.getTask)
 	mux.HandleFunc("GET /api/tasks/{id}/transitions", s.listTransitions)
 	mux.HandleFunc("PATCH /api/tasks/{id}", s.updateTask)
+	mux.HandleFunc("POST /api/tasks/{id}/transitions/{trigger}", s.transition)
 	mux.HandleFunc("DELETE /api/tasks/{id}", s.deleteTask)
 	mux.HandleFunc("POST /api/tasks/{id}/dependencies", s.addDependency)
 	mux.HandleFunc("DELETE /api/dependencies/{id}", s.deleteDependency)
