@@ -61,6 +61,12 @@ public enum APIRoutes {
         base.appending(path: "api/tasks")
     }
 
+    /// POST {"actor":"user"}: fires a trigger on a task (the server's state machine decides).
+    /// 200 answers the task; 409 answers a TransitionRefusal.
+    public static func transition(_ base: URL, id: Int64, trigger: String) -> URL {
+        tasks(base).appending(component: String(id)).appending(path: "transitions").appending(component: trigger)
+    }
+
     /// POST (optional {"lease_seconds"}): put a draft or queued task on hold while it is edited,
     /// or refresh the lease of a task already on hold. 409 once the task has started.
     public static func holdTask(_ base: URL, id: Int64) -> URL {
