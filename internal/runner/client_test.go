@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -28,6 +29,17 @@ func TestClientEndpoints(t *testing.T) {
 			json.NewEncoder(w).Encode(model.Task{ID: 3, Status: "running"})
 		case "/api/tasks/3/merged":
 			json.NewEncoder(w).Encode(model.Task{ID: 3, Status: "done"})
+		case "/api/tasks/3/transitions/merged":
+			var body model.TransitionRequest
+			json.NewDecoder(r.Body).Decode(&body)
+			if body.Actor != "runner" {
+				w.WriteHeader(400)
+				return
+			}
+			json.NewEncoder(w).Encode(model.Task{ID: 3, Status: "done"})
+		case "/api/tasks/4/transitions/merged":
+			w.WriteHeader(409)
+			w.Write([]byte(`{"error":"cannot merged a done task","status":"done","permitted":[]}`))
 		case "/api/settings/models":
 			json.NewEncoder(w).Encode(model.ModelSettings{PlanModel: "opus", AgyPlanEffort: "high"})
 		default:
@@ -61,6 +73,13 @@ func TestClientEndpoints(t *testing.T) {
 	merged, err := c.MarkMerged(ctx, 3, model.MergedRequest{OK: true})
 	if err != nil || merged.Status != "done" {
 		t.Fatalf("MarkMerged: %+v %v", merged, err)
+	}
+	fired, err := c.Fire(ctx, 3, "merged", model.TransitionRequest{Actor: "runner"})
+	if err != nil || fired.Status != "done" {
+		t.Fatalf("Fire: %+v %v", fired, err)
+	}
+	if _, err := c.Fire(ctx, 4, "merged", model.TransitionRequest{Actor: "runner"}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("Fire on a 409: want ErrConflict, got %v", err)
 	}
 	settings, err := c.ModelSettings(ctx)
 	if err != nil || settings.PlanModel != "opus" || settings.AgyPlanEffort != "high" {

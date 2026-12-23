@@ -111,6 +111,16 @@ func (c *Client) MarkMerged(ctx context.Context, id int64, req model.MergedReque
 	return out, err
 }
 
+// Fire fires one lifecycle trigger on a task (POST /api/tasks/{id}/transitions/{trigger}). A 409
+// (the trigger is not permitted from the task's current status, or another actor won the race)
+// comes back as ErrConflict wrapping the server's message.
+func (c *Client) Fire(ctx context.Context, id int64, trigger string, req model.TransitionRequest) (model.Task, error) {
+	var out model.Task
+	path := fmt.Sprintf("/api/tasks/%d/transitions/%s", id, url.PathEscape(trigger))
+	err := c.doJSON(ctx, http.MethodPost, path, req, &out)
+	return out, err
+}
+
 func (c *Client) doJSON(ctx context.Context, method, path string, body, out any) error {
 	var r io.Reader
 	if body != nil {
