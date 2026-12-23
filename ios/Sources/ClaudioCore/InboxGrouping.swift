@@ -51,6 +51,16 @@ public struct InboxSections: Hashable, Sendable {
         self.drafts = drafts
     }
 
+    /// How many rows the Next list shows, the number on the Inbox tab: each task with open
+    /// questions counts once (however many questions it has), plus each taskless question and
+    /// each needs-review, running and draft task. A task is counted once even if it shows up
+    /// in more than one section (group() already keeps grouped tasks out of the others).
+    public var itemCount: Int {
+        var taskIds = Set(taskGroups.map(\.taskId))
+        for t in needsReview + running + drafts { taskIds.insert(t.id) }
+        return taskIds.count + taskless.count
+    }
+
     public var isEmpty: Bool { needsReview.isEmpty && taskGroups.isEmpty && taskless.isEmpty && running.isEmpty && drafts.isEmpty }
 
     /// Groups the open questions by task_id. Answered questions are dropped, so a task with

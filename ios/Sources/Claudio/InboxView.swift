@@ -50,7 +50,9 @@ struct InboxView: View {
                             .toolbar { statusToolbar }
                     }
                 }
-                .badge(store.badgeCount)
+                // The number of rows in the Inbox's Next list (the app icon badge still
+                // counts open questions and reviews: see InboxStore.badgeCount).
+                .badge(store.inboxSections.itemCount)
                 Tab("Apps", systemImage: "point.3.connected.trianglepath.dotted", value: AppTab.apps) {
                     NavigationStack(path: $appsPath) {
                         AppsView(onCreated: showCreatedTask)

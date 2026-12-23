@@ -262,3 +262,45 @@ private func task(_ id: Int64, status: String, created: Double, started: Double?
     #expect(RecentlyCompletedTasks.select(from: tied, now: now).map(\.id) == [9, 3])
     #expect(RecentlyCompletedTasks.select(from: tied, now: now, limit: 0).isEmpty)
 }
+
+@Test func itemCountIsZeroForAnEmptyInbox() {
+    let s = InboxSections.group(open: [], tasks: [task(1, status: "done", created: 1)])
+    #expect(s.itemCount == 0)
+}
+
+@Test func itemCountCountsEachSection() {
+    let tasks = [
+        task(1, status: "needs_review", created: 1),
+        task(2, status: "queued", created: 2),
+        task(3, status: "running", created: 3, started: 3),
+        task(4, status: "completing", created: 4, started: 4),
+        task(5, status: "draft", created: 5),
+        task(6, status: "done", created: 6),
+    ]
+    // Task 2 has two open questions: one row. Questions 12 and 13 have no task: two rows.
+    let open = [question(10, task: 2), question(11, task: 2), question(12), question(13)]
+    let s = InboxSections.group(open: open, tasks: tasks)
+    #expect(s.needsReview.count == 1)
+    #expect(s.taskGroups.count == 1)
+    #expect(s.taskless.count == 2)
+    #expect(s.running.count == 2)
+    #expect(s.drafts.count == 1)
+    #expect(s.itemCount == 7)
+    #expect(InboxSections(needsReview: [tasks[0]], taskGroups: [], taskless: []).itemCount == 1)
+    #expect(InboxSections(taskGroups: [], taskless: [question(1)]).itemCount == 1)
+    #expect(InboxSections(taskGroups: [], taskless: [], running: [tasks[2]]).itemCount == 1)
+    #expect(InboxSections(taskGroups: [], taskless: [], drafts: [tasks[4]]).itemCount == 1)
+}
+
+@Test func itemCountCountsARunningTaskWithOpenQuestionsOnce() {
+    let running = task(1, status: "running", created: 1, started: 1)
+    let s = InboxSections.group(open: [question(5, task: 1), question(6, task: 1)], tasks: [running])
+    #expect(s.itemCount == 1)
+    // Even when a task is listed in two sections, it counts once.
+    let both = InboxSections(
+        taskGroups: [InboxTaskGroup(taskId: 1, task: running, questions: [question(5, task: 1)])],
+        taskless: [],
+        running: [running]
+    )
+    #expect(both.itemCount == 1)
+}
