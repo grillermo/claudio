@@ -637,6 +637,7 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 		}
 		t.WaitingForAnswer = t.Status == model.TaskStatusRunning && waiting
 		t.NeedsApproval = t.AwaitsApproval(projectApproved)
+		decorate(&t)
 		out = append(out, t)
 	}
 	return out, rows.Err()
@@ -1019,11 +1020,8 @@ func (s *Store) ListApps() ([]model.AppSummary, error) {
 	}
 	for _, t := range ts {
 		ps := get(t.App)
-		status := t.Status
-		if status == model.TaskStatusOnHold {
-			status = t.PrevStatus // a hold does not change what the task is waiting to become
-		}
-		switch status {
+		// a hold does not change what the task is waiting to become: count the display status
+		switch t.DisplayStatus {
 		case model.TaskStatusDraft:
 			ps.Draft++
 		case model.TaskStatusQueued:
