@@ -82,7 +82,11 @@ func (s *Store) fire(id int64, t lifecycle.Trigger, o FireOpts) (model.Task, err
 		return &RefusedError{Trigger: t, Status: status, Permitted: lifecycle.Permitted(row), Conflict: conflict}
 	}
 	h := &fireHooks{tx: s, before: before, trigger: t, opts: o}
-	sm := lifecycle.New(row, h)
+	var hooks lifecycle.Hooks = h
+	if wrapFireHooks != nil {
+		hooks = wrapFireHooks(h)
+	}
+	sm := lifecycle.New(row, hooks)
 	ctx := context.Background()
 	ok, err := sm.CanFireCtx(ctx, t, o.Args)
 	if err != nil {
@@ -105,6 +109,10 @@ func (s *Store) fire(id int64, t lifecycle.Trigger, o FireOpts) (model.Task, err
 	}
 	return s.GetTask(id)
 }
+
+// wrapFireHooks is a test seam, nil in production: a test sets it to wrap the hooks of every
+// firing, for example to move the row inside an exit action so the compare-and-set loses.
+var wrapFireHooks func(*fireHooks) lifecycle.Hooks
 
 // fireHooks implements lifecycle.Hooks on the Store that inTx handed out (never the pool: the
 // database has one connection, so a second query outside the transaction would deadlock).

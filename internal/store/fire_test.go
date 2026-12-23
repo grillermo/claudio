@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"testing"
@@ -406,5 +407,52 @@ func TestSettleDraftsApprovesAndClearsThePassFlags(t *testing.T) {
 	got, _ := s.GetTask(task.ID)
 	if got.Status != "queued" || got.OrchestratorNeeded || got.OrchestratorError != "" {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// movesRowOnExitHold moves the task to cancelled inside the firing's transaction, after the
+// exit action of on_hold ran and before the compare-and-set, so the compare-and-set loses.
+type movesRowOnExitHold struct{ *fireHooks }
+
+func (m movesRowOnExitHold) OnExitHold(ctx context.Context) error {
+	if err := m.fireHooks.OnExitHold(ctx); err != nil {
+		return err
+	}
+	_, err := m.tx.db.Exec(`UPDATE tasks SET status='cancelled' WHERE id=?`, m.before.ID)
+	return err
+}
+
+func TestFireConflictRefusesAndRollsBack(t *testing.T) {
+	s, _ := newStore(t)
+	task := taskIn(t, s, "queued", "")
+	held, err := s.HoldTask(task.ID, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := history(t, s, task.ID)
+	wrapFireHooks = func(h *fireHooks) lifecycle.Hooks { return movesRowOnExitHold{h} }
+	t.Cleanup(func() { wrapFireHooks = nil })
+
+	_, err = s.Fire(task.ID, lifecycle.Release, FireOpts{})
+	if !errors.Is(err, ErrConflict) || !errors.Is(err, ErrTransitionRefused) {
+		t.Fatalf("err = %v, want ErrConflict and ErrTransitionRefused", err)
+	}
+	var re *RefusedError
+	if !errors.As(err, &re) || !re.Conflict || re.Status != "cancelled" {
+		t.Fatalf("refused = %+v", re)
+	}
+
+	// The transaction rolled back: OnExitHold's clear of prev_status and hold_until, the moved
+	// status and any history row are all gone.
+	after, err := s.GetTask(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Status != "on_hold" || after.PrevStatus != "queued" || after.HoldUntil == nil ||
+		held.HoldUntil == nil || !after.HoldUntil.Equal(*held.HoldUntil) {
+		t.Fatalf("after = %+v, held = %+v", after, held)
+	}
+	if got := history(t, s, task.ID); len(got) != len(before) || len(got) != 1 || got[0] != before[0] {
+		t.Fatalf("history = %+v, want %+v", got, before)
 	}
 }
