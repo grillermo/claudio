@@ -1,11 +1,17 @@
 # State machine libraries for task statuses: alternatives
 
-Status: proposal for review. Written 2026-12-22. Nothing in the code has changed yet.
+Status: proposal for review, version 2. Written 2026-12-22. Nothing in the code has changed yet.
 
 Goal: replace the task status rules that are spread across the store, the runner and the iOS app
 with one formal state machine. It should enforce and validate every transition, and its own
 features should handle the "jumps" (hold and release, retry merge, mark resolved). This document
 lists the lifecycle as it is today, compares the open source libraries, and recommends one.
+
+**Design rule for this refactor: all business logic lives on the server; the iOS app stays as
+dumb as reasonable.** The server owns the status table, the guards, which actions a task offers,
+how a held task is displayed and whether it needs approval. The app renders what the server
+sends and calls the endpoint behind the button the user tapped. When it is unclear which side a
+rule belongs to, it goes on the server.
 
 Every library fact below was read on 2026-12-22 from the library's GitHub repository (API
 metadata, README and source files). Star counts are from that day.
@@ -83,10 +89,14 @@ Effects tied to transitions today (they would become entry/exit actions):
   POST `/complete`.
 - `TaskHold.canHold` (draft, queued, on_hold) and `effectiveStatus` (prev_status of a held task,
   `draft` when empty) duplicate the server's hold rules.
-- `TaskStatusText` only formats labels. `TaskApproval.isNeeded` mirrors `Task.AwaitsApproval`.
+- `TaskStatusText` only formats labels. `TaskApproval.isNeeded` trusts the server's
+  `needs_approval` but falls back to its own copy of `Task.AwaitsApproval` when the field is absent.
+- `effectiveStatus` is also used to group tasks: `AppGraph.draftTaskIDs` (GraphModels) and
+  `NextDraftTasks.select` (InboxGrouping) each decide on their own that a held draft counts as a
+  draft.
 
 So the iOS app and the server each hold a copy of the rules, and the server's PATCH accepts more
-than the app offers.
+than the app offers. Under the design rule above, every item in this list moves to the server.
 
 ### Diagram (today)
 
@@ -126,7 +136,7 @@ Not drawn: the PATCH escape hatch (row 24), which allows any of five targets fro
 3. `CompleteTask` answers 200 when nothing changed, so a caller can't tell a rejected
    transition from a successful one.
 4. The rules are copied in Go SQL strings, Go switches and Swift switches, with no single table
-   to read, test or draw.
+   to read, test or draw. The Swift copies can drift from the server and need an app deploy to fix.
 
 ---
 
@@ -142,8 +152,8 @@ Ordered by weight for this codebase:
 3. **Guards** with access to the task (e.g. "draft in an approved project", "deploy task with no
    sibling deploy").
 4. **Dynamic destination** for release (`on_hold → prev_status`) and merge results.
-5. **Introspection**: list the permitted triggers for a status, so the server can tell the app
-   which buttons to show.
+5. **Introspection**: list the permitted triggers for a task, guards applied, so the server can
+   tell the app exactly which buttons to show and the app never computes it.
 6. **Entry/exit actions** for `completed_at`, deploy re-wiring, orchestrator queuing and pushes.
 7. **Visualization** (Mermaid preferred, since docs render it; Graphviz DOT acceptable).
 8. **Forcing a state** for repair and migration (an explicit admin path, not the normal flow).
@@ -235,8 +245,9 @@ recommendation.
 
 ## 4. Swift options
 
-The iOS app does not own task state: it reads tasks from the server and calls endpoints. It needs
-to know which buttons to offer, not to run transitions.
+The iOS app does not own task state: it reads tasks from the server and calls endpoints. Under the
+design rule it should not even decide which buttons to offer: the server tells it. So it needs no
+state machine at all, and this section only confirms that no Swift library would change that.
 
 | | Tinder/StateMachine | ReactKit/SwiftState | DenTelezhkin/Transporter | albertodebortoli/Stateful | square/workflow-swift |
 |---|---|---|---|---|---|
@@ -249,16 +260,18 @@ to know which buttons to offer, not to run transitions.
 The ReactiveCocoa/Rx-based options (inamiy/RxAutomaton, ReactiveAutomaton, Harvest) are archived.
 
 None is a good fit: the maintained ones (Stateful, workflow-swift) solve a different problem, and
-the best known one (Tinder) has had no release since 2021. Recommendation for iOS: **no library**.
-The server sends the allowed actions; the app keeps its current `actions(for:)` switch only as a
-fallback for older servers.
+the best known one (Tinder) has had no release since 2021. Recommendation for iOS: **no library,
+and no status rules either**. The server sends the allowed actions; the app's `actions(for:)`
+switch and the other Swift rule copies are deleted, not kept as a fallback (a fallback is a second
+copy of the rules, which is what this refactor removes). See step 6 below.
 
 ---
 
 ## 5. Recommendation
 
 **Use `qmuntal/stateless` on the server**, with external storage over the `tasks` row, and make
-the server the only owner of the transition table. iOS gets the table from the server.
+the server the only owner of the transition table. iOS gets only the result: per task, the
+actions it may offer and the status to display.
 
 Why stateless over looplab: our state lives in SQLite and our writes are compare-and-set
 updates. Stateless is designed for external storage, and it has the two features our lifecycle
@@ -325,11 +338,33 @@ second choice; the migration shape below works with it too, with `release_to_dra
    - Repair: a `force` path for an admin CLI command that writes a status directly and logs it,
      outside the machine, never reachable from the app.
 
-6. **iOS in sync.** Each task in API responses gets `allowed_triggers` (from
-   `PermittedTriggers`, with guards applied). `TaskDetails.actions(for:)` maps triggers to buttons
-   and falls back to today's switch when the field is missing (older server). `TaskHold.canHold`
-   becomes "`hold` is allowed". Optionally a `GET /api/task-lifecycle` returns the full table
-   (statuses, triggers, labels) for the graph legend and docs.
+6. **iOS becomes a renderer.** The server computes everything the app shows, in each task of
+   every API response:
+
+   - `actions`: an ordered list of `{trigger, label, style}` (style is `default` or
+     `destructive`), built from `PermittedTriggers` with guards applied. The server decides the
+     labels ("Approve", "Move to Draft", "Retry Merge", …) and the order.
+   - `display_status`: what a list shows, so a held draft reads as `draft` (today's
+     `effectiveStatus`, including the empty-`prev_status` fallback, moves to Go).
+   - `needs_approval`: always sent, true or false (today it is left out when false).
+   - `holdable`: true when `hold` is permitted.
+
+   The app then:
+
+   - draws one button per entry in `actions` and, on tap, calls
+     `POST /api/tasks/{id}/transitions/{trigger}` with the trigger string it was given. It has no
+     trigger→endpoint map and no per-status switch.
+   - takes the hold when `holdable` is true and keeps refreshing it on its timer; when to hold is a
+     server answer, the timer is just mechanics.
+   - groups and filters by `display_status` and `needs_approval` (`draftTaskIDs`,
+     `NextDraftTasks`, the approval tag) instead of reading `status` and `prev_status`.
+   - on a 409, shows the server's message and reloads the task; no retries, no optimistic
+     status change.
+
+   Deleted from `ClaudioCore`: `TaskDetails.actions(for:)`, `TaskHold.canHold` and
+   `effectiveStatus`, and `TaskApproval.isNeeded`'s fallback. `TaskStatusText` keeps formatting
+   labels only. There is no `GET /api/task-lifecycle` for the app: it never needs the table.
+   The only Swift tests left are decoding and "renders what it is given".
 
 7. **Tests and docs.** A table-driven test that fires every trigger from every status and checks
    allowed or refused; a test that the Mermaid diagram in the docs matches `ToGraph()`'s edges;
@@ -337,8 +372,9 @@ second choice; the migration shape below works with it too, with `release_to_dra
 
 Touches: `internal/model` (types), new `internal/lifecycle`, `internal/store` (`tasks.go`,
 `hold.go`, `projects.go`, `review_decide.go`), `internal/api` (`tasks.go`, `notify.go`),
-`internal/runner` (`runner.go`, `reaper.go`, `client.go`), `ios/Sources/ClaudioCore`
-(`TaskDetails.swift`, `TaskHold.swift`, `GraphModels.swift`) and `TaskDetailsView.swift`.
+`internal/runner` (`runner.go`, `reaper.go`, `client.go`), and on iOS, mostly deletions:
+`ios/Sources/ClaudioCore` (`TaskDetails.swift`, `TaskHold.swift`, `GraphModels.swift`,
+`InboxGrouping.swift`, `APIRoutes.swift`), `TaskDetailsView.swift` and `InboxView.swift`.
 
 ### Risks
 
@@ -354,8 +390,14 @@ Touches: `internal/model` (types), new `internal/lifecycle`, `internal/store` (`
   done from one immutable config to avoid drift; measure if the runner's polling path gets hot.
 - **Old data.** Rows already in odd states (e.g. `on_hold` with an empty `prev_status`, handled
   today by falling back to `draft`) must stay readable; the dynamic release keeps that fallback.
-- **iOS versions.** Old app builds keep sending PATCH `status`; the PATCH-to-trigger mapping must
-  stay until they are gone.
+- **iOS versions.** Ship the server first: it adds the new fields and the transitions endpoint while
+  PATCH `status` keeps working through the mapping, so the installed app keeps working. Then ship
+  the app, which relies on the new fields only. The app has no fallback for an older server; with
+  one server and one phone that we deploy ourselves, a short-lived fallback is not worth a second
+  copy of the rules. The PATCH mapping can go once the new build is installed.
+- **Logic creeping back into the app.** A new button or filter is tempting to write as a Swift
+  `switch` on `status`. Rule for reviews: the app may compare `status` only to pick an icon or
+  colour; anything that decides what the user may do comes from the server.
 
 ---
 
@@ -371,5 +413,7 @@ Touches: `internal/model` (types), new `internal/lifecycle`, `internal/store` (`
    when)? Entry actions make that easy, and it would help debugging the reaper and merges.
 5. Do you want a forced-jump command for repairs (e.g. `claudio task force 123 queued`), and
    should it be CLI-only?
-6. Should `needs_review` distinguish its causes (merge failed vs. session lost vs. launch failed)
+6. Is a server-side `label` per action acceptable, or should the app keep its own wording for
+   each trigger? The proposal puts labels on the server, so a new trigger needs no app release.
+7. Should `needs_review` distinguish its causes (merge failed vs. session lost vs. launch failed)
    as separate statuses, or keep one status and carry the cause in `error`?
