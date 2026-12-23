@@ -218,16 +218,12 @@ struct InboxSegmentsView: View {
             .pickerStyle(.segmented)
             .padding(.horizontal)
             .padding(.vertical, 8)
-            Group {
-                switch segment {
-                case .next:
-                    OpenInboxList(sections: store.inboxSections)
-                case .answered:
-                    AnsweredInboxList()
-                }
+            switch segment {
+            case .next:
+                OpenInboxList(sections: store.inboxSections)
+            case .answered:
+                AnsweredInboxList()
             }
-            // On the lists only, so the screens pushed from them keep their full height.
-            .newTaskButton(onCreated: onCreated)
         }
         .navigationDestination(for: InboxRoute.self) { route in
             switch route {
