@@ -59,7 +59,7 @@ textarea { font: inherit; width: 100%; color: var(--fg); background: var(--bg); 
 }
 
 /* document blocks */
-.blk { position: relative; padding-left: 28px; margin: 0; }
+.blk { position: relative; margin: 0; }
 .blk-body { -webkit-touch-callout: default; }
 .blk-body > :first-child { margin-top: 0.4em; }
 .blk-body > :last-child { margin-bottom: 0.4em; }
@@ -69,15 +69,6 @@ textarea { font: inherit; width: 100%; color: var(--fg); background: var(--bg); 
 .blk-body th, .blk-body td { border: 1px solid var(--line); padding: 4px 8px; }
 .blk-body blockquote { margin: 0; padding-left: 12px; border-left: 3px solid var(--line); color: var(--muted); }
 .blk-body img { max-width: 100%; }
-.gutter {
-  position: absolute; left: 0; top: 4px; width: 26px; height: 26px; padding: 0; line-height: 24px;
-  border: 0; border-radius: 6px; background: none; color: var(--muted); opacity: 0.35; cursor: pointer;
-}
-.gutter:hover, .gutter:focus-visible { opacity: 1; background: var(--panel); }
-.gutter-more { top: 32px; }
-@media (pointer: coarse) { .gutter { width: 34px; height: 34px; line-height: 32px; opacity: 0.5; } .gutter-more { top: 40px; } .blk { padding-left: 38px; } }
-.menu { position: absolute; left: 30px; top: 30px; z-index: 5; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.18); padding: 4px; }
-.menu button { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 10px 14px; border-radius: 6px; color: var(--bad); }
 
 /* highlights */
 mark.hl { color: inherit; border-radius: 2px; }
@@ -88,7 +79,7 @@ mark.hl.pulse { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* selection action bar: docked above the footer on touch screens, floating near the selection with a mouse */
 #bar { position: fixed; z-index: 20; display: flex; gap: 6px; padding: 6px; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 6px 24px rgba(0,0,0,.25); }
 #bar button { border: 0; border-radius: 8px; padding: 10px 16px; background: var(--panel); min-width: 84px; }
-#bar button[data-act="deletion"] { color: var(--bad); }
+#bar button[data-act="deletion"], #bar button[data-act="section"] { color: var(--bad); }
 #bar.dock { left: 50%; transform: translateX(-50%); bottom: calc(var(--footer-h) + 10px + env(safe-area-inset-bottom)); top: auto; }
 #bar.dock button { padding: 14px 22px; font-size: 17px; }
 #bar.float { bottom: auto; }

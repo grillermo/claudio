@@ -5,6 +5,7 @@
   const { el, $ } = RV;
   const coarse = window.matchMedia('(pointer: coarse)');
   let pending = null;     // last good anchor: tapping the bar can collapse the live selection first
+  let section = null;     // [first, last] block of the selected heading's section, or null
   let barPressed = false; // true while a finger or the mouse is on the bar
   let timer = 0;
 
@@ -48,12 +49,13 @@
     if (si === ei && so >= eo) return null;
     const anchor = RV.makeAnchor(si, so, ei, eo);
     if (!anchor.quote.trim()) return null;
-    return { anchor, range };
+    return { anchor, range, section: RV.anchor.selectionSection(RV.state.blocks, si, ei) };
   }
 
   function showBar(range) {
     const bar = $('#bar');
     bar.hidden = false;
+    $('#bar [data-act="section"]').hidden = !section;
     if (coarse.matches) {
       bar.className = 'dock';
       bar.style.top = '';
@@ -70,6 +72,7 @@
 
   function clearPending() {
     pending = null;
+    section = null;
     barPressed = false;
     hideBar();
   }
@@ -81,6 +84,7 @@
       const s = selectionAnchor();
       if (s) {
         pending = s.anchor;
+        section = s.section;
         showBar(s.range);
       } else if (!barPressed) {
         clearPending();
@@ -90,7 +94,9 @@
 
   RV.actOnSelection = function (kind) {
     if (!pending || !RV.isOpen()) return;
-    const anchor = pending;
+    // "Delete section" marks the whole section under the selected heading, not just the selection.
+    const anchor = kind === 'section' && section ? RV.makeAnchor(section[0], -1, section[1], -1) : pending;
+    if (kind === 'section') kind = 'deletion';
     clearPending();
     const sel = window.getSelection();
     if (sel) sel.removeAllRanges();
@@ -161,27 +167,7 @@
     }
   };
 
-  RV.commentOnBlock = function (i) {
-    RV.compose({ kind: 'comment', anchor: RV.makeAnchor(i, -1, i, -1) });
-  };
-
-  RV.sectionMenu = function (i, button) {
-    RV.closeTransient();
-    const range = RV.anchor.sectionRange(RV.state.blocks, i);
-    if (!range) return;
-    const menu = el('div', { class: 'menu' },
-      el('button', {
-        type: 'button', text: 'Delete section',
-        onclick: () => {
-          menu.remove();
-          RV.compose({ kind: 'deletion', anchor: RV.makeAnchor(range[0], -1, range[1], -1) });
-        },
-      }));
-    button.parentElement.append(menu);
-  };
-
   RV.closeTransient = function () {
-    RV.$$('.menu').forEach((m) => m.remove());
     const box = $('#composer');
     if (!box.hidden) keepEditor(null);
     box.hidden = true;
@@ -230,8 +216,5 @@
   bar.addEventListener('click', (e) => {
     const b = e.target.closest('button[data-act]');
     if (b) RV.actOnSelection(b.dataset.act);
-  });
-  document.addEventListener('click', (e) => {
-    if (!e.target.closest('.menu') && !e.target.closest('.gutter-more')) RV.$$('.menu').forEach((m) => m.remove());
   });
 })();

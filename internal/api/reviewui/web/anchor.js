@@ -53,13 +53,19 @@
     return [i, end];
   }
 
+  // The section a selection from block si to block ei can delete as a whole: the heading's
+  // section when the selection stays inside one heading block, else null.
+  function selectionSection(blocks, si, ei) {
+    return si === ei ? sectionRange(blocks, si) : null;
+  }
+
   // One line of at most n characters, for the drawer and the composer.
   function clip(s, n) {
     const one = String(s).replace(/\s+/g, ' ').trim();
     return one.length > n ? one.slice(0, n) + '…' : one;
   }
 
-  const api = { blockNumber, buildAnchor, sectionRange, clip };
+  const api = { blockNumber, buildAnchor, sectionRange, selectionSection, clip };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.RVAnchor = api;
 })();
