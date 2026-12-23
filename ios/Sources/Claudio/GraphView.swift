@@ -12,6 +12,9 @@ struct GraphView: View {
     /// Gets a follow-up task created from the task details sheet, once that sheet has closed.
     var onCreated: (ClaudioTask) -> Void = { _ in }
 
+    /// Column by default; the branching (dagre) graph is a toolbar choice, kept across launches.
+    @AppStorage(GraphLayoutMode.userDefaultsKey) private var layoutMode: GraphLayoutMode = .defaultMode
+    /// Only used by the branching layout.
     @State private var direction: GraphDirection = .topBottom
     /// Off by default: the graph shows only tasks that are not done.
     @State private var showDoneTasks = false
@@ -89,12 +92,23 @@ struct GraphView: View {
         #endif
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                Button {
-                    direction = direction == .topBottom ? .leftRight : .topBottom
+                Menu {
+                    Picker("Layout", selection: $layoutMode) {
+                        Label("Column", systemImage: "list.bullet.rectangle").tag(GraphLayoutMode.column)
+                        Label("Graph", systemImage: "point.3.connected.trianglepath.dotted").tag(GraphLayoutMode.branching)
+                    }
+                    if layoutMode == .branching {
+                        Picker("Direction", selection: $direction) {
+                            Label("Top-Bottom", systemImage: "arrow.down.square").tag(GraphDirection.topBottom)
+                            Label("Left-Right", systemImage: "arrow.right.square").tag(GraphDirection.leftRight)
+                        }
+                    }
                 } label: {
                     Label(
-                        direction == .topBottom ? "Switch to Left-Right" : "Switch to Top-Bottom",
-                        systemImage: direction == .topBottom ? "arrow.down.square" : "arrow.right.square"
+                        "Layout: \(layoutMode.title)",
+                        systemImage: layoutMode == .column
+                            ? "list.bullet.rectangle"
+                            : "point.3.connected.trianglepath.dotted"
                     )
                 }
 
@@ -123,6 +137,9 @@ struct GraphView: View {
             recomputeLayout()
         }
         .onChange(of: direction) {
+            recomputeLayout()
+        }
+        .onChange(of: layoutMode) {
             recomputeLayout()
         }
         .onChange(of: showDoneTasks) {
@@ -340,7 +357,7 @@ struct GraphView: View {
     }
 
     private func recomputeLayout() {
-        cachedLayout = (try? GraphLayout.compute(for: visibleGraph, direction: direction))
+        cachedLayout = (try? GraphLayout.compute(for: visibleGraph, mode: layoutMode, direction: direction))
             ?? GraphLayout(size: GraphSize(width: 0, height: 0), nodes: [], edges: [])
     }
 
