@@ -282,3 +282,36 @@ func BenchmarkSearchScoring(b *testing.B) {
 		}
 	}
 }
+
+// SearchTasks ranks tasks of the given statuses with the same scoring as the done search.
+func TestSearchTasksByStatus(t *testing.T) {
+	s, now := newStore(t)
+	done := searchTask(t, s, now, now.Add(time.Hour), model.CreateTaskRequest{Title: "Search box"})
+	draft, err := s.CreateTask(model.CreateTaskRequest{App: "claudio", Title: "Search draft", Prompt: "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := func(statuses []string) []int64 {
+		t.Helper()
+		page, err := s.SearchTasks("search", statuses, 10, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []int64
+		for _, task := range page.Tasks {
+			out = append(out, task.ID)
+		}
+		return out
+	}
+	if got := ids(model.ActiveTaskStatuses); fmt.Sprint(got) != fmt.Sprint([]int64{draft.ID}) {
+		t.Fatalf("active: want [%d], got %v", draft.ID, got)
+	}
+	// Equal scores: the done task (completed_at set) comes before the unfinished draft.
+	all := append([]string{model.TaskStatusDone}, model.ActiveTaskStatuses...)
+	if got := ids(all); fmt.Sprint(got) != fmt.Sprint([]int64{done.ID, draft.ID}) {
+		t.Fatalf("all: want [%d %d], got %v", done.ID, draft.ID, got)
+	}
+	if _, err := s.SearchTasks("search", nil, 10, nil); err == nil {
+		t.Fatal("want an error for no statuses")
+	}
+}

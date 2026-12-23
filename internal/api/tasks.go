@@ -58,14 +58,35 @@ func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, ts)
 }
 
+// searchStatuses maps the status of a search (GET /api/tasks?q=...) to the statuses it
+// covers: done (the Completed tab), active (every status but done and cancelled) or all
+// (both). ok is false for any other status.
+func searchStatuses(status string) (statuses []string, ok bool) {
+	switch status {
+	case model.TaskStatusDone:
+		return []string{model.TaskStatusDone}, true
+	case "active":
+		return model.ActiveTaskStatuses, true
+	case "all":
+		return append([]string{model.TaskStatusDone}, model.ActiveTaskStatuses...), true
+	}
+	return nil, false
+}
+
 // listDoneTasksPage serves GET /api/tasks?status=done&limit=N[&before=cursor][&q=query] with a
 // model.TaskPage. Without limit, before and q, listTasks answers the plain list as before.
-// With a non-blank q it is a fuzzy search ranked best first (store.SearchDoneTasks), and
-// before is a model.SearchCursor; a blank q pages newest first with a model.TaskCursor.
+// With a non-blank q it is a fuzzy search ranked best first (store.SearchTasks), and before
+// is a model.SearchCursor; a search may also use status=active or status=all (see
+// searchStatuses). A blank q pages done tasks newest first with a model.TaskCursor.
 func (s *Server) listDoneTasksPage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	if q.Get("status") != model.TaskStatusDone || q.Get("runner_machine") != "" {
-		writeErr(w, 400, "limit, before and q need status=done and no runner_machine")
+	query := strings.TrimSpace(q.Get("q"))
+	statuses, ok := searchStatuses(q.Get("status"))
+	if query == "" {
+		ok = q.Get("status") == model.TaskStatusDone
+	}
+	if !ok || q.Get("runner_machine") != "" {
+		writeErr(w, 400, "limit and before need status=done, q needs status=done, active or all, and neither takes runner_machine")
 		return
 	}
 	limit, err := strconv.Atoi(q.Get("limit"))
@@ -77,7 +98,7 @@ func (s *Server) listDoneTasksPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	limit = min(limit, maxTaskPage)
-	if query := strings.TrimSpace(q.Get("q")); query != "" {
+	if query != "" {
 		var after *model.SearchCursor
 		if b := q.Get("before"); b != "" {
 			c, err := model.ParseSearchCursor(b)
@@ -87,7 +108,7 @@ func (s *Server) listDoneTasksPage(w http.ResponseWriter, r *http.Request) {
 			}
 			after = &c
 		}
-		page, err := s.Store.SearchDoneTasks(query, limit, after)
+		page, err := s.Store.SearchTasks(query, statuses, limit, after)
 		if err != nil {
 			writeErr(w, 500, err.Error())
 			return
@@ -110,6 +131,28 @@ func (s *Server) listDoneTasksPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, page)
+}
+
+// getTask serves GET /api/tasks/{id}: one task, any status.
+func (s *Server) getTask(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, 400, "bad id")
+		return
+	}
+	if err := s.releaseExpiredHolds(); err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	task, err := s.Store.GetTask(id)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeErr(w, 404, err.Error())
+	case err != nil:
+		writeErr(w, 500, err.Error())
+	default:
+		writeJSON(w, 200, task)
+	}
 }
 
 func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
