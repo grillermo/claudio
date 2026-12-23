@@ -52,3 +52,16 @@ public enum CopyOnTap {
         }
     }
 }
+
+extension CopyOnTap {
+    /// How long a tap on text with links waits before copying, so a link opened by the same
+    /// tap (whichever handler fires first) can cancel the copy.
+    public static let linkTapSettleDelay: TimeInterval = 0.3
+
+    /// Whether a tap at `tappedAt` should copy, given when a link was last opened: a link
+    /// opened within twice `linkTapSettleDelay` either side of the tap was that tap, so no copy.
+    public static func shouldCopy(tappedAt: Date, lastLinkOpenedAt: Date?) -> Bool {
+        guard let lastLinkOpenedAt else { return true }
+        return abs(tappedAt.timeIntervalSince(lastLinkOpenedAt)) > linkTapSettleDelay * 2
+    }
+}

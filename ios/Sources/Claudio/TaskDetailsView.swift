@@ -115,9 +115,9 @@ struct TaskDetailsView: View {
             detailsSection(for: task, editable: layout.isEditable && !startedWhileOpen)
             if layout.showsSummary, let summary = task.summary {
                 Section("Summary") {
-                    Text(summary)
+                    MarkdownTextView(source: summary)
                         .textSelection(.enabled)
-                        .copyOnTap(CopyOnTap.text(for: summary, field: .summary, editable: false))
+                        .copyOnTap(CopyOnTap.text(for: summary, field: .summary, editable: false), linkAware: true)
                 }
             }
             if layout.showsRuntime {
@@ -224,10 +224,9 @@ struct TaskDetailsView: View {
                         .copyOnTap(CopyOnTap.text(for: trimmedTitle, field: .title, editable: editable))
                 }
                 if !task.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Text(task.prompt)
-                        .font(.body)
+                    MarkdownTextView(source: task.prompt, font: .body)
                         .textSelection(.enabled)
-                        .copyOnTap(CopyOnTap.text(for: task.prompt, field: .prompt, editable: editable))
+                        .copyOnTap(CopyOnTap.text(for: task.prompt, field: .prompt, editable: editable), linkAware: true)
                 }
             }
         }
