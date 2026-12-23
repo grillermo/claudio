@@ -429,3 +429,43 @@ func TestHandleRunStillReturnsTheLaunchErrorWhenTheTaskWasCancelled(t *testing.T
 		t.Fatal("the launch error must still be returned when launch_failed gets a 409")
 	}
 }
+
+func TestHandleMergeFiresMergeFailedWhenTheMergeFails(t *testing.T) {
+	srv := newStubServer(t, nil, nil)
+	r := &Runner{
+		Client:  NewClient(srv.URL, srv.Client()),
+		Machine: "pc",
+		AppsDir: t.TempDir(), // no repo, so the merge fails
+		active:  map[int64]string{7: "claude-7"},
+	}
+	err := r.handleMerge(context.Background(), model.Task{ID: 7, App: "ghost", Branch: "claudio/task-7", WorktreePath: "/nope"})
+	if err != nil {
+		t.Fatalf("a reported merge failure is not an error: %v", err)
+	}
+	reqs := srv.requests()
+	if len(reqs) != 1 || reqs[0].Path != "/api/tasks/7/transitions/merge_failed" {
+		t.Fatalf("want exactly one merge_failed, got %+v", reqs)
+	}
+	if reqs[0].Body.Actor != "runner" || reqs[0].Body.Error == "" {
+		t.Fatalf("want actor runner and the error text, got %+v", reqs[0].Body)
+	}
+	if r.ActiveSlots() != 0 {
+		t.Fatalf("want the slot freed, got %d", r.ActiveSlots())
+	}
+}
+
+func TestHandleMergeIgnoresAConflict(t *testing.T) {
+	srv := newStubServer(t, map[string]int{"/api/tasks/7/transitions/merge_failed": 409}, nil)
+	r := &Runner{
+		Client:  NewClient(srv.URL, srv.Client()),
+		Machine: "pc",
+		AppsDir: t.TempDir(),
+		active:  map[int64]string{7: "claude-7"},
+	}
+	if err := r.handleMerge(context.Background(), model.Task{ID: 7, App: "ghost"}); err != nil {
+		t.Fatalf("a 409 means the user already moved the task; want nil, got %v", err)
+	}
+	if r.ActiveSlots() != 0 {
+		t.Fatalf("want the slot freed, got %d", r.ActiveSlots())
+	}
+}

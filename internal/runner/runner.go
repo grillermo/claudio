@@ -308,19 +308,17 @@ func (r *Runner) failLaunch(ctx context.Context, id int64, cause error) error {
 }
 
 func (r *Runner) handleMerge(ctx context.Context, task model.Task) error {
+	defer r.freeSlot(task.ID)
 	repoDir := filepath.Join(r.AppsDir, task.App)
-	err := MergeAndCleanup(ctx, repoDir, task.WorktreePath, task.Branch, r.CheckTimeout)
-	if err != nil {
-		_, merr := r.Client.MarkMerged(ctx, task.ID, model.MergedRequest{OK: false, Error: err.Error()})
-		r.freeSlot(task.ID)
-		return merr
+	if err := MergeAndCleanup(ctx, repoDir, task.WorktreePath, task.Branch, r.CheckTimeout); err != nil {
+		_, ferr := r.fireOrMoved(ctx, task.ID, triggerMergeFailed, model.TransitionRequest{Actor: actorRunner, Error: err.Error()})
+		return ferr
 	}
 	if task.TmuxSession != "" {
 		r.tmuxKillSession(ctx, task.TmuxSession)
 	}
-	_, merr := r.Client.MarkMerged(ctx, task.ID, model.MergedRequest{OK: true})
-	r.freeSlot(task.ID)
-	return merr
+	_, ferr := r.fireOrMoved(ctx, task.ID, triggerMerged, model.TransitionRequest{Actor: actorRunner})
+	return ferr
 }
 
 func (r *Runner) freeSlot(taskID int64) {
