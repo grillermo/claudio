@@ -35,40 +35,40 @@ esac
 
 # A working pnpm. The first `pnpm` on PATH is not always one: on the PC, the runner's PATH
 # starts with ~/.local/share/pnpm/bin, a standalone pnpm shim whose target file points back
-# at the shim ("the global target of the pnpm shim points back at the shim"). So every
-# candidate must answer `pnpm --version` before we use it, in this order: the pnpm installed
-# under nvm's Node 24 (the standard setup), any other pnpm on PATH, then corepack's pnpm from
-# Node 24. Never installs or switches Node.
+# at the shim ("the global target of the pnpm shim points back at the shim"), and nvm's
+# Node 24 there has no pnpm of its own. So every candidate must answer `pnpm --version`
+# before we use it, Node 24's first: the pnpm installed under nvm's Node 24 (the standard
+# setup), then corepack's pnpm from Node 24, then any other pnpm on PATH. Never installs or
+# switches Node.
 pnpm_cmd=()
 pnpm_tried=()
-pnpm_works() { "$@" --version >/dev/null 2>&1 </dev/null; }
-pnpm_candidates=()
+try_pnpm() {
+  pnpm_tried+=("$*")
+  if "$@" --version >/dev/null 2>&1 </dev/null; then
+    pnpm_cmd=("$@")
+  fi
+}
 if [ -n "$node24_bin" ] && [ -x "$node24_bin/pnpm" ]; then
-  pnpm_candidates+=("$node24_bin/pnpm")
+  try_pnpm "$node24_bin/pnpm"
 fi
-while IFS= read -r p; do
-  pnpm_candidates+=("$p")
-done < <(type -ap pnpm 2>/dev/null || true)
-for p in ${pnpm_candidates[@]+"${pnpm_candidates[@]}"}; do
-  pnpm_tried+=("$p")
-  if pnpm_works "$p"; then
-    pnpm_cmd=("$p")
-    break
-  fi
-done
 if [ "${#pnpm_cmd[@]}" -eq 0 ] && command -v corepack >/dev/null 2>&1; then
-  pnpm_tried+=("corepack pnpm")
   export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-  if pnpm_works corepack pnpm; then
-    pnpm_cmd=(corepack pnpm)
-  fi
+  try_pnpm corepack pnpm
+fi
+if [ "${#pnpm_cmd[@]}" -eq 0 ]; then
+  while IFS= read -r p; do
+    if [ "$p" = "$node24_bin/pnpm" ]; then continue; fi
+    try_pnpm "$p"
+    if [ "${#pnpm_cmd[@]}" -gt 0 ]; then break; fi
+  done < <(type -ap pnpm 2>/dev/null || true)
 fi
 if [ "${#pnpm_cmd[@]}" -eq 0 ]; then
   echo "build-reviewui: no working pnpm found to build $dist." >&2
   if [ "${#pnpm_tried[@]}" -eq 0 ]; then
-    echo "  No pnpm on PATH, under $node24_bin, or corepack." >&2
+    echo "  No pnpm under nvm's Node 24, no corepack and no pnpm on PATH." >&2
   else
-    echo "  Tried (each failed \`--version\`): ${pnpm_tried[*]}" >&2
+    echo "  Tried, and each failed \`--version\`:" >&2
+    printf '    %s\n' "${pnpm_tried[@]}" >&2
   fi
   echo "  Install pnpm under nvm's Node 24 (npm i -g pnpm@11), or fix the broken shim." >&2
   exit 1
