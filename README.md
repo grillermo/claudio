@@ -82,8 +82,8 @@ flowchart LR
   timestamps, summary, runner machine and tmux session, plus editing, dependencies, Mark Done,
   Delete and *Show in app graph*. A task you are editing is put **on hold**, so the runner
   doesn't start it under you.
-- **Add follow-up task** on a done task, and **Fix this problem** on a task that needs review
-  or failed, each opening a New Task with the context filled in.
+- **Add follow-up task** on any task but a cancelled one (the new task waits for the original
+  to complete), and **Fix this problem** on a task that needs review or failed, each opening a New Task with the context filled in.
 - **Open in VVTerm** jumps into the agent's tmux session from the phone (through a Shortcut).
 - **Voice dictation** everywhere: New Task records as soon as it opens and transcribes live,
   and every free-text field has a mic. Speech-to-text runs on a mema server you point it at.
