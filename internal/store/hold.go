@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"claudio/internal/lifecycle"
 	"claudio/internal/model"
 )
 
@@ -18,48 +19,33 @@ var ErrTaskStarted = errors.New("task has started")
 // heartbeat. A task that has started is refused with ErrTaskStarted. Such a task has no live
 // session to pause, since a draft or queued task was never handed to a runner.
 func (s *Store) HoldTask(id int64, lease time.Duration) (model.Task, error) {
-	if lease <= 0 {
-		lease = model.DefaultHoldLease
-	}
+	var out model.Task
+	err := s.inTx(func(tx *Store) error {
+		var err error
+		out, err = tx.fire(id, lifecycle.Hold, FireOpts{Actor: lifecycle.ActorUser, Args: lifecycle.Args{Lease: lease}})
+		var refused *RefusedError
+		if errors.As(err, &refused) {
+			return fmt.Errorf("%w: task %d is %s; only a draft or queued task can be held", ErrTaskStarted, id, refused.Status)
+		}
+		return err
+	})
+	return out, err
+}
+
+// ReleaseTask ends a hold: the task goes back to its prev_status. A task that is not on hold is
+// returned unchanged (the legacy route keeps this no-op; the new route answers 409).
+func (s *Store) ReleaseTask(id int64) (model.Task, error) {
 	var out model.Task
 	err := s.inTx(func(tx *Store) error {
 		cur, err := tx.GetTask(id)
 		if err != nil {
 			return err
 		}
-		until := tx.Now().Add(lease).UnixMilli()
-		switch cur.Status {
-		case model.TaskStatusOnHold:
-			_, err = tx.db.Exec(`UPDATE tasks SET hold_until=? WHERE id=?`, until, id)
-		case model.TaskStatusDraft, model.TaskStatusQueued:
-			// The status guard keeps a runner's claim, which needs queued, from racing the hold.
-			_, err = tx.db.Exec(`UPDATE tasks SET status='on_hold', prev_status=status, hold_until=?
-				WHERE id=? AND status IN ('draft','queued')`, until, id)
-		default:
-			return fmt.Errorf("%w: task %d is %s; only a draft or queued task can be held", ErrTaskStarted, id, cur.Status)
+		if cur.Status != model.TaskStatusOnHold {
+			out = cur
+			return nil
 		}
-		if err != nil {
-			return err
-		}
-		out, err = tx.GetTask(id)
-		return err
-	})
-	return out, err
-}
-
-// ReleaseTask ends a hold: the task goes back to its prev_status. A task that is not on hold
-// is returned unchanged.
-func (s *Store) ReleaseTask(id int64) (model.Task, error) {
-	var out model.Task
-	err := s.inTx(func(tx *Store) error {
-		if _, err := tx.GetTask(id); err != nil {
-			return err
-		}
-		if err := tx.release(`id=?`, id); err != nil {
-			return err
-		}
-		var err error
-		out, err = tx.GetTask(id)
+		out, err = tx.fire(id, lifecycle.Release, FireOpts{Actor: lifecycle.ActorUser})
 		return err
 	})
 	return out, err
@@ -76,52 +62,19 @@ func (s *Store) ReleaseExpiredHolds() ([]model.Task, error) {
 	}
 	var out []model.Task
 	err := s.inTx(func(tx *Store) error {
-		var err error
-		if out, err = tx.queryTasks(`WHERE t.status='on_hold' AND t.hold_until <= ? ORDER BY t.id ASC`, tx.Now().UnixMilli()); err != nil {
+		held, err := tx.queryTasks(`WHERE t.status='on_hold' AND t.hold_until <= ? ORDER BY t.id ASC`, tx.Now().UnixMilli())
+		if err != nil {
 			return err
 		}
-		for i, t := range out {
-			if err := tx.release(`id=?`, t.ID); err != nil {
+		out = out[:0]
+		for _, t := range held {
+			released, err := tx.fire(t.ID, lifecycle.Release, FireOpts{Actor: lifecycle.ActorSystem})
+			if err != nil {
 				return err
 			}
-			if out[i], err = tx.GetTask(t.ID); err != nil {
-				return err
-			}
+			out = append(out, released)
 		}
 		return nil
 	})
 	return out, err
-}
-
-// release restores prev_status on the held tasks matching where. A released draft that still
-// waits for the orchestrator gets a queued job: the passes during the hold skipped it.
-func (s *Store) release(where string, args ...any) error {
-	rows, err := s.db.Query(`SELECT DISTINCT app FROM tasks WHERE status='on_hold' AND prev_status='draft' AND orchestrator_needed=1 AND `+where, args...)
-	if err != nil {
-		return err
-	}
-	var apps []string
-	for rows.Next() {
-		var app string
-		if err := rows.Scan(&app); err != nil {
-			rows.Close()
-			return err
-		}
-		apps = append(apps, app)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	// An empty prev_status (never written by HoldTask) falls back to draft, which runs nothing.
-	if _, err := s.db.Exec(`UPDATE tasks SET status=COALESCE(NULLIF(prev_status, ''), 'draft'), prev_status='', hold_until=NULL
-		WHERE status='on_hold' AND `+where, args...); err != nil {
-		return err
-	}
-	for _, app := range apps {
-		if err := s.queueForApp(app); err != nil {
-			return err
-		}
-	}
-	return nil
 }

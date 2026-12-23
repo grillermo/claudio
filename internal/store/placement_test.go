@@ -830,7 +830,7 @@ func TestTasksAddedOrCancelledByHandKeepTheFinalTaskWired(t *testing.T) {
 		t.Fatalf("want ErrInvalidTask for a second final task, got %v", err)
 	}
 
-	cancelled, draft, queued := model.TaskStatusCancelled, model.TaskStatusDraft, model.TaskStatusQueued
+	cancelled, queued := model.TaskStatusCancelled, model.TaskStatusQueued
 	update := func(id int64, status *string) {
 		t.Helper()
 		if _, err := s.UpdateTask(id, model.UpdateTaskRequest{Status: status}); err != nil {
@@ -839,11 +839,9 @@ func TestTasksAddedOrCancelledByHandKeepTheFinalTaskWired(t *testing.T) {
 	}
 	update(second.ID, &cancelled)
 	checkFinalTask(t, s, p.ID, first.ID)
-	update(second.ID, &draft)
-	checkFinalTask(t, s, p.ID, first.ID, second.ID)
 
-	// A cancelled task no longer holds the final task back.
-	update(second.ID, &cancelled)
+	// A cancelled task no longer holds the final task back. (A cancelled task cannot be
+	// un-cancelled any more: there is no trigger out of cancelled.)
 	update(final.ID, &queued)
 	if ready, _ := s.NextReadyTask(); ready != nil {
 		t.Fatalf("the final task must wait for task %d, got %+v", first.ID, ready)
@@ -892,6 +890,8 @@ func TestACancelledReplacementRewiresItsProjectWhenNothingJoins(t *testing.T) {
 	checkFinalTask(t, s, p.ID, other.ID)
 }
 
+// Un-cancelling is gone altogether (no trigger leaves cancelled), so the old rule against
+// restoring a second deploy task is now the general refusal.
 func TestACancelledDeployTaskCannotBeRestoredBesideALiveOne(t *testing.T) {
 	s, _ := newStore(t)
 	p := newProject(t, s, "claudio", "Live")
@@ -901,8 +901,8 @@ func TestACancelledDeployTaskCannotBeRestoredBesideALiveOne(t *testing.T) {
 		t.Fatal(err)
 	}
 	addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID, Kind: model.TaskKindDeploy})
-	if _, err := s.UpdateTask(old.ID, model.UpdateTaskRequest{Status: &draft}); !errors.Is(err, ErrInvalidTask) {
-		t.Fatalf("want ErrInvalidTask, got %v", err)
+	if _, err := s.UpdateTask(old.ID, model.UpdateTaskRequest{Status: &draft}); !errors.Is(err, ErrTransitionRefused) {
+		t.Fatalf("want ErrTransitionRefused, got %v", err)
 	}
 	if got, _ := s.GetTask(old.ID); got.Status != model.TaskStatusCancelled {
 		t.Fatalf("status changed: %+v", got)

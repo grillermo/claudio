@@ -325,6 +325,15 @@ func TestTaskLifecycleClaimCompleteMerged(t *testing.T) {
 		t.Fatalf("merged fail: status=%d task=%+v", mFail.StatusCode, failed)
 	}
 
+	// Retry the merge (needs_review -> completing); merged ok is only permitted from completing.
+	retry := post(t, fmt.Sprintf("%s/api/tasks/%d/complete", srv.URL, task.ID), model.CompleteRequest{})
+	var retried model.Task
+	json.NewDecoder(retry.Body).Decode(&retried)
+	retry.Body.Close()
+	if retry.StatusCode != 200 || retried.Status != model.TaskStatusCompleting || retried.Summary != "all green" {
+		t.Fatalf("retry merge: status=%d task=%+v", retry.StatusCode, retried)
+	}
+
 	// Merged (ok=true -> done)
 	mOK := post(t, fmt.Sprintf("%s/api/tasks/%d/merged", srv.URL, task.ID), model.MergedRequest{OK: true})
 	var done model.Task

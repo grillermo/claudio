@@ -65,6 +65,8 @@ func reviewErr(w http.ResponseWriter, err error) {
 		writeErr(w, 409, err.Error())
 	case errors.Is(err, store.ErrInvalidReview):
 		writeErr(w, 422, err.Error())
+	case transitionErrCode(err) != 0: // a decision that approves the task fires approve
+		writeErr(w, transitionErrCode(err), err.Error())
 	default:
 		writeErr(w, 500, err.Error())
 	}

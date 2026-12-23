@@ -30,6 +30,9 @@ func (s *Server) approveProject(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, 404, err.Error())
 		return
+	case transitionErrCode(err) != 0:
+		writeErr(w, transitionErrCode(err), err.Error())
+		return
 	case err != nil:
 		writeErr(w, 500, err.Error())
 		return

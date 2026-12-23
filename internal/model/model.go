@@ -683,6 +683,19 @@ type MergedRequest struct {
 	Error string `json:"error,omitempty"`
 }
 
+// TaskTransition is one row of a task's status history: what fired, from and to which status,
+// who declared it, and the cause (the error text of merge_failed, session_lost, launch_failed).
+type TaskTransition struct {
+	ID         int64     `json:"id"`
+	TaskID     int64     `json:"task_id"`
+	Trigger    string    `json:"trigger"`
+	FromStatus string    `json:"from_status"`
+	ToStatus   string    `json:"to_status"`
+	Actor      string    `json:"actor"`
+	Detail     string    `json:"detail"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
 // SessionKill is a tmux session a runner must kill: its task was deleted while its agent ran.
 type SessionKill struct {
 	ID            int64  `json:"id"`

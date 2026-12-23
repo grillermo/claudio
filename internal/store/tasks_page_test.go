@@ -16,6 +16,8 @@ func doneTask(t *testing.T, s *Store, now *time.Time, at time.Time, title string
 		t.Fatal(err)
 	}
 	*now = at
+	// PATCH done only resolves a task that needs review: draft -> done is refused.
+	setStatus(t, s, task.ID, model.TaskStatusNeedsReview)
 	done := model.TaskStatusDone
 	task, err = s.UpdateTask(task.ID, model.UpdateTaskRequest{Status: &done})
 	if err != nil {

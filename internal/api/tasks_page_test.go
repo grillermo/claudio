@@ -17,14 +17,24 @@ func markDone(t *testing.T, base string, title string) model.Task {
 	var task model.Task
 	json.NewDecoder(r.Body).Decode(&task)
 	r.Body.Close()
-	req, _ := http.NewRequest("PATCH", fmt.Sprintf("%s/api/tasks/%d", base, task.ID), strings.NewReader(`{"status":"done"}`))
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
+	// PATCH done only resolves a task that needs review: approve it, fail its launch, resolve it.
+	do := func(method, path, body string) {
+		t.Helper()
+		req, _ := http.NewRequest(method, fmt.Sprintf("%s/api/tasks/%d%s", base, task.ID, path), strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != 200 {
+			t.Fatalf("%s %s: %d", method, path, resp.StatusCode)
+		}
+		json.NewDecoder(resp.Body).Decode(&task)
 	}
-	json.NewDecoder(resp.Body).Decode(&task)
-	resp.Body.Close()
+	do("PATCH", "", `{"status":"queued"}`)
+	do("POST", "/merged", `{"ok":false,"error":"test"}`)
+	do("PATCH", "", `{"status":"done"}`)
 	return task
 }
 

@@ -123,7 +123,14 @@ func TestSuggestionsPlaceTasksAndReportSkippedEdges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	done := model.TaskStatusDone
+	// PATCH done only resolves a task that needs review: approve, fail the launch, then resolve.
+	queued, done := model.TaskStatusQueued, model.TaskStatusDone
+	if _, err := st.UpdateTask(merged.ID, model.UpdateTaskRequest{Status: &queued}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.MarkMerged(merged.ID, model.MergedRequest{Error: "test"}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := st.UpdateTask(merged.ID, model.UpdateTaskRequest{Status: &done}); err != nil {
 		t.Fatal(err)
 	}

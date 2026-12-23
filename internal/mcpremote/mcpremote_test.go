@@ -134,6 +134,17 @@ func (h *harness) task(t *testing.T, req model.CreateTaskRequest) model.Task {
 
 func (h *harness) setStatus(t *testing.T, id int64, status string) model.Task {
 	t.Helper()
+	if status == model.TaskStatusDone {
+		// PATCH done only resolves a task that needs review: walk a draft there first
+		// (approve, then a failed launch).
+		queued := model.TaskStatusQueued
+		if _, err := h.store.UpdateTask(id, model.UpdateTaskRequest{Status: &queued}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.store.MarkMerged(id, model.MergedRequest{Error: "test"}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	task, err := h.store.UpdateTask(id, model.UpdateTaskRequest{Status: &status})
 	if err != nil {
 		t.Fatal(err)
