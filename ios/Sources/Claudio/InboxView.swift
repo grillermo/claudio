@@ -14,6 +14,8 @@ struct InboxView: View {
     @State private var appsPath: [String] = []
     @State private var updateChecker = UpdateChecker()
     @State private var updateInstaller = UpdateInstaller()
+    /// The three-dot menu's Settings item opens SettingsView in a sheet.
+    @State private var showingSettings = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -39,7 +41,7 @@ struct InboxView: View {
                             onReviewClosed: { openPath = InboxRoute.path(openPath, closingReview: $0) }
                         )
                             .navigationTitle("Inbox")
-                            .toolbar { ConnectionBadge(connected: store.connected) }
+                            .toolbar { statusToolbar }
                     }
                 }
                 .badge(store.badgeCount)
@@ -47,7 +49,7 @@ struct InboxView: View {
                     NavigationStack(path: $completedPath) {
                         CompletedTasksView(onCreated: showCreatedTask, onShowInGraph: showInGraph)
                             .navigationTitle("Completed")
-                            .toolbar { ConnectionBadge(connected: store.connected) }
+                            .toolbar { statusToolbar }
                     }
                 }
                 Tab("Apps", systemImage: "point.3.connected.trianglepath.dotted", value: AppTab.apps) {
@@ -55,10 +57,18 @@ struct InboxView: View {
                         AppsView(onCreated: showCreatedTask)
                     }
                 }
-                Tab("Settings", systemImage: "gear", value: AppTab.settings) {
-                    NavigationStack { SettingsView() }
-                }
             }
+        }
+        .sheet(isPresented: $showingSettings) {
+            NavigationStack {
+                SettingsView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showingSettings = false }
+                        }
+                    }
+            }
+            .environment(store)
         }
         .task {
             await updateChecker.checkIfNeeded()
@@ -92,6 +102,13 @@ struct InboxView: View {
             await openPendingPush()
         }
         #endif
+    }
+
+    /// The plug connection icon and, beside it, the three-dot menu (Settings, room for more).
+    @ViewBuilder
+    private var statusToolbar: some View {
+        ConnectionBadge(connected: store.connected)
+        MoreMenu(onSettings: { showingSettings = true })
     }
 
     /// A task was just created from the New Task sheet: open its app's graph in the Apps tab,
@@ -696,6 +713,19 @@ struct QuestionRow: View {
             if let a = question.answer {
                 Text(AnswerSummary.text(a)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
+        }
+    }
+}
+
+/// The three-dot menu next to the plug icon. Add new items here.
+struct MoreMenu: View {
+    var onSettings: () -> Void
+    var body: some View {
+        Menu {
+            Button("Settings", systemImage: "gear", action: onSettings)
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .accessibilityLabel("More")
         }
     }
 }

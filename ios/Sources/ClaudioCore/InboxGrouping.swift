@@ -190,9 +190,10 @@ public enum CompletedRoute: Hashable, Sendable {
     case taskDetail(Int64)
 }
 
-/// The app's bottom tabs, in the order they are shown.
+/// The app's bottom tabs, in the order they are shown. Settings is not a tab: it opens from
+/// the three-dot menu next to the connection icon.
 public enum AppTab: Hashable, Sendable, CaseIterable {
-    case inbox, completed, apps, settings
+    case inbox, completed, apps
 
     /// The tab a tapped push opens in: questions in the Inbox, task pushes in Completed.
     public static func tab(for route: PushRoute) -> AppTab {
