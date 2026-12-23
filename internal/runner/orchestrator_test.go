@@ -253,6 +253,19 @@ func TestCheckSuggestionsAcceptsPlacementsIntoExistingProjects(t *testing.T) {
 	}
 }
 
+// A very simple project, one task of kind task that ships no code, needs no deploy task.
+func TestCheckSuggestionsAcceptsASingleTaskWithoutDeploy(t *testing.T) {
+	for _, kind := range []string{model.TaskKindTask, ""} {
+		req := model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Title: "Research", Prompt: "answer by ntfy", Kind: kind,
+				Placement: &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "React research", Reason: "a question"}},
+		}}
+		if err := CheckSuggestions(req, checkGraph()); err != nil {
+			t.Fatalf("kind %q: CheckSuggestions: %v", kind, err)
+		}
+	}
+}
+
 func TestCheckSuggestionsRejectsBrokenRules(t *testing.T) {
 	placed := &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "New", Reason: "new"}
 	deploy := model.SuggestedTask{ClientID: "deploy", Title: "Deploy", Prompt: "ship", Kind: model.TaskKindDeploy, Placement: placed}
@@ -288,8 +301,20 @@ func TestCheckSuggestionsRejectsBrokenRules(t *testing.T) {
 			model.SuggestedTask{ClientID: "a", Kind: model.TaskKindTask, Placement: placed},
 			model.SuggestedTask{ClientID: "a", Kind: model.TaskKindTask, Placement: placed})},
 			`client_id "a" is used by two tasks`},
-		{"new project without deploy", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+		{"two tasks without deploy", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Kind: model.TaskKindTask, Placement: placed},
+			{ClientID: "b", Kind: model.TaskKindTask, Placement: placed}}},
+			`new project "New" has 0 deploy tasks, want exactly 1`},
+		{"spec project without deploy", model.SuggestionsRequest{Project: &model.SuggestedProject{Title: "New", SpecPath: "s.md"}, NewTasks: []model.SuggestedTask{
+			{ClientID: "plan-1", Kind: model.TaskKindPlan, PlanPath: "p.md", Placement: placed},
+			{ClientID: "exec-1", Kind: model.TaskKindExecute, PlanPath: "p.md", PlanClientID: "plan-1", Placement: placed}},
+			Edges: []model.SuggestedEdge{{FromKind: "task", FromClientID: "plan-1", ToClientID: "exec-1", Reason: "r"}}},
+			`new project "New" has 0 deploy tasks, want exactly 1`},
+		{"single-task spec project without deploy", model.SuggestionsRequest{Project: &model.SuggestedProject{Title: "New", SpecPath: "s.md"}, NewTasks: []model.SuggestedTask{
 			{ClientID: "a", Kind: model.TaskKindTask, Placement: placed}}},
+			`new project "New" has 0 deploy tasks, want exactly 1`},
+		{"single plan task without deploy", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+			{ClientID: "plan-1", Kind: model.TaskKindPlan, PlanPath: "p.md", Placement: placed}}},
 			`new project "New" has 0 deploy tasks, want exactly 1`},
 		{"new project with two deploys", model.SuggestionsRequest{NewTasks: withDeploy(
 			model.SuggestedTask{ClientID: "deploy-2", Kind: model.TaskKindDeploy, Placement: placed})},
@@ -556,6 +581,8 @@ func TestOrchestratorSystemPromptStatesTheRules(t *testing.T) {
 		"- follow_up: it waits on some of an existing project's tasks",
 		"If it is done, start a new project linked to it",
 		`exactly one task of kind "deploy"`,
+		"The one exception is a very simple project: a new project with exactly one task of kind task that ships no code.",
+		"Anything that changes Go or iOS code, or anything that needs a deploy, still gets the deploy task, and a spec's project (plan and execute pairs) always ends with one. When in doubt, keep the deploy task.",
 		"at most 50% of an agent's context window",
 		"Every edge has a one-line reason. Never make a cycle.",
 		"an edge's to_id may only name a draft or queued task",

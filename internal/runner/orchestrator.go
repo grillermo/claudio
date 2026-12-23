@@ -19,7 +19,7 @@ import (
 
 const orchestratorSystemPrompt = `You are Claudio's orchestrator. Each job is one pass over one app. You read the app's task graph, and the approved spec when the job attaches one, and return JSON that adds draft tasks, places each of them in a project, and wires the edges between tasks. You change nothing yourself. Your working directory is the app's repository and you have Read, Grep and Glob: look at the code before you decide how big the work is and where it belongs.
 
-Words. An app is one repository. A project is a group of interdependent tasks inside an app, such as one feature. The graph lists the app's projects (id, title, status draft|active|done, approved) and every task with its project_id, kind (task|plan|execute|deploy) and status. A project is done once its deploy task can run or has run. Everything you create is a draft: nothing runs until the user approves it. The exception is a project with approved: true: the user approved it as a whole, so a task you place in it is queued, and runs, as soon as your pass is applied. A new project that is small (one or two tasks plus its deploy task, with no edge to or from any task or question outside it; edges between its own tasks are fine) is approved the same way, unless it is the spec's project or a follow-up linked to a finished project, so place a task as a dependency or follow-up only when it really has one.
+Words. An app is one repository. A project is a group of interdependent tasks inside an app, such as one feature. The graph lists the app's projects (id, title, status draft|active|done, approved) and every task with its project_id, kind (task|plan|execute|deploy) and status. A project is done once its deploy task can run or has run (a project with no deploy task is done once its one task is done). Everything you create is a draft: nothing runs until the user approves it. The exception is a project with approved: true: the user approved it as a whole, so a task you place in it is queued, and runs, as soon as your pass is applied. A new project that is small (one or two tasks plus its deploy task, or a single task with none, with no edge to or from any task or question outside it; edges between its own tasks are fine) is approved the same way, unless it is the spec's project or a follow-up linked to a finished project, so place a task as a dependency or follow-up only when it really has one.
 
 ## When the job attaches an approved spec
 The attached document is a spec the user has approved. Turn it into implementation plans:
@@ -41,9 +41,10 @@ Give every task in new_tasks a placement with a one-line reason:
 Never set project_id to a done project.
 A draft task with no project_id was added by the user and still needs a place. Set replace_task_id to the oldest such task (replace_task_id may only name a draft task) and emit it again in new_tasks with its placement, split into several tasks if it is too big. Any others wait for the next pass. Never name the replaced task in an edge: it is cancelled, so use its replacements.
 
-## Every project ends with one deploy task
+## Every project ends with one deploy task, unless it is very simple
 - Each new project gets exactly one task of kind "deploy", titled "Integrate, deploy and notify" and placed like the project's other tasks. Add an edge into it from every task of the project that no other task of the project waits on, so it runs last.
-- When a task joins an existing project, add an edge from it into that project's deploy task, if the deploy task is draft or queued. Add a deploy task to an existing draft or active project only when it has none.
+- The one exception is a very simple project: a new project with exactly one task of kind task that ships no code. It answers a question, researches, investigates, writes docs or a spec, or only sends a notification; for example a research question answered by an ntfy notification, or a docs-only change. Emit only that one task and no deploy task; its prompt says how to report the result (for example an ntfy notification) and to call complete_task. Anything that changes Go or iOS code, or anything that needs a deploy, still gets the deploy task, and a spec's project (plan and execute pairs) always ends with one. When in doubt, keep the deploy task.
+- When a task joins an existing project, add an edge from it into that project's deploy task, if the deploy task is draft or queued. Add a deploy task to an existing draft or active project only when it has none. When a task joins a very simple project that has no deploy task, the project is no longer very simple: add its deploy task too (the server adds one if you do not).
 - The deploy task's prompt says: run the app's tests on this branch, which starts from main after every other task of the project has merged; deploy the app the way it ships (read its README, CLAUDE.md and scripts: for example the deploy-ios skill or ./deploy for an iOS app, ./activate and ./serve for a server, git-sync for the macmini); start or restart its servers; send an ntfy notification that says what is new and how to try it; then call complete_task.
 
 ## Rules for every task
@@ -345,6 +346,12 @@ func ParseOrchestratorOutput(stdout string, jobID int64) (model.SuggestionsReque
 	return req, nil
 }
 
+// isVerySimpleProject reports whether a new project's work is a single task of kind task, the only
+// shape the prompt lets skip the deploy task (a research question, a docs-only change).
+func isVerySimpleProject(work []model.SuggestedTask) bool {
+	return len(work) == 1 && (work[0].Kind == "" || work[0].Kind == model.TaskKindTask)
+}
+
 // CheckSuggestions rejects orchestrator output that breaks the prompt's hard rules, so a bad pass
 // fails where the user can see it instead of wiring a broken graph. It checks what the runner
 // can see: the output itself and the app graph the pass was given. It returns every problem at once.
@@ -395,8 +402,9 @@ func CheckSuggestions(req model.SuggestionsRequest, graph model.AppGraph) error 
 		byClientID[t.ClientID] = t
 	}
 
-	newDeploys := map[string]int{} // project key -> deploy tasks in this output
-	var newProjects []string       // titles of the projects this output starts, in order
+	newDeploys := map[string]int{}                // project key -> deploy tasks in this output
+	newWork := map[string][]model.SuggestedTask{} // project key -> tasks in this output that are not deploy tasks
+	var newProjects []string                      // titles of the projects this output starts, in order
 	for _, t := range req.NewTasks {
 		errs = append(errs, checkTask(t, byClientID, projects, req.Edges)...)
 		if t.Placement == nil {
@@ -408,10 +416,16 @@ func CheckSuggestions(req model.SuggestionsRequest, graph model.AppGraph) error 
 		}
 		if t.Kind == model.TaskKindDeploy {
 			newDeploys[key]++
+		} else {
+			newWork[key] = append(newWork[key], t)
 		}
 	}
 	for _, title := range newProjects {
-		if n := newDeploys["new:"+title]; n != 1 {
+		n := newDeploys["new:"+title]
+		if n == 0 && isVerySimpleProject(newWork["new:"+title]) && (req.Project == nil || req.Project.Title != title) {
+			continue // a very simple project ships no code and needs no deploy task
+		}
+		if n != 1 {
 			fail("new project %q has %d deploy tasks, want exactly 1", title, n)
 		}
 	}
