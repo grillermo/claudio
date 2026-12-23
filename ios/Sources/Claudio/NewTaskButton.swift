@@ -4,6 +4,11 @@ import ClaudioCore
 extension View {
     /// Pins the capsule "New Task" (voice) button to the bottom of the view. It opens
     /// VoiceTaskSheet; once the sheet has closed on a created task, `onCreated` gets that task.
+    ///
+    /// The button is an overlay plus a bottom content margin on the view's scroll content, not a
+    /// `safeAreaInset`: on a NavigationStack's root an inset leaked into every pushed screen,
+    /// which then ended ~60pt above the tab bar with its last rows cut off behind a blank band.
+    /// Apply it to the list itself, not to a view that declares `navigationDestination`.
     func newTaskButton(onCreated: @escaping (ClaudioTask) -> Void) -> some View {
         modifier(NewTaskButtonModifier(onCreated: onCreated))
     }
@@ -15,10 +20,14 @@ private struct NewTaskButtonModifier: ViewModifier {
     /// The task the sheet created, handed to onCreated after the sheet is gone so navigation
     /// does not fight the dismissal.
     @State private var created: ClaudioTask?
+    /// Room left under the last row so it can scroll clear of the button: its 44pt height,
+    /// 8pt bottom padding and 8pt of air.
+    private static let reservedHeight: CGFloat = 60
 
     func body(content: Content) -> some View {
         content
-            .safeAreaInset(edge: .bottom) {
+            .contentMargins(.bottom, Self.reservedHeight, for: .scrollContent)
+            .overlay(alignment: .bottom) {
                 Button {
                     showingVoiceTask = true
                 } label: {
