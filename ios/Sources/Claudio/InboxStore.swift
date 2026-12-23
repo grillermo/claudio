@@ -475,6 +475,24 @@ final class InboxStore {
         try? await refreshApp(app)
     }
 
+    /// Fires a trigger and swaps in the server's task. A refused trigger (409) still swaps in
+    /// the task the server sent, then rethrows so the screen shows the server's message.
+    @discardableResult
+    func fire(_ id: Int64, trigger: String, app: String) async throws -> ClaudioTask {
+        do {
+            let task = try await client.fire(id, trigger: trigger)
+            replaceLocal(task)
+            try? await refreshApp(app)
+            return task
+        } catch let error as APIError {
+            if let task = error.task {
+                replaceLocal(task)
+                try? await refreshApp(app)
+            }
+            throw error
+        }
+    }
+
     /// Holds a task while it is edited (also the heartbeat that refreshes the hold). The
     /// task.updated event that follows refreshes the graph and app counts.
     func holdTask(_ id: Int64) async throws {

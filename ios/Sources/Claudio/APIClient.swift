@@ -11,6 +11,8 @@ struct APIError: LocalizedError {
     var message: String
     /// The HTTP status when the server answered with an error status.
     var statusCode: Int? = nil
+    /// The task as the server holds it, on a refused transition (409).
+    var task: ClaudioTask? = nil
     var errorDescription: String? { message }
 }
 
@@ -111,6 +113,19 @@ struct APIClient: Sendable {
 
     func updateTask(_ id: Int64, _ body: UpdateTaskRequest) async throws -> ClaudioTask {
         try await sendJSON(method: "PATCH", path: "api/tasks/\(id)", body: body)
+    }
+
+    /// Fires a trigger on a task (POST api/tasks/{id}/transitions/{trigger}) and returns the task
+    /// as the server holds it afterwards. Throws an APIError with the server's message and,
+    /// for a 409, the task as it stands.
+    func fire(_ id: Int64, trigger: String) async throws -> ClaudioTask {
+        var req = URLRequest(url: APIRoutes.transition(baseURL, id: id, trigger: trigger))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSON.encoder.encode(TransitionRequest())
+        let (data, response) = try await URLSession.shared.data(for: req)
+        try check(response, data)
+        return try JSON.decoder.decode(ClaudioTask.self, from: data)
     }
 
     /// Puts a draft or queued task on hold while it is edited, or refreshes the hold's lease
@@ -311,6 +326,9 @@ struct APIClient: Sendable {
     private func check(_ response: URLResponse, _ data: Data) throws {
         guard let http = response as? HTTPURLResponse else { throw APIError(message: "no HTTP response") }
         guard (200..<300).contains(http.statusCode) else {
+            if http.statusCode == 409, let refusal = TransitionRefusal.decode(data) {
+                throw APIError(message: refusal.error, statusCode: 409, task: refusal.task)
+            }
             let body = String(data: data, encoding: .utf8) ?? ""
             throw APIError(message: "server \(http.statusCode): \(body)", statusCode: http.statusCode)
         }
