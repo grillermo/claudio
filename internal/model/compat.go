@@ -34,6 +34,9 @@ func (q *Question) UnmarshalJSON(b []byte) error {
 func (t Task) MarshalJSON() ([]byte, error) {
 	type wire Task
 	t.LegacyProject = t.App
+	if t.Actions == nil {
+		t.Actions = []TaskAction{} // a client reads actions as an array, never null
+	}
 	return json.Marshal(wire(t))
 }
 

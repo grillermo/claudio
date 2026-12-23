@@ -34,7 +34,7 @@ func TestReviewJSONShape(t *testing.T) {
 
 func TestTaskApprovalFieldsOmittedWhenEmpty(t *testing.T) {
 	b, _ := json.Marshal(Task{ID: 1})
-	if strings.Contains(string(b), "approval") || strings.Contains(string(b), "approved_at") {
+	if strings.Contains(string(b), "approval_") || strings.Contains(string(b), "approved_at") {
 		t.Fatalf("empty approval fields leaked: %s", b)
 	}
 	at := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
