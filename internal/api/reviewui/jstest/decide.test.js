@@ -9,8 +9,22 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const panelSrc = fs.readFileSync(path.join(__dirname, '../web/panel.js'), 'utf8');
+const Drafts = require('../web/drafts.js');
 
-function page({ note = '', annotations = [], response } = {}) {
+// A Storage-shaped map, like window.localStorage.
+function memory() {
+  const m = new Map();
+  return {
+    map: m,
+    get length() { return m.size; },
+    key: (i) => [...m.keys()][i] ?? null,
+    getItem: (k) => (m.has(k) ? m.get(k) : null),
+    setItem: (k, v) => { m.set(k, String(v)); },
+    removeItem: (k) => { m.delete(k); },
+  };
+}
+
+function page({ note = '', annotations = [], response, storage = memory() } = {}) {
   const calls = { api: [], toasts: [], posted: [], refreshed: 0, menus: [] };
   const nodes = {
     '#decide': { hidden: false, offsetHeight: 64, replaceChildren() {} },
@@ -18,7 +32,7 @@ function page({ note = '', annotations = [], response } = {}) {
     '#decide-menu': {},
   };
   const RV = {
-    state: { review: { id: 9, status: 'open' }, annotations, source: 'ios' },
+    state: { review: { id: 9, version: 1, status: 'open' }, annotations, source: 'ios', drafts: Drafts.create(storage) },
     el: (tag, attrs) => ({ tag, attrs, addEventListener() {} }),
     $: (sel) => nodes[sel] || null,
     $$: () => [],
@@ -47,7 +61,7 @@ function page({ note = '', annotations = [], response } = {}) {
   vm.runInNewContext(panelSrc, ctx);
   RV.buildDecide();
   const menu = () => calls.menus[calls.menus.length - 1];
-  return { RV, calls, nodes, menu, tap: (value) => menu().onDecide(value) };
+  return { RV, calls, nodes, storage, menu, tap: (value) => menu().onDecide(value) };
 }
 
 const flush = () => new Promise((r) => setImmediate(r));
@@ -152,4 +166,50 @@ test('an already decided review is reported, not posted to the app', async () =>
   await flush();
   assert.deepEqual(calls.toasts, ['This review was already decided.']);
   assert.equal(calls.posted.length, 0);
+});
+
+// Deciding ends the review: its note, scroll and composer draft are not needed again.
+for (const response of [undefined, { ok: false, status: 409, data: { id: 9, status: 'decided', decision: 'approved' } }]) {
+  test(`a decision clears what was kept for the review (${response ? '409' : '200'})`, async () => {
+    const storage = memory();
+    const kept = Drafts.create(storage);
+    kept.saveNote(9, { text: 'ship it', open: true });
+    kept.saveScroll(9, 1, { block: 'b3', frac: 0.25 });
+    kept.saveEditor(9, { kind: 'comment', anchor: { start_block: 'b1', end_block: 'b1' }, text: 'half a thought' });
+    kept.saveNote(10, { text: 'another review', open: true });
+    const { tap } = page({ storage, response });
+    tap('approved');
+    await flush();
+    assert.deepEqual([...storage.map.keys()], ['rv:10:note']);
+  });
+}
+
+test('a failed decision keeps the note', async () => {
+  const storage = memory();
+  Drafts.create(storage).saveNote(9, { text: 'ship it', open: true });
+  const { tap } = page({ storage, response: { ok: false, status: 500, data: { error: 'boom' } } });
+  tap('approved');
+  await flush();
+  assert.ok(storage.getItem('rv:9:note'));
+});
+
+test('the kept note is put back open, once, when the footer first renders', () => {
+  const storage = memory();
+  Drafts.create(storage).saveNote(9, { text: 'kept text', open: true });
+  const { RV, nodes } = page({ storage });
+  RV.renderDecide();
+  assert.equal(nodes['#note'].value, 'kept text');
+  assert.equal(nodes['#note'].hidden, false);
+  nodes['#note'].value = 'typed since';
+  RV.renderDecide();
+  assert.equal(nodes['#note'].value, 'typed since');
+});
+
+test('a kept closed note comes back closed', () => {
+  const storage = memory();
+  Drafts.create(storage).saveNote(9, { text: 'kept text', open: false });
+  const { RV, nodes } = page({ storage });
+  RV.renderDecide();
+  assert.equal(nodes['#note'].value, 'kept text');
+  assert.equal(nodes['#note'].hidden, true);
 });

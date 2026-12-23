@@ -89,10 +89,7 @@
         open ? el('div', { class: 'ann-actions' },
           el('button', {
             type: 'button', class: 'linkish', text: 'Edit',
-            onclick: (e) => {
-              e.stopPropagation();
-              RV.compose({ kind: a.kind, anchor: a, initial: a.body, onSave: (body) => RV.updateAnnotation(a.id, body) });
-            },
+            onclick: (e) => { e.stopPropagation(); RV.editAnnotation(a, a.body); },
           }),
           el('button', {
             type: 'button', class: 'linkish', text: 'Remove',
@@ -121,7 +118,8 @@
   // --- decision footer: built once so the note survives re-renders ---
   // One bar: a Note toggle and a Decide button that opens a Mantine menu of the decisions
   // (frontend/src/DecisionMenu.jsx, window.RVReact). Tapping a decision sends it right away.
-  const noteKey = () => 'rv-note-' + (RV.state.review ? RV.state.review.id : '');
+  // The note's text and whether it is open are kept per review (RV.drafts, web/drafts.js).
+  let noteRestoredFor = null;
   let rejectArmed = false; // the first tap on Reject arms it for 4 s; the second one sends it
   let rejectTimer = 0;
   let busy = false;
@@ -131,11 +129,17 @@
     document.documentElement.style.setProperty('--footer-h', box.hidden ? '0px' : box.offsetHeight + 'px');
   }
 
+  function saveNote() {
+    const ta = $('#note');
+    if (RV.state.review && RV.isOpen()) RV.state.drafts.saveNote(RV.state.review.id, { text: ta.value, open: !ta.hidden });
+  }
+
   RV.focusNote = function () {
     const ta = $('#note');
     ta.hidden = false;
     ta.focus();
     setFooterHeight();
+    saveNote();
   };
 
   const DECISIONS = [
@@ -171,14 +175,12 @@
 
   RV.buildDecide = function () {
     const ta = el('textarea', { id: 'note', rows: '3', maxlength: '30000', placeholder: 'General note (sent with your decision)', hidden: true });
-    ta.addEventListener('input', () => {
-      try { localStorage.setItem(noteKey(), ta.value); } catch (e) { /* private mode: the note is just not kept */ }
-    });
+    ta.addEventListener('input', saveNote);
     const box = $('#decide');
     box.replaceChildren(
       ta,
       el('div', { class: 'row' },
-        el('button', { type: 'button', class: 'btn note-toggle', text: 'Note', onclick: () => { ta.hidden = !ta.hidden; setFooterHeight(); } }),
+        el('button', { type: 'button', class: 'btn note-toggle', text: 'Note', onclick: () => { ta.hidden = !ta.hidden; setFooterHeight(); saveNote(); } }),
         el('div', { id: 'decide-menu', class: 'menu-host' })),
     );
     // React draws the Decide button after this returns. Keep --footer-h right whenever the bar
@@ -190,11 +192,14 @@
   RV.renderDecide = function () {
     const box = $('#decide');
     box.hidden = !RV.isOpen();
-    if (!box.hidden) {
-      const ta = $('#note');
-      if (!ta.value) {
-        try { ta.value = localStorage.getItem(noteKey()) || ''; } catch (e) { /* ignore */ }
-        if (ta.value) ta.hidden = false;
+    const id = RV.state.review.id;
+    if (!box.hidden && noteRestoredFor !== id) {
+      noteRestoredFor = id;
+      const kept = RV.state.drafts.loadNote(id);
+      if (kept) {
+        const ta = $('#note');
+        ta.value = kept.text;
+        ta.hidden = !kept.open;
       }
     }
     requestAnimationFrame(setFooterHeight);
@@ -233,8 +238,8 @@
     if ((res.ok || res.status === 409) && res.data && res.data.id) {
       const { blocks, annotations, content, ...rest } = res.data; // keep what the page already holds
       RV.state.review = { ...RV.state.review, ...rest };
+      RV.state.drafts.clear(r.id); // decided: the note, scroll and composer draft are done with
       if (res.ok) {
-        try { localStorage.removeItem(noteKey()); } catch (e) { /* ignore */ }
         tellNative(RV.state.review);
       } else {
         RV.toast('This review was already decided.');

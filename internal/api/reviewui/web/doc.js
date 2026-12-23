@@ -3,7 +3,11 @@
 (function () {
   const RV = (window.RV = {
     anchor: window.RVAnchor,
-    state: { review: null, blocks: [], texts: [], annotations: [], diff: [], diffOn: false, ios: false, source: 'web' },
+    state: {
+      review: null, blocks: [], texts: [], annotations: [], diff: [], diffOn: false, ios: false, source: 'web',
+      // localStorage can throw (private mode, blocked storage): then nothing is kept.
+      drafts: window.RVDrafts.create((() => { try { return window.localStorage; } catch (e) { return null; } })()),
+    },
   });
 
   RV.$ = (sel, root = document) => root.querySelector(sel);

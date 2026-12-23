@@ -25,11 +25,46 @@
     return res.data;
   }
 
+  // Decided or superseded: nothing kept for this review is needed again.
+  const finished = (r) => r.status === 'decided' || r.status === 'superseded';
+
   function adopt(r) {
     RV.state.review = r;
     RV.state.blocks = r.blocks || [];
     RV.state.annotations = r.annotations || [];
+    if (finished(r)) RV.state.drafts.clear(r.id);
   }
+
+  // --- scroll: kept as a block id plus a fraction of its height (web/drafts.js) ---
+  const D = window.RVDrafts;
+  let scrollReady = false; // no saving until the kept position has been put back
+
+  function blockBoxes() {
+    const y = window.scrollY;
+    return RV.$$('#doc .blk').map((b) => {
+      const r = b.getBoundingClientRect();
+      return { id: b.dataset.block, top: r.top + y, height: r.height };
+    });
+  }
+
+  function saveScroll() {
+    const r = RV.state.review;
+    if (!scrollReady || !r || RV.state.diffOn || finished(r)) return;
+    RV.state.drafts.saveScroll(r.id, r.version, D.scrollAnchor(blockBoxes(), window.scrollY));
+  }
+  const saveScrollSoon = D.throttle(saveScroll, 250);
+
+  function restoreScroll() {
+    const r = RV.state.review;
+    const y = D.scrollTarget(RV.state.drafts.loadScroll(r.id, r.version), blockBoxes());
+    if (y != null) window.scrollTo(0, y);
+  }
+
+  if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+  window.addEventListener('scroll', saveScrollSoon, { passive: true });
+  // Leaving: write the last scroll if its throttled save is still pending. Not measured again
+  // here, because the layout can already be changing (a resize, the app snapshotting itself).
+  window.addEventListener('pagehide', () => saveScrollSoon.flush());
 
   RV.reload = async function () {
     const r = await fetchReview();
@@ -41,7 +76,8 @@
 
   // Another device may have annotated or decided: look again when the page comes back.
   document.addEventListener('visibilitychange', async () => {
-    if (document.hidden || !RV.state.review || RV.state.diffOn || !$('#composer').hidden) return;
+    if (document.hidden) { saveScrollSoon.flush(); return; }
+    if (!RV.state.review || RV.state.diffOn || !$('#composer').hidden) return;
     const r = await fetchReview();
     if (!r) return;
     const sig = (x) => JSON.stringify([x.status, x.decision, x.annotations || []]);
@@ -74,8 +110,19 @@
     if (!match) { fatal('Not a review address.'); return; }
     const r = await fetchReview();
     if (!r) return;
+    RV.state.drafts.prune();
     adopt(r);
     RV.buildDecide();
     RV.refresh();
+    RV.restoreEditor();
+    // Restore once laid out, and again when web fonts settle unless the user scrolled first.
+    requestAnimationFrame(() => {
+      restoreScroll();
+      scrollReady = true;
+      const kept = window.scrollY;
+      if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(() => { if (window.scrollY === kept) restoreScroll(); });
+      }
+    });
   })();
 })();
