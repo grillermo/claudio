@@ -77,19 +77,6 @@
         a.rel = 'noopener noreferrer';
       }
       const blk = RV.el('div', { class: 'blk blk-' + b.kind, 'data-block': b.id, 'data-index': String(i) }, body);
-      if (RV.isOpen()) {
-        // Gutter buttons are siblings of .blk-body, so they never count in a block's text offsets.
-        blk.append(RV.el('button', {
-          class: 'gutter', type: 'button', title: 'Comment on block', 'aria-label': 'Comment on block',
-          onclick: () => RV.commentOnBlock(i), text: '＋',
-        }));
-        if (b.kind === 'heading') {
-          blk.append(RV.el('button', {
-            class: 'gutter gutter-more', type: 'button', title: 'Section menu', 'aria-label': 'Section menu',
-            onclick: (e) => RV.sectionMenu(i, e.currentTarget), text: '⋯',
-          }));
-        }
-      }
       doc.append(blk);
       RV.state.texts[i] = body.textContent;
     });
