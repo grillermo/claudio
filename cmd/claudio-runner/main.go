@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"claudio/internal/devlog"
 	"claudio/internal/runner"
 )
 
@@ -59,6 +60,10 @@ func main() {
 	checkTimeout := flag.Duration("check-timeout", 10*time.Minute, "limit for an app's .claudio/check before a merge")
 	reapInterval := flag.Duration("reap-interval", 5*time.Minute, "how often to look for stuck task sessions (0 = never)")
 	idleTimeout := flag.Duration("idle-timeout", 45*time.Minute, "flag a task needs_review after its tmux session is idle this long (0 = only when it is gone)")
+	devlogAddr := flag.String("devlog-addr", envDefault("CLAUDIO_DEVLOG_ADDR", devlog.DefaultAddr),
+		"listen address for the iOS app's DevLog records (LAN only, unauthenticated debugging; empty disables); env CLAUDIO_DEVLOG_ADDR")
+	devlogFile := flag.String("devlog-file", cmp.Or(os.Getenv("CLAUDIO_DEVLOG_FILE"), devlog.DefaultFile(home)),
+		"JSON-lines file the DevLog records are appended to (rotated to <file>.1 at 32 MiB); env CLAUDIO_DEVLOG_FILE")
 	flag.Parse()
 
 	agent, err := runner.ParseAgentCmd(*agentCmd)
@@ -82,6 +87,16 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	if *devlogAddr != "" {
+		// A busy port only costs the DevLog receiver, never the runner.
+		go func() {
+			rcv := &devlog.Receiver{File: *devlogFile}
+			if err := rcv.Serve(ctx, *devlogAddr); err != nil {
+				log.Printf("devlog: not receiving: %v", err)
+			}
+		}()
+	}
 
 	r := &runner.Runner{
 		Client: runner.NewClient(*serverURL, nil),

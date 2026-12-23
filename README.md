@@ -131,6 +131,10 @@ flowchart LR
   conflict keeps everything in place for you to look at.
 - **Reaper** for stuck sessions: a task whose tmux session is gone, or idle for 45 minutes
   without waiting on a question, goes to *needs review* and frees its slot.
+- **DevLog receiver** for debugging the iOS app: records the app sends (off until you set a
+  DevLog URL in its Settings) land in `~/.cache/claudio/devlog.log`. It listens on
+  `-devlog-addr` (`:19480`; empty disables), LAN peers only and unauthenticated. See
+  [docs/devlog.md](docs/devlog.md).
 
 ### Agent tools (`claudio-proxy`, MCP)
 
@@ -341,7 +345,8 @@ the tools with their arguments, example prompts and troubleshooting are in
 | `CLAUDIO_MCP_TOKEN` | `claudio-mcp` | Bearer token the Claude connector sends (32+ characters; required). `./serve` starts `claudio-mcp` only when it is set |
 
 Runner flags worth knowing: `-check-timeout` (10m), `-reap-interval` (5m), `-idle-timeout`
-(45m), `-orchestrator-model` (`sonnet`), `-machine` and `-apps-dir`. Models, effort and the
+(45m), `-orchestrator-model` (`sonnet`), `-machine`, `-apps-dir`, and `-devlog-addr` /
+`-devlog-file` (`CLAUDIO_DEVLOG_ADDR`, `CLAUDIO_DEVLOG_FILE`; see [docs/devlog.md](docs/devlog.md)). Models, effort and the
 agent cap set from the phone's Settings override the flags and environment for the next launch.
 
 ## Architecture
