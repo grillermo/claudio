@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -139,11 +140,32 @@ func (c *Client) Mine(ctx context.Context) ([]model.Question, error) {
 	return out, err
 }
 
-// CompleteTask marks a running task as completing with an optional summary.
+// CompleteTask fires complete on a running task, with an optional summary. When the task is in
+// needs_review the server refuses with 409 and lists retry_merge among the permitted triggers;
+// then the agent's call fires retry_merge instead.
 func (c *Client) CompleteTask(ctx context.Context, id int64, summary string) (model.Task, error) {
-	var out model.Task
-	_, err := c.do(ctx, "POST", fmt.Sprintf("/api/tasks/%d/complete", id), model.CompleteRequest{Summary: summary}, &out)
-	return out, err
+	req := model.TransitionRequest{Actor: "agent", Summary: summary}
+	for _, trigger := range []string{"complete", "retry_merge"} {
+		var raw json.RawMessage
+		path := fmt.Sprintf("/api/tasks/%d/transitions/%s", id, trigger)
+		code, err := c.do(ctx, "POST", path, req, &raw, http.StatusConflict)
+		if err != nil {
+			return model.Task{}, err
+		}
+		if code != http.StatusConflict {
+			var out model.Task
+			return out, json.Unmarshal(raw, &out)
+		}
+		var conflict model.TransitionConflict
+		if err := json.Unmarshal(raw, &conflict); err != nil {
+			return model.Task{}, err
+		}
+		if trigger == "complete" && slices.Contains(conflict.Permitted, "retry_merge") {
+			continue
+		}
+		return model.Task{}, errors.New(conflict.Error)
+	}
+	return model.Task{}, errors.New("complete refused")
 }
 
 // CreateTask adds a draft task; the server queues an orchestrator pass to place it.
