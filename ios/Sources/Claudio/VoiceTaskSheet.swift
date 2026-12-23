@@ -591,6 +591,9 @@ struct VoiceTaskSheet: View {
         do {
             let prompt = origin?.compose(userText: text) ?? text
             let task = try await store.createTaskFromSheet(CreateTaskRequest(app: app, prompt: prompt))
+            if case .followUp(let original) = origin {
+                await store.linkFollowUp(task, to: original)
+            }
             onCreated(task)
             dismiss()
         } catch {

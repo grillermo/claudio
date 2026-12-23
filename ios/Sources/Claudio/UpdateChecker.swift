@@ -135,3 +135,39 @@ final class UpdateInstaller {
         }
     }
 }
+
+/// A short notice from the store (for example, a follow-up that could not be linked) shown
+/// over the tabs; it hides itself after a few seconds.
+struct NoticeBannerView: View {
+    var message: String
+    var onDismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            Text(message)
+                .font(.subheadline)
+                .lineLimit(2)
+            Spacer(minLength: 4)
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(4)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss notice")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(.bar)
+        .overlay(alignment: .bottom) {
+            Divider()
+        }
+        .task(id: message) {
+            try? await Task.sleep(for: .seconds(6))
+            if !Task.isCancelled { onDismiss() }
+        }
+    }
+}

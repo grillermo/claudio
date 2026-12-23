@@ -63,7 +63,10 @@ private func question(id: Int64, taskId: Int64?, status: String = "open") -> Que
 @Test func followUpAndDeleteAreTheSameInEveryContext() {
     for context in [TaskDetailsContext.appGraph, .list] {
         #expect(TaskDetailsLayout(task: task(status: "done"), context: context).showsFollowUp)
-        #expect(!TaskDetailsLayout(task: task(status: "running"), context: context).showsFollowUp)
+        for status in ["draft", "queued", "on_hold", "running", "completing", "needs_review"] {
+            #expect(TaskDetailsLayout(task: task(status: status), context: context).showsFollowUp, "status \(status)")
+        }
+        #expect(!TaskDetailsLayout(task: task(status: "cancelled"), context: context).showsFollowUp)
         #expect(TaskDetailsLayout(task: task(status: "running"), context: context).showsDelete)
         #expect(TaskDetailsLayout(task: task(status: "done"), context: context).showsDelete)
     }

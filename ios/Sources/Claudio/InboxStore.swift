@@ -33,6 +33,8 @@ final class InboxStore {
     var queueVisible = false
     var connected = false
     var lastError: String?
+    /// A short, non-blocking message shown in a banner over the tabs until dismissed or it times out.
+    var notice: String?
     var serverURL: URL
 
     @ObservationIgnored private var appSyncTask: Task<Void, Never>?
@@ -480,6 +482,18 @@ final class InboxStore {
     func addDependency(taskId: Int64, app: String, depKind: String, depId: Int64, reason: String? = nil) async throws {
         _ = try await client.addDependency(taskId: taskId, AddDependencyRequest(depKind: depKind, depId: depId, source: "user", reason: reason))
         try? await refreshApp(app)
+    }
+
+    /// Makes the follow-up `created` wait on `original` when the original is not done yet. A
+    /// failed edge keeps the created task and only posts a notice.
+    func linkFollowUp(_ created: ClaudioTask, to original: ClaudioTask) async {
+        guard let edge = FollowUpContext.dependencyEdge(for: original) else { return }
+        do {
+            try await addDependency(taskId: created.id, app: created.app, depKind: edge.depKind,
+                                    depId: edge.depId, reason: edge.reason)
+        } catch {
+            notice = FollowUpContext.edgeFailedNotice(originalID: original.id)
+        }
     }
 
     func deleteDependency(_ id: Int64, app: String) async throws {

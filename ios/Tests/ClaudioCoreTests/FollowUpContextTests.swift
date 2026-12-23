@@ -93,11 +93,72 @@ import ClaudioCore
     #expect(!VoiceAppAutoPick.State(preselectedApp: "  ").manual)
 }
 
-@Test func offersFollowUpOnlyForDoneTasks() {
-    for status in ["draft", "queued", "running", "waiting", "needs_review", "cancelled", "failed"] {
+@Test func offersFollowUpForEveryStatusButCancelled() {
+    for status in ["draft", "queued", "on_hold", "running", "completing", "needs_review", "done"] {
         let task = ClaudioTask(id: 1, app: "claudio", title: "", prompt: "p", status: status)
-        #expect(!FollowUpContext.offersFollowUp(for: task), "status \(status)")
+        #expect(FollowUpContext.offersFollowUp(status: status), "status \(status)")
+        #expect(FollowUpContext.offersFollowUp(for: task), "status \(status)")
     }
-    let done = ClaudioTask(id: 2, app: "claudio", title: "", prompt: "p", status: "done")
-    #expect(FollowUpContext.offersFollowUp(for: done))
+    #expect(!FollowUpContext.offersFollowUp(status: "cancelled"))
+    let cancelled = ClaudioTask(id: 2, app: "claudio", title: "", prompt: "p", status: "cancelled")
+    #expect(!FollowUpContext.offersFollowUp(for: cancelled))
+}
+
+@Test func dependencyEdgeIsNeededUnlessTheOriginalIsDone() {
+    for status in ["draft", "queued", "on_hold", "running", "completing", "needs_review"] {
+        #expect(FollowUpContext.needsDependencyEdge(originalStatus: status), "status \(status)")
+    }
+    #expect(!FollowUpContext.needsDependencyEdge(originalStatus: "done"))
+}
+
+@Test func dependencyEdgeWaitsOnTheOriginalWithAReason() {
+    #expect(FollowUpContext.dependencyReason(originalID: 57) == "Follow-up to task #57")
+    let running = ClaudioTask(id: 57, app: "claudio", title: "t", prompt: "p", status: "running")
+    #expect(FollowUpContext.dependencyEdge(for: running)
+        == FollowUpEdge(depKind: "task", depId: 57, reason: "Follow-up to task #57"))
+    let done = ClaudioTask(id: 58, app: "claudio", title: "t", prompt: "p", status: "done")
+    #expect(FollowUpContext.dependencyEdge(for: done) == nil)
+    #expect(FollowUpContext.edgeFailedNotice(originalID: 57).contains("#57"))
+}
+
+@Test func composeForANotDoneTaskShowsStatusAndSummaryNotAvailable() {
+    let task = ClaudioTask(
+        id: 120,
+        app: "claudio",
+        title: "Graph zoom",
+        prompt: "Add pinch zoom to the graph.",
+        status: "running",
+        branch: "claudio/task-120",
+        summary: nil
+    )
+
+    let result = FollowUpContext.compose(userText: "Then add a reset button.", from: task)
+
+    #expect(result == """
+    Then add a reset button.
+
+    Follow-up to task #120 "Graph zoom" (app claudio, branch claudio/task-120, status running)
+
+    Previous task summary:
+    summary not available yet
+
+    Original task prompt:
+    Add pinch zoom to the graph.
+    """)
+}
+
+@Test func composeForANotDoneTaskKeepsAnExistingSummary() {
+    let task = ClaudioTask(id: 5, app: "yosubee", title: "Review", prompt: "p", status: "needs_review", summary: "Merge conflict.")
+    let result = FollowUpContext.compose(userText: "", from: task)
+    #expect(result.hasPrefix("Follow-up to task #5 \"Review\" (app yosubee, status needs_review)"))
+    #expect(result.contains("Previous task summary:\nMerge conflict."))
+    #expect(!result.contains(FollowUpContext.summaryNotAvailable))
+}
+
+@Test func composeForADoneTaskHasNoStatus() {
+    let task = ClaudioTask(id: 6, app: "claudio", title: "Done one", prompt: "p", status: "done", branch: "b")
+    let result = FollowUpContext.compose(userText: "x", from: task)
+    #expect(result.contains("Follow-up to task #6 \"Done one\" (app claudio, branch b)\n"))
+    #expect(!result.contains("status"))
+    #expect(!result.contains(FollowUpContext.summaryNotAvailable))
 }

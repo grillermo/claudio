@@ -24,6 +24,11 @@ struct InboxView: View {
                     onDismiss: { updateChecker.dismiss() }
                 )
             }
+            if let notice = store.notice {
+                NoticeBannerView(message: notice) {
+                    if store.notice == notice { store.notice = nil }
+                }
+            }
             TabView(selection: $selectedTab) {
                 Tab("Inbox", systemImage: "tray", value: AppTab.inbox) {
                     NavigationStack(path: $openPath) {

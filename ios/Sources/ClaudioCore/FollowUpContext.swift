@@ -1,16 +1,57 @@
 import Foundation
 
+/// The dependency edge a follow-up task gets: it waits on `depId` (the original task).
+public struct FollowUpEdge: Equatable, Sendable {
+    public var depKind: String
+    public var depId: Int64
+    public var reason: String
+
+    public init(depKind: String = "task", depId: Int64, reason: String) {
+        self.depKind = depKind
+        self.depId = depId
+        self.reason = reason
+    }
+}
+
 /// Composes the prompt for a follow-up task so the orchestrator and runner receive context
-/// about the completed task that came before it, while keeping the user's text first so any
-/// title derived from the prompt stays meaningful.
+/// about the task that came before it, while keeping the user's text first so any title
+/// derived from the prompt stays meaningful. A follow-up to a task that is not done yet also
+/// gets a dependency edge, so it waits until the original completes.
 public enum FollowUpContext {
     public static let maxSummaryCharacters = 3000
     public static let maxPromptCharacters = 1500
     public static let truncationMarker = "… [truncated]"
+    public static let summaryNotAvailable = "summary not available yet"
 
-    /// Whether a task offers "Add follow-up task": only a done task does.
+    /// Whether a task in `status` offers "Add follow-up task": every status but cancelled.
+    public static func offersFollowUp(status: String) -> Bool {
+        status != "cancelled"
+    }
+
     public static func offersFollowUp(for task: ClaudioTask) -> Bool {
-        task.status == "done"
+        offersFollowUp(status: task.status)
+    }
+
+    /// Whether a follow-up to a task in `status` needs an edge to wait on it: a done task has
+    /// nothing left to wait for.
+    public static func needsDependencyEdge(originalStatus status: String) -> Bool {
+        status != "done"
+    }
+
+    /// The reason stored on the follow-up's dependency edge.
+    public static func dependencyReason(originalID id: Int64) -> String {
+        "Follow-up to task #\(id)"
+    }
+
+    /// The edge the follow-up to `original` gets, or nil when the original is already done.
+    public static func dependencyEdge(for original: ClaudioTask) -> FollowUpEdge? {
+        guard needsDependencyEdge(originalStatus: original.status) else { return nil }
+        return FollowUpEdge(depId: original.id, reason: dependencyReason(originalID: original.id))
+    }
+
+    /// The short notice shown when the follow-up was created but its edge could not be added.
+    public static func edgeFailedNotice(originalID id: Int64) -> String {
+        "Follow-up created, but it could not be set to wait for task #\(id)."
     }
 
     /// Builds the full prompt for a follow-up task: the user's text first (if non-empty),
@@ -25,16 +66,19 @@ public enum FollowUpContext {
         return "\(trimmedUser)\n\n\(block)"
     }
 
-    /// Formats the context block describing `task`.
+    /// Formats the context block describing `task`. A task that is not done also shows its
+    /// status, and says its summary is not available yet when it has none.
     public static func contextBlock(from task: ClaudioTask) -> String {
+        let done = task.status == "done"
         let trimmedTitle = task.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let displayTitle = trimmedTitle.isEmpty ? "Task #\(task.id)" : trimmedTitle
 
-        let meta: String
+        var meta = "app \(task.app)"
         if let branch = task.branch?.trimmingCharacters(in: .whitespacesAndNewlines), !branch.isEmpty {
-            meta = "app \(task.app), branch \(branch)"
-        } else {
-            meta = "app \(task.app)"
+            meta += ", branch \(branch)"
+        }
+        if !done {
+            meta += ", status \(task.status)"
         }
 
         var sections: [String] = [
@@ -44,6 +88,8 @@ public enum FollowUpContext {
         if let rawSummary = task.summary?.trimmingCharacters(in: .whitespacesAndNewlines), !rawSummary.isEmpty {
             let summary = truncate(rawSummary, maxCharacters: maxSummaryCharacters)
             sections.append("Previous task summary:\n\(summary)")
+        } else if !done {
+            sections.append("Previous task summary:\n\(summaryNotAvailable)")
         }
 
         let rawPrompt = task.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
