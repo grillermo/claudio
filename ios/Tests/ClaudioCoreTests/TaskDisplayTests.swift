@@ -114,3 +114,30 @@ private func deployTask(prompt: String = boilerplate, status: String = "queued",
         #expect(!TaskDisplay.isAwaitingOrchestrator(task(status: status, needed: true, project: nil)))
     }
 }
+
+@Test func swipeApproveOnlyWhenServerAllowsAndPlaced() {
+    func task(
+        status: String,
+        display: String? = nil,
+        needed: Bool = false,
+        project: Int64? = 3,
+        actions: [String]
+    ) -> ClaudioTask {
+        ClaudioTask(
+            id: 1, app: "claudio", projectId: project, prompt: "p", status: status,
+            orchestratorNeeded: needed, displayStatus: display,
+            actions: actions.map { TaskAction(trigger: $0) }
+        )
+    }
+    // An approvable draft: the server offers approve and the task is placed.
+    #expect(TaskDisplay.canSwipeApprove(task(status: "draft", actions: ["approve", "cancel"])))
+    // A held draft: the server offers release, not approve.
+    #expect(!TaskDisplay.canSwipeApprove(task(status: "on_hold", display: "draft", actions: ["release", "cancel"])))
+    // Awaiting the orchestrator: approve would race its placement, even if the server lists it.
+    #expect(!TaskDisplay.canSwipeApprove(task(status: "draft", needed: true, project: nil, actions: ["approve", "cancel"])))
+    // A draft whose actions lack approve.
+    #expect(!TaskDisplay.canSwipeApprove(task(status: "draft", actions: ["cancel"])))
+    #expect(!TaskDisplay.canSwipeApprove(task(status: "draft", actions: [])))
+    // A running task.
+    #expect(!TaskDisplay.canSwipeApprove(task(status: "running", actions: ["cancel"])))
+}

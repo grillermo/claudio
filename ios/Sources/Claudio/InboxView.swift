@@ -288,6 +288,18 @@ struct OpenInboxList: View {
                 Section("Drafts") {
                     ForEach(sections.drafts) { task in
                         NavigationLink(value: InboxRoute.taskDetail(task.id)) { DraftTaskRow(task: task, projectTitle: store.projectTitle(for: task)) }
+                            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                                // Offered only when the server lists approve and the task is
+                                // placed (TaskDisplay.canSwipeApprove).
+                                if TaskDisplay.canSwipeApprove(task) {
+                                    Button {
+                                        approve(task)
+                                    } label: {
+                                        Label("Approve", systemImage: "checkmark.circle")
+                                    }
+                                    .tint(.green)
+                                }
+                            }
                     }
                 }
             }
@@ -295,6 +307,18 @@ struct OpenInboxList: View {
         .overlay {
             if sections.isEmpty && store.pendingReviews.isEmpty {
                 ContentUnavailableView("Nothing next", systemImage: "tray")
+            }
+        }
+    }
+
+    /// Fires `approve` from the swipe action; a refusal shows the server's message in the
+    /// notice banner (the store has already rendered the task the server sent back).
+    private func approve(_ task: ClaudioTask) {
+        Task {
+            do {
+                try await store.fire(task.id, trigger: TaskDisplay.approveTrigger, app: task.app)
+            } catch {
+                store.notice = error.localizedDescription
             }
         }
     }
