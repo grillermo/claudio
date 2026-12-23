@@ -174,6 +174,22 @@ Build the server:
 mkdir -p bin data && go build -o bin/claudio-server ./cmd/claudio-server
 ```
 
+The review page's React + Mantine bundle (`internal/api/reviewui/frontend`, built with Vite
+and pnpm into `internal/api/reviewui/web/dist`) is committed, so `go build` and `go test`
+need no Node. After changing the frontend, rebuild it with Node 24 (nvm) and pnpm, and commit
+`web/dist` with the change (`.claudio/check` fails when it is stale):
+
+```bash
+scripts/build-reviewui
+```
+
+To try the review page against a fake API, build the bundle and start the dev server in one
+go (re-run it after a change; arguments go to the dev server):
+
+```bash
+./dev-review
+```
+
 ### 2. Run the server
 
 ```bash
@@ -187,7 +203,9 @@ it on a private network or VPN. Check it with:
 curl -s http://<server-host>:4610/health
 ```
 
-`./serve` is the author's wrapper for this. It builds, loads `.env` and runs the server in
+`./serve` is the author's wrapper for this. It builds the review UI bundle
+(`pnpm install --frozen-lockfile` and `pnpm build`, stopping on failure), builds the server,
+loads `.env` and runs the server in
 the tmux session `claudio`, but it needs `serve-in-place.sh` from a separate server
 repository, so outside that setup run the binary as above.
 
@@ -282,7 +300,7 @@ agent cap set from the phone's Settings override the flags and environment for t
 
 | Part | Where | Role |
 |---|---|---|
-| `claudio-server` | `cmd/claudio-server`, `internal/api`, `internal/store`, `internal/push`, `internal/review`, `internal/apppicker` | HTTP and WebSocket API, SQLite store, APNs, review pages |
+| `claudio-server` | `cmd/claudio-server`, `internal/api`, `internal/store`, `internal/push`, `internal/review`, `internal/apppicker` | HTTP and WebSocket API, SQLite store, APNs, review pages (`internal/api/reviewui`, React + Mantine bundle in its `frontend/`) |
 | `claudio-runner` | `cmd/claudio-runner`, `internal/runner` | Orchestrator passes, task launches, test gate, merges, reaper |
 | `claudio-proxy` | `cmd/claudio-proxy`, `internal/proxy` | stdio MCP server each agent session starts |
 | `claudio` CLI | `cmd/claudio` | `done`, `add`, `review` from any terminal |
@@ -297,6 +315,7 @@ go vet ./... && go test -race ./... && ./.claudio/check
 ```
 
 `.claudio/check` is also the merge gate. It checks that every iOS text field has a mic,
+that the committed review UI bundle matches its sources (where Node 24 and pnpm exist),
 runs the Go tests, and runs the Swift core tests where swiftly is installed. To run the Swift
 core tests alone, on any machine:
 

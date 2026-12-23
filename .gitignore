@@ -10,3 +10,6 @@
 /ios/.env
 /log/
 .env
+/internal/api/reviewui/frontend/node_modules/
+# Committed despite a global ignore: ./serve installs with --frozen-lockfile.
+!/internal/api/reviewui/frontend/pnpm-lock.yaml

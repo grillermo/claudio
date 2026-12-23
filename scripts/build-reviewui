@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# Builds the review page's React + Mantine bundle: internal/api/reviewui/frontend (Vite, pnpm)
+# into internal/api/reviewui/web/dist/app.js and app.css, which go:embed ships in
+# claudio-server. Run by ./serve and ./dev-review before `go build`, and by .claudio/check.
+#
+# web/dist is committed, so `go build`, `go test ./...` and runner worktrees work without
+# Node. This script keeps it honest: --check rebuilds and fails when the result differs from
+# what is committed (someone changed the frontend and did not commit the build).
+#
+# Usage: scripts/build-reviewui [--check]
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+mode="${1:-build}"
+dist=internal/api/reviewui/web/dist
+
+# Node 24 from nvm, found the way ~/c/server/serve-in-place.sh does (git-sync runs us with no
+# login shell, and nvm's lazy-loading shell functions are not there).
+node24_bin=$(command ls -d "$HOME"/.nvm/versions/node/v24.*/bin 2>/dev/null | sort -V | tail -1 || true)
+if [ -n "$node24_bin" ]; then
+  export PATH="$node24_bin:$PATH"
+fi
+if ! command -v node >/dev/null 2>&1; then
+  if [ "$mode" = --check ]; then
+    echo "build-reviewui: skipped, Node 24 (nvm) not found; $dist was not verified"
+    exit 0
+  fi
+  echo "build-reviewui: Node 24 (nvm) and pnpm are needed to build $dist" >&2
+  exit 1
+fi
+case "$(node --version)" in
+  v24.*) ;;
+  *) echo "build-reviewui: node is $(node --version), want v24 from nvm" >&2; exit 1 ;;
+esac
+
+# A working pnpm. The first `pnpm` on PATH is not always one: on the PC, the runner's PATH
+# starts with ~/.local/share/pnpm/bin, a standalone pnpm shim whose target file points back
+# at the shim ("the global target of the pnpm shim points back at the shim"), and nvm's
+# Node 24 there has no pnpm of its own. So every candidate must answer `pnpm --version`
+# before we use it, Node 24's first: the pnpm installed under nvm's Node 24 (the standard
+# setup), then corepack's pnpm from Node 24, then any other pnpm on PATH. Never installs or
+# switches Node.
+pnpm_cmd=()
+pnpm_tried=()
+try_pnpm() {
+  pnpm_tried+=("$*")
+  if "$@" --version >/dev/null 2>&1 </dev/null; then
+    pnpm_cmd=("$@")
+  fi
+}
+if [ -n "$node24_bin" ] && [ -x "$node24_bin/pnpm" ]; then
+  try_pnpm "$node24_bin/pnpm"
+fi
+if [ "${#pnpm_cmd[@]}" -eq 0 ] && command -v corepack >/dev/null 2>&1; then
+  export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+  try_pnpm corepack pnpm
+fi
+if [ "${#pnpm_cmd[@]}" -eq 0 ]; then
+  while IFS= read -r p; do
+    if [ "$p" = "$node24_bin/pnpm" ]; then continue; fi
+    try_pnpm "$p"
+    if [ "${#pnpm_cmd[@]}" -gt 0 ]; then break; fi
+  done < <(type -ap pnpm 2>/dev/null || true)
+fi
+if [ "${#pnpm_cmd[@]}" -eq 0 ]; then
+  echo "build-reviewui: no working pnpm found to build $dist." >&2
+  if [ "${#pnpm_tried[@]}" -eq 0 ]; then
+    echo "  No pnpm under nvm's Node 24, no corepack and no pnpm on PATH." >&2
+  else
+    echo "  Tried, and each failed \`--version\`:" >&2
+    printf '    %s\n' "${pnpm_tried[@]}" >&2
+  fi
+  echo "  Install pnpm under nvm's Node 24 (npm i -g pnpm@11), or fix the broken shim." >&2
+  exit 1
+fi
+pnpm() { "${pnpm_cmd[@]}" "$@"; }
+echo "build-reviewui: using ${pnpm_cmd[*]} ($(pnpm --version))"
+
+cd internal/api/reviewui/frontend
+echo "==> pnpm install (review UI)"
+pnpm install --frozen-lockfile
+case "$mode" in
+  build)
+    echo "==> pnpm build (review UI)"
+    pnpm build
+    ;;
+  --check)
+    echo "==> pnpm build (review UI, checking the committed $dist)"
+    pnpm build
+    cd - >/dev/null
+    if [ -n "$(git status --porcelain -- "$dist")" ]; then
+      echo "build-reviewui: $dist is stale. Run scripts/build-reviewui and commit the result:" >&2
+      git status --short -- "$dist" >&2
+      exit 1
+    fi
+    ;;
+  *)
+    echo "usage: scripts/build-reviewui [--check]" >&2
+    exit 2
+    ;;
+esac

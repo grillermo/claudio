@@ -4,7 +4,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
+	"path"
 	"regexp"
 	"strings"
 	"testing"
@@ -82,8 +84,8 @@ var assetRef = regexp.MustCompile(`/r/assets/([A-Za-z0-9._-]+)`)
 func TestAssetsAreHashedTypedAndImmutable(t *testing.T) {
 	_, page := get(t, "/r/1")
 	refs := assetRef.FindAllStringSubmatch(page, -1)
-	if len(refs) != 6 { // review.css + anchor, doc, select, panel, main
-		t.Fatalf("review shell references %d assets, want 6: %v", len(refs), refs)
+	if len(refs) != 8 { // app.css, review.css + anchor, doc, select, app, panel, main
+		t.Fatalf("review shell references %d assets, want 8: %v", len(refs), refs)
 	}
 	hashed := regexp.MustCompile(`^[a-z]+\.[0-9a-f]{10}\.(js|css)$`)
 	for _, m := range refs {
@@ -158,21 +160,50 @@ func TestEmbeddedScriptsAvoidEvalAndDialogs(t *testing.T) {
 	}
 }
 
-// Runs the DOM-free page logic under node when it is installed; skipped otherwise.
-func TestAnchorJS(t *testing.T) {
+// The React + Mantine bundle from frontend/ is embedded and served like the hand-written assets:
+// content-hashed, typed, and with Mantine's CSS as a real stylesheet (the CSP blocks <style>).
+func TestReactBundleIsEmbeddedAndServed(t *testing.T) {
+	for _, name := range []string{"app.js", "app.css"} {
+		var hashed string
+		for h := range site.assets {
+			if regexp.MustCompile(`^` + regexp.QuoteMeta(strings.TrimSuffix(name, path.Ext(name))) + `\.[0-9a-f]{10}\` + path.Ext(name) + `$`).MatchString(h) {
+				hashed = h
+			}
+		}
+		if hashed == "" {
+			t.Fatalf("web/dist/%s is not embedded; run scripts/build-reviewui", name)
+		}
+		rec, body := get(t, "/r/assets/"+hashed)
+		if rec.Code != 200 {
+			t.Fatalf("%s: status %d", hashed, rec.Code)
+		}
+		checkSecurityHeaders(t, rec)
+		if name == "app.js" && !strings.HasPrefix(body, "var RVReact=") {
+			t.Errorf("app.js does not define window.RVReact: %.60q", body)
+		}
+		if name == "app.css" && !strings.Contains(body, "@layer mantine") {
+			t.Errorf("app.css lacks Mantine's layered styles")
+		}
+	}
+}
+
+// Runs the page logic that needs no browser under node when it is installed; skipped otherwise:
+// jstest/anchor.test.js (anchors) and jstest/decide.test.js (the decision menu's actions).
+func TestPageJS(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")
 	}
-	out, err := exec.Command(node, "--test", "jstest/anchor.test.js").CombinedOutput()
+	out, err := exec.Command(node, "--test", "jstest/anchor.test.js", "jstest/decide.test.js").CombinedOutput()
 	if err != nil {
 		t.Fatalf("node --test failed: %v\n%s", err, out)
 	}
 }
 
-// The decisions live in one picker beside a Submit button, so the footer is three controls
-// that fit a phone: no row of buttons that wraps, scrolls sideways or overlaps the page.
-func TestDecisionFooterIsPickerAndSubmit(t *testing.T) {
+// The decisions live in a Mantine Menu opened from one Decide button: tapping a decision sends
+// it, with no Submit. The footer is two controls that fit a phone: nothing wraps, scrolls
+// sideways or overlaps the page, and the menu opens upward over the document, not the footer.
+func TestDecisionFooterIsAMenu(t *testing.T) {
 	read := func(name string) string {
 		b, err := webFS.ReadFile(name)
 		if err != nil {
@@ -203,25 +234,56 @@ func TestDecisionFooterIsPickerAndSubmit(t *testing.T) {
 		t.Errorf("#decide .row still scrolls sideways: %s", row)
 	}
 	expect(".btn", rule(".btn"), "min-height: 48px", "font-size: 16px")
-	expect("#decide .pick", rule("#decide .pick"), "flex: 1 1 auto", "min-width: 0", "font-size: 16px")
+	expect("#decide .menu-host", rule("#decide .menu-host"), "flex: 1 1 auto", "min-width: 0", "min-height: 48px")
+	expect("#decide .decide-open", rule("#decide .decide-open"), "flex: 1 1 auto", "min-width: 0")
+	expect(".rv-menu", rule(".rv-menu"), "max-width: calc(100vw")
+	expect(".rv-menu .rv-menu-item", rule(".rv-menu .rv-menu-item"), "min-height: 48px", "font-size: 16px")
+
+	shell := read("web/review.html")
+	if i, j := strings.Index(shell, `/r/assets/app.js"`), strings.Index(shell, `/r/assets/panel.js"`); i < 0 || j < 0 || i > j {
+		t.Error("review.html must load app.js (window.RVReact) before panel.js")
+	}
+	if !strings.Contains(shell, `<link rel="stylesheet" href="/r/assets/app.css">`) {
+		t.Error("review.html does not link Mantine's stylesheet app.css")
+	}
 
 	js := read("web/panel.js")
 	expect("panel.js", js,
-		"el('select', { id: 'decision'",
 		"['approved', 'Approve']",
 		"['approved_with_note', 'Approve with note']",
 		"['changes_requested', 'Send feedback']",
 		"['rejected', 'Reject']",
-		"id: 'decide-submit'",
-		"RV.decide(pick.value)",
-		"'Tap again to reject'",
+		"window.RVReact.renderDecisionMenu(",
+		"onDecide: (decision) => { RV.decide(decision); }",
+		"setTimeout(disarmReject, 4000)",
+		"new ResizeObserver(setFooterHeight)",
 		"postMessage({ type: 'decided'",
 	)
-	// Picking a decision must not send it: only Submit calls RV.decide.
-	if regexp.MustCompile(`pick\.addEventListener\('change'[^}]*RV\.decide`).MatchString(js) {
-		t.Error("choosing a decision sends it; only Submit should")
+	for _, gone := range []string{"el('select'", "decide-submit", "Submit"} {
+		if strings.Contains(js, gone) {
+			t.Errorf("panel.js still has the picker and Submit: %q", gone)
+		}
 	}
-	if strings.Contains(js, "data-decision") {
-		t.Error("panel.js still builds one button per decision")
+
+	src, err := os.ReadFile("frontend/src/DecisionMenu.jsx")
+	if err != nil {
+		t.Fatal(err)
 	}
+	expect("DecisionMenu.jsx", string(src),
+		"<Menu\n",
+		`position="top-end"`,
+		`width="target"`,
+		"flip: false",
+		"closeMenuOnClick={reject ? armed : true}",
+		"'Tap again to reject'",
+		"onClick={() => onDecide(value)}",
+	)
+	// The built bundle is what ships: it must carry the component.
+	var bundle string
+	for name, a := range site.assets {
+		if strings.HasPrefix(name, "app.") && strings.HasSuffix(name, ".js") {
+			bundle = string(a.body)
+		}
+	}
+	expect("web/dist/app.js", bundle, "renderDecisionMenu", "Tap again to reject")
 }

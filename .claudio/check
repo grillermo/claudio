@@ -12,6 +12,9 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 scripts/check-dictation-test
 scripts/check-dictation
 
+# The committed review UI bundle (web/dist) must match its sources in frontend/.
+scripts/build-reviewui --check
+
 go vet ./...
 go test ./...
 

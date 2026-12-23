@@ -38,7 +38,6 @@ struct InboxView: View {
                             onShowInGraph: showInGraph,
                             onReviewClosed: { openPath = InboxRoute.path(openPath, closingReview: $0) }
                         )
-                            .newTaskButton(onCreated: showCreatedTask)
                             .navigationTitle("Inbox")
                             .toolbar { ConnectionBadge(connected: store.connected) }
                     }
@@ -158,12 +157,16 @@ struct InboxSegmentsView: View {
             .pickerStyle(.segmented)
             .padding(.horizontal)
             .padding(.vertical, 8)
-            switch segment {
-            case .next:
-                OpenInboxList(sections: store.inboxSections)
-            case .answered:
-                AnsweredInboxList()
+            Group {
+                switch segment {
+                case .next:
+                    OpenInboxList(sections: store.inboxSections)
+                case .answered:
+                    AnsweredInboxList()
+                }
             }
+            // On the lists only, so the screens pushed from them keep their full height.
+            .newTaskButton(onCreated: onCreated)
         }
         .navigationDestination(for: InboxRoute.self) { route in
             switch route {
