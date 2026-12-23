@@ -72,12 +72,6 @@ func (c *Client) PostSuggestions(ctx context.Context, app string, req model.Sugg
 	return c.doJSON(ctx, http.MethodPost, "/api/apps/"+url.PathEscape(app)+"/suggestions", req, nil)
 }
 
-func (c *Client) ClaimTask(ctx context.Context, id int64, req model.ClaimRequest) (model.Task, error) {
-	var out model.Task
-	err := c.doJSON(ctx, http.MethodPost, fmt.Sprintf("/api/tasks/%d/claim", id), req, &out)
-	return out, err
-}
-
 // settingsFetchTimeout bounds the pre-launch GET /api/settings/models fetch so a slow
 // or unreachable server never stalls a task launch.
 const settingsFetchTimeout = 3 * time.Second
@@ -103,12 +97,6 @@ func (c *Client) PostModelWarning(ctx context.Context, w model.ModelWarning) err
 	sctx, cancel := context.WithTimeout(ctx, settingsFetchTimeout)
 	defer cancel()
 	return c.doJSON(sctx, http.MethodPost, "/api/settings/models/warning", w, nil)
-}
-
-func (c *Client) MarkMerged(ctx context.Context, id int64, req model.MergedRequest) (model.Task, error) {
-	var out model.Task
-	err := c.doJSON(ctx, http.MethodPost, fmt.Sprintf("/api/tasks/%d/merged", id), req, &out)
-	return out, err
 }
 
 // Fire fires one lifecycle trigger on a task (POST /api/tasks/{id}/transitions/{trigger}). A 409

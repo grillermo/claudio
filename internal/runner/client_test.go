@@ -66,14 +66,6 @@ func TestClientEndpoints(t *testing.T) {
 	if err := c.PostSuggestions(ctx, "claudio", model.SuggestionsRequest{JobID: 1}); err != nil {
 		t.Fatalf("PostSuggestions: %v", err)
 	}
-	claimed, err := c.ClaimTask(ctx, 3, model.ClaimRequest{RunnerMachine: "pc"})
-	if err != nil || claimed.ID != 3 {
-		t.Fatalf("ClaimTask: %+v %v", claimed, err)
-	}
-	merged, err := c.MarkMerged(ctx, 3, model.MergedRequest{OK: true})
-	if err != nil || merged.Status != "done" {
-		t.Fatalf("MarkMerged: %+v %v", merged, err)
-	}
 	fired, err := c.Fire(ctx, 3, "merged", model.TransitionRequest{Actor: "runner"})
 	if err != nil || fired.Status != "done" {
 		t.Fatalf("Fire: %+v %v", fired, err)
