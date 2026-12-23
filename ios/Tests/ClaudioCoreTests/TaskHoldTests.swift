@@ -2,8 +2,8 @@ import Foundation
 import Testing
 import ClaudioCore
 
-private func task(id: Int64 = 1, status: String, prev: String? = nil) -> ClaudioTask {
-    ClaudioTask(id: id, app: "claudio", prompt: "p", status: status, createdAt: Date(timeIntervalSince1970: TimeInterval(id)), prevStatus: prev)
+private func task(id: Int64 = 1, status: String, prev: String? = nil, display: String? = nil) -> ClaudioTask {
+    ClaudioTask(id: id, app: "claudio", prompt: "p", status: status, createdAt: Date(timeIntervalSince1970: TimeInterval(id)), prevStatus: prev, displayStatus: display)
 }
 
 @Test func onlyNotStartedTasksCanBeHeld() {
@@ -50,8 +50,8 @@ private func task(id: Int64 = 1, status: String, prev: String? = nil) -> Claudio
 @Test func heldDraftStaysInTheNextSegment() {
     let sections = InboxSections.group(open: [], tasks: [
         task(id: 1, status: "draft"),
-        task(id: 2, status: "on_hold", prev: "draft"),
-        task(id: 3, status: "on_hold", prev: "queued"),
+        task(id: 2, status: "on_hold", prev: "draft", display: "draft"),
+        task(id: 3, status: "on_hold", prev: "queued", display: "queued"),
         task(id: 4, status: "queued"),
     ])
     #expect(sections.drafts.map(\.id) == [1, 2])

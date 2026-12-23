@@ -13,9 +13,9 @@ private func task(_ status: String, prev: String? = nil, orchestratorNeeded: Boo
     #expect(TaskApproval.isNeeded(task("draft", orchestratorNeeded: true, needsApproval: true)))
 }
 
-@Test func placedDraftsNeedApprovalWithoutTheServerField() {
-    #expect(TaskApproval.isNeeded(task("draft")))
-    #expect(TaskApproval.isNeeded(task("on_hold", prev: "draft")))
+@Test func needsApprovalIsTheServersFlagAlone() {
+    #expect(TaskApproval.isNeeded(ClaudioTask(id: 1, app: "a", prompt: "p", needsApproval: true)))
+    #expect(!TaskApproval.isNeeded(ClaudioTask(id: 2, app: "a", prompt: "p", status: "draft")))
 }
 
 @Test func tasksThatRunOrWaitOnTheOrchestratorNeedNoApproval() {

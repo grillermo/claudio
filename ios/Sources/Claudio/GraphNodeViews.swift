@@ -149,7 +149,7 @@ struct TaskNodeCard: View {
     var onApprove: (@MainActor () -> Void)? = nil
 
     private var statusColor: Color {
-        taskStatusColor(task.displayStatus)
+        taskStatusColor(task.badgeStatus)
     }
 
     private var hasError: Bool {
@@ -184,7 +184,7 @@ struct TaskNodeCard: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
 
-                StatusPill(text: taskStatusLabel(task.displayStatus), color: statusColor)
+                StatusPill(text: taskStatusLabel(task.badgeStatus), color: statusColor)
 
                 TaskKindBadge(kind: task.taskKind)
 
@@ -197,7 +197,7 @@ struct TaskNodeCard: View {
 
                 Spacer(minLength: 2)
 
-                if task.status == "draft", let onApprove {
+                if task.actions.contains(where: { $0.trigger == "approve" }), let onApprove {
                     Button("Approve") {
                         onApprove()
                     }

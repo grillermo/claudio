@@ -401,7 +401,7 @@ extension AppGraph {
     public func draftTaskIDs(inProject projectID: Int64) -> [Int64] {
         nodes.compactMap { node in
             guard let task = node.task, task.projectId == projectID,
-                  TaskHold.effectiveStatus(of: task) == "draft" else { return nil }
+                  task.displayStatus == "draft" else { return nil }
             return task.id
         }
     }

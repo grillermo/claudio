@@ -58,10 +58,7 @@ public enum TaskApproval {
     /// The tag shown on a task that needs approval.
     public static let tagText = "Needs approval"
 
-    /// True when the server says so (needs_approval). The server leaves the field out when
-    /// false, and an older server never sends it, so without it a draft (or a held draft) that
-    /// no orchestrator pass is waiting on counts: the server always reports those as needing
-    /// approval, so the fallback never contradicts it.
+    /// True when the server says so (needs_approval); an absent field reads as false.
     public static func isNeeded(_ task: ClaudioTask) -> Bool {
         task.needsApproval
     }
