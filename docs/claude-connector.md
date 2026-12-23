@@ -38,8 +38,8 @@ the server answers `401`. It serves only `/mcp`; any other path gets `404`.
 |---|---|---|
 | `list_apps` | none | The apps that have tasks, with how many are draft, queued, running, waiting for an answer and needing review. |
 | `list_projects` | `app` (required) | An app's projects, with their status and whether you approved them. |
-| `list_tasks` | `app`, `project`, `status`, `limit` (all optional) | Tasks newest first. `status`: `active` (default, every unfinished task), `all`, `draft`, `queued`, `running`, `completing`, `needs_review`, `on_hold`, `done` or `cancelled`. `project` is an id or part of the title. `limit` defaults to 20, max 100. |
-| `get_task` | `id` (required), `include_prompt` | One task in full: status, project, summary, error, runner, branch, timestamps. The prompt only with `include_prompt: true`. |
+| `list_tasks` | `app`, `project`, `status`, `limit` (all optional) | Tasks newest first, each with only a short preview of its summary (280 characters); `get_task` gives the whole summary. `status`: `active` (default, every unfinished task), `all`, `draft`, `queued`, `running`, `completing`, `needs_review`, `on_hold`, `done` or `cancelled`. `project` is an id or part of the title. `limit` defaults to 20, max 100. |
+| `get_task` | `id` (required), `include_prompt` | One task in full, and the way to read its results: the whole Markdown summary it wrote when it finished, plus status, project, error, runner, branch, timestamps. A summary over 60,000 characters is cut with a `[truncated, N more characters]` note. A task with no summary yet (draft, queued, running) says so in `message` with its status; an unknown id gives `no task with id N`. The prompt only with `include_prompt: true`. |
 | `search_tasks` | `query` (required), `scope`, `app`, `project`, `limit` | The Completed tab's fuzzy search (typos, partial words, accents) over title, project, app, branch, session, summary and prompt, best match first. `203` or `#203` finds that task id. `scope`: `all` (default), `done` or `active`. `limit` defaults to 10, max 100. |
 | `add_task` | `app`, `prompt` (required), `title`, `project` | Adds a draft task. The orchestrator places it and queues it or leaves it for approval. An unknown app is refused. `project` is an id or title of one of the app's projects. The prompt must stand alone, because an unattended session runs it. |
 | `approve_task` | `id` (required) | Approves a draft (draft to queued), as the app's graph does. Refuses tasks that are not drafts, are `on_hold` (you are editing them), or that the orchestrator has not placed yet. |
@@ -52,6 +52,7 @@ the server answers `401`. It serves only `/mcp`; any other path gets `404`.
 - "Approve the draft tasks of project X." (`list_projects` to find its id, then
   `approve_project`)
 - "Find the task about the review footer." (`search_tasks`)
+- "What are the results of task 39?" (`get_task` with `id: 39`; "#39" or "task thirty nine" work too)
 - "What did task 203 do, and did it fail?" (`get_task`)
 - "Which drafts are waiting for my approval?" (`list_tasks` with `status: draft`)
 

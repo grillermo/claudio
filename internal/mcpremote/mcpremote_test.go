@@ -363,6 +363,85 @@ func TestGetTaskCarriesTheSummary(t *testing.T) {
 	}
 }
 
+// finish runs a task through running and complete_task to done with summary.
+func (h *harness) finish(t *testing.T, id int64, summary string) {
+	t.Helper()
+	h.setStatus(t, id, model.TaskStatusQueued)
+	if _, err := h.store.ClaimTask(id, model.ClaimRequest{RunnerMachine: "pc"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.store.CompleteTask(id, summary); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.store.MarkMerged(id, model.MergedRequest{OK: true}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// "What are the results of task 39?" is get_task with id 39: a done task's Markdown summary
+// comes back whole, however long, with no message.
+func TestGetTaskReturnsADoneTasksFullMarkdownSummary(t *testing.T) {
+	h := newHarness(t)
+	task := h.task(t, model.CreateTaskRequest{App: "claudio", Title: "Results"})
+	var b strings.Builder
+	b.WriteString("## Results\n\n- **Changed** `internal/mcpremote/tools.go` — ünïcode ✓\n")
+	for i := 0; b.Len() < 8000; i++ {
+		fmt.Fprintf(&b, "- line %d with `code`, *emphasis* and a [link](https://example.com/%d)\n", i, i)
+	}
+	b.WriteString("\n**Tests:** go test ./... passed")
+	summary := b.String()
+	h.finish(t, task.ID, summary)
+
+	var out TaskOutput
+	h.call(t, "get_task", map[string]any{"id": task.ID}, &out)
+	if out.Task.Status != model.TaskStatusDone || out.Task.Summary != summary || out.Message != "" {
+		t.Fatalf("want the done task's whole summary (%d bytes), got status %q, %d bytes, message %q",
+			len(summary), out.Task.Status, len(out.Task.Summary), out.Message)
+	}
+	// A model may send the id as a float-looking JSON number.
+	h.call(t, "get_task", json.RawMessage(fmt.Sprintf(`{"id": %d.0}`, task.ID)), &out)
+	if out.Task.Summary != summary {
+		t.Fatalf("want the summary for id %d.0, got %d bytes", task.ID, len(out.Task.Summary))
+	}
+}
+
+func TestGetTaskSaysWhenThereIsNoSummaryYet(t *testing.T) {
+	h := newHarness(t)
+	draft := h.task(t, model.CreateTaskRequest{App: "claudio", Title: "Draft"})
+	running := h.task(t, model.CreateTaskRequest{App: "claudio", Title: "Running"})
+	h.setStatus(t, running.ID, model.TaskStatusQueued)
+	if _, err := h.store.ClaimTask(running.ID, model.ClaimRequest{RunnerMachine: "pc"}); err != nil {
+		t.Fatal(err)
+	}
+	for id, status := range map[int64]string{draft.ID: "draft", running.ID: "running"} {
+		var out TaskOutput
+		h.call(t, "get_task", map[string]any{"id": id}, &out)
+		want := fmt.Sprintf("Task %d has no summary yet: it is %s.", id, status)
+		if out.Task.Status != status || out.Task.Summary != "" || !strings.HasPrefix(out.Message, want) {
+			t.Fatalf("want %q, got status %q, message %q", want, out.Task.Status, out.Message)
+		}
+	}
+	if msg := h.callErr(t, "get_task", map[string]any{"id": 39}); !strings.Contains(msg, "no task with id 39") {
+		t.Fatalf("want a not found error, got %q", msg)
+	}
+	if msg := h.callErr(t, "get_task", map[string]any{"id": 0}); !strings.Contains(msg, "id is required") {
+		t.Fatalf("want a missing id error, got %q", msg)
+	}
+}
+
+func TestGetTaskCapsAHugeSummary(t *testing.T) {
+	h := newHarness(t)
+	task := h.task(t, model.CreateTaskRequest{App: "claudio", Title: "Huge"})
+	h.finish(t, task.ID, strings.Repeat("é", maxSummaryChars+1234))
+	var out TaskOutput
+	h.call(t, "get_task", map[string]any{"id": task.ID}, &out)
+	want := strings.Repeat("é", maxSummaryChars) + "\n\n[truncated, 1234 more characters]"
+	if out.Task.Summary != want {
+		t.Fatalf("want the summary cut at %d characters with a note, got %d runes ending %q",
+			maxSummaryChars, len([]rune(out.Task.Summary)), out.Task.Summary[max(0, len(out.Task.Summary)-60):])
+	}
+}
+
 func TestSearchTasksReusesTheCompletedSearch(t *testing.T) {
 	h := newHarness(t)
 	box := h.task(t, model.CreateTaskRequest{App: "claudio", Title: "Search box"})

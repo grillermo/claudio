@@ -128,7 +128,8 @@ path gets <code>404</code>.</p>
   <h3><code>list_tasks</code></h3>
   <div class="args"><code>app</code>, <code>project</code>, <code>status</code>,
     <code>limit</code> (all optional)</div>
-  <p>Tasks newest first. <code>status</code>: <code>active</code> (default, every unfinished
+  <p>Tasks newest first, each with only a short preview of its summary (280 characters);
+  <code>get_task</code> gives the whole summary. <code>status</code>: <code>active</code> (default, every unfinished
   task), <code>all</code>, <code>draft</code>, <code>queued</code>, <code>running</code>,
   <code>completing</code>, <code>needs_review</code>, <code>on_hold</code>, <code>done</code> or
   <code>cancelled</code>. <code>project</code> is an id or part of the title.
@@ -138,8 +139,12 @@ path gets <code>404</code>.</p>
 <div class="tool">
   <h3><code>get_task</code></h3>
   <div class="args"><code>id</code> (required), <code>include_prompt</code></div>
-  <p>One task in full: status, project, summary, error, runner, branch, timestamps. The prompt
-  only with <code>include_prompt: true</code>.</p>
+  <p>One task in full, and the way to read its results: the whole Markdown summary it wrote when
+  it finished, plus status, project, error, runner, branch, timestamps. A summary over 60,000
+  characters is cut with a <code>[truncated, N more characters]</code> note. A task with no
+  summary yet (draft, queued, running) says so in <code>message</code> with its status; an
+  unknown id gives <code>no task with id N</code>. The prompt only with
+  <code>include_prompt: true</code>.</p>
 </div>
 
 <div class="tool">
@@ -186,6 +191,8 @@ path gets <code>404</code>.</p>
     <span class="via"><code>list_projects</code> to find its id, then <code>approve_project</code></span></li>
   <li><span class="q">"Find the task about the review footer."</span>
     <span class="via"><code>search_tasks</code></span></li>
+  <li><span class="q">"What are the results of task 39?"</span>
+    <span class="via"><code>get_task</code> with <code>id: 39</code>; "#39" or "task thirty nine" work too</span></li>
   <li><span class="q">"What did task 203 do, and did it fail?"</span>
     <span class="via"><code>get_task</code></span></li>
   <li><span class="q">"Which drafts are waiting for my approval?"</span>

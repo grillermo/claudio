@@ -21,6 +21,9 @@ const (
 	maxLimit           = 100
 	// summaryChars is how much of a task's summary the list results carry.
 	summaryChars = 280
+	// maxSummaryChars caps the summary get_task returns; past it the summary is cut with a
+	// note saying how much was left out. Real summaries are a few KB of Markdown.
+	maxSummaryChars = 60000
 	// donePageSize and maxDonePages bound how far a filtered list or search reads to fill its
 	// limit: at most maxDonePages pages of donePageSize tasks from claudio-server.
 	donePageSize = 100
@@ -70,7 +73,7 @@ func brief(t model.Task) TaskBrief {
 }
 
 func detail(t model.Task, includePrompt bool) TaskDetail {
-	d := TaskDetail{TaskBrief: brief(t), Summary: t.Summary, Error: t.Error, HoldUntil: t.HoldUntil,
+	d := TaskDetail{TaskBrief: brief(t), Summary: capSummary(t.Summary), Error: t.Error, HoldUntil: t.HoldUntil,
 		RunnerMachine: t.RunnerMachine, Branch: t.Branch, StartedAt: t.StartedAt,
 		ApprovalStatus: t.ApprovalStatus, ApprovalNote: t.ApprovalNote, PlanPath: t.PlanPath}
 	d.TaskBrief.Summary = ""
@@ -99,6 +102,31 @@ func cut(s string, n int) string {
 		return s
 	}
 	return strings.TrimSpace(string(r[:n-1])) + "…"
+}
+
+// capSummary returns s in full up to maxSummaryChars runes, else its first maxSummaryChars
+// runes and a note saying how many more there were.
+func capSummary(s string) string {
+	r := []rune(s)
+	if len(r) <= maxSummaryChars {
+		return s
+	}
+	return string(r[:maxSummaryChars]) + fmt.Sprintf("\n\n[truncated, %d more characters]", len(r)-maxSummaryChars)
+}
+
+// summaryMessage says why get_task returns no summary: the task has not finished, or it
+// finished without one. It is empty when there is a summary.
+func summaryMessage(t model.Task) string {
+	if strings.TrimSpace(t.Summary) != "" {
+		return ""
+	}
+	switch t.Status {
+	case model.TaskStatusDone, model.TaskStatusNeedsReview, model.TaskStatusCompleting:
+		return fmt.Sprintf("Task %d is %s but has no summary.", t.ID, t.Status)
+	case model.TaskStatusCancelled:
+		return fmt.Sprintf("Task %d was cancelled; it has no summary.", t.ID)
+	}
+	return fmt.Sprintf("Task %d has no summary yet: it is %s. Its summary appears once it finishes.", t.ID, t.Status)
 }
 
 func clampLimit(limit, def int) int {
@@ -240,19 +268,16 @@ func Register(s *mcp.Server, c *Client) {
 			return nil, out, err
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "list_tasks", Annotations: ro,
-		Description: "List Claudio tasks by status, newest first, optionally for one app or project. The default status, active, is every unfinished task (draft, queued, running, completing, needs_review, on_hold). needs_approval marks drafts waiting for the user to approve them."},
+		Description: "List Claudio tasks by status, newest first, optionally for one app or project. The default status, active, is every unfinished task (draft, queued, running, completing, needs_review, on_hold). needs_approval marks drafts waiting for the user to approve them. Each task's summary here is only a short preview (280 characters); to read a task's results, call get_task with its id."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in ListTasksInput) (*mcp.CallToolResult, TasksOutput, error) {
 			out, err := listTasks(ctx, c, in)
 			return nil, out, err
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "get_task", Annotations: ro,
-		Description: "Get one task's details: status, project, full summary, error, runner and timestamps. Set include_prompt to also get its prompt."},
+		Description: "Get one task by its numeric id, with its results: the full summary (Markdown) the task wrote when it finished, plus status, project, error, runner and timestamps. Use it whenever the user asks what a task did, its results, outcome or summary (e.g. \"what are the results of task 39?\", \"#39\", \"task thirty nine\" → id 39). A task with no summary yet says so in message. Set include_prompt to also get its prompt."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in GetTaskInput) (*mcp.CallToolResult, TaskOutput, error) {
-			t, err := c.GetTask(ctx, in.ID)
-			if err != nil {
-				return nil, TaskOutput{}, notFound(err, "task", in.ID)
-			}
-			return nil, TaskOutput{Task: detail(t, in.IncludePrompt)}, nil
+			out, err := getTask(ctx, c, in)
+			return nil, out, err
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "search_tasks", Annotations: ro,
 		Description: "Find tasks by words, the way the Claudio app's Completed tab search does: fuzzy (typos, partial words, accents) over title, project, app, branch, session, summary and prompt, best match first. A number such as 203 or #203 finds that task. Searches done and unfinished tasks unless scope says otherwise."},
@@ -284,9 +309,20 @@ func Register(s *mcp.Server, c *Client) {
 func notFound(err error, what string, id int64) error {
 	var ae *apiError
 	if errors.As(err, &ae) && ae.Code == 404 {
-		return fmt.Errorf("no %s with id %d", what, id)
+		return fmt.Errorf("no %s with id %d (it does not exist or was deleted)", what, id)
 	}
 	return err
+}
+
+func getTask(ctx context.Context, c *Client, in GetTaskInput) (TaskOutput, error) {
+	if in.ID <= 0 {
+		return TaskOutput{}, errors.New("id is required: the task's number, e.g. 39")
+	}
+	t, err := c.GetTask(ctx, in.ID)
+	if err != nil {
+		return TaskOutput{}, notFound(err, "task", in.ID)
+	}
+	return TaskOutput{Task: detail(t, in.IncludePrompt), Message: summaryMessage(t)}, nil
 }
 
 func listProjects(ctx context.Context, c *Client, in ListProjectsInput) (ListProjectsOutput, error) {
