@@ -212,3 +212,20 @@ func TestFireRaceExactlyOneWins(t *testing.T) {
 		t.Fatalf("wins=%d results=%v", wins, results)
 	}
 }
+
+func TestHoldOfStartedTaskStillReturnsErrTaskStarted(t *testing.T) {
+	s, _ := newStore(t)
+	task := taskIn(t, s, "running", "")
+	if _, err := s.HoldTask(task.ID, 0); !errors.Is(err, ErrTaskStarted) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestReleaseOfTaskNotOnHoldIsUnchanged(t *testing.T) {
+	s, _ := newStore(t)
+	task := taskIn(t, s, "running", "")
+	out, err := s.ReleaseTask(task.ID)
+	if err != nil || out.Status != "running" {
+		t.Fatalf("%+v, %v", out, err)
+	}
+}
