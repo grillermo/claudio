@@ -66,17 +66,18 @@ private func question(_ id: Int64, task: Int64? = nil, status: String = "open", 
     #expect(APIRoutes.tasks(base).absoluteString == "http://192.168.1.1:4610/api/tasks")
 }
 
-@Test func openQuestionsLandInNextAndOthersInAnswered() {
-    #expect(InboxSegment.segment(for: question(1)) == .next)
-    #expect(InboxSegment.segment(for: question(2, task: 5)) == .next)
-    #expect(InboxSegment.segment(for: question(3, status: "answered")) == .answered)
-    #expect(InboxSegment.segment(for: question(4, task: 5, status: "answered")) == .answered)
+@Test func openQuestionsListInTheInboxAndAnsweredOnesInCompleted() {
+    #expect(AppTab.tab(for: question(1)) == .inbox)
+    #expect(AppTab.tab(for: question(2, task: 5)) == .inbox)
+    #expect(AppTab.tab(for: question(3, status: "answered")) == .completed)
+    #expect(AppTab.tab(for: question(4, task: 5, status: "answered")) == .completed)
 }
 
-@Test func inboxSegmentsAreOrderedNextFirstWithTitles() {
-    #expect(InboxSegment.allCases == [.next, .answered])
-    #expect(InboxSegment.allCases.map(\.title) == ["Next", "Answered"])
-    #expect(InboxSegment.next.title == "Next")
+@Test func completedRoutesTellQuestionsReviewsAndTasksApart() {
+    let q = question(5, status: "answered")
+    #expect(CompletedRoute.question(q) == .question(q))
+    #expect(CompletedRoute.review(5) != .taskDetail(5))
+    #expect(CompletedRoute.question(q) != .review(5))
 }
 
 private func task(_ id: Int64, status: String, created: Double, started: Double? = nil) -> ClaudioTask {

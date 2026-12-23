@@ -24,7 +24,7 @@ public enum ReviewDecision: String, Codable, Hashable, Sendable {
         self = ReviewDecision(rawValue: raw) ?? .unknown
     }
 
-    /// Short label for the Answered rows.
+    /// Short label for the review rows.
     public var title: String {
         switch self {
         case .approved: "Approved"
@@ -96,12 +96,12 @@ public struct Review: Codable, Identifiable, Hashable, Sendable {
 
 /// The Inbox's rules for reviews, kept here so the Linux test run checks them.
 public enum ReviewGrouping {
-    /// Next segment: reviews waiting on the user (open) or on an agent (revising), newest first.
+    /// The Inbox: reviews waiting on the user (open) or on an agent (revising), newest first.
     public static func pending(_ reviews: [Review]) -> [Review] {
         reviews.filter { $0.status == .open || $0.status == .revising }.newestFirst()
     }
 
-    /// Answered segment: decided and superseded reviews, newest first.
+    /// The Completed tab's Reviewed documents section: decided and superseded reviews, newest first.
     public static func answered(_ reviews: [Review]) -> [Review] {
         reviews.filter { $0.status == .decided || $0.status == .superseded }.newestFirst()
     }

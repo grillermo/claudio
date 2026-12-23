@@ -6,9 +6,8 @@ struct InboxView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @State private var selectedTab: AppTab = .inbox
-    @State private var inboxSegment: InboxSegment = .next
     @State private var openPath: [InboxRoute] = []
-    /// The Completed tab's stack: a task id opens that task's details.
+    /// The Completed tab's stack: a done task's details, an answered question or a decided review.
     @State private var completedPath: [CompletedRoute] = []
     /// The Apps tab's stack: an app name opens that app's graph.
     @State private var appsPath: [String] = []
@@ -41,8 +40,7 @@ struct InboxView: View {
                 }
                 Tab("Inbox", systemImage: "tray", value: AppTab.inbox) {
                     NavigationStack(path: $openPath) {
-                        InboxSegmentsView(
-                            segment: $inboxSegment,
+                        InboxRootView(
                             onCreated: showCreatedTask,
                             onShowInGraph: showInGraph,
                             onReviewClosed: { openPath = InboxRoute.path(openPath, closingReview: $0) }
@@ -54,7 +52,11 @@ struct InboxView: View {
                 .badge(store.badgeCount)
                 Tab("Completed", systemImage: "checkmark.circle", value: AppTab.completed) {
                     NavigationStack(path: $completedPath) {
-                        CompletedTasksView(onCreated: showCreatedTask, onShowInGraph: showInGraph)
+                        CompletedTasksView(
+                            onCreated: showCreatedTask,
+                            onShowInGraph: showInGraph,
+                            onReviewClosed: { completedPath = CompletedRoute.path(completedPath, closingReview: $0) }
+                        )
                             .navigationTitle("Completed")
                             .toolbar { statusToolbar }
                     }
@@ -160,38 +162,35 @@ struct InboxView: View {
     #if canImport(UIKit)
     private func openPendingPush() async {
         guard let route = PushManager.shared.pendingRoute else { return }
-        let tab = AppTab.tab(for: route)
+        var question: Question?
+        var review: Review?
         switch route {
         case .question(let id):
-            if !store.open.contains(where: { $0.id == id }) {
+            if !store.open.contains(where: { $0.id == id }) && !store.answered.contains(where: { $0.id == id }) {
                 try? await store.refresh()
             }
-            guard !Task.isCancelled else { return }
-            selectedTab = tab
-            if let question = store.open.first(where: { $0.id == id })
-                ?? store.answered.first(where: { $0.id == id }) {
-                inboxSegment = InboxSegment.segment(for: question)
-                // A question with a task opens through that task's screen, so Back lands there.
-                openPath = InboxRoute.path(to: question)
-            }
+            question = store.open.first(where: { $0.id == id }) ?? store.answered.first(where: { $0.id == id })
         case .review(let id):
             if store.review(id: id) == nil {
                 try? await store.refresh()
             }
-            guard !Task.isCancelled else { return }
-            selectedTab = tab
-            if let review = store.review(id: id) {
-                inboxSegment = review.status == .open || review.status == .revising ? .next : .answered
-            }
-            // Open the page even when the list is missing it: the page loads by id.
-            openPath = [.review(id)]
+            review = store.review(id: id)
         case .taskDetail(let id):
             if !store.tasks.contains(where: { $0.id == id }) {
                 try? await store.refresh()
             }
-            guard !Task.isCancelled else { return }
-            selectedTab = tab
-            completedPath = [.taskDetail(id)]
+        }
+        guard !Task.isCancelled else { return }
+        // Open questions and reviews open in the Inbox; answered questions, decided reviews
+        // and tasks in Completed.
+        let destination = PushDestination.resolve(route, question: question, review: review)
+        selectedTab = destination.tab
+        switch destination {
+        case .inbox(let path):
+            // An unknown question leaves the Inbox where it was.
+            if !path.isEmpty { openPath = path }
+        case .completed(let path):
+            completedPath = path
         }
         if PushManager.shared.pendingRoute == route {
             PushManager.shared.pendingRoute = nil
@@ -200,10 +199,9 @@ struct InboxView: View {
     #endif
 }
 
-/// The Inbox tab's root: a Next / Answered segmented control over the matching list.
-/// Both segments push InboxRoute values, so one destination here serves either of them.
-struct InboxSegmentsView: View {
-    @Binding var segment: InboxSegment
+/// The Inbox tab's root: the Next list (what needs you next) and the screens it pushes.
+/// Answered questions and decided reviews live in the Completed tab (CompletedTasksView).
+struct InboxRootView: View {
     var onCreated: (ClaudioTask) -> Void = { _ in }
     var onShowInGraph: (GraphFocusTarget) -> Void = { _ in }
     /// A review screen reported a decision: pop review `id` off the Inbox path.
@@ -211,73 +209,28 @@ struct InboxSegmentsView: View {
     @Environment(InboxStore.self) private var store
 
     var body: some View {
-        VStack(spacing: 0) {
-            Picker("Show", selection: $segment) {
-                ForEach(InboxSegment.allCases) { Text($0.title).tag($0) }
+        OpenInboxList(sections: store.inboxSections)
+            .navigationDestination(for: InboxRoute.self) { route in
+                switch route {
+                // A task with open questions, a running task, and a draft open the same task details screen.
+                case .task(let id), .taskDetail(let id):
+                    TaskDetailsView(
+                        taskID: id,
+                        context: .list,
+                        onShowInGraph: onShowInGraph,
+                        onFollowUpCreated: onCreated
+                    )
+                case .question(let q): QuestionDetailView(question: q)
+                case .review(let id):
+                    #if canImport(UIKit)
+                    ReviewScreen(reviewID: id) { onReviewClosed(id) }
+                    #endif
+                }
             }
-            .pickerStyle(.segmented)
-            .padding(.horizontal)
-            .padding(.vertical, 8)
-            switch segment {
-            case .next:
-                OpenInboxList(sections: store.inboxSections)
-            case .answered:
-                AnsweredInboxList()
-            }
-        }
-        .navigationDestination(for: InboxRoute.self) { route in
-            switch route {
-            // A task with open questions, a running task, and a draft open the same task details screen.
-            case .task(let id), .taskDetail(let id):
-                TaskDetailsView(
-                    taskID: id,
-                    context: .list,
-                    onShowInGraph: onShowInGraph,
-                    onFollowUpCreated: onCreated
-                )
-            case .question(let q): QuestionDetailView(question: q)
-            case .review(let id):
-                #if canImport(UIKit)
-                ReviewScreen(reviewID: id) { onReviewClosed(id) }
-                #endif
-            }
-        }
     }
 }
 
-/// The Answered segment: decided and superseded reviews above answered questions.
-struct AnsweredInboxList: View {
-    @Environment(InboxStore.self) private var store
-
-    var body: some View {
-        List {
-            if !store.answeredReviews.isEmpty {
-                Section("Reviews") {
-                    ForEach(store.answeredReviews) { review in
-                        NavigationLink(value: InboxRoute.review(review.id)) { ReviewRow(review: review) }
-                            .swipeActions {
-                                Button(role: .destructive) {
-                                    Task { try? await store.deleteReview(review) }
-                                } label: { Label("Delete", systemImage: "trash") }
-                            }
-                    }
-                }
-            }
-            Section(store.answeredReviews.isEmpty ? "" : "Questions") {
-                ForEach(store.answered) { q in
-                    NavigationLink(value: InboxRoute.question(q)) { QuestionRow(question: q) }
-                }
-            }
-        }
-        .overlay {
-            if store.answered.isEmpty && store.answeredReviews.isEmpty {
-                ContentUnavailableView("Nothing answered yet", systemImage: "tray")
-            }
-        }
-    }
-}
-
-/// The Next segment: tasks that need review, documents to review, tasks with open questions,
+/// The Inbox's Next list: tasks that need review, documents to review, tasks with open questions,
 /// open questions with no task, running tasks, then draft tasks.
 struct OpenInboxList: View {
     var sections: InboxSections
@@ -342,18 +295,24 @@ struct OpenInboxList: View {
     }
 }
 
-/// The Completed tab's root: every done task, newest first, loaded a page at a time as the
-/// last row scrolls into view.
+/// The Completed tab's root: answered questions and reviewed (decided or superseded)
+/// documents in their own sections at the top, each hidden when empty and collapsible, then
+/// every done task, newest first, loaded a page at a time as the last row scrolls into view.
 ///
 /// Search: the field sits in the navigation bar drawer with `.automatic` display mode, so it
 /// is tucked under the large title and a short pull-down reveals it; pulling further, past the
 /// refresh threshold, is the List's own pull to refresh. Both are UIKit's scroll view gestures,
 /// so they never fight. A non-blank query swaps in the server-ranked results
-/// (store.completedSearch); clearing it brings back the normal list scrolled where it was.
+/// (store.completedSearch) and hides the questions and documents sections; clearing it brings
+/// back the normal list scrolled where it was.
 struct CompletedTasksView: View {
     var onCreated: (ClaudioTask) -> Void = { _ in }
     var onShowInGraph: (GraphFocusTarget) -> Void = { _ in }
+    /// A review screen reported a decision: pop review `id` off the Completed path.
+    var onReviewClosed: (Int64) -> Void = { _ in }
     @Environment(InboxStore.self) private var store
+    @AppStorage("completed.answeredQuestionsExpanded") private var questionsExpanded = true
+    @AppStorage("completed.reviewedDocumentsExpanded") private var reviewsExpanded = true
     @State private var searchText = ""
     /// Normal-list rows on screen, and the top one when a search started (to scroll back to).
     @State private var visibleFeedIDs: Set<Int64> = []
@@ -366,7 +325,12 @@ struct CompletedTasksView: View {
                 if searching {
                     searchRows(store.completedSearch.results)
                 } else {
-                    feedRows(store.completed)
+                    answeredSections
+                    Section {
+                        feedRows(store.completed)
+                    } header: {
+                        if hasAnsweredSections { Text("Completed tasks") }
+                    }
                 }
             }
             .overlay { emptyState(searching: searching) }
@@ -403,6 +367,50 @@ struct CompletedTasksView: View {
                     onShowInGraph: onShowInGraph,
                     onFollowUpCreated: onCreated
                 )
+            case .question(let q): QuestionDetailView(question: q)
+            case .review(let id):
+                #if canImport(UIKit)
+                ReviewScreen(reviewID: id) { onReviewClosed(id) }
+                #endif
+            }
+        }
+    }
+
+    private var hasAnsweredSections: Bool {
+        !store.answered.isEmpty || !store.answeredReviews.isEmpty
+    }
+
+    /// The answered questions and reviewed documents, each in a section hidden when empty.
+    /// Row ids are prefixed so they never clash with the task ids scrollTo uses.
+    @ViewBuilder
+    private var answeredSections: some View {
+        if !store.answered.isEmpty {
+            Section {
+                if questionsExpanded {
+                    ForEach(store.answered) { q in
+                        NavigationLink(value: CompletedRoute.question(q)) { QuestionRow(question: q) }
+                            .id("question-\(q.id)")
+                    }
+                }
+            } header: {
+                CollapsibleHeader(title: "Answered questions", count: store.answered.count, expanded: $questionsExpanded)
+            }
+        }
+        if !store.answeredReviews.isEmpty {
+            Section {
+                if reviewsExpanded {
+                    ForEach(store.answeredReviews) { review in
+                        NavigationLink(value: CompletedRoute.review(review.id)) { ReviewRow(review: review) }
+                            .id("review-\(review.id)")
+                            .swipeActions {
+                                Button(role: .destructive) {
+                                    Task { try? await store.deleteReview(review) }
+                                } label: { Label("Delete", systemImage: "trash") }
+                            }
+                    }
+                }
+            } header: {
+                CollapsibleHeader(title: "Reviewed documents", count: store.answeredReviews.count, expanded: $reviewsExpanded)
             }
         }
     }
@@ -459,13 +467,40 @@ struct CompletedTasksView: View {
     @ViewBuilder
     private func emptyState(searching: Bool) -> some View {
         let feed = searching ? store.completedSearch.results : store.completed
-        if feed.tasks.isEmpty, feed.loaded, feed.error == nil, !feed.isLoading {
+        if feed.tasks.isEmpty, feed.loaded, feed.error == nil, !feed.isLoading, searching || !hasAnsweredSections {
             if searching {
                 ContentUnavailableView("No matching tasks", systemImage: "magnifyingglass")
             } else {
                 ContentUnavailableView("No completed tasks", systemImage: "checkmark.circle")
             }
         }
+    }
+}
+
+/// A Completed section header that shows or hides its rows: title, row count and a chevron.
+struct CollapsibleHeader: View {
+    var title: String
+    var count: Int
+    @Binding var expanded: Bool
+
+    var body: some View {
+        Button {
+            withAnimation { expanded.toggle() }
+        } label: {
+            HStack {
+                Text(title)
+                Text("\(count)").foregroundStyle(.secondary)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .rotationEffect(.degrees(expanded ? 90 : 0))
+                    .foregroundStyle(.secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(title), \(count)")
+        .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+        .accessibilityHint(expanded ? "Hides these rows" : "Shows these rows")
     }
 }
 
@@ -679,7 +714,7 @@ struct TaskSubtitle: View {
     }
 }
 
-/// One review in the Next or Answered segment: document icon, title, app, version, annotations.
+/// One review in the Inbox or the Completed tab's Reviewed documents: document icon, title, app, version, annotations.
 /// A revising review shows a spinner (an agent is on it); a decided one shows its decision.
 struct ReviewRow: View {
     var review: Review

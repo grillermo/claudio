@@ -90,10 +90,10 @@ next version of that review, even without `--review-id`.
 `attention: badge` only updates the icon badge; `silent` sends nothing (the review still shows
 in the Inbox). Open reviews count in the app's badge.
 
-Tapping the push opens the review inside the Claudio app: the **Inbox** tab, the **Next** segment
-for open or revising reviews, **Answered** for decided or superseded ones. The page is the
-server's `/r/{id}?client=ios` in a web view. You can reach any review without the push from
-**Inbox → Next → Reviews** (rows show the app, version and comment count; a revising review
+Tapping the push opens the review inside the Claudio app: the **Inbox** tab for open or
+revising reviews, the **Completed** tab for decided or superseded ones. The page is the
+server's `/r/{id}?client=ios` in a web view. You can reach an open review without the push from
+**Inbox → Reviews**, and a decided one from **Completed → Reviewed documents** (rows show the app, version and comment count; a revising review
 shows "Revising · task #N"). Any browser on the network also works: `/r/{id}` for one review,
 `/r/` for the list.
 
