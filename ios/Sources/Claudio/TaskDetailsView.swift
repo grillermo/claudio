@@ -129,6 +129,10 @@ struct TaskDetailsView: View {
             if layout.showsShowInGraph, let target = GraphFocusTarget(task: task) {
                 Section {
                     Button {
+                        DevLog.event("showInGraph.button", [
+                            "task": String(task.id), "app": target.app, "context": String(describing: context),
+                            "graph": DevLog.graphState(store, app: target.app),
+                        ])
                         onShowInGraph(target)
                     } label: {
                         Label("Show in app graph", systemImage: "point.3.connected.trianglepath.dotted")

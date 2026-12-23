@@ -63,6 +63,18 @@ struct InboxView: View {
         .task {
             await updateChecker.checkIfNeeded()
         }
+        .onChange(of: selectedTab) { old, new in
+            DevLog.event("tab.changed", [
+                "from": DevLog.describe(old), "to": DevLog.describe(new),
+                "appsPath": DevLog.describe(appsPath), "focus": DevLog.describe(store.graphFocus),
+            ])
+        }
+        .onChange(of: appsPath) { old, new in
+            DevLog.event("appsPath.changed", [
+                "from": DevLog.describe(old), "to": DevLog.describe(new),
+                "tab": DevLog.describe(selectedTab), "focus": DevLog.describe(store.graphFocus),
+            ])
+        }
         .onChange(of: scenePhase) {
             updateInstaller.scenePhaseChanged(scenePhase)
             if scenePhase == .active {
@@ -85,15 +97,26 @@ struct InboxView: View {
     /// A task was just created from the New Task sheet: open its app's graph in the Apps tab,
     /// where GraphView refreshes the graph, then centers and highlights the new node.
     private func showCreatedTask(_ task: ClaudioTask) {
+        DevLog.event("showInGraph.created", ["task": String(task.id), "app": task.app])
         showInGraph(GraphFocusTarget(createdTask: task))
     }
 
     /// Opens the target's app graph in the Apps tab; GraphView centers and highlights the node.
     /// Used after creating a task and by a task's "Show in app graph" link.
     private func showInGraph(_ target: GraphFocusTarget) {
+        DevLog.event("showInGraph.start", [
+            "target": DevLog.describe(target), "tab": DevLog.describe(selectedTab),
+            "appsPath": DevLog.describe(appsPath), "focus": DevLog.describe(store.graphFocus),
+            "apps": String(store.apps.count), "appListed": String(store.apps.contains { $0.app == target.app }),
+            "graph": DevLog.graphState(store, app: target.app), "activeApp": store.activeApp ?? "nil",
+        ])
         store.graphFocus = target
         selectedTab = .apps
         appsPath = [target.app]
+        DevLog.event("showInGraph.end", [
+            "target": DevLog.describe(target), "tab": DevLog.describe(selectedTab),
+            "appsPath": DevLog.describe(appsPath), "focus": DevLog.describe(store.graphFocus),
+        ])
     }
 
     #if canImport(UIKit)

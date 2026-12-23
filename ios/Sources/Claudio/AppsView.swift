@@ -6,6 +6,14 @@ struct AppsView: View {
     /// Gets a follow-up task created from a graph's task details sheet, to land on its app's graph.
     var onCreated: (ClaudioTask) -> Void = { _ in }
 
+    private var appsFields: [String: String] {
+        [
+            "count": String(store.apps.count),
+            "apps": store.apps.map(\.app).joined(separator: ","),
+            "focus": DevLog.describe(store.graphFocus),
+        ]
+    }
+
     var body: some View {
         List(store.apps) { summary in
             NavigationLink(value: summary.app) {
@@ -23,7 +31,19 @@ struct AppsView: View {
         }
         .navigationTitle("Apps")
         .navigationDestination(for: String.self) { app in
+            let _ = DevLog.event("apps.destination", [
+                "app": app, "graph": DevLog.graphState(store, app: app), "focus": DevLog.describe(store.graphFocus),
+            ])
             GraphView(app: app, onCreated: onCreated)
+        }
+        .onAppear {
+            DevLog.event("apps.appear", appsFields)
+        }
+        .onDisappear {
+            DevLog.event("apps.disappear", appsFields)
+        }
+        .onChange(of: store.apps.map(\.app)) {
+            DevLog.event("apps.listChanged", appsFields)
         }
         .refreshable {
             try? await store.refresh()
