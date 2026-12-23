@@ -62,7 +62,9 @@
 
   if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
   window.addEventListener('scroll', saveScrollSoon, { passive: true });
-  window.addEventListener('pagehide', saveScroll);
+  // Leaving: write the last scroll if its throttled save is still pending. Not measured again
+  // here, because the layout can already be changing (a resize, the app snapshotting itself).
+  window.addEventListener('pagehide', () => saveScrollSoon.flush());
 
   RV.reload = async function () {
     const r = await fetchReview();
@@ -74,7 +76,7 @@
 
   // Another device may have annotated or decided: look again when the page comes back.
   document.addEventListener('visibilitychange', async () => {
-    if (document.hidden) { saveScroll(); return; }
+    if (document.hidden) { saveScrollSoon.flush(); return; }
     if (!RV.state.review || RV.state.diffOn || !$('#composer').hidden) return;
     const r = await fetchReview();
     if (!r) return;

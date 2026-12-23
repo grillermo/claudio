@@ -134,16 +134,16 @@
   }
 
   // At most one call per `ms`, the last one always delivered.
-  function throttle(fn, ms, timers = { setTimeout, clearTimeout }) {
+  function throttle(fn, ms) {
     let last = -Infinity;
     let timer = 0;
     const run = () => { timer = 0; last = Date.now(); fn(); };
     const call = () => {
       if (timer) return;
       const wait = ms - (Date.now() - last);
-      if (wait <= 0) run(); else timer = timers.setTimeout(run, wait);
+      if (wait <= 0) run(); else timer = setTimeout(run, wait);
     };
-    call.flush = () => { if (timer) { timers.clearTimeout(timer); run(); } };
+    call.flush = () => { if (timer) { clearTimeout(timer); run(); } };
     return call;
   }
 

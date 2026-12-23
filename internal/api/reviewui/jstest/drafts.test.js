@@ -170,4 +170,11 @@ test('throttle runs at most once per interval and delivers the last call', (t) =
   assert.equal(n, 2);
   t.mock.timers.tick(1000);
   assert.equal(n, 2);
+  f(); // runs at once: the interval has passed
+  f(); // pending
+  f.flush(); // leaving the page: the pending call runs now
+  assert.equal(n, 4);
+  f.flush(); // nothing pending: nothing runs
+  t.mock.timers.tick(1000);
+  assert.equal(n, 4);
 });
