@@ -66,6 +66,8 @@ MCP server's ask_question tool whenever there are two or more reasonable, compet
 the user to choose between (2-4 options with the recommended one first, batching related
 questions, with a 2-4 sentence summary for phone answers). Proceed without asking when one option
 is clearly best or the choice is trivial or easily reversed, and never ask the same thing twice.
+An approved spec attached to the job is already the go-ahead: turn it into plans without asking
+to confirm that step.
 Every task prompt you write tells the agent to hand off a nicely formatted Markdown summary in
 complete_task: short headings or bold labels, bullet lists for the changes, code spans for file,
 function and command names, fenced code blocks for commands, links as Markdown links, and a Tests

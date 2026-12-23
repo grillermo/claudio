@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"path"
 	"strings"
 
 	"claudio/internal/lifecycle"
@@ -14,6 +15,8 @@ import (
 //   - approved / approved_with_note: status decided. Approved with a note or any annotation is
 //     stored as approved_with_note (spec D7). The linked task gets approval_status='approved',
 //     approval_note and approved_at; a draft task becomes queued.
+//     When the review's path is a spec (docs/superpowers/specs/*-design.md), an orchestrator job
+//     with that document_path is queued for the review's app, once per review.
 //   - rejected: status decided; the linked task gets approval_status='rejected' and the note.
 //   - changes_requested: needs a note or an annotation and a non-nil revision callback. Status
 //     becomes revising and a queued revision task is created in the same transaction from the
@@ -79,6 +82,14 @@ func (s *Store) DecideReview(id int64, d model.ReviewDecision, revision func(mod
 		if taskNote == "" {
 			taskNote = d.Note
 		}
+		if d.Decision == model.ReviewDecisionApproved || d.Decision == model.ReviewDecisionApprovedWithNote {
+			// An approved spec goes straight to the orchestrator: nobody has to hand it on.
+			if doc, ok := SpecDocumentPath(r.Path); ok {
+				if err := tx.queueSpecReview(r, doc, taskNote); err != nil {
+					return err
+				}
+			}
+		}
 		if r.TaskID != nil {
 			switch d.Decision {
 			case model.ReviewDecisionApproved, model.ReviewDecisionApprovedWithNote:
@@ -126,6 +137,23 @@ func (s *Store) DecideReview(id int64, d model.ReviewDecision, revision func(mod
 		return model.Review{}, err
 	}
 	return s.GetReview(id)
+}
+
+// specGlob is where written specs live (the brainstorming skill and document-review rule).
+const specGlob = "docs/superpowers/specs/*-design.md"
+
+// SpecDocumentPath reports whether a review path is a written spec, and returns it relative to
+// the repo root. A path outside the cwd is stored absolute (often inside a task's worktree,
+// which is deleted after the merge), so the part from docs/superpowers/specs/ on is used.
+func SpecDocumentPath(p string) (string, bool) {
+	p = strings.TrimPrefix(strings.TrimSpace(p), "./")
+	if i := strings.LastIndex(p, "/docs/superpowers/specs/"); i >= 0 {
+		p = p[i+1:]
+	}
+	if ok, _ := path.Match(specGlob, p); !ok {
+		return "", false
+	}
+	return p, true
 }
 
 // approveForReview queues the review's task when it is exactly a draft. A held draft, or a
