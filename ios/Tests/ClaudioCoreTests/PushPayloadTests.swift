@@ -63,7 +63,13 @@ import ClaudioCore
 
     @Test func settingsIsNotABottomTab() {
         // Settings opens from the three-dot menu next to the connection icon; New Task is first.
-        #expect(AppTab.allCases == [.newTask, .inbox, .completed, .apps])
+        #expect(AppTab.allCases == [.newTask, .inbox, .apps, .completed])
+    }
+
+    @Test func appsComesRightAfterInbox() throws {
+        let tabs = AppTab.allCases
+        let inbox = try #require(tabs.firstIndex(of: .inbox))
+        #expect(tabs[tabs.index(after: inbox)] == .apps)
     }
 
     @Test func onlyNewTaskIsAnActionItem() {
@@ -71,7 +77,7 @@ import ClaudioCore
     }
 
     @Test func tappingNewTaskPresentsTheSheetAndKeepsTheSelectedTab() {
-        for current in [AppTab.inbox, .completed, .apps] {
+        for current in [AppTab.inbox, .apps, .completed] {
             let result = AppTab.selecting(.newTask, from: current)
             #expect(result.selection == current)
             #expect(result.presentsNewTask)
@@ -79,7 +85,7 @@ import ClaudioCore
     }
 
     @Test func tappingARealTabSelectsItWithoutTheSheet() {
-        for tapped in [AppTab.inbox, .completed, .apps] {
+        for tapped in [AppTab.inbox, .apps, .completed] {
             let result = AppTab.selecting(tapped, from: .inbox)
             #expect(result.selection == tapped)
             #expect(!result.presentsNewTask)

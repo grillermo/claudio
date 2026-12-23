@@ -51,6 +51,11 @@ struct InboxView: View {
                     }
                 }
                 .badge(store.badgeCount)
+                Tab("Apps", systemImage: "point.3.connected.trianglepath.dotted", value: AppTab.apps) {
+                    NavigationStack(path: $appsPath) {
+                        AppsView(onCreated: showCreatedTask)
+                    }
+                }
                 Tab("Completed", systemImage: "checkmark.circle", value: AppTab.completed) {
                     NavigationStack(path: $completedPath) {
                         CompletedTasksView(
@@ -61,11 +66,6 @@ struct InboxView: View {
                             // No title: the tab bar already names this tab.
                             .navigationBarTitleDisplayMode(.inline)
                             .toolbar { statusToolbar }
-                    }
-                }
-                Tab("Apps", systemImage: "point.3.connected.trianglepath.dotted", value: AppTab.apps) {
-                    NavigationStack(path: $appsPath) {
-                        AppsView(onCreated: showCreatedTask)
                     }
                 }
             }
