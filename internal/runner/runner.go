@@ -147,10 +147,12 @@ func (r *Runner) Reconcile(ctx context.Context) error {
 			continue
 		}
 		log.Printf("reconcile: task #%d (%s) tmux session %q missing -> needs_review", t.ID, t.Title, t.TmuxSession)
-		_, _ = r.Client.MarkMerged(ctx, t.ID, model.MergedRequest{
-			OK:    false,
+		if _, err := r.fireOrMoved(ctx, t.ID, triggerSessionLost, model.TransitionRequest{
+			Actor: actorRunner,
 			Error: fmt.Sprintf("tmux session %q not found on runner startup", t.TmuxSession),
-		})
+		}); err != nil {
+			log.Printf("reconcile: task #%d: %v", t.ID, err)
+		}
 	}
 	return nil
 }
@@ -201,7 +203,7 @@ func (r *Runner) Step(ctx context.Context) error {
 		return nil
 	case "kill":
 		if work.Kill != nil {
-			log.Printf("task #%d deleted: killing tmux session %q", work.Kill.TaskID, work.Kill.TmuxSession)
+			log.Printf("task #%d cancelled or deleted: killing tmux session %q", work.Kill.TaskID, work.Kill.TmuxSession)
 			r.tmuxKillSession(ctx, work.Kill.TmuxSession)
 			r.freeSlot(work.Kill.TaskID)
 		}
@@ -269,22 +271,22 @@ func (r *Runner) handleRun(ctx context.Context, task model.Task, upTasks []model
 	repoDir := filepath.Join(r.AppsDir, task.App)
 	wtPath, branch, err := PrepareWorktree(ctx, repoDir, task.ID)
 	if err != nil {
-		_, _ = r.Client.MarkMerged(ctx, task.ID, model.MergedRequest{OK: false, Error: err.Error()})
-		return err
+		return r.failLaunch(ctx, task.ID, err)
 	}
 	prompt := ComposeTaskPrompt(task, upTasks, upQs)
 	session, err := r.launchTask(ctx, wtPath, branch, task.ID, task.Kind, prompt)
 	if err != nil {
-		_, _ = r.Client.MarkMerged(ctx, task.ID, model.MergedRequest{OK: false, Error: err.Error()})
-		return err
+		return r.failLaunch(ctx, task.ID, err)
 	}
-	_, err = r.Client.ClaimTask(ctx, task.ID, model.ClaimRequest{
+	_, err = r.Client.Fire(ctx, task.ID, triggerClaim, model.TransitionRequest{
+		Actor:         actorRunner,
 		RunnerMachine: r.Machine,
 		WorktreePath:  wtPath,
 		Branch:        branch,
 		TmuxSession:   session,
 	})
 	if errors.Is(err, ErrConflict) {
+		// Another runner claimed it, or the task was cancelled while the agent started.
 		r.tmuxKillSession(ctx, session)
 		return nil
 	}
@@ -297,20 +299,28 @@ func (r *Runner) handleRun(ctx context.Context, task model.Task, upTasks []model
 	return nil
 }
 
+// failLaunch tells the server the task never started (queued -> needs_review) and returns cause.
+// A 409 means the task was cancelled or taken meanwhile; that is logged, and cause is still returned.
+func (r *Runner) failLaunch(ctx context.Context, id int64, cause error) error {
+	_, ferr := r.fireOrMoved(ctx, id, triggerLaunchFailed, model.TransitionRequest{Actor: actorRunner, Error: cause.Error()})
+	if ferr != nil {
+		log.Printf("task #%d: could not report the launch failure: %v", id, ferr)
+	}
+	return cause
+}
+
 func (r *Runner) handleMerge(ctx context.Context, task model.Task) error {
+	defer r.freeSlot(task.ID)
 	repoDir := filepath.Join(r.AppsDir, task.App)
-	err := MergeAndCleanup(ctx, repoDir, task.WorktreePath, task.Branch, r.CheckTimeout)
-	if err != nil {
-		_, merr := r.Client.MarkMerged(ctx, task.ID, model.MergedRequest{OK: false, Error: err.Error()})
-		r.freeSlot(task.ID)
-		return merr
+	if err := MergeAndCleanup(ctx, repoDir, task.WorktreePath, task.Branch, r.CheckTimeout); err != nil {
+		_, ferr := r.fireOrMoved(ctx, task.ID, triggerMergeFailed, model.TransitionRequest{Actor: actorRunner, Error: err.Error()})
+		return ferr
 	}
 	if task.TmuxSession != "" {
 		r.tmuxKillSession(ctx, task.TmuxSession)
 	}
-	_, merr := r.Client.MarkMerged(ctx, task.ID, model.MergedRequest{OK: true})
-	r.freeSlot(task.ID)
-	return merr
+	_, ferr := r.fireOrMoved(ctx, task.ID, triggerMerged, model.TransitionRequest{Actor: actorRunner})
+	return ferr
 }
 
 func (r *Runner) freeSlot(taskID int64) {
