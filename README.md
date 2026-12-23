@@ -319,7 +319,9 @@ request through a bearer token, serves nothing but `/mcp`, and reaches the API a
    **Authorization: Bearer**, and paste the token. Connectors added on claude.ai show up in
    the iOS app.
 
-Without the token every request gets `401`; any other path gets `404`.
+Without the token every request gets `401`; any other path gets `404`. Step-by-step setup,
+the tools with their arguments, example prompts and troubleshooting are in
+[docs/claude-connector.md](docs/claude-connector.md).
 
 ## Configuration
 
