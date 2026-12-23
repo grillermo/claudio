@@ -150,7 +150,8 @@ func TestSuggestionsPlaceTasksAndReportSkippedEdges(t *testing.T) {
 	if len(out.Projects) != 1 || out.Projects[0].LinkedProjectID == nil || *out.Projects[0].LinkedProjectID != old.ID {
 		t.Fatalf("projects: %+v", out.Projects)
 	}
-	if len(out.Tasks) != 2 || out.Tasks[1].Kind != model.TaskKindDeploy || len(out.Dependencies) != 2 || len(out.SkippedEdges) != 1 {
+	// A one-task project is very simple: the server gives it no deploy task.
+	if len(out.Tasks) != 1 || out.Tasks[0].Kind != model.TaskKindTask || len(out.Dependencies) != 1 || len(out.SkippedEdges) != 1 {
 		t.Fatalf("result: %+v", out)
 	}
 
