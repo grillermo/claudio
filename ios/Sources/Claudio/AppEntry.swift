@@ -17,6 +17,10 @@ final class ClaudioAppDelegate: NSObject, UIApplicationDelegate {
             )
         }
         PushManager.shared.requestPermissionAndRegister()
+        // The Inbox tab's count (`.badge` in InboxView) in blue, not the default red. SwiftUI's
+        // `.badge` has no colour of its own and a Tab's label can't carry a custom overlay, but
+        // the TabView is a UITabBarController whose items take this appearance proxy.
+        UITabBarItem.appearance().badgeColor = .systemBlue
         return true
     }
 
