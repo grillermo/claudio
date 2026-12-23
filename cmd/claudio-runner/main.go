@@ -4,6 +4,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"flag"
 	"log"
 	"os"
@@ -116,9 +117,26 @@ func main() {
 		ReapInterval: *reapInterval,
 		IdleTimeout:  *idleTimeout,
 	}
+	// Re-exec a rebuilt binary on its own (./activate replaces it), so a deploy of the
+	// orchestrator prompt or its checks takes effect even when the runner was busy then.
+	exe, exeErr := os.Executable()
+	if exeErr == nil {
+		if watch, err := runner.WatchBinary(exe, 10*time.Second); err == nil {
+			r.BinaryReplaced = watch
+		} else {
+			log.Printf("not watching %s for upgrades: %v", exe, err)
+		}
+	}
 	log.Printf("claudio-runner starting: machine=%s agent=%s slots=%d apps=%s server=%s check-timeout=%s reap-interval=%s idle-timeout=%s",
 		*machine, agent, *slots, *appsDir, *serverURL, *checkTimeout, *reapInterval, *idleTimeout)
-	if err := r.Run(ctx); err != nil && ctx.Err() == nil {
+	err = r.Run(ctx)
+	if errors.Is(err, runner.ErrBinaryReplaced) {
+		stop()
+		log.Printf("claudio-runner: %v; re-executing %s", err, exe)
+		err = syscall.Exec(exe, os.Args, os.Environ())
+		log.Fatalf("claudio-runner: re-exec %s: %v", exe, err)
+	}
+	if err != nil && ctx.Err() == nil {
 		log.Fatalf("claudio-runner exited: %v", err)
 	}
 }
