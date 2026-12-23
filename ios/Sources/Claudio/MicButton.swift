@@ -2,7 +2,7 @@ import ClaudioCore
 import SwiftUI
 
 /// A small mic for a text field: tap to record, tap again to stop. What is said is written into
-/// the field live, after what was already there, and the field stays editable meanwhile.
+/// the field live, always at its end whatever the caret does, and the field stays editable meanwhile.
 struct MicButton: View {
     @Binding var text: String
 
@@ -32,10 +32,6 @@ struct MicButton: View {
         } message: {
             Text(error ?? "")
         }
-        .onChange(of: dictation.text) { _, live in
-            if dictation.isRecording { text = live }
-        }
-        .onChange(of: text) { _, typed in dictation.userEdited(typed) }
         .onDisappear { dictation.cancel() }
     }
 
@@ -44,7 +40,7 @@ struct MicButton: View {
         case .idle:
             Task {
                 do {
-                    try await dictation.start(draft: text) { await store.appFolders() }
+                    try await dictation.start(into: $text) { await store.appFolders() }
                     phase = .recording
                 } catch {
                     self.error = error.localizedDescription
