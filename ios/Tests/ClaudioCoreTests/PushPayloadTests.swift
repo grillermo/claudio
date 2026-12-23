@@ -61,6 +61,11 @@ import ClaudioCore
         #expect(PushPayload.route(from: ["aps": ["badge": 3]]) == nil)
     }
 
+    @Test func settingsIsNotABottomTab() {
+        // Settings opens from the three-dot menu next to the connection icon.
+        #expect(AppTab.allCases == [.inbox, .completed, .apps])
+    }
+
     @Test func questionPushesOpenInInboxAndTaskPushesInCompleted() {
         #expect(AppTab.tab(for: .question(42)) == .inbox)
         #expect(AppTab.tab(for: .taskDetail(15)) == .completed)
