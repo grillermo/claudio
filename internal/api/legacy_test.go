@@ -1,8 +1,10 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"testing"
 
 	"claudio/internal/model"
@@ -96,5 +98,64 @@ func TestLegacyReleaseOfAFreeTaskIsANoOp(t *testing.T) {
 	case e := <-events:
 		t.Fatalf("a no-op release must not publish: %+v", e)
 	default:
+	}
+}
+
+func patch(t *testing.T, srvURL string, id int64, body any) (int, []byte) {
+	t.Helper()
+	b, _ := json.Marshal(body)
+	req, _ := http.NewRequest(http.MethodPatch, fmt.Sprintf("%s/api/tasks/%d", srvURL, id), bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var raw json.RawMessage
+	_ = json.NewDecoder(resp.Body).Decode(&raw)
+	return resp.StatusCode, raw
+}
+
+func TestPatchEditsOnlyHoldableTasks(t *testing.T) {
+	srv, st, _ := newCappedServer(t, 4)
+	task := readyTask(t, st, "claudio")
+	if code, raw := patch(t, srv.URL, task.ID, map[string]any{"title": "new", "prompt": "new prompt"}); code != 200 {
+		t.Fatalf("edit queued: %d %s", code, raw)
+	}
+	legacy(t, srv.URL, task.ID, "claim", legacyClaim)
+	code, raw := patch(t, srv.URL, task.ID, map[string]any{"prompt": "too late"})
+	if code != 409 {
+		t.Fatalf("edit running: %d %s", code, raw)
+	}
+	var c model.TransitionConflict
+	_ = json.Unmarshal(raw, &c)
+	if c.Error != "cannot edit a running task" || c.Task == nil {
+		t.Fatalf("body: %s", raw)
+	}
+	// Sending the title and prompt it already has is not an edit.
+	cur, _ := st.GetTask(task.ID)
+	if code, raw := patch(t, srv.URL, task.ID, map[string]any{"title": cur.Title, "prompt": cur.Prompt}); code != 200 {
+		t.Fatalf("unchanged text: %d %s", code, raw)
+	}
+}
+
+func TestPatchStatusMapsToTriggers(t *testing.T) {
+	srv, st, _ := newCappedServer(t, 4)
+	task := readyTask(t, st, "claudio")
+	if code, raw := patch(t, srv.URL, task.ID, map[string]any{"status": "draft"}); code != 200 {
+		t.Fatalf("queued→draft: %d %s", code, raw)
+	}
+	if code, raw := patch(t, srv.URL, task.ID, map[string]any{"status": "queued"}); code != 200 {
+		t.Fatalf("draft→queued: %d %s", code, raw)
+	}
+	if code, _ := patch(t, srv.URL, task.ID, map[string]any{"status": "needs_review"}); code != 409 {
+		t.Fatalf("needs_review: %d, want 409", code)
+	}
+	if code, raw := patch(t, srv.URL, task.ID, map[string]any{"status": "cancelled"}); code != 200 {
+		t.Fatalf("cancel: %d %s", code, raw)
+	}
+	// Nothing leaves cancelled any more.
+	if code, _ := patch(t, srv.URL, task.ID, map[string]any{"status": "queued"}); code != 409 {
+		t.Fatalf("un-cancel: %d, want 409", code)
 	}
 }

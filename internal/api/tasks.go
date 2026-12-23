@@ -173,15 +173,35 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// updateTask serves PATCH /api/tasks/{id}: title and prompt, and only while the task is
+// holdable (a started task's prompt was already handed to its agent). A body with status is
+// the legacy way to change status: it maps to a trigger inside Store.UpdateTask until the
+// cutover removes it; its refusals are 409, and needs_review has no trigger.
 func (s *Server) updateTask(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		writeErr(w, 400, "bad id")
+	id, ok := taskID(w, r)
+	if !ok {
 		return
 	}
 	var req model.UpdateTaskRequest
 	if !readJSON(w, r, &req) {
 		return
+	}
+	cur, err := s.Store.GetTask(id)
+	if err != nil {
+		s.writeFireError(w, id, "", err)
+		return
+	}
+	if !cur.Holdable && ((req.Title != nil && strings.TrimSpace(*req.Title) != cur.Title) ||
+		(req.Prompt != nil && strings.TrimSpace(*req.Prompt) != cur.Prompt)) {
+		writeJSON(w, 409, conflictBody(fmt.Sprintf("cannot edit a %s task", words(cur.Status)), cur))
+		return
+	}
+	if req.Status != nil {
+		logLegacy(r, "PATCH status")
+		if *req.Status == model.TaskStatusNeedsReview { // no trigger leads there from the app
+			writeJSON(w, 409, conflictBody("cannot set status needs review by hand", cur))
+			return
+		}
 	}
 	task, err := s.Store.UpdateTask(id, req)
 	switch {
@@ -189,8 +209,13 @@ func (s *Server) updateTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, err.Error())
 	case errors.Is(err, store.ErrInvalidTask):
 		writeErr(w, 422, err.Error())
-	case transitionErrCode(err) != 0:
-		writeErr(w, transitionErrCode(err), err.Error())
+	case errors.Is(err, store.ErrTransitionRefused), errors.Is(err, store.ErrConflict):
+		now, gerr := s.Store.GetTask(id)
+		if gerr != nil {
+			writeErr(w, 500, gerr.Error())
+			return
+		}
+		writeJSON(w, 409, conflictBody(fmt.Sprintf("cannot change the status of a %s task", words(now.Status)), now))
 	case err != nil:
 		writeErr(w, 500, err.Error())
 	default:
