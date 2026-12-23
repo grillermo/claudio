@@ -142,6 +142,15 @@ flowchart LR
 `orchestrate_app`, `create_review` and `get_review`. There is also a small `claudio` CLI:
 `claudio done`, `claudio add <app> "<prompt>"` and `claudio review <file>`.
 
+### Claude connector (`claudio-mcp`, remote MCP)
+
+A remote MCP server for the Claude apps (claude.ai and the Claude iOS app, as a custom
+connector), so a chat can check on tasks, find them, add them and approve them:
+`list_apps`, `list_projects`, `list_tasks`, `get_task`, `search_tasks` (the Completed tab's
+fuzzy search, over done and unfinished tasks), `add_task`, `approve_task` and
+`approve_project`. It speaks streamable HTTP at `/mcp` behind a bearer token, and calls the
+server's API like any other client. See [Connect the Claude apps](#7-optional-connect-the-claude-apps).
+
 ## Installation
 
 ### Prerequisites
@@ -276,11 +285,47 @@ and add it to the Home Screen: it always installs the newest build.
    you, and answer any question that reaches the Inbox.
 5. Add an executable `.claudio/check` to the app's repo so nothing merges untested.
 
+### 7. (Optional) Connect the Claude apps
+
+`claudio-mcp` lets Claude (claude.ai and the Claude iOS app) list, search, add and approve
+tasks. It is the only Claudio process to put on the internet: the server's API has no
+authentication and must stay on the LAN. `claudio-mcp` listens on its own port, takes every
+request through a bearer token, serves nothing but `/mcp`, and reaches the API at
+`CLAUDIO_URL`.
+
+1. Make a token and keep it in the server checkout's `.env` (never commit it):
+
+   ```bash
+   openssl rand -hex 32
+   ```
+
+   ```bash
+   CLAUDIO_MCP_TOKEN=<the token>
+   ```
+
+2. Run it. `./serve` builds `bin/claudio-mcp` and starts it in the `claudio` tmux session
+   (pane `mcp`) when `CLAUDIO_MCP_TOKEN` is set. By hand:
+
+   ```bash
+   go build -o bin/claudio-mcp ./cmd/claudio-mcp
+   CLAUDIO_MCP_TOKEN=<the token> CLAUDIO_URL=http://<server-host>:4610 ./bin/claudio-mcp -addr 127.0.0.1:4620
+   ```
+
+3. Publish `http://127.0.0.1:4620` on an HTTPS hostname (port 443) with a tunnel, for
+   example a Cloudflare tunnel route to `localhost:4620`. Point the tunnel at this port only,
+   never at 4610.
+4. In Claude, open **Settings > Connectors > Add custom connector**, give the URL
+   `https://<hostname>/mcp`, choose the **API key** sign-in, send it as
+   **Authorization: Bearer**, and paste the token. Connectors added on claude.ai show up in
+   the iOS app.
+
+Without the token every request gets `401`; any other path gets `404`.
+
 ## Configuration
 
 | Variable | Read by | Meaning |
 |---|---|---|
-| `CLAUDIO_URL` | runner, proxy, `claudio` CLI | Server base URL |
+| `CLAUDIO_URL` | runner, proxy, `claudio` CLI, `claudio-mcp` | Server base URL (`claudio-mcp` defaults to the LAN door `http://192.168.1.1:4610`) |
 | `CLAUDIO_PUBLIC_URL` | server | Base URL used in document review links (`/r/{id}`) |
 | `CLAUDIO_MAX_AGENTS` | server | Agent cap when the `max_agents` setting is unset (default 4) |
 | `CLAUDIO_APPS_DIR` | server, runner | Folder holding one repo per app (default `~/c`) |
@@ -295,6 +340,7 @@ and add it to the Home Screen: it always installs the newest build.
 | `CLAUDIO_MACHINE` | proxy | Machine name shown on Inbox cards (default: hostname) |
 | `CLAUDIO_TASK_ID` | proxy, `claudio` CLI | Set by the runner in each task session |
 | `CLAUDIO_UPLOAD_BASE` | `./deploy` | Where the iOS build is published |
+| `CLAUDIO_MCP_TOKEN` | `claudio-mcp` | Bearer token the Claude connector sends (32+ characters; required). `./serve` starts `claudio-mcp` only when it is set |
 
 Runner flags worth knowing: `-check-timeout` (10m), `-reap-interval` (5m), `-idle-timeout`
 (45m), `-orchestrator-model` (`sonnet`), `-machine`, `-apps-dir`, and `-devlog-addr` /
@@ -308,6 +354,7 @@ agent cap set from the phone's Settings override the flags and environment for t
 | `claudio-server` | `cmd/claudio-server`, `internal/api`, `internal/store`, `internal/push`, `internal/review`, `internal/apppicker` | HTTP and WebSocket API, SQLite store, APNs, review pages (`internal/api/reviewui`, React + Mantine bundle in its `frontend/`) |
 | `claudio-runner` | `cmd/claudio-runner`, `internal/runner` | Orchestrator passes, task launches, test gate, merges, reaper |
 | `claudio-proxy` | `cmd/claudio-proxy`, `internal/proxy` | stdio MCP server each agent session starts |
+| `claudio-mcp` | `cmd/claudio-mcp`, `internal/mcpremote` | Remote MCP server (streamable HTTP, bearer token) for the Claude apps' custom connector; the only part meant for a public tunnel |
 | `claudio` CLI | `cmd/claudio` | `done`, `add`, `review` from any terminal |
 | iOS app | `ios/` (`ClaudioCore` + `Claudio`) | SwiftUI client; see [ios/README.md](ios/README.md) |
 

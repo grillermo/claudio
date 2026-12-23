@@ -24,8 +24,16 @@ fi
 echo "==> go build"
 mkdir -p bin data
 go build -o bin/claudio-server ./cmd/claudio-server
+go build -o bin/claudio-mcp ./cmd/claudio-mcp
 
 serve_load_env
 serve_pane web "$PORT" "./bin/claudio-server -addr 127.0.0.1:$PORT -db data/claudio.db" /health
+# The remote MCP server for Claude's custom connectors: the only thing the public tunnel
+# reaches (loopback only, bearer token from the dotenv file). /mcp answers 401 without it.
+if [ -n "${CLAUDIO_MCP_TOKEN:-}" ]; then
+  serve_pane mcp 4620 "./bin/claudio-mcp -addr 127.0.0.1:4620" /mcp
+else
+  echo "==> CLAUDIO_MCP_TOKEN unset: not starting claudio-mcp"
+fi
 serve_record_deploy
 serve_attach
