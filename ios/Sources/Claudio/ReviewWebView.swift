@@ -9,10 +9,10 @@ import WebKit
 struct ReviewWebView: UIViewRepresentable {
     var reviewID: Int64
     var serverURL: URL
-    /// The page posted {type: "decided"}: the review changed state.
-    var onDecided: () -> Void = {}
+    /// The page posted a message ReviewBridgeMessage understands, e.g. {type: "decided"}.
+    var onMessage: (ReviewBridgeMessage) -> Void = { _ in }
 
-    func makeCoordinator() -> Coordinator { Coordinator(serverURL: serverURL, onDecided: onDecided) }
+    func makeCoordinator() -> Coordinator { Coordinator(serverURL: serverURL, onMessage: onMessage) }
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
@@ -27,7 +27,7 @@ struct ReviewWebView: UIViewRepresentable {
 
     func updateUIView(_ view: WKWebView, context: Context) {
         context.coordinator.serverURL = serverURL
-        context.coordinator.onDecided = onDecided
+        context.coordinator.onMessage = onMessage
     }
 
     static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
@@ -38,16 +38,16 @@ struct ReviewWebView: UIViewRepresentable {
     final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
         static let handlerName = "claudio"
         var serverURL: URL
-        var onDecided: () -> Void
+        var onMessage: (ReviewBridgeMessage) -> Void
 
-        init(serverURL: URL, onDecided: @escaping () -> Void) {
+        init(serverURL: URL, onMessage: @escaping (ReviewBridgeMessage) -> Void) {
             self.serverURL = serverURL
-            self.onDecided = onDecided
+            self.onMessage = onMessage
         }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard let body = message.body as? [String: Any], body["type"] as? String == "decided" else { return }
-            onDecided()
+            guard let parsed = ReviewBridgeMessage(body: message.body) else { return }
+            onMessage(parsed)
         }
 
         func webView(
@@ -81,13 +81,22 @@ struct ReviewWebView: UIViewRepresentable {
 }
 
 /// A pushed review screen: the web view under a title taken from the store when known.
+/// After the page reports a decision it refreshes the store, then closes: through `onClose`
+/// (the owner pops it off its navigation path) or, without one, the environment's dismiss.
 struct ReviewScreen: View {
     @Environment(InboxStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
     var reviewID: Int64
+    var onClose: (() -> Void)? = nil
+    @State private var closeGate = ReviewCloseGate()
 
     var body: some View {
-        ReviewWebView(reviewID: reviewID, serverURL: store.serverURL) {
-            Task { try? await store.refresh() }
+        ReviewWebView(reviewID: reviewID, serverURL: store.serverURL) { message in
+            guard closeGate.shouldClose(for: message) else { return }
+            Task {
+                try? await store.refresh()
+                if let onClose { onClose() } else { dismiss() }
+            }
         }
         .ignoresSafeArea(edges: .bottom)
         .navigationTitle(store.review(id: reviewID)?.title ?? "Review")
