@@ -9,10 +9,10 @@ private func task(_ id: Int64, _ status: String, project: Int64? = nil, waiting:
     ))
 }
 
-private func question(_ id: Int64) -> GraphNode {
+private func question(_ id: Int64, _ status: String = "open") -> GraphNode {
     GraphNode(kind: "question", id: id, question: Question(
         id: id, sessionId: "s", machine: "pc", cwd: "/c/a", app: "a", question: "?", header: "H",
-        options: [], multiSelect: false, summary: "", attention: "silent", status: "open",
+        options: [], multiSelect: false, summary: "", attention: "silent", status: status,
         stale: false, answer: nil, createdAt: .now, answeredAt: nil
     ))
 }
@@ -58,4 +58,18 @@ private func keys(_ g: AppGraph) -> [String] { g.nodes.map(\.nodeKey).sorted() }
     let g = AppGraph(app: "a", projects: [Project(id: 1, app: "a", title: "P")],
                      nodes: [task(1, "queued", project: 1), question(5)], edges: [edge("question", 5, "task", 1)])
     #expect(g.hidingDoneTasks() == g)
+}
+
+@Test func hidingAnsweredQuestionsDropsThemAndTheirEdges() {
+    let g = AppGraph(app: "a",
+                     nodes: [task(1, "running"), question(10, "answered"), question(11)],
+                     edges: [edge("task", 1, "question", 10, "asked_by"), edge("task", 1, "question", 11, "asked_by")])
+    let f = g.hidingAnsweredQuestions()
+    #expect(keys(f) == ["question:11", "task:1"])
+    #expect(f.edges.map(\.edgeKey) == [edge("task", 1, "question", 11, "asked_by").edgeKey])
+}
+
+@Test func hidingAnsweredQuestionsLeavesAGraphWithOnlyOpenOnesAlone() {
+    let g = AppGraph(app: "a", nodes: [task(1, "queued"), question(5)], edges: [edge("question", 5, "task", 1)])
+    #expect(g.hidingAnsweredQuestions() == g)
 }
