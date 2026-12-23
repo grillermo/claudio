@@ -20,21 +20,23 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>ClaudioDevLogURL</key>
+	<string>$(CLAUDIO_DEVLOG_URL)</string>
 	<key>ClaudioOTAManifestURL</key>
 	<string>$(CLAUDIO_OTA_MANIFEST_URL)</string>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>vvterm-cfaccess</string>
+	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>Claudio records what you say to turn it into a task or into text, transcribed by your mema server.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Claudio talks to your inbox server on the home network.</string>
-	<key>LSApplicationQueriesSchemes</key>
-	<array>
-		<string>vvterm-cfaccess</string>
-	</array>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Claudio records what you say to turn it into a task or into text, transcribed by your mema server.</string>
 	<key>UILaunchScreen</key>
 	<dict/>
 </dict>
