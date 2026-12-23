@@ -44,14 +44,21 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 	return b.next.RoundTrip(r)
 }
 
-func newHarness(t *testing.T) *harness {
+func newHarness(t *testing.T) *harness { return newHarnessWith(t, nil) }
+
+// newHarnessWith is newHarness with wrap, when not nil, in front of claudio-server's API.
+func newHarnessWith(t *testing.T, wrap func(http.Handler) http.Handler) *harness {
 	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "mcp.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	apiSrv := httptest.NewServer((&api.Server{Store: st, Hub: hub.New(), MaxWait: time.Second}).Handler())
+	var apiHandler http.Handler = (&api.Server{Store: st, Hub: hub.New(), MaxWait: time.Second}).Handler()
+	if wrap != nil {
+		apiHandler = wrap(apiHandler)
+	}
+	apiSrv := httptest.NewServer(apiHandler)
 	t.Cleanup(apiSrv.Close)
 	h, err := Handler(&Client{BaseURL: apiSrv.URL, HTTP: apiSrv.Client()}, testToken, "test")
 	if err != nil {
@@ -236,7 +243,7 @@ func TestValidTokenIsAcceptedThroughATunnel(t *testing.T) {
 	for _, tool := range tools.Tools {
 		names = append(names, tool.Name)
 	}
-	want := "add_task approve_project approve_task get_task list_apps list_projects list_tasks search_tasks"
+	want := "add_follow_up_task add_task approve_project approve_task get_task list_apps list_projects list_tasks search_tasks"
 	if got := strings.Join(sorted(names), " "); got != want {
 		t.Fatalf("want tools %q, got %q", want, got)
 	}

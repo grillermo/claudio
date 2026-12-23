@@ -167,6 +167,19 @@ path gets <code>404</code>.</p>
 </div>
 
 <div class="tool">
+  <h3><code>add_follow_up_task</code></h3>
+  <div class="args"><code>task_id</code>, <code>prompt</code> (required), <code>title</code></div>
+  <p>Same as the app's <b>Add follow-up task</b> button. Adds a draft task to the original
+  task's app. Its prompt is your text first, then a context block with the original's id,
+  title, app, branch, status (when not done), summary (trimmed to about 3,000 characters, or
+  "summary not available yet") and prompt (about 1,500 characters). Unless the original is
+  done, the follow-up waits on it (a dependency edge "Follow-up to task #N"); if that edge
+  cannot be added, the task is kept and <code>message</code> says so. Returns the new task's
+  id, title, app, status and <code>waits_on_original</code>. Refuses unknown and cancelled
+  tasks.</p>
+</div>
+
+<div class="tool">
   <h3><code>approve_task</code></h3>
   <div class="args"><code>id</code> (required)</div>
   <p>Approves a draft (draft to queued), as the app's graph does. Refuses tasks that are not
@@ -187,6 +200,8 @@ path gets <code>404</code>.</p>
     <span class="via"><code>list_tasks</code> with <code>app: claudio</code></span></li>
   <li><span class="q">"Add a task to daisolar: make the invoice list sortable by date."</span>
     <span class="via"><code>add_task</code></span></li>
+  <li><span class="q">"Add a follow-up to task 39: document the new tool in the README."</span>
+    <span class="via"><code>add_follow_up_task</code> with <code>task_id: 39</code></span></li>
   <li><span class="q">"Approve the draft tasks of project X."</span>
     <span class="via"><code>list_projects</code> to find its id, then <code>approve_project</code></span></li>
   <li><span class="q">"Find the task about the review footer."</span>
