@@ -266,6 +266,11 @@ const (
 	DepSourceUser         = "user"
 )
 
+// ActiveTaskStatuses are the statuses of tasks that are neither done nor cancelled: what a
+// search with status=active covers (GET /api/tasks?status=active&q=...).
+var ActiveTaskStatuses = []string{TaskStatusDraft, TaskStatusQueued, TaskStatusRunning,
+	TaskStatusCompleting, TaskStatusNeedsReview, TaskStatusOnHold}
+
 // Task is a queued or running prompt for an app (a repo, ~/c/<app>).
 type Task struct {
 	ID                 int64      `json:"id"`

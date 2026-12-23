@@ -202,3 +202,47 @@ func TestBlankSearchIsTheUsualList(t *testing.T) {
 		t.Fatalf("want a JSON array of 1, got %v (%v)", list, err)
 	}
 }
+
+// A search with status=active ranks unfinished tasks; status=all ranks both.
+func TestSearchActiveAndAllTasksEndpoint(t *testing.T) {
+	srv := newServer(t)
+	done := markDone(t, srv.URL, "Search box")
+	r := post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{App: "claudio", Title: "Search draft", Prompt: "go"})
+	var draft model.Task
+	json.NewDecoder(r.Body).Decode(&draft)
+	r.Body.Close()
+
+	page := searchPage(t, srv.URL, "status=active&q=search")
+	if len(page.Tasks) != 1 || page.Tasks[0].ID != draft.ID {
+		t.Fatalf("active: want only the draft, got %+v", page.Tasks)
+	}
+	page = searchPage(t, srv.URL, "status=all&limit=5&q=search")
+	if len(page.Tasks) != 2 || page.Tasks[0].ID != done.ID || page.Tasks[1].ID != draft.ID {
+		t.Fatalf("all: want done then draft, got %+v", page.Tasks)
+	}
+}
+
+func TestGetTaskEndpoint(t *testing.T) {
+	srv := newServer(t)
+	done := markDone(t, srv.URL, "One")
+	resp, err := http.Get(fmt.Sprintf("%s/api/tasks/%d", srv.URL, done.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got model.Task
+	json.NewDecoder(resp.Body).Decode(&got)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || got.ID != done.ID || got.Status != model.TaskStatusDone {
+		t.Fatalf("want task %d, got %d %+v", done.ID, resp.StatusCode, got)
+	}
+	for path, code := range map[string]int{"/api/tasks/999": 404, "/api/tasks/x": 400} {
+		resp, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != code {
+			t.Fatalf("%s: want %d, got %d", path, code, resp.StatusCode)
+		}
+	}
+}

@@ -333,19 +333,35 @@ func abs(n int) int {
 // newest completed_at, then highest id), that come after before in that order (nil: from the
 // best). See the top of this file for what is searched and how.
 func (s *Store) SearchDoneTasks(query string, limit int, before *model.SearchCursor) (model.TaskPage, error) {
+	return s.SearchTasks(query, []string{model.TaskStatusDone}, limit, before)
+}
+
+// SearchTasks is SearchDoneTasks over the tasks whose status is one of statuses (at least
+// one). The ranking is the same; a task with no completed_at counts as completed at 0, so
+// among equal scores unfinished tasks come last, newest id first.
+func (s *Store) SearchTasks(query string, statuses []string, limit int, before *model.SearchCursor) (model.TaskPage, error) {
 	if limit <= 0 {
 		return model.TaskPage{}, fmt.Errorf("%w: limit must be positive", ErrInvalidTask)
+	}
+	if len(statuses) == 0 {
+		return model.TaskPage{}, fmt.Errorf("%w: no status to search", ErrInvalidTask)
 	}
 	tokens := queryTokens(query)
 	if len(tokens) == 0 {
 		return model.TaskPage{Tasks: []model.Task{}}, nil
 	}
+	args := []any{longFieldChars, longFieldChars}
+	ph := make([]string, len(statuses))
+	for i, st := range statuses {
+		ph[i] = "?"
+		args = append(args, st)
+	}
+	args = append(args, maxSearchCandidates)
 	rows, err := s.db.Query(`SELECT t.id, COALESCE(t.completed_at, 0), t.title, COALESCE(p.title, ''),
 		t.tmux_session, t.app, t.branch, substr(t.summary, 1, ?), substr(t.prompt, 1, ?)
 		FROM tasks t LEFT JOIN projects p ON p.id=t.project_id
-		WHERE t.status='done'
-		ORDER BY COALESCE(t.completed_at, 0) DESC, t.id DESC LIMIT ?`,
-		longFieldChars, longFieldChars, maxSearchCandidates)
+		WHERE t.status IN (`+strings.Join(ph, ",")+`)
+		ORDER BY COALESCE(t.completed_at, 0) DESC, t.id DESC LIMIT ?`, args...)
 	if err != nil {
 		return model.TaskPage{}, err
 	}
@@ -380,8 +396,8 @@ func (s *Store) SearchDoneTasks(query string, limit int, before *model.SearchCur
 	if len(hits) == 0 {
 		return page, nil
 	}
-	ph := make([]string, len(hits))
-	args := make([]any, len(hits))
+	ph = make([]string, len(hits))
+	args = make([]any, len(hits))
 	for i, h := range hits {
 		ph[i], args[i] = "?", h.ID
 	}
