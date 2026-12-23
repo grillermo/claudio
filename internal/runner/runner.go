@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"claudio/internal/model"
@@ -89,10 +90,15 @@ type Runner struct {
 	CheckTimeout  time.Duration // limit for an app's .claudio/check; <= 0 means defaultCheckTimeout
 	ReapInterval  time.Duration // how often Run looks for stuck sessions; <= 0 never does
 	IdleTimeout   time.Duration // idle time after which a session is stuck; <= 0 only flags gone sessions
+	// BinaryReplaced reports that a new runner build is installed (see WatchBinary). Run then
+	// returns ErrBinaryReplaced between steps, once no orchestrator pass is in flight, so the
+	// caller can re-exec it; task sessions live in tmux and Reconcile restores them. nil never does.
+	BinaryReplaced func() bool
 
 	mu     sync.Mutex
 	active map[int64]string // taskID -> tmux_session
 	orch   sync.WaitGroup   // the orchestrator pass running in the background, if any
+	orchN  atomic.Int32     // how many orchestrator passes are in flight
 }
 
 func (r *Runner) init() {
@@ -166,6 +172,9 @@ func (r *Runner) Run(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		if r.BinaryReplaced != nil && r.orchN.Load() == 0 && r.BinaryReplaced() {
+			return ErrBinaryReplaced
+		}
 		if err := r.Step(ctx); err != nil {
 			log.Printf("runner step error: %v", err)
 			select {
@@ -204,8 +213,10 @@ func (r *Runner) Step(ctx context.Context) error {
 		if work.OrchestrateJob != nil {
 			job := *work.OrchestrateJob
 			r.orch.Add(1)
+			r.orchN.Add(1)
 			go func() {
 				defer r.orch.Done()
+				defer r.orchN.Add(-1)
 				if err := r.handleOrchestrate(ctx, job); err != nil {
 					log.Printf("orchestrate job #%d (%s): %v", job.ID, job.App, err)
 				}
