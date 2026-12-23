@@ -1,5 +1,10 @@
 import ClaudioCore
 import SwiftUI
+#if os(iOS)
+import UIKit
+#else
+import AppKit
+#endif
 
 /// "New Task" by voice: records the moment it opens and writes what is said into the field
 /// live (mema's stream) and queues the task for the orchestrator to place. The field stays
@@ -408,12 +413,13 @@ struct VoiceTaskSheet: View {
         case .starting:
             ProgressView()
         case .recording:
-            RecordingBar(recorder: dictation.recorder, onCancel: cancel, onPause: pause, onSend: send)
+            RecordingBar(recorder: dictation.recorder, onCancel: cancel, onPause: pause,
+                         onPasteSend: pasteAndSend, onSend: send)
         case .pausing:
             status("Pausing…")
         case .paused:
             PausedBar(canSend: VoiceListening.canSend(listening, text: text),
-                      onCancel: cancel, onResume: resume, onSend: sendText)
+                      onCancel: cancel, onResume: resume, onPasteSend: pasteAndSend, onSend: sendText)
         case .transcribing:
             status("Finishing the transcript…")
         case .picking:
@@ -541,6 +547,39 @@ struct VoiceTaskSheet: View {
             }
             await submit(text)
         }
+    }
+
+    /// Paste and Send: finishes what is being said, puts the clipboard's text at the end of the
+    /// prompt and sends it, the way Send does. An empty clipboard leaves everything as it is.
+    private func pasteAndSend() {
+        guard phase == .recording || phase == .paused else { return }
+        guard let clipboard = clipboardText(),
+              VoicePrompt.appendingClipboard(clipboard, to: text) != nil else { return }
+        editorFocused = false
+        if phase == .paused {
+            text = VoicePrompt.appendingClipboard(clipboard, to: text) ?? text
+            sendText()
+            return
+        }
+        phase = .transcribing
+        Task {
+            do {
+                text = try await dictation.finish()
+            } catch {
+                phase = .recordError(error.localizedDescription)
+                return
+            }
+            text = VoicePrompt.appendingClipboard(clipboard, to: text) ?? text
+            await submit(text)
+        }
+    }
+
+    private func clipboardText() -> String? {
+        #if os(iOS)
+        UIPasteboard.general.string
+        #else
+        NSPasteboard.general.string(forType: .string)
+        #endif
     }
 
     /// Sends the field's text after recording stopped. The phase moves on at once, so a second

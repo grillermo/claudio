@@ -57,6 +57,16 @@ public enum VoicePrompt {
         return draft + " " + transcript
     }
 
+    /// The prompt with the clipboard pasted at its end, for Paste and Send: a blank line
+    /// between them so a pasted log or snippet stays its own block. Nil when the clipboard
+    /// holds no text, so the button does nothing instead of sending the prompt without it.
+    public static func appendingClipboard(_ clipboard: String?, to prompt: String) -> String? {
+        guard let paste = clipboard?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !paste.isEmpty else { return nil }
+        let prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        return prompt.isEmpty ? paste : prompt + "\n\n" + paste
+    }
+
     /// The prompt to send, trimmed, or the problem that stops it.
     public static func validate(_ text: String) -> Result<String, Problem> {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
