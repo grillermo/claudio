@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -370,5 +371,40 @@ func TestAskPropagatesClientTaskID(t *testing.T) {
 	})
 	if err != nil || len(qs) != 1 || qs[0].TaskID == nil || *qs[0].TaskID != 42 {
 		t.Fatalf("want task_id=42, got %+v, %v", qs, err)
+	}
+}
+
+func TestCompleteTaskFallsBackToRetryMerge(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/complete") {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"error":"cannot complete","status":"needs_review","permitted":["retry_merge"]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"id":5,"status":"completing"}`))
+	}))
+	defer srv.Close()
+	c := &Client{BaseURL: srv.URL, HTTP: srv.Client(), MaxBackoff: 10 * time.Millisecond}
+	got, err := c.CompleteTask(context.Background(), 5, "s")
+	if err != nil || got.Status != model.TaskStatusCompleting {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	if len(paths) != 2 || paths[1] != "/api/tasks/5/transitions/retry_merge" {
+		t.Fatalf("paths %v", paths)
+	}
+}
+
+func TestCompleteTaskReportsOtherConflicts(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"error":"task is queued","status":"queued","permitted":["cancel"]}`))
+	}))
+	defer srv.Close()
+	c := &Client{BaseURL: srv.URL, HTTP: srv.Client(), MaxBackoff: 10 * time.Millisecond}
+	if _, err := c.CompleteTask(context.Background(), 5, ""); err == nil || !strings.Contains(err.Error(), "task is queued") {
+		t.Fatalf("err %v", err)
 	}
 }

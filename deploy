@@ -89,7 +89,10 @@ ICON_SOURCE     = File.join(REPO_ROOT, B::ICON_SOURCE)
 
 MANIFEST_URL = "#{Uploader.base_url}/files/#{PINNED_MANIFEST}"
 INSTALL_URL  = "#{Uploader.base_url}/files/#{PINNED_INSTALL}"
-ICON_URL     = "#{Uploader.base_url}/files/#{PINNED_ICON}"
+# The icon keeps one name, but Cloudflare caches it for hours, so the manifest
+# and install page ask for it by content hash to get the new one when it changes.
+ICON_VERSION = File.file?(ICON_SOURCE) ? Digest::SHA256.file(ICON_SOURCE).hexdigest[0, 12] : "missing"
+ICON_URL     = "#{Uploader.base_url}/files/#{PINNED_ICON}?v=#{ICON_VERSION}"
 ITMS_URL     = "itms-services://?action=download-manifest&url=#{MANIFEST_URL}"
 
 # --- flags -----------------------------------------------------------------

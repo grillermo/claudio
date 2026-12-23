@@ -49,3 +49,20 @@ func TestGetTransitionsListsHistoryOldestFirst(t *testing.T) {
 		t.Fatalf("missing task: %d", missing.StatusCode)
 	}
 }
+
+func TestListTransitionsOfATaskWithoutHistoryIsAnEmptyList(t *testing.T) {
+	srv, st, _ := newCappedServer(t, 4)
+	task, err := st.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.Get(fmt.Sprintf("%s/api/tasks/%d/transitions", srv.URL, task.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var raw json.RawMessage
+	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil || resp.StatusCode != 200 || string(raw) != "[]" {
+		t.Fatalf("%d %s %v, want 200 []", resp.StatusCode, raw, err)
+	}
+}

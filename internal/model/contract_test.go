@@ -106,3 +106,22 @@ func TestTaskAndProjectFieldNames(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskJSONAlwaysCarriesDisplayFields(t *testing.T) {
+	raw, err := json.Marshal(Task{ID: 1, Status: TaskStatusDraft})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"display_status", "needs_approval", "holdable", "actions"} {
+		if _, ok := m[k]; !ok {
+			t.Errorf("task JSON has no %q: %s", k, raw)
+		}
+	}
+	if _, ok := m["actions"].([]any); !ok {
+		t.Errorf("actions must be a JSON array even when empty, got %T (%s)", m["actions"], raw)
+	}
+}

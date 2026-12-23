@@ -401,3 +401,94 @@ echo claude-task-7
 		t.Fatalf("clauton offline args = %q, want %q", got, want)
 	}
 }
+
+func TestHandleRunFiresLaunchFailedWhenTheWorktreeFails(t *testing.T) {
+	srv := newStubServer(t, nil, nil)
+	r := &Runner{
+		Client:  NewClient(srv.URL, srv.Client()),
+		Machine: "pc",
+		AppsDir: t.TempDir(), // no repo for the app, so PrepareWorktree fails
+	}
+	err := r.handleRun(context.Background(), model.Task{ID: 5, App: "ghost", Title: "T"}, nil, nil)
+	if err == nil {
+		t.Fatal("want the worktree error returned")
+	}
+	reqs := srv.requests()
+	if len(reqs) != 1 || reqs[0].Path != "/api/tasks/5/transitions/launch_failed" {
+		t.Fatalf("want exactly one launch_failed, got %+v", reqs)
+	}
+	if reqs[0].Body.Actor != "runner" || reqs[0].Body.Error == "" {
+		t.Fatalf("want actor runner and the error text, got %+v", reqs[0].Body)
+	}
+}
+
+func TestHandleRunStillReturnsTheLaunchErrorWhenTheTaskWasCancelled(t *testing.T) {
+	srv := newStubServer(t, map[string]int{"/api/tasks/5/transitions/launch_failed": 409}, nil)
+	r := &Runner{Client: NewClient(srv.URL, srv.Client()), Machine: "pc", AppsDir: t.TempDir()}
+	if err := r.handleRun(context.Background(), model.Task{ID: 5, App: "ghost"}, nil, nil); err == nil {
+		t.Fatal("the launch error must still be returned when launch_failed gets a 409")
+	}
+}
+
+func TestHandleMergeFiresMergeFailedWhenTheMergeFails(t *testing.T) {
+	srv := newStubServer(t, nil, nil)
+	r := &Runner{
+		Client:  NewClient(srv.URL, srv.Client()),
+		Machine: "pc",
+		AppsDir: t.TempDir(), // no repo, so the merge fails
+		active:  map[int64]string{7: "claude-7"},
+	}
+	err := r.handleMerge(context.Background(), model.Task{ID: 7, App: "ghost", Branch: "claudio/task-7", WorktreePath: "/nope"})
+	if err != nil {
+		t.Fatalf("a reported merge failure is not an error: %v", err)
+	}
+	reqs := srv.requests()
+	if len(reqs) != 1 || reqs[0].Path != "/api/tasks/7/transitions/merge_failed" {
+		t.Fatalf("want exactly one merge_failed, got %+v", reqs)
+	}
+	if reqs[0].Body.Actor != "runner" || reqs[0].Body.Error == "" {
+		t.Fatalf("want actor runner and the error text, got %+v", reqs[0].Body)
+	}
+	if r.ActiveSlots() != 0 {
+		t.Fatalf("want the slot freed, got %d", r.ActiveSlots())
+	}
+}
+
+func TestHandleMergeIgnoresAConflict(t *testing.T) {
+	srv := newStubServer(t, map[string]int{"/api/tasks/7/transitions/merge_failed": 409}, nil)
+	r := &Runner{
+		Client:  NewClient(srv.URL, srv.Client()),
+		Machine: "pc",
+		AppsDir: t.TempDir(),
+		active:  map[int64]string{7: "claude-7"},
+	}
+	if err := r.handleMerge(context.Background(), model.Task{ID: 7, App: "ghost"}); err != nil {
+		t.Fatalf("a 409 means the user already moved the task; want nil, got %v", err)
+	}
+	if r.ActiveSlots() != 0 {
+		t.Fatalf("want the slot freed, got %d", r.ActiveSlots())
+	}
+}
+
+func TestReconcileFiresSessionLostForAMissingSession(t *testing.T) {
+	task := model.Task{ID: 8, Title: "orphan", TmuxSession: "claude-orphan", Status: "running"}
+	srv := newStubServer(t, nil, []model.Task{task})
+	fakeTmux := filepath.Join(t.TempDir(), "tmux")
+	if err := os.WriteFile(fakeTmux, []byte("#!/bin/sh\nexit 1\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	r := &Runner{Client: NewClient(srv.URL, srv.Client()), Machine: "pc", TmuxBin: fakeTmux}
+	if err := r.Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var got *fired
+	for _, q := range srv.requests() {
+		if q.Path == "/api/tasks/8/transitions/session_lost" {
+			q := q
+			got = &q
+		}
+	}
+	if got == nil || got.Body.Actor != "runner" || !strings.Contains(got.Body.Error, "not found on runner startup") {
+		t.Fatalf("want session_lost by the runner with the startup reason, got %+v", srv.requests())
+	}
+}

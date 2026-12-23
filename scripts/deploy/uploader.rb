@@ -277,11 +277,15 @@ module Uploader
 
   # Fetches the published file's headers through the public URL (the one the
   # phone uses), so a publish that landed somewhere unserved fails here.
+  # Cloudflare caches .png and .ipa at the edge for hours and ignores the
+  # request's Cache-Control, so a pinned name (the icon) would answer with the
+  # previous upload; a one-off query string makes the edge ask the origin.
   # CLAUDIO_PUBLISH_VERIFY=0 skips it (tests publishing into a temp dir).
   def verify_public!(url, size)
     return if env("PUBLISH_VERIFY") == "0"
 
-    code, head = curl(url, "--head", "-H", "Cache-Control: no-cache", "--max-time", "30")
+    probe = "#{url}#{url.include?('?') ? '&' : '?'}verify=#{Time.now.to_i}-#{rand(1 << 32)}"
+    code, head = curl(probe, "--head", "-H", "Cache-Control: no-cache", "--max-time", "30")
     length = head[/^content-length:\s*(\d+)/i, 1].to_i
     return if code == "200" && (length.zero? || length == size)
 

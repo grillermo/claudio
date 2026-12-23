@@ -300,10 +300,20 @@ type Task struct {
 	ApprovalStatus     string     `json:"approval_status,omitempty"` // TaskApproval*; set by a review decision
 	ApprovalNote       string     `json:"approval_note,omitempty"`
 	ApprovedAt         *time.Time `json:"approved_at,omitempty"`
-	// NeedsApproval is read only, set from AwaitsApproval when the task is read: the task
-	// won't run until the user approves it (or its project). Clients show a "Needs approval"
-	// tag from it; older clients ignore it. Omitted when false.
-	NeedsApproval bool `json:"needs_approval,omitempty"`
+	// The fields below are read only: the server sets them every time it reads a task, from
+	// the lifecycle table (internal/lifecycle), so a client renders them and keeps no status
+	// rules of its own.
+	//
+	// DisplayStatus is the status a user sees: PrevStatus while on_hold, draft when that is empty.
+	DisplayStatus string `json:"display_status"`
+	// NeedsApproval is set from AwaitsApproval: the task won't run until the user approves it
+	// (or its project). Always present.
+	NeedsApproval bool `json:"needs_approval"`
+	// Holdable is true while the task may still be held for editing: draft, queued or on_hold.
+	// It also means the title and prompt may be edited.
+	Holdable bool `json:"holdable"`
+	// Actions are the buttons the user may press now, in display order. Never null.
+	Actions []TaskAction `json:"actions"`
 }
 
 // AwaitsApproval reports whether the task waits on the user's approval to run (approving the
@@ -323,6 +333,38 @@ func (t Task) AwaitsApproval(projectApproved bool) bool {
 		return true // placed (or its pass failed): only the user moves it on
 	}
 	return t.ProjectID != nil && !projectApproved
+}
+
+// TaskAction is one button of a task: a user-facing trigger the task permits now.
+type TaskAction struct {
+	Trigger string `json:"trigger"` // the name to POST to /api/tasks/{id}/transitions/{trigger}
+	Style   string `json:"style"`   // "default" or "destructive"
+}
+
+// TransitionRequest is the optional body of POST /api/tasks/{id}/transitions/{trigger}. A
+// field the trigger does not use is ignored.
+type TransitionRequest struct {
+	Actor         string `json:"actor,omitempty"` // user (default), agent, runner, reaper, orchestrator or system; history only
+	Summary       string `json:"summary,omitempty"`
+	Error         string `json:"error,omitempty"`
+	LeaseSeconds  int    `json:"lease_seconds,omitempty"`
+	RunnerMachine string `json:"runner_machine,omitempty"`
+	WorktreePath  string `json:"worktree_path,omitempty"`
+	Branch        string `json:"branch,omitempty"`
+	TmuxSession   string `json:"tmux_session,omitempty"`
+}
+
+// TransitionActors are the values TransitionRequest.Actor may take.
+var TransitionActors = []string{"user", "agent", "runner", "reaper", "orchestrator", "system"}
+
+// TransitionConflict is the 409 body of a refused transition. Permitted lists the user-facing
+// triggers the task permits now (the same names as its Actions); Task lets a client re-render
+// without another GET.
+type TransitionConflict struct {
+	Error     string   `json:"error"`
+	Status    string   `json:"status"`
+	Permitted []string `json:"permitted"`
+	Task      *Task    `json:"task,omitempty"`
 }
 
 // HoldRequest is the optional body of POST /api/tasks/{id}/hold.

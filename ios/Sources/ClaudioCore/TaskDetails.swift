@@ -12,22 +12,6 @@ public enum TaskDetailsContext: Hashable, Sendable {
     case list
 }
 
-/// A status-change button on the task details screen.
-public enum TaskDetailsAction: Hashable, Sendable {
-    /// Draft → queued.
-    case approve
-    /// Queued → draft.
-    case moveToDraft
-    /// Draft or queued → cancelled.
-    case cancel
-    /// Running → done, with an optional summary field.
-    case markDone
-    /// Needs review → done through the merge again.
-    case retryMerge
-    /// Needs review → done without merging.
-    case markResolved
-}
-
 /// One label/value row of the Runtime (or Review Details) section.
 public struct TaskDetailsRow: Hashable, Sendable {
     public enum Field: Hashable, Sendable {
@@ -60,7 +44,7 @@ public struct TaskDetailsTime: Hashable, Sendable {
 public struct TaskDetailsLayout: Hashable, Sendable {
     /// Title and prompt are text fields with Save (draft and queued); otherwise read-only text.
     public var isEditable: Bool
-    public var actions: [TaskDetailsAction]
+    public var actions: [TaskAction]
     /// The runtime section's title: "Review Details" for a task that needs review, else "Runtime".
     public var runtimeTitle: String
     public var showsRuntime: Bool
@@ -73,8 +57,8 @@ public struct TaskDetailsLayout: Hashable, Sendable {
     public var showsDelete: Bool
 
     public init(task: ClaudioTask, context: TaskDetailsContext) {
-        isEditable = TaskDetails.isEditable(task)
-        actions = TaskDetails.actions(for: task)
+        isEditable = task.holdable
+        actions = task.actions
         runtimeTitle = task.status == "needs_review" ? "Review Details" : "Runtime"
         let hasError = !(task.error ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         showsRuntime = task.status == "needs_review" || hasError || !TaskDetails.runtimeRows(for: task).isEmpty
@@ -89,24 +73,6 @@ public struct TaskDetailsLayout: Hashable, Sendable {
 
 /// Pure decisions behind TaskDetailsView.
 public enum TaskDetails {
-    /// Title and prompt can be edited until the task starts (draft, queued, or on hold while
-    /// being edited).
-    public static func isEditable(_ task: ClaudioTask) -> Bool {
-        TaskHold.canHold(status: task.status)
-    }
-
-    /// The status-change buttons for the task's status. A held task gets the buttons of the
-    /// status its release restores.
-    public static func actions(for task: ClaudioTask) -> [TaskDetailsAction] {
-        switch TaskHold.effectiveStatus(of: task) {
-        case "draft": [.approve, .cancel]
-        case "queued": [.moveToDraft, .cancel]
-        case "running": [.markDone]
-        case "needs_review": [.retryMerge, .markResolved]
-        default: []
-        }
-    }
-
     /// The runner machine, branch, worktree, plan and tmux session rows, leaving out empty values.
     public static func runtimeRows(for task: ClaudioTask) -> [TaskDetailsRow] {
         let candidates: [(TaskDetailsRow.Field, String, String?)] = [

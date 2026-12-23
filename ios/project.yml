@@ -17,7 +17,9 @@ targets:
     platform: iOS
     deploymentTarget: "18.0"
     sources:
-      - App
+      - path: App
+        excludes:
+          - AppIcon.svg # source of the app icon, not a bundle resource
     configFiles:
       Debug: Config/Claudio.xcconfig
       Release: Config/Claudio.xcconfig
@@ -47,8 +49,8 @@ targets:
         CODE_SIGN_STYLE: Automatic
         PRODUCT_NAME: Claudio
         PRODUCT_MODULE_NAME: ClaudioiOS
-        MARKETING_VERSION: "0.35.0"
-        CURRENT_PROJECT_VERSION: "54"
+        MARKETING_VERSION: "0.36.1"
+        CURRENT_PROJECT_VERSION: "56"
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "6.0"
       configs:

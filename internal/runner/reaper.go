@@ -33,7 +33,7 @@ func (r *Runner) reapLoop(ctx context.Context) {
 
 // Reap flags needs_review, and frees the slot of, every running task on this machine whose tmux
 // session is gone or has been idle for IdleTimeout. It never kills a session: an idle one stays
-// open to be read or continued, and complete_task still works from needs_review.
+// open to be read or continued, and complete_task still works from needs_review (it fires retry_merge).
 func (r *Runner) Reap(ctx context.Context) error {
 	r.init()
 	tasks, err := r.Client.ListRunningTasks(ctx, r.Machine)
@@ -58,18 +58,10 @@ func (r *Runner) Reap(ctx context.Context) error {
 		if reason == "" {
 			continue
 		}
-		// complete_task may have landed since the list. MarkMerged would overwrite that
-		// status and lose the merge, so look again right before flagging.
-		running, err := r.stillRunning(ctx, t.ID)
-		if err != nil {
-			fail(t, err)
-			continue
-		}
-		if !running {
-			continue
-		}
 		log.Printf("reaper: task #%d (%s) %s -> needs_review", t.ID, t.Title, reason)
-		if _, err := r.Client.MarkMerged(ctx, t.ID, model.MergedRequest{OK: false, Error: reason}); err != nil {
+		// session_lost is permitted only from running: if complete_task, the user or another
+		// runner moved the task since the list, the server answers 409 and nothing is overwritten.
+		if _, err := r.fireOrMoved(ctx, t.ID, triggerSessionLost, model.TransitionRequest{Actor: actorReaper, Error: reason}); err != nil {
 			fail(t, err)
 			continue
 		}
@@ -131,19 +123,6 @@ func rejectedModel(line string) string {
 		return ""
 	}
 	return cmp.Or(m[1], m[2])
-}
-
-func (r *Runner) stillRunning(ctx context.Context, taskID int64) (bool, error) {
-	tasks, err := r.Client.ListRunningTasks(ctx, r.Machine)
-	if err != nil {
-		return false, err
-	}
-	for _, t := range tasks {
-		if t.ID == taskID {
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 // sessionActivity returns when the session last had input or output, and whether it exists.

@@ -72,12 +72,6 @@ func (c *Client) PostSuggestions(ctx context.Context, app string, req model.Sugg
 	return c.doJSON(ctx, http.MethodPost, "/api/apps/"+url.PathEscape(app)+"/suggestions", req, nil)
 }
 
-func (c *Client) ClaimTask(ctx context.Context, id int64, req model.ClaimRequest) (model.Task, error) {
-	var out model.Task
-	err := c.doJSON(ctx, http.MethodPost, fmt.Sprintf("/api/tasks/%d/claim", id), req, &out)
-	return out, err
-}
-
 // settingsFetchTimeout bounds the pre-launch GET /api/settings/models fetch so a slow
 // or unreachable server never stalls a task launch.
 const settingsFetchTimeout = 3 * time.Second
@@ -105,9 +99,13 @@ func (c *Client) PostModelWarning(ctx context.Context, w model.ModelWarning) err
 	return c.doJSON(sctx, http.MethodPost, "/api/settings/models/warning", w, nil)
 }
 
-func (c *Client) MarkMerged(ctx context.Context, id int64, req model.MergedRequest) (model.Task, error) {
+// Fire fires one lifecycle trigger on a task (POST /api/tasks/{id}/transitions/{trigger}). A 409
+// (the trigger is not permitted from the task's current status, or another actor won the race)
+// comes back as ErrConflict wrapping the server's message.
+func (c *Client) Fire(ctx context.Context, id int64, trigger string, req model.TransitionRequest) (model.Task, error) {
 	var out model.Task
-	err := c.doJSON(ctx, http.MethodPost, fmt.Sprintf("/api/tasks/%d/merged", id), req, &out)
+	path := fmt.Sprintf("/api/tasks/%d/transitions/%s", id, url.PathEscape(trigger))
+	err := c.doJSON(ctx, http.MethodPost, path, req, &out)
 	return out, err
 }
 

@@ -2,17 +2,8 @@ import Foundation
 import Testing
 import ClaudioCore
 
-private func task(id: Int64 = 1, status: String, prev: String? = nil) -> ClaudioTask {
-    ClaudioTask(id: id, app: "claudio", prompt: "p", status: status, createdAt: Date(timeIntervalSince1970: TimeInterval(id)), prevStatus: prev)
-}
-
-@Test func onlyNotStartedTasksCanBeHeld() {
-    #expect(TaskHold.canHold(status: "draft"))
-    #expect(TaskHold.canHold(status: "queued"))
-    #expect(TaskHold.canHold(status: "on_hold"))
-    for status in ["running", "completing", "needs_review", "done", "cancelled", ""] {
-        #expect(!TaskHold.canHold(status: status), "\(status)")
-    }
+private func task(id: Int64 = 1, status: String, prev: String? = nil, display: String? = nil) -> ClaudioTask {
+    ClaudioTask(id: id, app: "claudio", prompt: "p", status: status, createdAt: Date(timeIntervalSince1970: TimeInterval(id)), prevStatus: prev, displayStatus: display)
 }
 
 @Test func heartbeatRefreshesWellInsideTheServerLease() {
@@ -21,30 +12,11 @@ private func task(id: Int64 = 1, status: String, prev: String? = nil) -> Claudio
 }
 
 @Test func onHoldLabels() {
-    #expect(TaskStatusText.label("on_hold") == "on hold")
-    #expect(TaskStatusText.label("needs_review") == "needs review")
-    #expect(TaskStatusText.label("draft") == "draft")
+    #expect(TaskStatusText.label("on_hold") == "On hold")
+    #expect(TaskStatusText.label("needs_review") == "Needs review")
+    #expect(TaskStatusText.label("draft") == "Draft")
     #expect(TaskStatusText.detailsPill("on_hold") == "On hold while you edit")
-    #expect(TaskStatusText.detailsPill("queued") == "queued")
-}
-
-@Test func effectiveStatusOfAHeldTaskIsWhatReleaseRestores() {
-    #expect(TaskHold.effectiveStatus(of: task(status: "on_hold", prev: "queued")) == "queued")
-    #expect(TaskHold.effectiveStatus(of: task(status: "on_hold", prev: "draft")) == "draft")
-    #expect(TaskHold.effectiveStatus(of: task(status: "on_hold")) == "draft")
-    #expect(TaskHold.effectiveStatus(of: task(status: "running", prev: "draft")) == "running")
-}
-
-@Test func onlyA409MeansTheTaskAlreadyStarted() {
-    #expect(TaskHold.isAlreadyStarted(httpStatus: 409))
-    #expect(!TaskHold.isAlreadyStarted(httpStatus: 404))
-    #expect(!TaskHold.isAlreadyStarted(httpStatus: nil))
-}
-
-@Test func heldTaskIsEditableAndKeepsItsActions() {
-    #expect(TaskDetails.isEditable(task(status: "on_hold", prev: "draft")))
-    #expect(TaskDetails.actions(for: task(status: "on_hold", prev: "draft")) == [.approve, .cancel])
-    #expect(TaskDetails.actions(for: task(status: "on_hold", prev: "queued")) == [.moveToDraft, .cancel])
+    #expect(TaskStatusText.detailsPill("queued") == "Queued")
 }
 
 @Test func heldTaskIsUnfinishedNotCompleted() {
@@ -56,8 +28,8 @@ private func task(id: Int64 = 1, status: String, prev: String? = nil) -> Claudio
 @Test func heldDraftStaysInTheNextSegment() {
     let sections = InboxSections.group(open: [], tasks: [
         task(id: 1, status: "draft"),
-        task(id: 2, status: "on_hold", prev: "draft"),
-        task(id: 3, status: "on_hold", prev: "queued"),
+        task(id: 2, status: "on_hold", prev: "draft", display: "draft"),
+        task(id: 3, status: "on_hold", prev: "queued", display: "queued"),
         task(id: 4, status: "queued"),
     ])
     #expect(sections.drafts.map(\.id) == [1, 2])
@@ -73,10 +45,4 @@ private func task(id: Int64 = 1, status: String, prev: String? = nil) -> Claudio
     #expect(t.status == "on_hold")
     #expect(t.prevStatus == "draft")
     #expect(t.holdUntil == ISO8601DateFormatter().date(from: "2026-12-22T12:10:00Z"))
-}
-
-@Test func holdAndReleaseRoutes() throws {
-    let base = try #require(URL(string: "http://192.168.1.1:4610"))
-    #expect(APIRoutes.holdTask(base, id: 189).absoluteString == "http://192.168.1.1:4610/api/tasks/189/hold")
-    #expect(APIRoutes.releaseTask(base, id: 189).absoluteString == "http://192.168.1.1:4610/api/tasks/189/release")
 }
