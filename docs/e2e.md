@@ -116,9 +116,22 @@
 
 ## Review page (`/r/`, P2)
 
-Needs only the dev server, until P3 lands the real routes:
+Needs only the dev server, until P3 lands the real routes. One command builds the React +
+Mantine bundle (`scripts/build-reviewui`: `pnpm install --frozen-lockfile`, `pnpm build` into
+`internal/api/reviewui/web/dist`) and starts it; arguments go to the dev server:
 
-    go run ./internal/api/reviewui/devserver -addr 127.0.0.1:4611
+    ./dev-review                       # 127.0.0.1:4611
+    ./dev-review -addr 0.0.0.0:4611    # to try it on a phone
+
+The pages are embedded at compile time, so re-run it after changing the frontend. Without
+Node, `go run ./internal/api/reviewui/devserver -addr 127.0.0.1:4611` still works on the
+committed bundle.
+
+React bundle under the CSP (2026-12-22, desktop Chrome, a throwaway page mounting a Mantine
+`Menu` through `RVReact.mount`): the menu opened and its item's click handler ran, Mantine's
+styles came from `app.css`, the page had no `<style>` tags and the console showed no CSP
+errors. Note for the first real component: `review.css`'s unlayered button rules beat
+Mantine's `@layer mantine`, so a Mantine `Button` lost its background.
 
 Open `/r/2` (v2, open), `/r/1` (superseded v1) and `/r/` (list). Check, on desktop Chrome and on
 an iPhone (add `?client=ios`): select a word, a multi-paragraph span, comment on a block, Delete

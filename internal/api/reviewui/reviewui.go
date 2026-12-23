@@ -1,6 +1,11 @@
-// Package reviewui serves the review web page: plain HTML, JS and CSS embedded in the binary
-// (no build step), content-hashed so a deploy is never served stale, under the CSP of spec
-// section 12. It only serves files; the page talks to the JSON API registered elsewhere.
+// Package reviewui serves the review web page: HTML, JS and CSS embedded in the binary,
+// content-hashed so a deploy is never served stale, under the CSP of spec section 12. It only
+// serves files; the page talks to the JSON API registered elsewhere.
+//
+// web/*.html, *.js and *.css are hand-written. web/dist/app.js and app.css are the React +
+// Mantine bundle that scripts/build-reviewui builds from frontend/ (committed, so building
+// this package never needs Node). Every asset is served by its base name, so a file in
+// web/dist is referenced as /r/assets/app.js like any other.
 package reviewui
 
 import (
@@ -33,24 +38,26 @@ type siteFiles struct {
 var site = mustBuild()
 
 func mustBuild() siteFiles {
-	entries, err := fs.ReadDir(webFS, "web")
-	if err != nil {
-		panic(err)
-	}
 	s := siteFiles{assets: map[string]asset{}}
 	hashedName := map[string]string{} // "review.css" -> "review.3f9a1c0b7d.css"
 	pages := map[string][]byte{}
-	for _, e := range entries {
+	err := fs.WalkDir(webFS, "web", func(p string, e fs.DirEntry, err error) error {
+		if err != nil || e.IsDir() {
+			return err
+		}
 		name := e.Name()
-		body, err := webFS.ReadFile("web/" + name)
+		body, err := webFS.ReadFile(p)
 		if err != nil {
-			panic(err)
+			return err
 		}
 		ext := path.Ext(name)
 		switch ext {
 		case ".html":
 			pages[name] = body
 		case ".js", ".css":
+			if _, dup := hashedName[name]; dup {
+				panic("reviewui: two assets named " + name + " under web/")
+			}
 			sum := sha256.Sum256(body)
 			h := strings.TrimSuffix(name, ext) + "." + hex.EncodeToString(sum[:])[:10] + ext
 			hashedName[name] = h
@@ -60,6 +67,10 @@ func mustBuild() siteFiles {
 			}
 			s.assets[h] = asset{body: body, ctype: ctype}
 		}
+		return nil
+	})
+	if err != nil {
+		panic(err)
 	}
 	rewrite := func(page []byte) []byte {
 		out := string(page)

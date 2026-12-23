@@ -15,6 +15,12 @@ export PATH="/usr/local/go/bin:$PATH"
 serve_require_clean_main
 PORT=4610
 
+# The review page's React + Mantine bundle first: go:embed ships web/dist in the binary.
+scripts/build-reviewui
+if [ -n "$(git status --porcelain -- internal/api/reviewui/web/dist)" ]; then
+  echo "WARNING: the committed review UI build was stale; serving the fresh one. Commit internal/api/reviewui/web/dist."
+fi
+
 echo "==> go build"
 mkdir -p bin data
 go build -o bin/claudio-server ./cmd/claudio-server
