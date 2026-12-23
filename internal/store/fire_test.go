@@ -172,10 +172,11 @@ func TestFireReleaseOfHeldDraftQueuesOrchestratorPass(t *testing.T) {
 	}
 }
 
-func TestFireConflictRollsBackSideEffects(t *testing.T) {
+func TestSetStatusOnMovedRowReturnsErrConflictAndSetsFlag(t *testing.T) {
 	s, _ := newStore(t)
 	task := taskIn(t, s, "queued", "")
-	// A hook that moves the row under the compare-and-set: the status UPDATE then matches nothing.
+	// The row moves under the compare-and-set: the status UPDATE then matches nothing, so
+	// SetStatus returns ErrConflict and records conflict=true for fire to read.
 	h := &fireHooks{tx: s, before: task, trigger: lifecycle.Claim}
 	if _, err := s.db.Exec(`UPDATE tasks SET status='cancelled' WHERE id=?`, task.ID); err != nil {
 		t.Fatal(err)
