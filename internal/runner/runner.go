@@ -203,7 +203,7 @@ func (r *Runner) Step(ctx context.Context) error {
 		return nil
 	case "kill":
 		if work.Kill != nil {
-			log.Printf("task #%d deleted: killing tmux session %q", work.Kill.TaskID, work.Kill.TmuxSession)
+			log.Printf("task #%d cancelled or deleted: killing tmux session %q", work.Kill.TaskID, work.Kill.TmuxSession)
 			r.tmuxKillSession(ctx, work.Kill.TmuxSession)
 			r.freeSlot(work.Kill.TaskID)
 		}

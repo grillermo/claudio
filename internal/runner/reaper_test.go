@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -284,5 +285,68 @@ func TestReapTreatsAConflictAsAlreadyMoved(t *testing.T) {
 	}
 	if r.ActiveSlots() != 0 {
 		t.Fatalf("want the slot freed on a conflict, got %d", r.ActiveSlots())
+	}
+}
+
+// cancelOverHTTP fires cancel on a task through the real transitions route.
+func cancelOverHTTP(t *testing.T, base string, id int64) {
+	t.Helper()
+	resp, err := http.Post(fmt.Sprintf("%s/api/tasks/%d/transitions/cancel", base, id), "application/json", strings.NewReader(`{"actor":"user"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("cancel: HTTP %d", resp.StatusCode)
+	}
+}
+
+func TestStepKillsSessionOfCancelledRunningTask(t *testing.T) {
+	st, ts := newTestAPI(t)
+	task := runningTask(t, st, "claude-cancelled")
+	other := runningTask(t, st, "claude-other")
+	cancelOverHTTP(t, ts.URL, task.ID)
+
+	log := filepath.Join(t.TempDir(), "tmux.log")
+	fakeTmux := filepath.Join(t.TempDir(), "tmux")
+	if err := os.WriteFile(fakeTmux, []byte("#!/bin/sh\necho \"$@\" >> "+log+"\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	r := &Runner{
+		Client:       NewClient(ts.URL, ts.Client()),
+		Machine:      "pc",
+		TmuxBin:      fakeTmux,
+		PollTimeoutS: 1,
+		active:       map[int64]string{task.ID: "claude-cancelled", other.ID: "claude-other"},
+	}
+	if err := r.Step(context.Background()); err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	got, _ := os.ReadFile(log)
+	if strings.TrimSpace(string(got)) != "kill-session -t =claude-cancelled" {
+		t.Fatalf("want only the cancelled task's session killed, tmux got %q", got)
+	}
+	if r.ActiveSlots() != 1 {
+		t.Fatalf("want the cancelled task's slot freed, got %d active", r.ActiveSlots())
+	}
+	if after, _ := st.GetTask(task.ID); after.Status != model.TaskStatusCancelled {
+		t.Fatalf("the task stays cancelled, got %s", after.Status)
+	}
+}
+
+func TestReapIgnoresACancelledTask(t *testing.T) {
+	st, ts := newTestAPI(t)
+	task := runningTask(t, st, "claude-cancelled")
+	cancelOverHTTP(t, ts.URL, task.ID)
+	r := &Runner{
+		Client:  NewClient(ts.URL, ts.Client()),
+		Machine: "pc",
+		TmuxBin: fakeActivityTmux(t, map[string]string{}), // the session is already gone
+	}
+	if err := r.Reap(context.Background()); err != nil {
+		t.Fatalf("Reap: %v", err)
+	}
+	if after, _ := st.GetTask(task.ID); after.Status != model.TaskStatusCancelled {
+		t.Fatalf("a cancelled task is not running, so it is never flagged; got %s", after.Status)
 	}
 }
