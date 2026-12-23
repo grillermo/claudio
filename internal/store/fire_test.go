@@ -287,3 +287,124 @@ func TestMarkMergedPicksTriggerFromStatus(t *testing.T) {
 		t.Fatalf("a late failure on a done task must be refused, got %v", err)
 	}
 }
+
+func ptr[T any](v T) *T { return &v }
+
+func TestUpdateTaskStatusMapsToTriggers(t *testing.T) {
+	s, _ := newStore(t)
+	cases := []struct{ from, to, want string }{
+		{"draft", "queued", "queued"},
+		{"queued", "draft", "draft"},
+		{"draft", "cancelled", "cancelled"},
+		{"needs_review", "done", "done"},
+		{"queued", "queued", "queued"}, // the same status is a no-op (plan decision P1)
+	}
+	for _, c := range cases {
+		task := taskIn(t, s, c.from, "")
+		out, err := s.UpdateTask(task.ID, model.UpdateTaskRequest{Status: ptr(c.to)})
+		if err != nil || out.Status != c.want {
+			t.Fatalf("%s -> %s: %+v, %v", c.from, c.to, out, err)
+		}
+	}
+}
+
+func TestUpdateTaskRefusesWhatThePatchMappingForbids(t *testing.T) {
+	s, _ := newStore(t)
+	cases := []struct{ from, to string }{
+		{"cancelled", "queued"}, // no un-cancel
+		{"done", "queued"},      // no reopening done
+		{"running", "draft"},
+		{"draft", "needs_review"}, // no trigger targets needs_review from the app
+	}
+	for _, c := range cases {
+		task := taskIn(t, s, c.from, "")
+		if _, err := s.UpdateTask(task.ID, model.UpdateTaskRequest{Status: ptr(c.to)}); !errors.Is(err, ErrTransitionRefused) {
+			t.Fatalf("%s -> %s: got %v", c.from, c.to, err)
+		}
+		if got, _ := s.GetTask(task.ID); got.Status != c.from {
+			t.Fatalf("%s -> %s changed the status to %s", c.from, c.to, got.Status)
+		}
+	}
+	task := taskIn(t, s, "draft", "")
+	if _, err := s.UpdateTask(task.ID, model.UpdateTaskRequest{Status: ptr("bogus")}); !errors.Is(err, ErrInvalidTask) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestUpdateTaskSavesTitleAndFiresInOneTransaction(t *testing.T) {
+	s, _ := newStore(t)
+	task := taskIn(t, s, "running", "")
+	// The title is saved first; the refused status then rolls the title back with it.
+	if _, err := s.UpdateTask(task.ID, model.UpdateTaskRequest{Title: ptr("new"), Status: ptr("draft")}); !errors.Is(err, ErrTransitionRefused) {
+		t.Fatalf("got %v", err)
+	}
+	if got, _ := s.GetTask(task.ID); got.Title == "new" {
+		t.Fatal("title must roll back with the refused status")
+	}
+}
+
+func TestReviewApprovalIgnoresAHeldDraft(t *testing.T) {
+	// Plan decision P3: only a task whose status is exactly draft is approved by a review.
+	s, _ := newStore(t)
+	held := taskIn(t, s, "on_hold", "draft")
+	tx := func(fn func(*Store) error) error { return s.inTx(fn) }
+	if err := tx(func(tx *Store) error { return tx.approveForReview(held.ID) }); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.GetTask(held.ID); got.Status != "on_hold" {
+		t.Fatalf("a held draft stays held, got %s", got.Status)
+	}
+	draft := taskIn(t, s, "draft", "")
+	if err := tx(func(tx *Store) error { return tx.approveForReview(draft.ID) }); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.GetTask(draft.ID); got.Status != "queued" {
+		t.Fatalf("got %s", got.Status)
+	}
+}
+
+func TestApproveProjectQueuesDraftsAndKeepsHeldDraftsHeld(t *testing.T) {
+	s, _ := newStore(t)
+	proj, err := s.CreateProject(model.CreateProjectRequest{App: "claudio", Title: "p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := taskIn(t, s, "draft", "")
+	b := taskIn(t, s, "on_hold", "draft")
+	for _, id := range []int64{a.ID, b.ID} {
+		if _, err := s.db.Exec(`UPDATE tasks SET project_id=? WHERE id=?`, proj.ID, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := s.ApproveProject(proj.ID)
+	if err != nil || len(res.Tasks) != 1 || res.Tasks[0].ID != a.ID || res.Tasks[0].Status != "queued" {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	if got, _ := s.GetTask(b.ID); got.Status != "on_hold" || got.PrevStatus != "queued" {
+		t.Fatalf("a held draft stays held and goes back to queued: %+v", got)
+	}
+}
+
+func TestSettleDraftsApprovesAndClearsThePassFlags(t *testing.T) {
+	// The flag-clearing UPDATE after the approvals only reaches drafts, so settleDrafts must clear
+	// orchestrator_needed on the drafts it approves itself, or they would wait for a pass forever.
+	s, _ := newStore(t)
+	proj, err := s.CreateProject(model.CreateProjectRequest{App: "claudio", Title: "p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE projects SET approved=1 WHERE id=?`, proj.ID); err != nil {
+		t.Fatal(err)
+	}
+	task := taskIn(t, s, "draft", "")
+	if _, err := s.db.Exec(`UPDATE tasks SET project_id=?, orchestrator_needed=1, orchestrator_error='old' WHERE id=?`, proj.ID, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.inTx(func(tx *Store) error { return tx.settleDrafts("claudio", model.OrchestrateJob{}, "", false) }); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.GetTask(task.ID)
+	if got.Status != "queued" || got.OrchestratorNeeded || got.OrchestratorError != "" {
+		t.Fatalf("%+v", got)
+	}
+}

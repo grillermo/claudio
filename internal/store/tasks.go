@@ -219,6 +219,12 @@ func (s *Store) CreateTask(req model.CreateTaskRequest) (model.Task, error) {
 // insertTask validates and inserts a draft task. needsOrchestrator is false for a task the
 // orchestrator suggested itself: the pass that suggested it also placed it.
 func (s *Store) insertTask(req model.CreateTaskRequest, needsOrchestrator bool) (model.Task, error) {
+	return s.insertTaskWithStatus(req, needsOrchestrator, "")
+}
+
+// insertTaskWithStatus is insertTask with the first status chosen by the caller; "" means the
+// default (draft, or queued for a placed task in an approved project).
+func (s *Store) insertTaskWithStatus(req model.CreateTaskRequest, needsOrchestrator bool, first string) (model.Task, error) {
 	req.App = strings.TrimSpace(req.App)
 	req.Prompt = strings.TrimSpace(req.Prompt)
 	req.Title = strings.TrimSpace(req.Title)
@@ -265,6 +271,9 @@ func (s *Store) insertTask(req model.CreateTaskRequest, needsOrchestrator bool) 
 		if approved {
 			status = model.TaskStatusQueued
 		}
+	}
+	if first != "" {
+		status = first
 	}
 	now := s.Now().UnixMilli()
 	res, err := s.db.Exec(`INSERT INTO tasks(app, project_id, kind, plan_path, title, prompt, status, orchestrator_needed, created_at)
@@ -352,72 +361,66 @@ func (s *Store) ListDoneTasksPage(limit int, before *model.TaskCursor) (model.Ta
 	return page, nil
 }
 
-// UpdateTask edits title, prompt, or status on a task.
+// UpdateTask edits title and prompt, and maps a status to a trigger (the PATCH mapping of the
+// spec, kept until the legacy route is deleted). Title, prompt and trigger commit together.
 func (s *Store) UpdateTask(id int64, req model.UpdateTaskRequest) (model.Task, error) {
 	var out model.Task
 	err := s.inTx(func(tx *Store) error {
 		var err error
-		out, err = tx.updateTask(id, req, true)
+		out, err = tx.updateTask(id, req)
 		return err
 	})
 	return out, err
 }
 
-// updateTask does the work of UpdateTask. wire is false for a pass, which re-wires its
-// projects itself once it has placed every task.
-func (s *Store) updateTask(id int64, req model.UpdateTaskRequest, wire bool) (model.Task, error) {
+// triggerForStatus is the PATCH mapping: the trigger that moves a task to status. A status
+// that is valid but has no trigger from the app (needs_review) is refused.
+func triggerForStatus(status string) (lifecycle.Trigger, error) {
+	switch status {
+	case model.TaskStatusQueued:
+		return lifecycle.Approve, nil
+	case model.TaskStatusDraft:
+		return lifecycle.MoveToDraft, nil
+	case model.TaskStatusCancelled:
+		return lifecycle.Cancel, nil
+	case model.TaskStatusDone:
+		return lifecycle.Resolve, nil
+	case model.TaskStatusNeedsReview:
+		return "", fmt.Errorf("%w: no trigger moves a task to needs_review from the app", ErrTransitionRefused)
+	}
+	return "", fmt.Errorf("%w: invalid status %q", ErrInvalidTask, status)
+}
+
+// updateTask does the work of UpdateTask. It must run inside inTx.
+func (s *Store) updateTask(id int64, req model.UpdateTaskRequest) (model.Task, error) {
 	cur, err := s.GetTask(id)
 	if err != nil {
 		return model.Task{}, err
 	}
-	title := cur.Title
+	title, prompt := cur.Title, cur.Prompt
 	if req.Title != nil {
 		title = strings.TrimSpace(*req.Title)
 	}
-	prompt := cur.Prompt
 	if req.Prompt != nil {
 		prompt = strings.TrimSpace(*req.Prompt)
 	}
-	status := cur.Status
-	if req.Status != nil {
-		status = *req.Status
-		switch status {
-		case model.TaskStatusDraft, model.TaskStatusQueued, model.TaskStatusDone, model.TaskStatusNeedsReview, model.TaskStatusCancelled:
-		default:
-			return model.Task{}, fmt.Errorf("%w: invalid status %q", ErrInvalidTask, status)
-		}
-	}
-	if cur.Kind == model.TaskKindDeploy && cur.Status == model.TaskStatusCancelled && status != cur.Status && cur.ProjectID != nil {
-		final, err := s.finalTask(*cur.ProjectID)
-		if err != nil {
+	var trig lifecycle.Trigger
+	if req.Status != nil && *req.Status != cur.Status { // the same status is a no-op (plan decision P1)
+		if trig, err = triggerForStatus(*req.Status); err != nil {
 			return model.Task{}, err
 		}
-		if final != nil && final.ID != id {
-			return model.Task{}, fmt.Errorf("%w: project %d already has a deploy task, %d", ErrInvalidTask, *cur.ProjectID, final.ID)
+	} else if req.Status != nil {
+		if _, err := triggerForStatus(*req.Status); err != nil && !errors.Is(err, ErrTransitionRefused) {
+			return model.Task{}, err // an invalid status is still invalid
 		}
 	}
-	var completedAt any
-	if status == model.TaskStatusDone && cur.CompletedAt == nil {
-		completedAt = s.Now().UnixMilli()
-	} else if cur.CompletedAt != nil {
-		completedAt = cur.CompletedAt.UnixMilli()
-	}
-	// A status set by hand ends a hold: the task is no longer on_hold.
-	_, err = s.db.Exec(`UPDATE tasks SET title=?, prompt=?, status=?, completed_at=?,
-		prev_status=CASE WHEN ?='on_hold' THEN prev_status ELSE '' END,
-		hold_until=CASE WHEN ?='on_hold' THEN hold_until ELSE NULL END WHERE id=?`,
-		title, prompt, status, completedAt, status, status, id)
-	if err != nil {
+	if _, err := s.db.Exec(`UPDATE tasks SET title=?, prompt=? WHERE id=?`, title, prompt, id); err != nil {
 		return model.Task{}, err
 	}
-	if wire && cur.ProjectID != nil && (status == model.TaskStatusCancelled) != (cur.Status == model.TaskStatusCancelled) {
-		// The project's final task waits for everything that is not cancelled. Edges that would
-		// close a cycle are dropped silently: edges added by hand are not guarded (a known limit).
-		if _, _, err := s.wireFinalTask(*cur.ProjectID, nil); err != nil {
-			return model.Task{}, err
-		}
+	if trig == "" {
+		return s.GetTask(id)
 	}
-	return s.GetTask(id)
+	return s.fire(id, trig, FireOpts{Actor: lifecycle.ActorUser})
 }
 
 // AddDependency adds a directed edge (dep_kind, dep_id) -> task_id after checking for cycles.
@@ -852,9 +855,33 @@ func (s *Store) settleDrafts(app string, job model.OrchestrateJob, errText strin
 	}
 	if errText == "" {
 		// A pass placed and wired these drafts: those in an approved project are approved with it.
-		if _, err := s.db.Exec(`UPDATE tasks SET status='queued', orchestrator_needed=0, orchestrator_error=''`+where+
-			` AND project_id IN (SELECT id FROM projects WHERE approved=1)`, args...); err != nil {
+		rows, err := s.db.Query(`SELECT id FROM tasks`+where+
+			` AND project_id IN (SELECT id FROM projects WHERE approved=1) ORDER BY id ASC`, args...)
+		if err != nil {
 			return err
+		}
+		var ids []int64
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			ids = append(ids, id)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, id := range ids {
+			// The UPDATE below only reaches drafts, so clear the pass flags here: once approved
+			// the task is no longer a draft.
+			if _, err := s.db.Exec(`UPDATE tasks SET orchestrator_needed=0, orchestrator_error='' WHERE id=?`, id); err != nil {
+				return err
+			}
+			if _, err := s.fire(id, lifecycle.Approve, FireOpts{Actor: lifecycle.ActorOrchestrator, NoWire: true}); err != nil {
+				return err
+			}
 		}
 	}
 	if _, err := s.db.Exec(`UPDATE tasks SET orchestrator_needed=0, orchestrator_error=?`+where, append([]any{errText}, args...)...); err != nil {

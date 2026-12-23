@@ -225,6 +225,7 @@ func TestApproveProjectQueuesItsDrafts(t *testing.T) {
 		return task
 	}
 	a, b, done, cancelled, elsewhere := mk(p.ID), mk(p.ID), mk(p.ID), mk(p.ID), mk(other.ID)
+	setStatus(t, s, done.ID, model.TaskStatusNeedsReview) // PATCH done resolves only a task that needs review
 	for id, status := range map[int64]string{done.ID: model.TaskStatusDone, cancelled.ID: model.TaskStatusCancelled} {
 		if _, err := s.UpdateTask(id, model.UpdateTaskRequest{Status: &status}); err != nil {
 			t.Fatal(err)

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"claudio/internal/lifecycle"
 	"claudio/internal/model"
 )
 
@@ -129,10 +130,9 @@ func (s *Store) ApproveProject(id int64) (model.ApproveProjectResult, error) {
 			WHERE project_id=? AND status='on_hold' AND prev_status='draft'`, id); err != nil {
 			return err
 		}
-		queued := model.TaskStatusQueued
 		out.Tasks = []model.Task{}
 		for _, d := range drafts {
-			t, err := tx.updateTask(d.ID, model.UpdateTaskRequest{Status: &queued}, true)
+			t, err := tx.fire(d.ID, lifecycle.Approve, FireOpts{Actor: lifecycle.ActorUser})
 			if err != nil {
 				return err
 			}
@@ -556,8 +556,7 @@ func (p *pass) cancelReplaced() error {
 	if p.replaced.ProjectID != nil {
 		p.rewire = append(p.rewire, *p.replaced.ProjectID)
 	}
-	cancelled := model.TaskStatusCancelled
-	_, err := p.s.updateTask(p.replaced.ID, model.UpdateTaskRequest{Status: &cancelled}, false)
+	_, err := p.s.fire(p.replaced.ID, lifecycle.Cancel, FireOpts{Actor: lifecycle.ActorOrchestrator, NoWire: true})
 	return err
 }
 
@@ -1019,18 +1018,19 @@ func (s *Store) adoptEdgeProject(taskID int64) (*int64, error) {
 	if open, err := s.canStillJoin(projectID); err != nil || !open {
 		return nil, err
 	}
-	status := t.Status
-	if status == model.TaskStatusDraft && !t.OrchestratorNeeded {
+	if _, err := s.db.Exec(`UPDATE tasks SET project_id=? WHERE id=? AND project_id IS NULL`, projectID, taskID); err != nil {
+		return nil, err
+	}
+	if t.Status == model.TaskStatusDraft && !t.OrchestratorNeeded {
 		approved, err := s.projectApproved(projectID)
 		if err != nil {
 			return nil, err
 		}
 		if approved {
-			status = model.TaskStatusQueued
+			if _, err := s.fire(taskID, lifecycle.Approve, FireOpts{Actor: lifecycle.ActorUser}); err != nil {
+				return nil, err
+			}
 		}
-	}
-	if _, err := s.db.Exec(`UPDATE tasks SET project_id=?, status=? WHERE id=? AND project_id IS NULL`, projectID, status, taskID); err != nil {
-		return nil, err
 	}
 	return &projectID, nil
 }

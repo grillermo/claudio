@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"claudio/internal/lifecycle"
 	"claudio/internal/model"
 )
 
@@ -85,8 +86,7 @@ func (s *Store) DecideReview(id int64, d model.ReviewDecision, revision func(mod
 					model.TaskApprovalApproved, taskNote, now, *r.TaskID); err != nil {
 					return err
 				}
-				if _, err := tx.db.Exec(`UPDATE tasks SET status=? WHERE id=? AND status=?`,
-					model.TaskStatusQueued, *r.TaskID, model.TaskStatusDraft); err != nil {
+				if err := tx.approveForReview(*r.TaskID); err != nil {
 					return err
 				}
 			case model.ReviewDecisionRejected:
@@ -108,12 +108,9 @@ func (s *Store) DecideReview(id int64, d model.ReviewDecision, revision func(mod
 			if req.App == "" {
 				req.App = r.App
 			}
-			task, err := tx.insertTask(req, false)
+			// Straight to queued, bypassing the orchestrator (spec D2/D4): not a transition.
+			task, err := tx.insertTaskWithStatus(req, false, model.TaskStatusQueued)
 			if err != nil {
-				return err
-			}
-			// Straight to queued, bypassing the orchestrator (spec D2).
-			if _, err := tx.db.Exec(`UPDATE tasks SET status=?, orchestrator_needed=0 WHERE id=?`, model.TaskStatusQueued, task.ID); err != nil {
 				return err
 			}
 			if _, err := tx.db.Exec(`UPDATE reviews SET revision_task_id=? WHERE id=?`, task.ID, id); err != nil {
@@ -129,4 +126,15 @@ func (s *Store) DecideReview(id int64, d model.ReviewDecision, revision func(mod
 		return model.Review{}, err
 	}
 	return s.GetReview(id)
+}
+
+// approveForReview queues the review's task when it is exactly a draft. A held draft, or a
+// task that already left draft, is left as it is: the decision is recorded either way.
+func (s *Store) approveForReview(taskID int64) error {
+	t, err := s.GetTask(taskID)
+	if err != nil || t.Status != model.TaskStatusDraft {
+		return err
+	}
+	_, err = s.fire(taskID, lifecycle.Approve, FireOpts{Actor: lifecycle.ActorUser})
+	return err
 }

@@ -82,6 +82,8 @@ func TestDeleteDependencyAndValidation(t *testing.T) {
 	}
 
 	// Marking done sets CompletedAt.
+	// PATCH done only resolves a task that needs review: draft -> done is refused.
+	setStatus(t, s, longTask.ID, model.TaskStatusNeedsReview)
 	doneStatus := model.TaskStatusDone
 	doneTask, err := s.UpdateTask(longTask.ID, model.UpdateTaskRequest{Status: &doneStatus})
 	if err != nil || doneTask.CompletedAt == nil {
@@ -187,6 +189,7 @@ func TestMultiQuestionAndTaskBlocking(t *testing.T) {
 		t.Fatalf("t2 should be blocked, got %+v", ready)
 	}
 	done := model.TaskStatusDone
+	setStatus(t, s, t1.ID, model.TaskStatusNeedsReview) // PATCH done resolves only a task that needs review
 	s.UpdateTask(t1.ID, model.UpdateTaskRequest{Status: &done})
 	s.Answer(qs[0].ID, model.Answer{Selected: []string{"A"}, Source: "app"})
 	if ready, _ := s.NextReadyTask(); ready != nil {
