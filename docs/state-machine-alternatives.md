@@ -1,0 +1,375 @@
+# State machine libraries for task statuses: alternatives
+
+Status: proposal for review. Written 2026-12-22. Nothing in the code has changed yet.
+
+Goal: replace the task status rules that are spread across the store, the runner and the iOS app
+with one formal state machine. It should enforce and validate every transition, and its own
+features should handle the "jumps" (hold and release, retry merge, mark resolved). This document
+lists the lifecycle as it is today, compares the open source libraries, and recommends one.
+
+Every library fact below was read on 2026-12-22 from the library's GitHub repository (API
+metadata, README and source files). Star counts are from that day.
+
+---
+
+## 1. Today's task lifecycle
+
+### Statuses
+
+Defined in `internal/model/model.go` (`TaskStatus*`), stored as plain `TEXT` in `tasks.status`
+with no `CHECK` constraint.
+
+| Status | Meaning |
+|---|---|
+| `draft` | Created; waits for the orchestrator to place it and/or for the user to approve it. |
+| `queued` | Approved; a runner takes it once its dependencies are done and its questions answered (`NextReadyTask`). |
+| `running` | A runner claimed it; an agent works in a worktree and tmux session. |
+| `completing` | The agent called `complete_task`; the runner merges its branch (`NextCompletingTask`). |
+| `needs_review` | Merge failed, the session died or went idle, or the worktree/launch failed. |
+| `done` | Merged, or resolved by hand. |
+| `cancelled` | Cancelled by the user. |
+| `on_hold` | A draft or queued task being edited in the app. `prev_status` keeps what a release restores; `hold_until` is a lease. |
+
+Side fields that act as state too: `prev_status` and `hold_until` (holds), `orchestrator_needed`
+and `orchestrator_error` (whether a draft waits for a pass), `projects.approved` (decides whether a
+placed draft becomes queued), `approval_status` (review decisions; not a task status).
+
+### Transitions
+
+| # | From → To | Trigger | Who | Where | Source status enforced? |
+|---|---|---|---|---|---|
+| 1 | ∅ → `draft` | create task | user / agent (POST `/api/tasks`) | `store.insertTask` | n/a |
+| 2 | ∅ → `queued` | create a placed task in an approved project (a deploy task, or a task the orchestrator suggests) | API / orchestrator | `insertTask` | n/a |
+| 3 | ∅ → `queued` | review "changes requested" creates a revision task | user (review decision) | `review_decide.go` (insert, then `UPDATE … status='queued'`) | n/a |
+| 4 | `draft` → `queued` | pass settled the draft in an approved project | orchestrator | `settleDrafts` | yes, `WHERE status='draft'` |
+| 5 | `draft` → `queued` | approve project | user (POST `/api/projects/{id}/approve`) | `ApproveProject` → `updateTask` | selects drafts first, same tx |
+| 6 | `draft` → `queued` | review approved | user (review decision) | `review_decide.go` | yes, `WHERE status='draft'` |
+| 7 | `draft` → `queued` | task joins an approved project | user drawing an edge | `projects.go` (`adoptEdgeProject` path) | Go check `status == draft` |
+| 8 | `draft` → `queued` | Approve (Queue) | user (iOS, PATCH) | `updateTask` | **no** (target only) |
+| 9 | `queued` → `draft` | Move to Draft | user (iOS, PATCH) | `updateTask` | **no** |
+| 10 | `draft`/`queued` → `cancelled` | Cancel | user (iOS, PATCH) | `updateTask` | **no** |
+| 11 | `draft`/`queued` → `on_hold` | hold | iOS edit screen (POST `/hold`) | `HoldTask` | yes, `WHERE status IN ('draft','queued')`, else 409 |
+| 12 | `on_hold` → `on_hold` | hold heartbeat (lease refresh) | iOS | `HoldTask` | yes |
+| 13 | `on_hold` → `prev_status` | release | iOS (POST `/release`) | `ReleaseTask` → `release` | yes, `WHERE status='on_hold'`; no-op otherwise |
+| 14 | `on_hold` → `prev_status` | lease expired | lazily on reads and `runner/next` | `ReleaseExpiredHolds` | yes |
+| 15 | `on_hold`(draft) → `on_hold`(queued) | approve project while held | user | `ApproveProject` rewrites `prev_status` | yes |
+| 16 | `queued` → `running` | claim | runner | `ClaimTask` | yes, `WHERE status='queued'`, else `ErrAlreadyClaimed` (409) |
+| 17 | `queued` → `needs_review` | worktree or tmux launch failed before claim | runner (`handleRun`) | `MarkMerged(ok=false)` | **no** |
+| 18 | `running` → `completing` | `complete_task` / `claudio done` / iOS Mark Done | agent / user | `CompleteTask` | yes in SQL, but a wrong source is a **silent no-op** (200 with the unchanged task) |
+| 19 | `needs_review` → `completing` | Retry Merge | user (iOS → POST `/complete`) or agent | `CompleteTask` | same as 18 |
+| 20 | `completing` → `done` | merge ok | runner (`handleMerge`) | `MarkMerged(ok=true)`, sets `completed_at` | **no** |
+| 21 | `completing` → `needs_review` | merge failed | runner | `MarkMerged(ok=false)` | **no** |
+| 22 | `running` → `needs_review` | tmux session gone or idle | reaper (`Reap`), runner startup (`Reconcile`) | `MarkMerged(ok=false)` | **no**; the reaper re-reads the task first (`stillRunning`), a check-then-act race window |
+| 23 | `needs_review` → `done` | Mark Resolved | user (iOS, PATCH) | `updateTask` | **no** |
+| 24 | any → {`draft`,`queued`,`done`,`needs_review`,`cancelled`} | PATCH `status` | any API client | `updateTask` | **no**: only the target is validated. A PATCH also ends a hold. A cancelled deploy task can only leave `cancelled` if its project has no other deploy task. |
+
+Effects tied to transitions today (they would become entry/exit actions):
+
+- Entering or leaving `cancelled` in a project re-wires the project's deploy task (`wireFinalTask`).
+- Entering `done` sets `completed_at` (`updateTask`, `MarkMerged`).
+- Releasing a held draft that still needs the orchestrator queues a pass (`release` → `queueForApp`).
+- Pushes (`internal/api/notify.go`, `taskEvent`): `completing → needs_review` is
+  `merge_failed`; any other `→ needs_review` is `needs_review`; `→ done` of a deploy task is
+  `project_done`. `taskEvent` is only called from the `/complete` and `/merged` handlers, so a
+  PATCH never pushes.
+
+### Where the rules live on iOS
+
+`ios/Sources/ClaudioCore`:
+
+- `TaskDetails.actions(for:)` maps the effective status to buttons: draft → Approve, Cancel;
+  queued → Move to Draft, Cancel; running → Mark Done; needs_review → Retry Merge, Mark
+  Resolved. `TaskDetailsView` turns them into PATCH `queued`/`draft`/`cancelled`/`done` or
+  POST `/complete`.
+- `TaskHold.canHold` (draft, queued, on_hold) and `effectiveStatus` (prev_status of a held task,
+  `draft` when empty) duplicate the server's hold rules.
+- `TaskStatusText` only formats labels. `TaskApproval.isNeeded` mirrors `Task.AwaitsApproval`.
+
+So the iOS app and the server each hold a copy of the rules, and the server's PATCH accepts more
+than the app offers.
+
+### Diagram (today)
+
+```mermaid
+stateDiagram-v2
+    [*] --> draft: create
+    [*] --> queued: create placed in approved project / revision task
+    draft --> queued: approve (pass, project, review, PATCH)
+    queued --> draft: move to draft (PATCH)
+    draft --> cancelled: cancel (PATCH)
+    queued --> cancelled: cancel (PATCH)
+    draft --> on_hold: hold
+    queued --> on_hold: hold
+    on_hold --> on_hold: heartbeat
+    on_hold --> draft: release / lease expired (prev=draft)
+    on_hold --> queued: release / lease expired (prev=queued)
+    queued --> running: claim (runner)
+    queued --> needs_review: launch failed (runner)
+    running --> completing: complete_task
+    running --> needs_review: reaper / reconcile
+    completing --> done: merged
+    completing --> needs_review: merge failed
+    needs_review --> completing: retry merge
+    needs_review --> done: mark resolved (PATCH)
+    done --> [*]
+    cancelled --> [*]
+```
+
+Not drawn: the PATCH escape hatch (row 24), which allows any of five targets from any status.
+
+### Gaps a state machine would close
+
+1. PATCH `/api/tasks/{id}` checks only the target. `running → draft`, `done → queued`,
+   `completing → cancelled` are all accepted.
+2. `MarkMerged` has no source check. A late reaper or a duplicate call can overwrite `done`
+   or `completing`.
+3. `CompleteTask` answers 200 when nothing changed, so a caller can't tell a rejected
+   transition from a successful one.
+4. The rules are copied in Go SQL strings, Go switches and Swift switches, with no single table
+   to read, test or draw.
+
+---
+
+## 2. Evaluation criteria
+
+Ordered by weight for this codebase:
+
+1. **External state.** The truth is the `tasks.status` row in SQLite, read and written through one
+   connection (`SetMaxOpenConns(1)`) inside `inTx`. The machine must load a status from a row and
+   hand back the new one; it must not be the owner of state.
+2. **Atomic writes.** The race-free guards today are `UPDATE … WHERE id=? AND status IN (…)`.
+   The library must let us keep that compare-and-set inside the same transaction.
+3. **Guards** with access to the task (e.g. "draft in an approved project", "deploy task with no
+   sibling deploy").
+4. **Dynamic destination** for release (`on_hold → prev_status`) and merge results.
+5. **Introspection**: list the permitted triggers for a status, so the server can tell the app
+   which buttons to show.
+6. **Entry/exit actions** for `completed_at`, deploy re-wiring, orchestrator queuing and pushes.
+7. **Visualization** (Mermaid preferred, since docs render it; Graphviz DOT acceptable).
+8. **Forcing a state** for repair and migration (an explicit admin path, not the normal flow).
+9. Maintenance, license, dependencies, Go version (ours is `go 1.27`), thread safety.
+
+---
+
+## 3. Go libraries
+
+| | looplab/fsm | qmuntal/stateless | cocoonspace/fsm | hishamk/statetrooper | qor/transition | pancsta/asyncmachine-go |
+|---|---|---|---|---|---|---|
+| License | Apache-2.0 | BSD-2-Clause | MIT | MIT | MIT | MIT |
+| Stars | 3,434 | 1,407 | 88 | 221 | 435 | 201 |
+| Last release | v1.0.4, 2026-08-27 | v1.8.0, 2026-02-10 | v1.0.1, 2021-10-12 | none (README: pre-1.0) | v1.1, 2019-04-23 | v0.19.10, 2026-12-16 |
+| Last commit | 2026-08-27 | 2026-02-10 | 2021-10-12 | 2025-07-27 | 2026-12-21 (dependency bump) | 2026-12-16 |
+| Third-party deps | none | none (empty `go.sum`) | none | none | GORM v1, qor/admin, sqlite3, mysql, pq… | (not checked) |
+| Min Go | 1.16 | 1.24 | 1.16 | 1.20 | — | — |
+| States/events typed as | `string` | `any` (State, Trigger) | `int` consts | generic `T comparable` | `string` | — |
+| Guards | via `before_<event>` / `leave_<state>` callbacks calling `e.Cancel()` | yes, `GuardFunc` per `Permit`, with descriptions | `Check` / `NotCheck` | no | `Before` callback returning an error (README) | — |
+| Entry/exit actions | `enter_*`, `leave_*`, `before_*`, `after_*` | `OnEntry`, `OnEntryFrom`, `OnExit`, `OnExitWith`, `OnTransitioning`/`OnTransitioned` | `Enter`/`Exit`, `EnterState`/`ExitState`, `Call` | no (README: "no triggers/events or actions/callbacks") | `Before`/`After` per event | — |
+| Hierarchical states | no | yes (`SubstateOf`, `InitialTransition`) | no | no | no | — |
+| External state storage | no; construct with the stored state as `initial`, or `SetState` | yes, `NewStateMachineWithExternalStorage(accessor, mutator, mode)` | no; `New(stored)` | JSON `MarshalJSON` / `UnmarshalJSON` of state + history | stored on a GORM model | — |
+| Dynamic destination | no (one `Dst` per event+source) | yes, `PermitDynamic` | no | n/a | no | — |
+| Force a state | `SetState` (skips callbacks) | none in the API; write through the mutator / store | `Reset` to initial only | `Transition` to any allowed target only | — | — |
+| Introspection | `Can`, `Cannot`, `AvailableTransitions`, `Is` | `PermittedTriggers`, `CanFire`, `IsInState` | `Current` | `CanTransition`, `Rules`, `Transitions` (history) | — | — |
+| Visualization | Graphviz DOT and Mermaid (state diagram and flowchart) | Graphviz DOT (`ToGraph`) | no | Mermaid (rules and history) | no | — |
+| Thread safety | `sync` mutexes in `FSM` | `sync` mutex; README says thread-safe | no locking in `fsm.go` | README says thread-safe | — | — |
+| Unhandled trigger | returns an error | returns an error (default `OnUnhandledTrigger`; the README still says panic, the code returns an error) | `Event` returns `false` | returns an error | — | — |
+
+"—" means not evaluated: the library was ruled out before that point (see below).
+
+### looplab/fsm
+
+The most starred Go FSM, maintained (release in August 2026), no dependencies.
+
+- Pros: simple event table (`{Name, Src: []string, Dst}`) that reads like our transition table;
+  string states match our `TEXT` column; native Mermaid export; `SetState` for explicit repairs;
+  `AvailableTransitions` for the app.
+- Cons: the machine owns its current state, so each request builds one from the row and copies
+  the result back. One destination per (event, source): release would need an event per prior
+  status (`release_to_draft`, `release_to_queued`) or `SetState`. Guards are cancel-in-callback,
+  so they are not visible in introspection or diagrams. `Can` does not run guards.
+
+### qmuntal/stateless
+
+A port of .NET Stateless (UML statecharts). Maintained (release February 2026), no dependencies.
+
+- Pros: external storage is built in (accessor/mutator closures), which is exactly our shape:
+  the accessor returns the row's status, the mutator does the conditional `UPDATE` inside the
+  transaction. First-class guards with descriptions; `PermitDynamic` covers release to
+  `prev_status`; `PermittedTriggers` gives the app its buttons; `OnEntry`/`OnExit` host the side
+  effects; `FiringQueued` gives run-to-completion. Hierarchical states could model "not started"
+  (`draft`, `queued`, `on_hold`) as a superstate for cancel and hold.
+- Cons: `State` and `Trigger` are `any`, not generics, so type safety comes from our own named
+  types and a test. DOT only; Mermaid would need a small converter or a hand-kept diagram checked
+  by a test. No "set state" API: forced jumps must be explicit triggers or direct store writes.
+  The README is partly stale (it says unhandled triggers panic; the code returns an error).
+  Fewer stars than looplab.
+
+### cocoonspace/fsm
+
+Small and fast (its README benchmarks about 12× faster than looplab), but no release or commit
+since 2021, no locking, int-only states, no introspection or export. Not maintained enough.
+
+### hishamk/statetrooper
+
+Generic, Mermaid export, JSON-serializable history. But it is a transition-rule checker only (no
+events, no callbacks), has no tagged release and calls itself pre-1.0. It is close to what a
+hand-written table gives us, with less control.
+
+### qor/transition
+
+Tied to GORM v1 (and pulls qor/admin, MySQL and Postgres drivers through `go.mod`). We use
+`database/sql` directly. Ruled out.
+
+### pancsta/asyncmachine-go
+
+Active, but a different model ("state machine which runs code": many states active at once,
+relations between them). Too much for an eight-status lifecycle. Ruled out.
+
+### Not a library: a hand-written table
+
+A `map[status][]transition` in `internal/model` plus a test. Zero dependencies and fully typed,
+but it gives up guards, dynamic targets, callbacks and diagrams unless we write them. Listed as the
+baseline the libraries have to beat. The request was for a library, so it is not the
+recommendation.
+
+---
+
+## 4. Swift options
+
+The iOS app does not own task state: it reads tasks from the server and calls endpoints. It needs
+to know which buttons to offer, not to run transitions.
+
+| | Tinder/StateMachine | ReactKit/SwiftState | DenTelezhkin/Transporter | albertodebortoli/Stateful | square/workflow-swift |
+|---|---|---|---|---|---|
+| License | BSD-3-Clause style (Match Group) | MIT | MIT | MIT | Apache-2.0 |
+| Stars | 2,075 | 907 | 278 | 112 | 374 |
+| Last release | 0.3.0, 2021-11-19 | 6.0.0, 2019-06-16 | 3.2.0, 2019-05-27 | 3.0.0, 2026-01-21 | v7.0.0, 2026-10-09 |
+| Last commit | 2024-03-25 | 2020-12-09 | 2026-04-09 (dependency bump) | 2026-01-20 | 2026-12-16 |
+| Notes | Kotlin + Swift, events and side effects, SPM | dormant | dormant | actor-based (async), swift-tools 6.2, iOS 13 | UI architecture framework, not an FSM |
+
+The ReactiveCocoa/Rx-based options (inamiy/RxAutomaton, ReactiveAutomaton, Harvest) are archived.
+
+None is a good fit: the maintained ones (Stateful, workflow-swift) solve a different problem, and
+the best known one (Tinder) has had no release since 2021. Recommendation for iOS: **no library**.
+The server sends the allowed actions; the app keeps its current `actions(for:)` switch only as a
+fallback for older servers.
+
+---
+
+## 5. Recommendation
+
+**Use `qmuntal/stateless` on the server**, with external storage over the `tasks` row, and make
+the server the only owner of the transition table. iOS gets the table from the server.
+
+Why stateless over looplab: our state lives in SQLite and our writes are compare-and-set
+updates. Stateless is designed for external storage, and it has the two features our lifecycle
+needs that looplab lacks: real guards and dynamic destinations (release). looplab's advantages,
+Mermaid export and `SetState`, are easy to cover (a test that checks the hand-kept Mermaid
+against `ToGraph`, and an explicit `force` trigger).
+
+If you would rather have the larger community and native Mermaid, looplab/fsm is a reasonable
+second choice; the migration shape below works with it too, with `release_to_draft` and
+`release_to_queued` events in place of `PermitDynamic`.
+
+### Shape of the refactor
+
+1. **`internal/lifecycle` (new package).** Named types `Status` and `Trigger`, and one
+   `Configure` function that builds the table:
+
+   | Trigger | From | To | Guard |
+   |---|---|---|---|
+   | `approve` | draft | queued | — |
+   | `move_to_draft` | queued | draft | — |
+   | `cancel` | draft, queued (superstate "not started") | cancelled | — |
+   | `hold` | draft, queued | on_hold | — |
+   | `refresh_hold` | on_hold | on_hold (internal transition) | — |
+   | `release` | on_hold | `prev_status` (`PermitDynamic`) | — |
+   | `claim` | queued | running | — |
+   | `launch_failed` | queued | needs_review | — |
+   | `complete` | running | completing | — |
+   | `retry_merge` | needs_review | completing | — |
+   | `merged` | completing | done | — |
+   | `merge_failed` | completing | needs_review | — |
+   | `session_lost` | running | needs_review | — |
+   | `resolve` | needs_review | done | — |
+   | `restore` | cancelled | draft | deploy task: no other deploy in the project (today's check) |
+
+   Whether `restore` (un-cancel) should exist at all is an open question; today PATCH allows it.
+
+2. **Store.** A `fire(tx, id, trigger, args)` helper builds a machine per call with
+   `NewStateMachineWithExternalStorage`: the accessor returns the status read in the tx; the
+   mutator runs `UPDATE tasks SET status=? … WHERE id=? AND status=?` and fails with a conflict if
+   no row changed. That keeps today's race safety, and it is fine with the single connection
+   because everything runs inside one `inTx`. `HoldTask`, `ReleaseTask`, `ClaimTask`,
+   `CompleteTask`, `MarkMerged` and `updateTask` call `fire`. Bulk paths (`settleDrafts`,
+   `ApproveProject`, `ReleaseExpiredHolds`) loop over rows and fire per task, or keep their set
+   based `UPDATE` with a `WHERE status IN (lifecycle.Sources(trigger))` built from the table.
+
+3. **Side effects as entry actions.** `completed_at` on entering `done`, deploy re-wiring on
+   entering or leaving `cancelled`, and orchestrator queuing on release. Pushes stay out of the
+   machine: the API compares before and after as `taskEvent` does now, or reads the trigger
+   (`merge_failed` → push), which is clearer.
+
+4. **API.** PATCH `status` becomes a thin mapping to a trigger (`queued` from draft → `approve`,
+   `done` from needs_review → `resolve`, …) and answers **409** with the permitted triggers when
+   it isn't allowed. Better still, add `POST /api/tasks/{id}/transitions/{trigger}` and keep PATCH
+   for title and prompt. `MarkMerged` takes `merged`, `merge_failed`, `session_lost` or
+   `launch_failed` as distinct triggers, so the reaper can't overwrite a `completing` task.
+   `/complete` answers 409 instead of a silent no-op.
+
+5. **Jumps:**
+   - Hold/release: `hold` and `release` triggers; release uses `PermitDynamic` reading
+     `prev_status`. `ApproveProject` rewriting a held task's `prev_status` stays a data update
+     (not a transition), done in the same tx.
+   - Retry merge: `retry_merge` (needs_review → completing); the runner merges as now.
+   - Mark resolved: `resolve` (needs_review → done), skipping the merge on purpose.
+   - Repair: a `force` path for an admin CLI command that writes a status directly and logs it,
+     outside the machine, never reachable from the app.
+
+6. **iOS in sync.** Each task in API responses gets `allowed_triggers` (from
+   `PermittedTriggers`, with guards applied). `TaskDetails.actions(for:)` maps triggers to buttons
+   and falls back to today's switch when the field is missing (older server). `TaskHold.canHold`
+   becomes "`hold` is allowed". Optionally a `GET /api/task-lifecycle` returns the full table
+   (statuses, triggers, labels) for the graph legend and docs.
+
+7. **Tests and docs.** A table-driven test that fires every trigger from every status and checks
+   allowed or refused; a test that the Mermaid diagram in the docs matches `ToGraph()`'s edges;
+   existing store and runner tests keep passing unchanged where behaviour is unchanged.
+
+Touches: `internal/model` (types), new `internal/lifecycle`, `internal/store` (`tasks.go`,
+`hold.go`, `projects.go`, `review_decide.go`), `internal/api` (`tasks.go`, `notify.go`),
+`internal/runner` (`runner.go`, `reaper.go`, `client.go`), `ios/Sources/ClaudioCore`
+(`TaskDetails.swift`, `TaskHold.swift`, `GraphModels.swift`) and `TaskDetailsView.swift`.
+
+### Risks
+
+- **Behaviour change for clients.** Requests that succeed today (PATCH to any status, duplicate
+  `/merged`, `/complete` from the wrong state) start failing with 409. The runner must treat a
+  conflict on `merged`/`session_lost` as "someone else already moved it", not as an error to retry.
+- **Two layers of truth.** The machine decides; the conditional `UPDATE` must still guard races.
+  If they disagree (e.g. a bulk `UPDATE` not built from the table), the table stops being the
+  single source. Mitigated by building every `WHERE status IN` from the table.
+- **`any`-typed states** in stateless: a typo in a status compiles. Mitigated by named constants
+  and the exhaustive test.
+- **Per-request machines.** Building the configured machine on every call is cheap but should be
+  done from one immutable config to avoid drift; measure if the runner's polling path gets hot.
+- **Old data.** Rows already in odd states (e.g. `on_hold` with an empty `prev_status`, handled
+  today by falling back to `draft`) must stay readable; the dynamic release keeps that fallback.
+- **iOS versions.** Old app builds keep sending PATCH `status`; the PATCH-to-trigger mapping must
+  stay until they are gone.
+
+---
+
+## 6. Open questions
+
+1. stateless (guards, dynamic release, external storage) or looplab/fsm (more stars, native
+   Mermaid, `SetState`)? The recommendation is stateless.
+2. Should PATCH `status` stay as a mapped compatibility path, or be replaced by
+   `POST /transitions/{trigger}` with PATCH limited to title and prompt?
+3. Which odd transitions should stay allowed: un-cancel (`cancelled → draft/queued`), reopening
+   `done`, `running → cancelled` (which would also need the runner to kill the session)?
+4. Should transitions be recorded in a `task_transitions` history table (who, trigger, from, to,
+   when)? Entry actions make that easy, and it would help debugging the reaper and merges.
+5. Do you want a forced-jump command for repairs (e.g. `claudio task force 123 queued`), and
+   should it be CLI-only?
+6. Should `needs_review` distinguish its causes (merge failed vs. session lost vs. launch failed)
+   as separate statuses, or keep one status and carry the cause in `error`?
