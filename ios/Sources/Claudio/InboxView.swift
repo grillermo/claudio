@@ -32,7 +32,12 @@ struct InboxView: View {
             TabView(selection: $selectedTab) {
                 Tab("Inbox", systemImage: "tray", value: AppTab.inbox) {
                     NavigationStack(path: $openPath) {
-                        InboxSegmentsView(segment: $inboxSegment, onCreated: showCreatedTask, onShowInGraph: showInGraph)
+                        InboxSegmentsView(
+                            segment: $inboxSegment,
+                            onCreated: showCreatedTask,
+                            onShowInGraph: showInGraph,
+                            onReviewClosed: { openPath = InboxRoute.path(openPath, closingReview: $0) }
+                        )
                             .newTaskButton(onCreated: showCreatedTask)
                             .navigationTitle("Inbox")
                             .toolbar { ConnectionBadge(connected: store.connected) }
@@ -141,6 +146,8 @@ struct InboxSegmentsView: View {
     @Binding var segment: InboxSegment
     var onCreated: (ClaudioTask) -> Void = { _ in }
     var onShowInGraph: (GraphFocusTarget) -> Void = { _ in }
+    /// A review screen reported a decision: pop review `id` off the Inbox path.
+    var onReviewClosed: (Int64) -> Void = { _ in }
     @Environment(InboxStore.self) private var store
 
     var body: some View {
@@ -171,7 +178,7 @@ struct InboxSegmentsView: View {
             case .question(let q): QuestionDetailView(question: q)
             case .review(let id):
                 #if canImport(UIKit)
-                ReviewScreen(reviewID: id)
+                ReviewScreen(reviewID: id) { onReviewClosed(id) }
                 #endif
             }
         }
