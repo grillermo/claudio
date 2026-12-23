@@ -10,6 +10,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MantineProvider } from '@mantine/core';
+import { DecisionMenu } from './DecisionMenu.jsx';
 
 // Mantine's CSS, in @layer mantine so the page's own unlayered review.css still wins.
 // Import each component's styles/<Name>.layer.css next to the component that uses it.
@@ -38,4 +39,10 @@ export function mount(el, element) {
     root.unmount();
     roots.delete(el);
   };
+}
+
+// renderDecisionMenu draws the footer's decision menu into el (or redraws it with new props).
+// props: decisions ([value, label] pairs), armed, busy, onDecide(value), onClose().
+export function renderDecisionMenu(el, props) {
+  return mount(el, <DecisionMenu {...props} />);
 }

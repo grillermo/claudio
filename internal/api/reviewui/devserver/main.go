@@ -1,9 +1,11 @@
 // Command devserver serves the embedded review pages against an in-memory fake of the review
 // API (spec sections 7.2 and 8), so the page can be tried in a browser or on the phone before
 // the real routes exist. Review 1 is a superseded v1, review 2 the open v2 of the same
-// document. Nothing persists. Deciding prints review.Feedback to stdout.
+// document. -doc adds review 3, an open review of any markdown file. Nothing persists.
+// Deciding prints review.Feedback to stdout.
 //
 //	go run ./internal/api/reviewui/devserver -addr 127.0.0.1:4611
+//	go run ./internal/api/reviewui/devserver -doc docs/examples/sample-doc-for-dropdown-review.md
 package main
 
 import (
@@ -13,6 +15,8 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -107,6 +111,24 @@ func newServer() *server {
 		Status:        "open", URL: "/r/2", Content: v2, Blocks: must(review.Render(v2)),
 	}
 	return s
+}
+
+// addDoc adds review 3: an open v1 review of the markdown file at path.
+func (s *server) addDoc(path string) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	blocks, err := review.Render(string(b))
+	if err != nil {
+		return err
+	}
+	s.revs[3] = &rev{
+		ID: 3, Version: 1, App: "claudio", Machine: "pc", Path: path,
+		Title: filepath.Base(path), Summary: "A document loaded with -doc.",
+		Status: "open", URL: "/r/3", Content: string(b), Blocks: blocks,
+	}
+	return nil
 }
 
 // get returns a copy of review id, or false. Callers hold s.mu.
@@ -319,7 +341,15 @@ func (s *server) decide(w http.ResponseWriter, r *http.Request) {
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:4611", "listen address (use 0.0.0.0:4611 to try it on a phone)")
+	doc := flag.String("doc", "", "markdown file to serve as review 3, open (e.g. docs/examples/sample-doc-for-dropdown-review.md)")
 	flag.Parse()
+	s := newServer()
+	if *doc != "" {
+		if err := s.addDoc(*doc); err != nil {
+			log.Fatal(err)
+		}
+		log.Printf("-doc %s is http://%s/r/3", *doc, *addr)
+	}
 	log.Printf("review page dev server on http://%s/r/2  (v1 superseded: /r/1, list: /r/)", *addr)
-	log.Fatal(http.ListenAndServe(*addr, newServer().handler()))
+	log.Fatal(http.ListenAndServe(*addr, s.handler()))
 }
