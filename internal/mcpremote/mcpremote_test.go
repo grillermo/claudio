@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -631,5 +632,13 @@ func TestListAppsAndProjects(t *testing.T) {
 	h.call(t, "list_projects", map[string]any{"app": "claudio"}, &ps)
 	if len(ps.Projects) != 1 || ps.Projects[0].ID != p.ID || ps.Projects[0].Title != "Feature" {
 		t.Fatalf("want the project, got %+v", ps)
+	}
+}
+
+func TestBriefCarriesActions(t *testing.T) {
+	b := brief(model.Task{ID: 1, Status: "queued", DisplayStatus: "queued", Holdable: true,
+		Actions: []model.TaskAction{{Trigger: "move_to_draft", Style: "default"}, {Trigger: "cancel", Style: "destructive"}}})
+	if b.DisplayStatus != "queued" || !b.Holdable || !slices.Equal(b.Actions, []string{"move_to_draft", "cancel"}) {
+		t.Fatalf("brief: %+v", b)
 	}
 }

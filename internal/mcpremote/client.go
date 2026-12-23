@@ -137,11 +137,10 @@ func (c *Client) CreateTask(ctx context.Context, req model.CreateTaskRequest) (m
 	return out, c.call(ctx, "POST", "/api/tasks", req, &out)
 }
 
-// QueueTask is PATCH /api/tasks/{id} status=queued: approving a draft, as the graph does.
-func (c *Client) QueueTask(ctx context.Context, id int64) (model.Task, error) {
+// ApproveTask fires the approve trigger: a draft joins the queue, as the graph's Approve does.
+func (c *Client) ApproveTask(ctx context.Context, id int64) (model.Task, error) {
 	var out model.Task
-	queued := model.TaskStatusQueued
-	return out, c.call(ctx, "PATCH", fmt.Sprintf("/api/tasks/%d", id), model.UpdateTaskRequest{Status: &queued}, &out)
+	return out, c.call(ctx, "POST", fmt.Sprintf("/api/tasks/%d/transitions/approve", id), model.TransitionRequest{Actor: "user"}, &out)
 }
 
 // ApproveProject is POST /api/projects/{id}/approve.

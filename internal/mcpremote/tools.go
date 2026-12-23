@@ -40,6 +40,9 @@ type TaskBrief struct {
 	Project          string     `json:"project,omitempty"`
 	Kind             string     `json:"kind,omitempty"` // omitted for a plain task
 	NeedsApproval    bool       `json:"needs_approval,omitempty"`
+	DisplayStatus    string     `json:"display_status,omitempty"`
+	Holdable         bool       `json:"holdable,omitempty"`
+	Actions          []string   `json:"actions,omitempty"` // the triggers the user may fire now, e.g. approve, cancel
 	WaitingForAnswer bool       `json:"waiting_for_answer,omitempty"`
 	Summary          string     `json:"summary,omitempty"` // cut to summaryChars
 	CreatedAt        time.Time  `json:"created_at"`
@@ -68,6 +71,10 @@ func brief(t model.Task) TaskBrief {
 		Summary: cut(t.Summary, summaryChars), CreatedAt: t.CreatedAt, CompletedAt: t.CompletedAt}
 	if t.Kind != model.TaskKindTask {
 		b.Kind = t.Kind
+	}
+	b.DisplayStatus, b.Holdable = t.DisplayStatus, t.Holdable
+	for _, a := range t.Actions {
+		b.Actions = append(b.Actions, a.Trigger)
 	}
 	return b
 }
@@ -577,8 +584,10 @@ func approveTask(ctx context.Context, c *Client, id int64) (TaskOutput, error) {
 		return TaskOutput{}, fmt.Errorf("task %d is %s, not a draft: only drafts can be approved", id, t.Status)
 	case t.OrchestratorNeeded && t.ProjectID == nil:
 		return TaskOutput{}, fmt.Errorf("task %d is waiting for the orchestrator to place it; it is queued or asks for approval once placed", id)
+	case !slices.ContainsFunc(t.Actions, func(a model.TaskAction) bool { return a.Trigger == "approve" }):
+		return TaskOutput{}, fmt.Errorf("task %d is %s, not a draft: only drafts can be approved", id, t.Status)
 	}
-	t, err = c.QueueTask(ctx, id)
+	t, err = c.ApproveTask(ctx, id)
 	if err != nil {
 		return TaskOutput{}, err
 	}
