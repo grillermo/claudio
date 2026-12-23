@@ -8,6 +8,8 @@ struct RecordingBar: View {
     var onCancel: () -> Void
     /// Shows the Pause button: stop listening and keep the text for typing.
     var onPause: (() -> Void)? = nil
+    /// Shows Paste and Send: the clipboard goes at the end of the prompt, which is sent.
+    var onPasteSend: (() -> Void)? = nil
     var onSend: () -> Void
 
     @State private var pulse = false
@@ -50,6 +52,10 @@ struct RecordingBar: View {
                 .accessibilityLabel("Pause Listening")
             }
 
+            if let onPasteSend {
+                PasteSendButton(action: onPasteSend)
+            }
+
             Button(action: onSend) {
                 Image(systemName: "paperplane.fill")
                     .font(.title3)
@@ -74,6 +80,7 @@ struct PausedBar: View {
     var canSend: Bool
     var onCancel: () -> Void
     var onResume: () -> Void
+    var onPasteSend: (() -> Void)? = nil
     var onSend: () -> Void
 
     var body: some View {
@@ -105,6 +112,10 @@ struct PausedBar: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Resume Listening")
 
+            if let onPasteSend {
+                PasteSendButton(action: onPasteSend)
+            }
+
             Button(action: onSend) {
                 Image(systemName: "paperplane.fill")
                     .font(.title3)
@@ -117,6 +128,32 @@ struct PausedBar: View {
             .opacity(canSend ? 1 : 0.4)
             .accessibilityLabel("Send")
         }
+    }
+}
+
+/// Paste and Send: the Send paper plane with a small clipboard on its lower corner, outlined
+/// in the tint so it reads apart from plain Send beside it.
+private struct PasteSendButton: View {
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "paperplane.fill")
+                .font(.title3)
+                .foregroundStyle(.tint)
+                .frame(width: 44, height: 44)
+                .background(.tint.opacity(0.15), in: .circle)
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: "doc.on.clipboard.fill")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(3)
+                        .background(.tint, in: .circle)
+                        .offset(x: 2, y: 2)
+                }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Paste and Send")
     }
 }
 

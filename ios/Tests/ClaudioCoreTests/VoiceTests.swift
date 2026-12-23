@@ -23,6 +23,13 @@ import ClaudioCore
     #expect(VoicePrompt.merge(draft: " keep this ", transcript: "  ") == "keep this")
 }
 
+@Test func appendingClipboardPastesAtTheEndOfThePrompt() {
+    #expect(VoicePrompt.appendingClipboard(" the log\n", to: "fix this: ") == "fix this:\n\nthe log")
+    #expect(VoicePrompt.appendingClipboard("the log", to: "  ") == "the log")
+    #expect(VoicePrompt.appendingClipboard(" \n ", to: "fix this") == nil)
+    #expect(VoicePrompt.appendingClipboard(nil, to: "fix this") == nil)
+}
+
 @Test func validateRejectsEmptyAndTooLong() {
     #expect(VoicePrompt.validate("  hi \n") == .success("hi"))
     #expect(VoicePrompt.validate(" \n ") == .failure(.empty))
