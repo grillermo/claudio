@@ -1,8 +1,9 @@
 'use strict';
-// Everything around the document: header, banners, notes drawer, decision footer, diff view.
+// Everything around the document: header, banners, comments panel, decision footer, diff view.
 (function () {
   const RV = window.RV;
   const { el, $ } = RV;
+  const C = window.RVComments; // web/comments.js: ordering, the summary's count and preview
 
   const DECISION_TEXT = {
     approved: 'Approved', approved_with_note: 'Approved with note',
@@ -31,10 +32,12 @@
         el('span', { class: 'badge', text: 'v' + r.version }),
         el('span', { class: 'pill ' + p.cls, text: p.text }),
         RV.findButton ? RV.findButton() : null,
-        el('button', {
-          type: 'button', id: 'notes-toggle', class: 'linkish',
-          onclick: () => $('#drawer').classList.toggle('open'),
-          text: 'Notes (' + RV.state.annotations.length + ')',
+        // While the review is open the footer's summary button does this; once it is decided
+        // the footer is gone and this is the way to the comments on a phone.
+        RV.isOpen() ? null : el('button', {
+          type: 'button', id: 'notes-toggle', class: 'linkish', 'aria-controls': 'drawer',
+          onclick: () => RV.togglePanel(),
+          text: 'Comments (' + RV.state.annotations.length + ')',
         })),
       el('h1', { text: r.title }),
       el('div', { class: 'meta' }, [r.app + (r.machine ? ' · ' + r.machine : ''), r.path].filter(Boolean).join(' · '), links),
@@ -71,19 +74,35 @@
     $('#banners').replaceChildren(...items);
   };
 
-  function annOrder(a, b) {
-    return RV.anchor.blockNumber(a.start_block) - RV.anchor.blockNumber(b.start_block) || a.start_offset - b.start_offset;
+  // --- the comments panel (#drawer): a right column on wide screens, a bottom sheet on phones ---
+  // On top, the note for the author (built once, so what is typed survives re-renders); below,
+  // every annotation in document order. The footer's summary button opens it.
+  const narrow = () => window.matchMedia('(max-width: 899px)').matches;
+
+  function sorted() { return C.ordered(RV.state.annotations); }
+
+  function buildDrawer() {
+    const ta = el('textarea', { id: 'note', rows: '3', maxlength: '30000', placeholder: 'Sent with your decision' });
+    ta.addEventListener('input', () => { saveNote(); renderSummary(); });
+    $('#drawer').replaceChildren(
+      el('div', { class: 'drawer-head' },
+        el('h2', { text: 'Comments' }),
+        el('button', { type: 'button', class: 'linkish drawer-close', text: 'Done', onclick: () => RV.closePanel() })),
+      el('div', { id: 'note-box', class: 'note-box' },
+        el('label', { for: 'note', text: 'Note for the author' }),
+        ta),
+      el('div', { id: 'ann-list' }),
+    );
   }
 
-  function sorted() { return RV.state.annotations.slice().sort(annOrder); }
-
   RV.renderDrawer = function () {
+    if (!$('#ann-list')) buildDrawer();
     const list = sorted();
     const open = RV.isOpen();
-    $('#drawer').replaceChildren(
-      el('h2', { text: 'Notes' }),
-      list.length ? null : el('p', { class: 'empty', text: 'Select text to comment on it or mark it for deletion.' }),
-      list.map((a) => el('div', { class: 'ann ann-' + (a.kind === 'deletion' ? 'del' : 'comment'), onclick: () => RV.focusAnnotation(a.id) },
+    $('#note-box').hidden = !open;
+    // replaceChildren takes nodes only (no null, no arrays), unlike el().
+    $('#ann-list').replaceChildren(...(list.length ? [] : [el('p', { class: 'empty', text: open ? 'No comments yet. Select text to comment on it or mark it for deletion.' : 'No comments.' })]),
+      ...list.map((a) => el('div', { class: 'ann ann-' + (a.kind === 'deletion' ? 'del' : 'comment'), onclick: () => RV.focusAnnotation(a.id) },
         el('div', { class: 'ann-kind', text: a.kind === 'deletion' ? 'Delete' : 'Comment' }),
         el('blockquote', { text: RV.anchor.clip(a.quote, 140) }),
         a.body ? el('p', { class: 'ann-body', text: a.body }) : null,
@@ -99,13 +118,38 @@
     );
   };
 
+  function setExpanded(on) {
+    RV.$$('#comments-open, #notes-toggle').forEach((b) => b.setAttribute('aria-expanded', on ? 'true' : 'false'));
+  }
+
+  // On a phone this slides the sheet up; on a wide screen the panel always shows, so it only
+  // brings the panel's top (the note) back into view.
+  RV.openPanel = function () {
+    const d = $('#drawer');
+    d.classList.add('open');
+    d.scrollTop = 0;
+    setExpanded(true);
+  };
+
+  RV.closePanel = function () {
+    $('#drawer').classList.remove('open');
+    setExpanded(false);
+  };
+
+  RV.togglePanel = function () {
+    if ($('#drawer').classList.contains('open') && narrow()) RV.closePanel();
+    else RV.openPanel();
+  };
+
+  // Scrolls an annotation's text to the middle of the screen and flashes it. On a phone the
+  // sheet goes away first, so the text is not under it.
   RV.focusAnnotation = function (id) {
     const marks = RV.$$('mark.hl').filter((m) => m.dataset.aid === String(id));
     if (!marks.length) return;
+    if (narrow()) RV.closePanel();
     marks[0].scrollIntoView({ block: 'center', behavior: 'smooth' });
     marks.forEach((m) => m.classList.add('pulse'));
     setTimeout(() => marks.forEach((m) => m.classList.remove('pulse')), 1200);
-    if (window.matchMedia('(max-width: 899px)').matches) $('#drawer').classList.remove('open');
   };
 
   let cursor = -1;
@@ -116,10 +160,22 @@
     RV.focusAnnotation(list[cursor].id);
   };
 
+  // On a phone, a plain tap on the page (not the end of a selection) puts the sheet away.
+  if (typeof document.addEventListener === 'function') {
+    document.addEventListener('click', (e) => {
+      const d = $('#drawer');
+      if (!d || !d.classList.contains('open') || !narrow()) return;
+      if (!e.target.closest || !e.target.closest('#doc, #head, #banners')) return;
+      const sel = window.getSelection && window.getSelection();
+      if (!sel || sel.isCollapsed) RV.closePanel();
+    });
+  }
+
   // --- decision footer: built once so the note survives re-renders ---
-  // One bar: a Note toggle and a Decide button that opens a Mantine menu of the decisions
+  // One bar: the comments summary button (count, latest quote, a dot when a note is written;
+  // it opens the panel above) and a Decide button that opens a Mantine menu of the decisions
   // (frontend/src/DecisionMenu.jsx, window.RVReact). Tapping a decision sends it right away.
-  // The note's text and whether it is open are kept per review (RV.drafts, web/drafts.js).
+  // The note's text is kept per review (RV.drafts, web/drafts.js).
   let noteRestoredFor = null;
   let rejectArmed = false; // the first tap on Reject arms it for 4 s; the second one sends it
   let rejectTimer = 0;
@@ -130,18 +186,41 @@
     document.documentElement.style.setProperty('--footer-h', box.hidden ? '0px' : box.offsetHeight + 'px');
   }
 
+  // The note always shows in the panel now, so the draft's `open` flag is written false.
   function saveNote() {
     const ta = $('#note');
-    if (RV.state.review && RV.isOpen()) RV.state.drafts.saveNote(RV.state.review.id, { text: ta.value, open: !ta.hidden });
+    if (RV.state.review && RV.isOpen()) RV.state.drafts.saveNote(RV.state.review.id, { text: ta.value, open: false });
   }
 
   RV.focusNote = function () {
-    const ta = $('#note');
-    ta.hidden = false;
-    ta.focus();
-    setFooterHeight();
-    saveNote();
+    RV.openPanel();
+    $('#note').focus();
   };
+
+  // The summary button's count, latest quote and note dot. Runs on every refresh (an
+  // annotation added, edited or removed) and as the note is typed.
+  function renderSummary() {
+    const b = $('#comments-open');
+    if (!b) return;
+    const s = C.summary(RV.state.annotations, $('#note').value);
+    $('.cs-count', b).textContent = s.label;
+    $('.cs-preview', b).textContent = s.preview || (s.hasNote ? 'Note written' : 'Tap to add a note');
+    $('.note-dot', b).hidden = !s.hasNote;
+    b.setAttribute('aria-label', s.label + (s.hasNote ? ', note written' : '') + '. Show comments and the note');
+  }
+
+  // A speech bubble, built with DOM calls (no inline SVG markup or styles under the CSP).
+  function commentIcon() {
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('class', 'ico');
+    svg.setAttribute('aria-hidden', 'true');
+    const p = document.createElementNS(NS, 'path');
+    p.setAttribute('d', 'M21 11.5a8.4 8.4 0 0 1-12.3 7.5L3 21l2-5.3A8.4 8.4 0 1 1 21 11.5z');
+    svg.append(p);
+    return svg;
+  }
 
   const DECISIONS = [
     ['approved', 'Approve'],
@@ -175,17 +254,24 @@
   }
 
   RV.buildDecide = function () {
-    const ta = el('textarea', { id: 'note', rows: '3', maxlength: '30000', placeholder: 'General note (sent with your decision)', hidden: true });
-    ta.addEventListener('input', saveNote);
+    buildDrawer();
     const box = $('#decide');
     box.replaceChildren(
-      ta,
       el('div', { class: 'row' },
-        el('button', { type: 'button', class: 'btn note-toggle', text: 'Note', onclick: () => { ta.hidden = !ta.hidden; setFooterHeight(); saveNote(); } }),
+        el('button', {
+          type: 'button', id: 'comments-open', class: 'btn comments-btn',
+          'aria-controls': 'drawer', 'aria-expanded': 'false', onclick: () => RV.togglePanel(),
+        },
+        commentIcon(),
+        el('span', { class: 'cs-text' },
+          el('span', { class: 'cs-line' },
+            el('span', { class: 'cs-count' }),
+            el('span', { class: 'note-dot', title: 'Note written', hidden: true })),
+          el('span', { class: 'cs-preview' }))),
         el('div', { id: 'decide-menu', class: 'menu-host' })),
     );
     // React draws the Decide button after this returns. Keep --footer-h right whenever the bar
-    // changes size (the button appears, the note opens), so nothing is hidden under it.
+    // changes size, so nothing is hidden under it.
     if (window.ResizeObserver) new ResizeObserver(setFooterHeight).observe(box);
     renderMenu();
   };
@@ -197,18 +283,14 @@
     if (!box.hidden && noteRestoredFor !== id) {
       noteRestoredFor = id;
       const kept = RV.state.drafts.loadNote(id);
-      if (kept) {
-        const ta = $('#note');
-        ta.value = kept.text;
-        ta.hidden = !kept.open;
-      }
+      if (kept) $('#note').value = kept.text;
     }
+    renderSummary();
     requestAnimationFrame(setFooterHeight);
   };
 
   function setBusy(on) {
     busy = on;
-    RV.$$('#decide .note-toggle').forEach((b) => { b.disabled = on; });
     renderMenu();
   }
 

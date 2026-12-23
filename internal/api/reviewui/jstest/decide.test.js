@@ -10,6 +10,7 @@ const vm = require('node:vm');
 
 const panelSrc = fs.readFileSync(path.join(__dirname, '../web/panel.js'), 'utf8');
 const Drafts = require('../web/drafts.js');
+const Comments = require('../web/comments.js');
 
 // A Storage-shaped map, like window.localStorage.
 function memory() {
@@ -26,10 +27,20 @@ function memory() {
 
 function page({ note = '', annotations = [], response, storage = memory() } = {}) {
   const calls = { api: [], toasts: [], posted: [], refreshed: 0, menus: [] };
+  const classes = new Set();
+  const attrs = {};
   const nodes = {
     '#decide': { hidden: false, offsetHeight: 64, replaceChildren() {} },
-    '#note': { value: note, hidden: true, focused: false, focus() { this.focused = true; } },
+    '#drawer': {
+      scrollTop: 40, replaceChildren() {},
+      classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c), contains: (c) => classes.has(c) },
+    },
+    '#note': { value: note, focused: false, focus() { this.focused = true; } },
     '#decide-menu': {},
+    '#comments-open': { setAttribute: (k, v) => { attrs[k] = v; } },
+    '.cs-count': { textContent: '' },
+    '.cs-preview': { textContent: '' },
+    '.note-dot': { hidden: true },
   };
   const RV = {
     state: { review: { id: 9, version: 1, status: 'open' }, annotations, source: 'ios', drafts: Drafts.create(storage) },
@@ -48,11 +59,17 @@ function page({ note = '', annotations = [], response, storage = memory() } = {}
   const window = {
     RV,
     RVReact: { renderDecisionMenu: (el, props) => calls.menus.push(props) },
+    RVComments: Comments,
+    matchMedia: () => ({ matches: true }), // a phone
     webkit: { messageHandlers: { claudio: { postMessage: (m) => calls.posted.push(m) } } },
   };
   const ctx = {
     window, location: { search: '' },
-    document: { documentElement: { style: { setProperty() {} } } },
+    document: {
+      documentElement: { style: { setProperty() {} } },
+      createElementNS: () => ({ setAttribute() {}, append() {} }),
+      addEventListener() {},
+    },
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     requestAnimationFrame: (f) => f(),
     setTimeout: (...a) => setTimeout(...a),
@@ -61,7 +78,7 @@ function page({ note = '', annotations = [], response, storage = memory() } = {}
   vm.runInNewContext(panelSrc, ctx);
   RV.buildDecide();
   const menu = () => calls.menus[calls.menus.length - 1];
-  return { RV, calls, nodes, storage, menu, tap: (value) => menu().onDecide(value) };
+  return { RV, calls, nodes, storage, menu, attrs, panelOpen: () => classes.has('open'), tap: (value) => menu().onDecide(value) };
 }
 
 const flush = () => new Promise((r) => setImmediate(r));
@@ -108,7 +125,8 @@ for (const [decision, toast] of [
     await flush();
     assert.equal(empty.calls.api.length, 0);
     assert.deepEqual(empty.calls.toasts, [toast]);
-    assert.equal(empty.nodes['#note'].hidden, false);
+    assert.equal(empty.panelOpen(), true, 'the comments panel opens');
+    assert.equal(empty.nodes['#drawer'].scrollTop, 0, 'scrolled to the note at its top');
     assert.equal(empty.nodes['#note'].focused, true);
 
     const noted = page({ note: '  fix the intro  ' });
@@ -193,23 +211,45 @@ test('a failed decision keeps the note', async () => {
   assert.ok(storage.getItem('rv:9:note'));
 });
 
-test('the kept note is put back open, once, when the footer first renders', () => {
+test('the kept note is put back, once, when the footer first renders', () => {
   const storage = memory();
   Drafts.create(storage).saveNote(9, { text: 'kept text', open: true });
-  const { RV, nodes } = page({ storage });
+  const { RV, nodes, panelOpen } = page({ storage });
   RV.renderDecide();
   assert.equal(nodes['#note'].value, 'kept text');
-  assert.equal(nodes['#note'].hidden, false);
+  assert.equal(panelOpen(), false, 'the panel does not pop open on load');
   nodes['#note'].value = 'typed since';
   RV.renderDecide();
   assert.equal(nodes['#note'].value, 'typed since');
 });
 
-test('a kept closed note comes back closed', () => {
-  const storage = memory();
-  Drafts.create(storage).saveNote(9, { text: 'kept text', open: false });
-  const { RV, nodes } = page({ storage });
+test('the summary button shows the count, the latest quote and a dot for a written note', () => {
+  const annotations = [
+    { id: 4, kind: 'comment', start_block: 'b2', start_offset: 0, quote: 'second para', body: 'x' },
+    { id: 7, kind: 'deletion', start_block: 'b1', start_offset: 3, quote: 'drop   this' },
+  ];
+  const { RV, nodes, attrs } = page({ annotations });
   RV.renderDecide();
-  assert.equal(nodes['#note'].value, 'kept text');
-  assert.equal(nodes['#note'].hidden, true);
+  assert.equal(nodes['.cs-count'].textContent, '2 comments');
+  assert.equal(nodes['.cs-preview'].textContent, 'Delete “drop this”');
+  assert.equal(nodes['.note-dot'].hidden, true);
+
+  RV.state.annotations = [];
+  nodes['#note'].value = 'please tighten';
+  RV.renderDecide();
+  assert.equal(nodes['.cs-count'].textContent, 'No comments yet');
+  assert.equal(nodes['.note-dot'].hidden, false);
+  assert.match(attrs['aria-label'], /note written/);
+});
+
+test('tapping the summary button opens and closes the sheet', () => {
+  const { RV, panelOpen } = page();
+  RV.togglePanel();
+  assert.equal(panelOpen(), true);
+  RV.togglePanel();
+  assert.equal(panelOpen(), false);
+  RV.focusNote();
+  assert.equal(panelOpen(), true);
+  RV.closePanel();
+  assert.equal(panelOpen(), false);
 });

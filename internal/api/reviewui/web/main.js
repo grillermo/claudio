@@ -88,7 +88,7 @@
   });
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { RV.closeTransient(); return; }
+    if (e.key === 'Escape') { RV.closeTransient(); RV.closePanel(); return; }
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
       e.preventDefault();
       RV.decide(e.shiftKey ? 'approved' : 'changes_requested');

@@ -140,6 +140,16 @@ the `review.Feedback` text), the docked action bar above iOS's own callout, no C
 console. `go test ./internal/review/... ./internal/api/reviewui/...` covers the Go side and, when
 Node is installed, the anchor math.
 
+Comments summary button and panel (2026-12-23, desktop Chrome emulating a 390×844 phone, then
+1280×800, `./dev-review -doc docs/examples/sample-doc-for-dropdown-review.md`, `/r/3?client=ios`):
+the footer is the summary button (count, latest quote, a dot once a note is typed) plus Decide,
+with no sideways scroll and `--footer-h` equal to the footer's height. Tapping it opened the
+bottom sheet: "Note for the author" on top, then the annotations in document order with Edit and
+Remove. Tapping an item closed the sheet and centered and pulsed its highlight. The note came back
+after a reload. Send feedback with no note and no annotations opened the sheet with the note
+focused and the toast above the sheet. At 1280px the panel is the right column. The only console
+errors are Mantine's blocked inline styles, which main shows too.
+
 **Status:** not yet checked in a browser or on a phone. Only an HTTP smoke test ran (routes, CSP
 headers, hashed assets). The interactive checks above are still to do.
 
