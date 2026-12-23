@@ -1,0 +1,198 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"claudio/internal/lifecycle"
+	"claudio/internal/model"
+)
+
+var (
+	// ErrUnknownTrigger is returned by Fire for a name that is not in the transition table.
+	ErrUnknownTrigger = errors.New("unknown trigger")
+	// ErrTransitionRefused is returned when the table does not permit the trigger from the
+	// task's current status (no permit, or a guard is false). It is a *RefusedError.
+	ErrTransitionRefused = errors.New("transition refused")
+	// ErrConflict is returned when the compare-and-set lost a race: the status changed under
+	// the row fire read. It is also a *RefusedError, so callers can treat both as one 409.
+	ErrConflict = errors.New("task changed under the transition")
+)
+
+// RefusedError is a refused or conflicted transition. It carries what a 409 body needs.
+type RefusedError struct {
+	Trigger   lifecycle.Trigger
+	Status    string              // the status the task is in
+	Permitted []lifecycle.Trigger // user-facing triggers permitted from it
+	Conflict  bool
+}
+
+func (e *RefusedError) Error() string {
+	return fmt.Sprintf("cannot %s a %s task", strings.ReplaceAll(string(e.Trigger), "_", " "), strings.ReplaceAll(e.Status, "_", " "))
+}
+
+func (e *RefusedError) Is(target error) bool {
+	return target == ErrTransitionRefused || (e.Conflict && target == ErrConflict)
+}
+
+// FireOpts are the caller's choices for one firing.
+type FireOpts struct {
+	Actor  string         // lifecycle.Actor*; empty means user. History only, not authorization.
+	Args   lifecycle.Args // lease, summary, error, claim fields
+	NoWire bool           // a pass re-wires its projects itself, so cancel does not
+}
+
+// Fire fires trigger t on task id in its own transaction and returns the task as it is after.
+func (s *Store) Fire(id int64, t lifecycle.Trigger, o FireOpts) (model.Task, error) {
+	var out model.Task
+	err := s.inTx(func(tx *Store) error {
+		var err error
+		out, err = tx.fire(id, t, o)
+		return err
+	})
+	return out, err
+}
+
+// fire does the work of Fire. It must run inside inTx: the status compare-and-set, the side
+// effects and the history row commit together or not at all. Every write of tasks.status goes
+// through here.
+func (s *Store) fire(id int64, t lifecycle.Trigger, o FireOpts) (model.Task, error) {
+	if !lifecycle.Known(t) {
+		return model.Task{}, fmt.Errorf("%w: %q", ErrUnknownTrigger, string(t))
+	}
+	before, err := s.GetTask(id)
+	if err != nil {
+		return model.Task{}, err
+	}
+	if o.Actor == "" {
+		o.Actor = lifecycle.ActorUser
+	}
+	if o.Args.Lease <= 0 {
+		o.Args.Lease = model.DefaultHoldLease
+	}
+	row := lifecycle.Row{Status: lifecycle.Status(before.Status), PrevStatus: lifecycle.Status(before.PrevStatus)}
+	refused := func(conflict bool, status string, row lifecycle.Row) error {
+		return &RefusedError{Trigger: t, Status: status, Permitted: lifecycle.Permitted(row), Conflict: conflict}
+	}
+	h := &fireHooks{tx: s, before: before, trigger: t, opts: o}
+	sm := lifecycle.New(row, h)
+	ctx := context.Background()
+	ok, err := sm.CanFireCtx(ctx, t, o.Args)
+	if err != nil {
+		return model.Task{}, err
+	}
+	if !ok {
+		return model.Task{}, refused(false, before.Status, row)
+	}
+	if err := sm.FireCtx(ctx, t, o.Args); err != nil {
+		if h.conflict {
+			// Read the row again so the caller sees what beat it. The error rolls the
+			// transaction back, so none of this firing's side effects stay.
+			cur, gerr := s.GetTask(id)
+			if gerr != nil {
+				return model.Task{}, gerr
+			}
+			return model.Task{}, refused(true, cur.Status, lifecycle.Row{Status: lifecycle.Status(cur.Status), PrevStatus: lifecycle.Status(cur.PrevStatus)})
+		}
+		return model.Task{}, err
+	}
+	return s.GetTask(id)
+}
+
+// fireHooks implements lifecycle.Hooks on the Store that inTx handed out (never the pool: the
+// database has one connection, so a second query outside the transaction would deadlock).
+type fireHooks struct {
+	tx       *Store
+	before   model.Task // the task as fire read it, before any hook ran
+	trigger  lifecycle.Trigger
+	opts     FireOpts
+	conflict bool // set by SetStatus when the compare-and-set matched no row
+}
+
+// SetStatus is the mutator and the only SQL that writes tasks.status.
+func (h *fireHooks) SetStatus(_ context.Context, from, to lifecycle.Status) error {
+	res, err := h.tx.db.Exec(`UPDATE tasks SET status=? WHERE id=? AND status=?`, string(to), h.before.ID, string(from))
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		h.conflict = true
+		return ErrConflict
+	}
+	return nil
+}
+
+// OnHold records the lease. Entering the hold also remembers the status to go back to; a
+// refresh of a task already on hold leaves prev_status alone.
+func (h *fireHooks) OnHold(_ context.Context, lease time.Duration) error {
+	until := h.tx.Now().Add(lease).UnixMilli()
+	if h.before.Status == model.TaskStatusOnHold {
+		_, err := h.tx.db.Exec(`UPDATE tasks SET hold_until=? WHERE id=?`, until, h.before.ID)
+		return err
+	}
+	_, err := h.tx.db.Exec(`UPDATE tasks SET prev_status=?, hold_until=? WHERE id=?`, h.before.Status, until, h.before.ID)
+	return err
+}
+
+func (h *fireHooks) OnExitHold(context.Context) error {
+	_, err := h.tx.db.Exec(`UPDATE tasks SET prev_status='', hold_until=NULL WHERE id=?`, h.before.ID)
+	return err
+}
+
+func (h *fireHooks) OnClaim(_ context.Context, a lifecycle.ClaimArgs) error {
+	_, err := h.tx.db.Exec(`UPDATE tasks SET runner_machine=?, worktree_path=?, branch=?, tmux_session=?, started_at=? WHERE id=?`,
+		a.RunnerMachine, a.WorktreePath, a.Branch, a.TmuxSession, h.tx.Now().UnixMilli(), h.before.ID)
+	return err
+}
+
+// OnCompleting keeps the stored summary when the new one is empty, so retrying a failed merge
+// does not erase the agent's handoff.
+func (h *fireHooks) OnCompleting(_ context.Context, summary string) error {
+	_, err := h.tx.db.Exec(`UPDATE tasks SET summary=COALESCE(NULLIF(?, ''), summary) WHERE id=?`, summary, h.before.ID)
+	return err
+}
+
+func (h *fireHooks) OnNeedsReview(_ context.Context, errText string) error {
+	_, err := h.tx.db.Exec(`UPDATE tasks SET error=? WHERE id=?`, errText, h.before.ID)
+	return err
+}
+
+func (h *fireHooks) ClearError(context.Context) error {
+	_, err := h.tx.db.Exec(`UPDATE tasks SET error='' WHERE id=?`, h.before.ID)
+	return err
+}
+
+func (h *fireHooks) OnDone(context.Context) error {
+	_, err := h.tx.db.Exec(`UPDATE tasks SET completed_at=COALESCE(completed_at, ?) WHERE id=?`, h.tx.Now().UnixMilli(), h.before.ID)
+	return err
+}
+
+// OnCancelled re-wires the project's final task (it waits for everything not cancelled), and
+// queues the agent's tmux session for a kill when the task was running (what DeleteTask does).
+func (h *fireHooks) OnCancelled(context.Context) error {
+	if h.before.ProjectID != nil && !h.opts.NoWire {
+		// Edges that would close a cycle are dropped silently: edges added by hand are not
+		// guarded (a known limit).
+		if _, _, err := h.tx.wireFinalTask(*h.before.ProjectID, nil); err != nil {
+			return err
+		}
+	}
+	if h.before.Status == model.TaskStatusRunning && h.before.TmuxSession != "" && h.before.RunnerMachine != "" {
+		_, err := h.tx.db.Exec(`INSERT INTO session_kills(task_id, runner_machine, tmux_session, created_at) VALUES(?,?,?,?)`,
+			h.before.ID, h.before.RunnerMachine, h.before.TmuxSession, h.tx.Now().UnixMilli())
+		return err
+	}
+	return nil
+}
+
+// OnReleased queues an orchestrator pass for a released draft that still needs one: the passes
+// during the hold skipped it.
+func (h *fireHooks) OnReleased(_ context.Context, to lifecycle.Status) error {
+	if to == lifecycle.Draft && h.before.PrevStatus == model.TaskStatusDraft && h.before.OrchestratorNeeded {
+		return h.tx.queueForApp(h.before.App)
+	}
+	return nil
+}
