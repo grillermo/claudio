@@ -2,7 +2,7 @@ import Foundation
 import Testing
 import ClaudioCore
 
-private func task(_ status: String, prev: String? = nil, orchestratorNeeded: Bool = false, needsApproval: Bool? = nil) -> ClaudioTask {
+private func task(_ status: String, prev: String? = nil, orchestratorNeeded: Bool = false, needsApproval: Bool = false) -> ClaudioTask {
     ClaudioTask(id: 1, app: "claudio", projectId: 7, prompt: "p", status: status,
                 orchestratorNeeded: orchestratorNeeded, prevStatus: prev, needsApproval: needsApproval)
 }
@@ -13,9 +13,9 @@ private func task(_ status: String, prev: String? = nil, orchestratorNeeded: Boo
     #expect(TaskApproval.isNeeded(task("draft", orchestratorNeeded: true, needsApproval: true)))
 }
 
-@Test func placedDraftsNeedApprovalWithoutTheServerField() {
-    #expect(TaskApproval.isNeeded(task("draft")))
-    #expect(TaskApproval.isNeeded(task("on_hold", prev: "draft")))
+@Test func needsApprovalIsTheServersFlagAlone() {
+    #expect(TaskApproval.isNeeded(ClaudioTask(id: 1, app: "a", prompt: "p", needsApproval: true)))
+    #expect(!TaskApproval.isNeeded(ClaudioTask(id: 2, app: "a", prompt: "p", status: "draft")))
 }
 
 @Test func tasksThatRunOrWaitOnTheOrchestratorNeedNoApproval() {
@@ -39,8 +39,8 @@ private func task(_ status: String, prev: String? = nil, orchestratorNeeded: Boo
     """
     let a = try JSON.decoder.decode(ClaudioTask.self, from: Data(with.utf8))
     let b = try JSON.decoder.decode(ClaudioTask.self, from: Data(without.utf8))
-    #expect(a.needsApproval == true)
+    #expect(a.needsApproval)
     #expect(TaskApproval.isNeeded(a))
-    #expect(b.needsApproval == nil)
+    #expect(!b.needsApproval)
     #expect(!TaskApproval.isNeeded(b))
 }

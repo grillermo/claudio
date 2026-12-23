@@ -76,9 +76,9 @@ import ClaudioCore
     let running = ClaudioTask(id: 1, app: "p", prompt: "do", status: "running", waitingForAnswer: false)
     let waiting = ClaudioTask(id: 2, app: "p", prompt: "do", status: "running", waitingForAnswer: true)
     let queued = ClaudioTask(id: 3, app: "p", prompt: "do", status: "queued", waitingForAnswer: true)
-    #expect(running.displayStatus == "running")
-    #expect(waiting.displayStatus == "waiting")
-    #expect(queued.displayStatus == "queued")
+    #expect(running.badgeStatus == "running")
+    #expect(waiting.badgeStatus == "waiting")
+    #expect(queued.badgeStatus == "queued")
 
     let asked = GraphEdge(id: nil, fromKind: "task", fromId: 1, toKind: "question", toId: 4, source: "asked_by")
     #expect(asked.fromKey == "task:1")

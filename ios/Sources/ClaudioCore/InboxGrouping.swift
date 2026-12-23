@@ -124,12 +124,12 @@ public enum NextRunningTasks {
 
 /// Selects the draft tasks listed in the Next segment's Drafts section.
 public enum NextDraftTasks {
-    /// Returns tasks whose status is "draft", or "on_hold" over a draft (a draft being edited,
-    /// so it keeps its row), never cancelled ones, and whose id is not in `excluding` (tasks already listed under their open questions), oldest first, by id on ties.
+    /// Returns tasks whose server display_status is "draft" (a draft being edited is on hold
+    /// but still displays as a draft, so it keeps its row), never cancelled ones, and whose id is not in `excluding` (tasks already listed under their open questions), oldest first, by id on ties.
     public static func select(from tasks: [ClaudioTask], excluding: Set<Int64> = []) -> [ClaudioTask] {
         var seen = Set<Int64>()
         return tasks
-            .filter { TaskHold.effectiveStatus(of: $0) == "draft" && !excluding.contains($0.id) && seen.insert($0.id).inserted }
+            .filter { $0.displayStatus == "draft" && !excluding.contains($0.id) && seen.insert($0.id).inserted }
             .sorted { lhs, rhs in
                 if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
                 return lhs.id < rhs.id

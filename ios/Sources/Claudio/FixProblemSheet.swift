@@ -23,8 +23,8 @@ struct FixProblemSheet: View {
                 Section("Task") {
                     LabeledContent("Title", value: FixProblemSheetModel.displayTitle(for: task))
                     LabeledContent("Status") {
-                        let text = TaskStatusText.detailsPill(task.displayStatus)
-                        StatusPill(text: text, color: taskStatusColor(task.displayStatus))
+                        let text = TaskStatusText.detailsPill(task.status == TaskHold.onHoldStatus ? TaskHold.onHoldStatus : task.badgeStatus)
+                        StatusPill(text: text, color: taskStatusColor(task.badgeStatus))
                     }
                     if let error = FixProblemSheetModel.errorPreview(for: task) {
                         VStack(alignment: .leading, spacing: 4) {

@@ -176,6 +176,15 @@ private func task(_ id: Int64, status: String, created: Double, started: Double?
     #expect(NextDraftTasks.select(from: tasks).map(\.id) == [4, 7, 1])
 }
 
+@Test func groupingFollowsTheServersDisplayStatus() {
+    let tasks = [
+        ClaudioTask(id: 1, app: "a", prompt: "p", status: "draft"),
+        ClaudioTask(id: 2, app: "a", prompt: "p", status: "on_hold", prevStatus: "draft", displayStatus: "draft"),
+        ClaudioTask(id: 3, app: "a", prompt: "p", status: "on_hold", prevStatus: "queued", displayStatus: "queued"),
+    ]
+    #expect(NextDraftTasks.select(from: tasks).map(\.id) == [1, 2])
+}
+
 @Test func nextDraftsSkipTasksAlreadyGroupedUnderOpenQuestions() {
     let tasks = [task(1, status: "draft", created: 1), task(2, status: "draft", created: 2)]
     #expect(NextDraftTasks.select(from: tasks, excluding: [1]).map(\.id) == [2])

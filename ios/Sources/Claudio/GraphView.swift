@@ -529,7 +529,7 @@ struct GraphView: View {
 
     private func approveTask(_ taskID: Int64) async {
         do {
-            try await store.updateTask(taskID, app: app, status: "queued")
+            try await store.fire(taskID, trigger: "approve", app: app)
         } catch {
             errorAlert = error.localizedDescription
         }

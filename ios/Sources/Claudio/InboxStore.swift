@@ -470,20 +470,27 @@ final class InboxStore {
         }
     }
 
-    func updateTask(_ id: Int64, app: String, title: String? = nil, prompt: String? = nil, status: String? = nil) async throws {
-        _ = try await client.updateTask(id, UpdateTaskRequest(title: title, prompt: prompt, status: status))
+    func updateTask(_ id: Int64, app: String, title: String? = nil, prompt: String? = nil) async throws {
+        _ = try await client.updateTask(id, UpdateTaskRequest(title: title, prompt: prompt))
         try? await refreshApp(app)
     }
 
-    /// Holds a task while it is edited (also the heartbeat that refreshes the hold). The
-    /// task.updated event that follows refreshes the graph and app counts.
-    func holdTask(_ id: Int64) async throws {
-        replaceLocal(try await client.holdTask(id))
-    }
-
-    /// Ends the hold taken while editing.
-    func releaseTask(_ id: Int64) async throws {
-        replaceLocal(try await client.releaseTask(id))
+    /// Fires a trigger and swaps in the server's task. A refused trigger (409) still swaps in
+    /// the task the server sent, then rethrows so the screen shows the server's message.
+    @discardableResult
+    func fire(_ id: Int64, trigger: String, app: String) async throws -> ClaudioTask {
+        do {
+            let task = try await client.fire(id, trigger: trigger)
+            replaceLocal(task)
+            try? await refreshApp(app)
+            return task
+        } catch let error as APIError {
+            if let task = error.task {
+                replaceLocal(task)
+                try? await refreshApp(app)
+            }
+            throw error
+        }
     }
 
     /// Swaps in the server's copy of a task already in the task list, so the screen shows the
@@ -495,11 +502,6 @@ final class InboxStore {
 
     func deleteTask(_ id: Int64, app: String) async throws {
         try await client.deleteTask(id)
-        try? await refreshApp(app)
-    }
-
-    func completeTask(_ id: Int64, app: String, summary: String? = nil) async throws {
-        _ = try await client.completeTask(id, summary: summary)
         try? await refreshApp(app)
     }
 

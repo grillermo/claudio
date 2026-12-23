@@ -498,7 +498,7 @@ struct TaskGroupRow: View {
                 Text(group.app).font(.caption).foregroundStyle(.secondary)
                 ProjectNameLabel(name: projectTitle)
                 if let task = group.task {
-                    StatusPill(text: taskStatusLabel(task.displayStatus), color: taskStatusColor(task.displayStatus))
+                    StatusPill(text: taskStatusLabel(task.badgeStatus), color: taskStatusColor(task.badgeStatus))
                     NeedsApprovalTag(task: task)
                 }
                 Spacer()
@@ -535,7 +535,7 @@ struct RunningTaskRow: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 ProjectNameLabel(name: projectTitle)
-                StatusPill(text: taskStatusLabel(task.displayStatus), color: taskStatusColor(task.displayStatus))
+                StatusPill(text: taskStatusLabel(task.badgeStatus), color: taskStatusColor(task.badgeStatus))
                 NeedsApprovalTag(task: task)
                 Spacer()
             }
@@ -562,7 +562,7 @@ struct DraftTaskRow: View {
                 Text(task.app).font(.caption).foregroundStyle(.secondary)
                 ProjectNameLabel(name: projectTitle)
                 AwaitingOrchestratorTag(task: task)
-                StatusPill(text: TaskStatusText.detailsPill(task.displayStatus), color: taskStatusColor(task.displayStatus))
+                StatusPill(text: TaskStatusText.detailsPill(task.status == TaskHold.onHoldStatus ? TaskHold.onHoldStatus : task.badgeStatus), color: taskStatusColor(task.badgeStatus))
                 NeedsApprovalTag(task: task)
                 Spacer()
             }

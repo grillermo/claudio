@@ -40,8 +40,7 @@ public enum TaskDisplay {
     /// True for a draft (or a held task) that still waits for an orchestrator pass to place it:
     /// orchestrator_needed is set and it has no project yet.
     public static func isAwaitingOrchestrator(_ task: ClaudioTask) -> Bool {
-        task.orchestratorNeeded && task.projectId == nil
-            && (task.status == "draft" || task.status == "on_hold")
+        task.orchestratorNeeded && task.projectId == nil && task.displayStatus == "draft"
     }
 
     /// The first meaningful line of the summary when the task is done (cut to its first

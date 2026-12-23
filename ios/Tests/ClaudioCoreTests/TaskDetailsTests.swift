@@ -28,25 +28,6 @@ private func question(id: Int64, taskId: Int64?, status: String = "open") -> Que
              status: status, stale: false, answer: nil, createdAt: .now, answeredAt: nil)
 }
 
-@Test func onlyDraftAndQueuedTasksAreEditable() {
-    for status in ["draft", "queued"] {
-        #expect(TaskDetails.isEditable(task(status: status)))
-    }
-    for status in ["running", "completing", "needs_review", "done", "cancelled"] {
-        #expect(!TaskDetails.isEditable(task(status: status)))
-    }
-}
-
-@Test func actionsFollowTheStatus() {
-    #expect(TaskDetails.actions(for: task(status: "draft")) == [.approve, .cancel])
-    #expect(TaskDetails.actions(for: task(status: "queued")) == [.moveToDraft, .cancel])
-    #expect(TaskDetails.actions(for: task(status: "running")) == [.markDone])
-    #expect(TaskDetails.actions(for: task(status: "needs_review")) == [.retryMerge, .markResolved])
-    for status in ["done", "cancelled", "completing"] {
-        #expect(TaskDetails.actions(for: task(status: status)).isEmpty)
-    }
-}
-
 @Test func showInGraphIsHiddenWhenOpenedFromTheGraph() {
     let done = task(status: "done")
     #expect(TaskDetailsLayout(task: done, context: .list).showsShowInGraph)
@@ -184,4 +165,30 @@ private func question(id: Int64, taskId: Int64?, status: String = "open") -> Que
     let edges = TaskDetails.dependencies(ofTask: 243, in: graph)
     #expect(edges == [feature])
     #expect(edges.map(TaskDetails.dependencyTaskID(for:)) == [241])
+}
+
+@Test func layoutRendersExactlyTheActionsItIsGiven() {
+    let given = [TaskAction(trigger: "resolve"), TaskAction(trigger: "cancel", style: "destructive")]
+    let t = ClaudioTask(id: 1, app: "claudio", prompt: "p", status: "needs_review", actions: given)
+    #expect(TaskDetailsLayout(task: t, context: .list).actions == given)
+}
+
+@Test func layoutShowsNoActionsForATaskWithNone() {
+    let t = ClaudioTask(id: 1, app: "claudio", prompt: "p", status: "draft")
+    #expect(TaskDetailsLayout(task: t, context: .list).actions.isEmpty)
+}
+
+@Test func layoutIsEditableWhenTheServerSaysHoldable() {
+    let yes = ClaudioTask(id: 1, app: "claudio", prompt: "p", status: "on_hold", displayStatus: "queued", holdable: true)
+    let no = ClaudioTask(id: 2, app: "claudio", prompt: "p", status: "queued")
+    #expect(TaskDetailsLayout(task: yes, context: .list).isEditable)
+    #expect(!TaskDetailsLayout(task: no, context: .list).isEditable)
+}
+
+@Test func labelsReadStatusesAndTriggersTheSameWay() {
+    #expect(TaskStatusText.label("needs_review") == "Needs review")
+    #expect(TaskStatusText.label("move_to_draft") == "Move to draft")
+    #expect(TaskStatusText.label("retry_merge") == "Retry merge")
+    #expect(TaskStatusText.label("approve") == "Approve")
+    #expect(TaskStatusText.label("") == "")
 }
