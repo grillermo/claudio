@@ -401,3 +401,31 @@ echo claude-task-7
 		t.Fatalf("clauton offline args = %q, want %q", got, want)
 	}
 }
+
+func TestHandleRunFiresLaunchFailedWhenTheWorktreeFails(t *testing.T) {
+	srv := newStubServer(t, nil, nil)
+	r := &Runner{
+		Client:  NewClient(srv.URL, srv.Client()),
+		Machine: "pc",
+		AppsDir: t.TempDir(), // no repo for the app, so PrepareWorktree fails
+	}
+	err := r.handleRun(context.Background(), model.Task{ID: 5, App: "ghost", Title: "T"}, nil, nil)
+	if err == nil {
+		t.Fatal("want the worktree error returned")
+	}
+	reqs := srv.requests()
+	if len(reqs) != 1 || reqs[0].Path != "/api/tasks/5/transitions/launch_failed" {
+		t.Fatalf("want exactly one launch_failed, got %+v", reqs)
+	}
+	if reqs[0].Body.Actor != "runner" || reqs[0].Body.Error == "" {
+		t.Fatalf("want actor runner and the error text, got %+v", reqs[0].Body)
+	}
+}
+
+func TestHandleRunStillReturnsTheLaunchErrorWhenTheTaskWasCancelled(t *testing.T) {
+	srv := newStubServer(t, map[string]int{"/api/tasks/5/transitions/launch_failed": 409}, nil)
+	r := &Runner{Client: NewClient(srv.URL, srv.Client()), Machine: "pc", AppsDir: t.TempDir()}
+	if err := r.handleRun(context.Background(), model.Task{ID: 5, App: "ghost"}, nil, nil); err == nil {
+		t.Fatal("the launch error must still be returned when launch_failed gets a 409")
+	}
+}

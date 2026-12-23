@@ -269,22 +269,22 @@ func (r *Runner) handleRun(ctx context.Context, task model.Task, upTasks []model
 	repoDir := filepath.Join(r.AppsDir, task.App)
 	wtPath, branch, err := PrepareWorktree(ctx, repoDir, task.ID)
 	if err != nil {
-		_, _ = r.Client.MarkMerged(ctx, task.ID, model.MergedRequest{OK: false, Error: err.Error()})
-		return err
+		return r.failLaunch(ctx, task.ID, err)
 	}
 	prompt := ComposeTaskPrompt(task, upTasks, upQs)
 	session, err := r.launchTask(ctx, wtPath, branch, task.ID, task.Kind, prompt)
 	if err != nil {
-		_, _ = r.Client.MarkMerged(ctx, task.ID, model.MergedRequest{OK: false, Error: err.Error()})
-		return err
+		return r.failLaunch(ctx, task.ID, err)
 	}
-	_, err = r.Client.ClaimTask(ctx, task.ID, model.ClaimRequest{
+	_, err = r.Client.Fire(ctx, task.ID, triggerClaim, model.TransitionRequest{
+		Actor:         actorRunner,
 		RunnerMachine: r.Machine,
 		WorktreePath:  wtPath,
 		Branch:        branch,
 		TmuxSession:   session,
 	})
 	if errors.Is(err, ErrConflict) {
+		// Another runner claimed it, or the task was cancelled while the agent started.
 		r.tmuxKillSession(ctx, session)
 		return nil
 	}
@@ -295,6 +295,16 @@ func (r *Runner) handleRun(ctx context.Context, task model.Task, upTasks []model
 	r.active[task.ID] = session
 	r.mu.Unlock()
 	return nil
+}
+
+// failLaunch tells the server the task never started (queued -> needs_review) and returns cause.
+// A 409 means the task was cancelled or taken meanwhile; that is logged, and cause is still returned.
+func (r *Runner) failLaunch(ctx context.Context, id int64, cause error) error {
+	_, ferr := r.fireOrMoved(ctx, id, triggerLaunchFailed, model.TransitionRequest{Actor: actorRunner, Error: cause.Error()})
+	if ferr != nil {
+		log.Printf("task #%d: could not report the launch failure: %v", id, ferr)
+	}
+	return cause
 }
 
 func (r *Runner) handleMerge(ctx context.Context, task model.Task) error {
