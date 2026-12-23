@@ -377,3 +377,21 @@ extension AppGraph {
         )
     }
 }
+
+extension AppGraph {
+    /// The graph without answered questions: the graph view never draws them, whatever the
+    /// done-tasks filter says, since only an open question needs attention. Their edges go too.
+    public func hidingAnsweredQuestions() -> AppGraph {
+        let kept = nodes.filter { node in
+            !(node.kind == "question" && node.question.map { !$0.isOpen } == true)
+        }
+        guard kept.count != nodes.count else { return self }
+        let keptKeys = Set(kept.map(\.nodeKey))
+        return AppGraph(
+            app: app,
+            projects: projects,
+            nodes: kept,
+            edges: edges.filter { keptKeys.contains($0.fromKey) && keptKeys.contains($0.toKey) }
+        )
+    }
+}
