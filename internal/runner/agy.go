@@ -66,6 +66,11 @@ MCP server's ask_question tool whenever there are two or more reasonable, compet
 the user to choose between (2-4 options with the recommended one first, batching related
 questions, with a 2-4 sentence summary for phone answers). Proceed without asking when one option
 is clearly best or the choice is trivial or easily reversed, and never ask the same thing twice.
+Every task prompt you write tells the agent to hand off a nicely formatted Markdown summary in
+complete_task: short headings or bold labels, bullet lists for the changes, code spans for file,
+function and command names, fenced code blocks for commands, links as Markdown links, and a Tests
+line with the results. A deploy task's summary lists the versions deployed, the check results and
+the notification sent, as Markdown bullets.
 Never call any other MCP server or tool.
 `
 
@@ -173,7 +178,7 @@ You run unattended in this git worktree, and the user's usual rules and skills a
 - Commit your work yourself with git: one commit per logical change, with a message that says why. Never commit secrets or .env files. Leave a clean tree.
 - Do not merge, push or deploy unless this prompt says to; the runner merges the branch.
 - Ask the user a question only with the claudio MCP server's ask_question tool.
-- When everything is committed, call the claudio MCP server's complete_task tool with a summary of what you did (or run `+"`claudio done --summary \"...\" %d`"+`).
+- When everything is committed, call the claudio MCP server's complete_task tool with a Markdown summary of what you did (bold labels or short headings, bullet lists, code spans for names, a Tests line) (or run `+"`claudio done --summary \"...\" %d`"+`).
 `, taskID)
 }
 
