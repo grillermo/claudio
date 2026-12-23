@@ -5,9 +5,9 @@ the Claude iOS app) and you can ask a chat about your Claudio tasks, find them, 
 and approve drafts. The same content, styled for a phone, is in
 [claude-connector.html](claude-connector.html).
 
-> **Placeholder:** `<connector-url>` stands for the connector's public URL,
-> `https://<public hostname>/mcp`. The deploy step fills it in. Until then, find it as the
-> HTTPS hostname your tunnel routes to `localhost:4620`, followed by `/mcp`.
+> **Connector URL:** `https://claudio-mcp.chiq.me/mcp`. Sign in with the API key: the `CLAUDIO_MCP_TOKEN`
+> value from the server's `.env` (it was also sent to your phone by ntfy when the connector
+> was deployed).
 
 ## What you need
 
@@ -23,7 +23,7 @@ and approve drafts. The same content, styled for a phone, is in
 
 1. Open **Settings > Connectors** on claude.ai, or in the Claude iOS app.
 2. Tap **Add custom connector**.
-3. Name it, for example `Claudio`, and enter the URL `<connector-url>`.
+3. Name it, for example `Claudio`, and enter the URL `https://claudio-mcp.chiq.me/mcp`.
 4. For sign-in, pick **API key**, send it as **Authorization: Bearer**, and paste the token.
    The server takes no OAuth sign-in and no other header.
 5. Save. Connectors added on claude.ai also show up in the iOS app.
@@ -74,13 +74,13 @@ the server answers `401`. It serves only `/mcp`; any other path gets `404`.
   tunnel and the server are up:
 
   ```bash
-  curl -s -o /dev/null -w '%{http_code}\n' -X POST '<connector-url>'
+  curl -s -o /dev/null -w '%{http_code}\n' -X POST 'https://claudio-mcp.chiq.me/mcp'
   ```
 
   With the token, an `initialize` call returns `serverInfo`:
 
   ```bash
-  curl -s -X POST '<connector-url>' \
+  curl -s -X POST 'https://claudio-mcp.chiq.me/mcp' \
     -H "Authorization: Bearer $CLAUDIO_MCP_TOKEN" \
     -H 'Content-Type: application/json' \
     -H 'Accept: application/json, text/event-stream' \
