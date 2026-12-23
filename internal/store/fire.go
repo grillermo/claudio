@@ -59,6 +59,10 @@ func (s *Store) Fire(id int64, t lifecycle.Trigger, o FireOpts) (model.Task, err
 // fire does the work of Fire. It must run inside inTx: the status compare-and-set, the side
 // effects and the history row commit together or not at all. Every write of tasks.status goes
 // through here.
+//
+// A caller that runs fire inside a larger inTx must never swallow an error from it, ErrConflict
+// and ErrTransitionRefused included: returning the error from the inTx function is what rolls
+// back the writes the hooks already made. Map it to another error if needed, but return one.
 func (s *Store) fire(id int64, t lifecycle.Trigger, o FireOpts) (model.Task, error) {
 	if !lifecycle.Known(t) {
 		return model.Task{}, fmt.Errorf("%w: %q", ErrUnknownTrigger, string(t))
