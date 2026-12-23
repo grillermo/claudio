@@ -10,9 +10,36 @@ import (
 	"time"
 
 	"claudio/internal/hub"
+	"claudio/internal/lifecycle"
 	"claudio/internal/model"
 	"claudio/internal/store"
 )
+
+func TestTriggerEvent(t *testing.T) {
+	deploy := model.Task{Kind: model.TaskKindDeploy}
+	plain := model.Task{Kind: model.TaskKindTask}
+	cases := []struct {
+		name    string
+		trigger lifecycle.Trigger
+		task    model.Task
+		want    string
+	}{
+		{"merge failed", lifecycle.MergeFailed, plain, model.TaskEventMergeFailed},
+		{"session lost", lifecycle.SessionLost, plain, model.TaskEventNeedsReview},
+		{"launch failed", lifecycle.LaunchFailed, plain, model.TaskEventNeedsReview},
+		{"deploy merged", lifecycle.Merged, deploy, model.TaskEventProjectDone},
+		{"plain merged", lifecycle.Merged, plain, ""},
+		{"deploy resolved by the user", lifecycle.Resolve, deploy, ""},
+		{"complete", lifecycle.Complete, plain, ""},
+		{"hold refresh", lifecycle.Hold, plain, ""},
+		{"cancel", lifecycle.Cancel, plain, ""},
+	}
+	for _, c := range cases {
+		if got := triggerEvent(c.trigger, c.task); got != c.want {
+			t.Errorf("%s: triggerEvent = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
 
 func TestTaskEvent(t *testing.T) {
 	task := func(status, kind string) model.Task { return model.Task{Status: status, Kind: kind} }
