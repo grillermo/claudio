@@ -162,3 +162,66 @@ type failingDone struct {
 }
 
 func (f *failingDone) OnDone(context.Context) error { return f.err }
+
+// hookLog records which hooks ran and what they received.
+type hookLog struct {
+	NopHooks
+	claim      ClaimArgs
+	claims     int
+	summary    string
+	completing int
+	errText    string
+	needsRev   int
+	cleared    int
+	cancelled  int
+	holds      int
+}
+
+func (h *hookLog) OnClaim(_ context.Context, a ClaimArgs) error { h.claims++; h.claim = a; return nil }
+func (h *hookLog) OnCompleting(_ context.Context, s string) error {
+	h.completing++
+	h.summary = s
+	return nil
+}
+func (h *hookLog) OnNeedsReview(_ context.Context, e string) error {
+	h.needsRev++
+	h.errText = e
+	return nil
+}
+func (h *hookLog) ClearError(context.Context) error            { h.cleared++; return nil }
+func (h *hookLog) OnCancelled(context.Context) error           { h.cancelled++; return nil }
+func (h *hookLog) OnHold(context.Context, time.Duration) error { h.holds++; return nil }
+
+func TestHooksReceiveTheirArguments(t *testing.T) {
+	ctx := context.Background()
+	fire := func(row Row, trig Trigger, a Args) *hookLog {
+		t.Helper()
+		h := &hookLog{}
+		if err := New(row, h).FireCtx(ctx, trig, a); err != nil {
+			t.Fatalf("%s from %s: %v", trig, row.Status, err)
+		}
+		return h
+	}
+
+	claim := ClaimArgs{RunnerMachine: "m", WorktreePath: "/w", Branch: "b", TmuxSession: "s"}
+	if h := fire(Row{Status: Queued}, Claim, Args{Claim: claim}); h.claims != 1 || h.claim != claim {
+		t.Errorf("OnClaim calls=%d got %+v, want %+v", h.claims, h.claim, claim)
+	}
+	if h := fire(Row{Status: Running}, Complete, Args{Summary: "  done it \n"}); h.completing != 1 || h.summary != "done it" {
+		t.Errorf("OnCompleting calls=%d summary=%q, want trimmed", h.completing, h.summary)
+	}
+	if h := fire(Row{Status: Running}, SessionLost, Args{Error: "gone"}); h.needsRev != 1 || h.errText != "gone" {
+		t.Errorf("OnNeedsReview calls=%d err=%q", h.needsRev, h.errText)
+	}
+	if h := fire(Row{Status: NeedsReview}, Resolve, Args{}); h.cleared != 1 {
+		t.Errorf("ClearError calls=%d on leaving needs_review, want 1", h.cleared)
+	}
+	if h := fire(Row{Status: Draft}, Cancel, Args{}); h.cancelled != 1 {
+		t.Errorf("OnCancelled calls=%d, want 1", h.cancelled)
+	}
+	for _, from := range []Status{Draft, Queued} {
+		if h := fire(Row{Status: from}, Hold, Args{Lease: time.Minute}); h.holds != 1 {
+			t.Errorf("OnHold calls=%d entering on_hold from %s, want 1", h.holds, from)
+		}
+	}
+}
