@@ -198,9 +198,9 @@ public enum InboxRoute: Hashable, Sendable {
 /// Where a tap or a push notification lands in the Completed tab's navigation stack.
 public enum CompletedRoute: Hashable, Sendable {
     case taskDetail(Int64)
-    /// An answered question, from the Answered questions section or a push.
+    /// An answered question, from the Completed list or a push.
     case question(Question)
-    /// A decided or superseded review, from the Reviewed documents section or a push.
+    /// A decided or superseded review, from the Completed list or a push.
     case review(Int64)
 
     /// The Completed path after review `id` closes: drops the review when it is the top
