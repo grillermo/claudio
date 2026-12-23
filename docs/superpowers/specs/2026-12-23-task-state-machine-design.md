@@ -280,7 +280,7 @@ so it never contends.
 | `ReleaseTask` | `fire(release)` | user |
 | `ReleaseExpiredHolds` | loop: `fire(release)` per expired row | system |
 | `ClaimTask` | `fire(claim, ClaimArgs)`; `ErrConflict` / refused keeps mapping to `ErrAlreadyClaimed` | runner |
-| `CompleteTask` | `fire(complete \| retry_merge, summary)` (§5, legacy route) | agent / user |
+| `CompleteTask` | `fire(complete \| retry_merge, summary)` (§9, legacy route) | agent / user |
 | `MarkMerged(ok)` | split into `merged`, `merge_failed`, `session_lost`, `launch_failed` | runner / reaper |
 | `settleDrafts` | select matching draft ids, then `fire(approve)` each; the `orchestrator_needed`/`orchestrator_error` UPDATE stays (not a status) | orchestrator |
 | `ApproveProject` | `fire(approve)` per draft; the `prev_status='queued'` rewrite of held drafts stays a data update and writes no history | user |
@@ -366,7 +366,7 @@ task carries them: lists, the graph, `/api/wait`, websocket events, 409 bodies.
   be edited.
 
 `status` and `prev_status` stay in the JSON. The app may use `status` only to pick an icon or a
-colour (§8).
+colour (§10).
 
 ### PATCH `/api/tasks/{id}`
 
