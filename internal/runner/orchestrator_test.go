@@ -587,6 +587,8 @@ func TestOrchestratorSystemPromptStatesTheRules(t *testing.T) {
 		"Every edge has a one-line reason. Never make a cycle.",
 		"an edge's to_id may only name a draft or queued task",
 		"skip the Execution Handoff",
+		"That summary is Markdown, because the app renders it: every prompt asks for a nicely formatted Markdown summary with short headings or bold labels, bullet lists for the changes, code spans for file, function and command names, fenced code blocks for commands, links as Markdown links, and a Tests line with the results.",
+		"then call complete_task with a Markdown summary whose bullets list the versions deployed, the check results and the notification sent.",
 		"do not call orchestrate_app or orchestrate_project",
 		"use subagent-driven-development to execute <plan_path>",
 		"replace_task_id may only name a draft task",

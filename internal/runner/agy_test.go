@@ -54,6 +54,8 @@ func TestEnsureAgySetupInstallsTheAgentAndRaisesTheMCPTimeout(t *testing.T) {
 		"tools: [read_file, call_mcp_tool, finish]",
 		"ask_question",
 		"two or more reasonable, competing options",
+		"hand off a nicely formatted Markdown summary in\ncomplete_task",
+		"line with the results. A deploy task's summary lists the versions deployed, the check results and\nthe notification sent, as Markdown bullets.",
 		"Never call any other MCP server or tool.",
 	} {
 		if !strings.Contains(string(agent), want) {
@@ -242,7 +244,7 @@ func TestLaunchAgyOwnsTheTmuxSession(t *testing.T) {
 		t.Fatalf("tmux args:\n%q\nwant\n%q + prompt", args, wantHead)
 	}
 	prompt := args[len(args)-1]
-	if !strings.HasPrefix(prompt, "do the work") || !strings.Contains(prompt, "complete_task") || !strings.Contains(prompt, "claudio done --summary \"...\" 7") || !strings.Contains(prompt, "Commit your work yourself") {
+	if !strings.HasPrefix(prompt, "do the work") || !strings.Contains(prompt, "complete_task") || !strings.Contains(prompt, "claudio done --summary \"...\" 7") || !strings.Contains(prompt, "Commit your work yourself") || !strings.Contains(prompt, "complete_task tool with a Markdown summary") {
 		t.Errorf("agy prompt does not spell out how to finish:\n%s", prompt)
 	}
 }
