@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"claudio/internal/lifecycle"
 	"claudio/internal/model"
 )
 
@@ -672,56 +673,71 @@ func (s *Store) UpstreamForTask(taskID int64) ([]model.Task, []model.Question, e
 	return tasks, qs, err
 }
 
-// ClaimTask atomically transitions a queued task to running.
+// ClaimTask atomically transitions a queued task to running. A task that is not queued (a
+// runner lost the race, or the user moved it) comes back with ErrAlreadyClaimed.
 func (s *Store) ClaimTask(id int64, req model.ClaimRequest) (model.Task, error) {
-	res, err := s.db.Exec(`UPDATE tasks SET status='running', runner_machine=?, worktree_path=?, branch=?, tmux_session=?, started_at=?
-		WHERE id=? AND status='queued'`,
-		req.RunnerMachine, req.WorktreePath, req.Branch, req.TmuxSession, s.Now().UnixMilli(), id)
-	if err != nil {
-		return model.Task{}, err
-	}
-	n, _ := res.RowsAffected()
-	task, err := s.GetTask(id)
-	if err != nil {
-		return model.Task{}, err
-	}
-	if n == 0 {
-		return task, ErrAlreadyClaimed
-	}
-	return task, nil
+	var out model.Task
+	err := s.inTx(func(tx *Store) error {
+		var err error
+		out, err = tx.fire(id, lifecycle.Claim, FireOpts{Actor: lifecycle.ActorRunner,
+			Args: lifecycle.Args{Claim: lifecycle.ClaimArgs(req)}})
+		if errors.Is(err, ErrTransitionRefused) {
+			if out, err = tx.GetTask(id); err != nil {
+				return err
+			}
+			return ErrAlreadyClaimed
+		}
+		return err
+	})
+	return out, err
 }
 
-// CompleteTask marks a running (or needs_review) task as completing with an optional handoff summary.
-// An empty summary keeps the one already stored, so retrying a failed merge does not erase it.
+// CompleteTask fires complete on a running task, or retry_merge on a needs_review one, with an
+// optional handoff summary. An empty summary keeps the stored one. A task in any other status
+// is refused (ErrTransitionRefused), no longer a silent no-op.
 func (s *Store) CompleteTask(id int64, summary string) (model.Task, error) {
-	if _, err := s.GetTask(id); err != nil {
-		return model.Task{}, err
-	}
-	_, err := s.db.Exec(`UPDATE tasks SET status='completing', summary=COALESCE(NULLIF(?, ''), summary) WHERE id=? AND status IN ('running','needs_review')`,
-		strings.TrimSpace(summary), id)
-	if err != nil {
-		return model.Task{}, err
-	}
-	return s.GetTask(id)
+	var out model.Task
+	err := s.inTx(func(tx *Store) error {
+		cur, err := tx.GetTask(id)
+		if err != nil {
+			return err
+		}
+		trig := lifecycle.Complete
+		if cur.Status == model.TaskStatusNeedsReview {
+			trig = lifecycle.RetryMerge
+		}
+		out, err = tx.fire(id, trig, FireOpts{Actor: lifecycle.ActorAgent,
+			Args: lifecycle.Args{Summary: strings.TrimSpace(summary)}})
+		return err
+	})
+	return out, err
 }
 
-// MarkMerged transitions a completing task to done (ok=true) or needs_review (ok=false).
+// MarkMerged fires merged (ok), or the failure trigger that fits the task's status: merge_failed
+// from completing, session_lost from running, launch_failed from queued. Any other status is
+// refused.
 func (s *Store) MarkMerged(id int64, req model.MergedRequest) (model.Task, error) {
-	if _, err := s.GetTask(id); err != nil {
-		return model.Task{}, err
-	}
-	if req.OK {
-		_, err := s.db.Exec(`UPDATE tasks SET status='done', error='', completed_at=? WHERE id=?`, s.Now().UnixMilli(), id)
+	var out model.Task
+	err := s.inTx(func(tx *Store) error {
+		cur, err := tx.GetTask(id)
 		if err != nil {
-			return model.Task{}, err
+			return err
 		}
-	} else {
-		_, err := s.db.Exec(`UPDATE tasks SET status='needs_review', error=? WHERE id=?`, req.Error, id)
-		if err != nil {
-			return model.Task{}, err
+		trig := lifecycle.Merged
+		if !req.OK {
+			switch cur.Status {
+			case model.TaskStatusRunning:
+				trig = lifecycle.SessionLost
+			case model.TaskStatusQueued:
+				trig = lifecycle.LaunchFailed
+			default:
+				trig = lifecycle.MergeFailed
+			}
 		}
-	}
-	return s.GetTask(id)
+		out, err = tx.fire(id, trig, FireOpts{Actor: lifecycle.ActorRunner, Args: lifecycle.Args{Error: req.Error}})
+		return err
+	})
+	return out, err
 }
 
 // ApplySuggestions applies one orchestrator pass in a single transaction and finishes its

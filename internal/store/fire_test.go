@@ -229,3 +229,61 @@ func TestReleaseOfTaskNotOnHoldIsUnchanged(t *testing.T) {
 		t.Fatalf("%+v, %v", out, err)
 	}
 }
+
+func TestClaimTaskLosesToRefusedAndReturnsCurrentTask(t *testing.T) {
+	s, _ := newStore(t)
+	task := taskIn(t, s, "queued", "")
+	req := model.ClaimRequest{RunnerMachine: "pc", TmuxSession: "claude-1"}
+	if _, err := s.ClaimTask(task.ID, req); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ClaimTask(task.ID, req)
+	if !errors.Is(err, ErrAlreadyClaimed) || got.Status != "running" {
+		t.Fatalf("%+v, %v", got, err)
+	}
+}
+
+func TestCompleteTaskPicksTriggerFromStatusAndRefusesTheRest(t *testing.T) {
+	s, _ := newStore(t)
+	running := taskIn(t, s, "running", "")
+	if out, err := s.CompleteTask(running.ID, "ok"); err != nil || out.Status != "completing" {
+		t.Fatalf("%+v, %v", out, err)
+	}
+	review := taskIn(t, s, "needs_review", "")
+	if out, err := s.CompleteTask(review.ID, ""); err != nil || out.Status != "completing" {
+		t.Fatalf("%+v, %v", out, err)
+	}
+	draft := taskIn(t, s, "draft", "")
+	if _, err := s.CompleteTask(draft.ID, ""); !errors.Is(err, ErrTransitionRefused) {
+		t.Fatalf("completing a draft must be refused, got %v", err)
+	}
+}
+
+func TestMarkMergedPicksTriggerFromStatus(t *testing.T) {
+	s, _ := newStore(t)
+	cases := []struct {
+		from string
+		req  model.MergedRequest
+		want string
+	}{
+		{"completing", model.MergedRequest{OK: true}, "done"},
+		{"completing", model.MergedRequest{Error: "conflict"}, "needs_review"},
+		{"running", model.MergedRequest{Error: "session gone"}, "needs_review"},
+		{"queued", model.MergedRequest{Error: "no worktree"}, "needs_review"},
+	}
+	for _, c := range cases {
+		task := taskIn(t, s, c.from, "")
+		out, err := s.MarkMerged(task.ID, c.req)
+		if err != nil || out.Status != c.want || (!c.req.OK && out.Error != c.req.Error) {
+			t.Fatalf("%s %+v: %+v, %v", c.from, c.req, out, err)
+		}
+	}
+	draft := taskIn(t, s, "draft", "")
+	if _, err := s.MarkMerged(draft.ID, model.MergedRequest{OK: true}); !errors.Is(err, ErrTransitionRefused) {
+		t.Fatalf("merging a draft must be refused, got %v", err)
+	}
+	done := taskIn(t, s, "done", "")
+	if _, err := s.MarkMerged(done.ID, model.MergedRequest{Error: "late"}); !errors.Is(err, ErrTransitionRefused) {
+		t.Fatalf("a late failure on a done task must be refused, got %v", err)
+	}
+}
