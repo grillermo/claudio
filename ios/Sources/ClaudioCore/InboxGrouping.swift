@@ -190,10 +190,25 @@ public enum CompletedRoute: Hashable, Sendable {
     case taskDetail(Int64)
 }
 
-/// The app's bottom tabs, in the order they are shown. Settings is not a tab: it opens from
-/// the three-dot menu next to the connection icon.
+/// The app's bottom tab bar items, in the order they are shown. Settings is not a tab: it opens
+/// from the three-dot menu next to the connection icon.
+///
+/// `newTask` is an action item, not a real tab: tapping it opens the New Task sheet and the
+/// tab that was selected stays selected (see `selecting(_:from:)`).
 public enum AppTab: Hashable, Sendable, CaseIterable {
-    case inbox, completed, apps
+    case newTask, inbox, completed, apps
+
+    /// Whether tapping this item runs an action instead of showing a tab's content.
+    public var isAction: Bool { self == .newTask }
+
+    /// What a tap on `tapped` does while `current` is selected: the tab that ends up selected
+    /// and whether to present the New Task sheet. Action items never become the selection.
+    public static func selecting(_ tapped: AppTab, from current: AppTab) -> (selection: AppTab, presentsNewTask: Bool) {
+        if tapped.isAction {
+            return (current.isAction ? .inbox : current, tapped == .newTask)
+        }
+        return (tapped, false)
+    }
 
     /// The tab a tapped push opens in: questions in the Inbox, task pushes in Completed.
     public static func tab(for route: PushRoute) -> AppTab {

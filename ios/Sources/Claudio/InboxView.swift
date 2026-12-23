@@ -16,6 +16,8 @@ struct InboxView: View {
     @State private var updateInstaller = UpdateInstaller()
     /// The three-dot menu's Settings item opens SettingsView in a sheet.
     @State private var showingSettings = false
+    /// The tab bar's New Task item opens the voice New Task sheet.
+    @State private var showingNewTask = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -31,7 +33,12 @@ struct InboxView: View {
                     if store.notice == notice { store.notice = nil }
                 }
             }
-            TabView(selection: $selectedTab) {
+            TabView(selection: tabSelection) {
+                // An action item, not a tab: tabSelection opens the sheet and keeps the
+                // previous tab selected, so this content is never shown.
+                Tab("New Task", systemImage: "plus.circle.fill", value: AppTab.newTask) {
+                    Color.clear
+                }
                 Tab("Inbox", systemImage: "tray", value: AppTab.inbox) {
                     NavigationStack(path: $openPath) {
                         InboxSegmentsView(
@@ -59,6 +66,7 @@ struct InboxView: View {
                 }
             }
         }
+        .newTaskSheet(isPresented: $showingNewTask, onCreated: showCreatedTask)
         .sheet(isPresented: $showingSettings) {
             NavigationStack {
                 SettingsView()
@@ -102,6 +110,19 @@ struct InboxView: View {
             await openPendingPush()
         }
         #endif
+    }
+
+    /// The TabView's selection: a tap on an action item (New Task) opens its sheet instead of
+    /// changing the selected tab.
+    private var tabSelection: Binding<AppTab> {
+        Binding(
+            get: { selectedTab },
+            set: { tapped in
+                let result = AppTab.selecting(tapped, from: selectedTab)
+                if result.selection != selectedTab { selectedTab = result.selection }
+                if result.presentsNewTask { showingNewTask = true }
+            }
+        )
     }
 
     /// The plug connection icon and, beside it, the three-dot menu (Settings, room for more).
