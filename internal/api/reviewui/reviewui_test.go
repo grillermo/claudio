@@ -84,8 +84,8 @@ var assetRef = regexp.MustCompile(`/r/assets/([A-Za-z0-9._-]+)`)
 func TestAssetsAreHashedTypedAndImmutable(t *testing.T) {
 	_, page := get(t, "/r/1")
 	refs := assetRef.FindAllStringSubmatch(page, -1)
-	if len(refs) != 11 { // app.css, review.css + anchor, drafts, find, doc, select, app, panel, findbar, main
-		t.Fatalf("review shell references %d assets, want 11: %v", len(refs), refs)
+	if len(refs) != 12 { // app.css, review.css + anchor, drafts, find, doc, select, comments, app, panel, findbar, main
+		t.Fatalf("review shell references %d assets, want 12: %v", len(refs), refs)
 	}
 	hashed := regexp.MustCompile(`^[a-z]+\.[0-9a-f]{10}\.(js|css)$`)
 	for _, m := range refs {
@@ -189,14 +189,15 @@ func TestReactBundleIsEmbeddedAndServed(t *testing.T) {
 
 // Runs the page logic that needs no browser under node when it is installed; skipped otherwise:
 // jstest/anchor.test.js (anchors), jstest/drafts.test.js (what is kept in localStorage between
-// visits), jstest/decide.test.js (the decision menu's actions) and jstest/find.test.js (the
-// find bar's matching).
+// visits), jstest/decide.test.js (the decision menu's actions and the comments summary button),
+// jstest/find.test.js (the find bar's matching) and jstest/comments.test.js (the summary's text
+// and the panel's order).
 func TestPageJS(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")
 	}
-	out, err := exec.Command(node, "--test", "jstest/anchor.test.js", "jstest/drafts.test.js", "jstest/decide.test.js", "jstest/find.test.js").CombinedOutput()
+	out, err := exec.Command(node, "--test", "jstest/anchor.test.js", "jstest/drafts.test.js", "jstest/decide.test.js", "jstest/find.test.js", "jstest/comments.test.js").CombinedOutput()
 	if err != nil {
 		t.Fatalf("node --test failed: %v\n%s", err, out)
 	}
@@ -236,7 +237,9 @@ func TestDecisionFooterIsAMenu(t *testing.T) {
 		t.Errorf("#decide .row still scrolls sideways: %s", row)
 	}
 	expect(".btn", rule(".btn"), "min-height: 48px", "font-size: 16px")
-	expect("#decide .menu-host", rule("#decide .menu-host"), "flex: 1 1 auto", "min-width: 0", "min-height: 48px")
+	expect("#decide .menu-host", rule("#decide .menu-host"), "min-width: 0", "min-height: 48px")
+	expect("#decide .comments-btn", rule("#decide .comments-btn"), "flex: 1 1 auto", "min-width: 0")
+	expect(".cs-count, .cs-preview", rule(".cs-count, .cs-preview"), "text-overflow: ellipsis", "white-space: nowrap")
 	expect("#decide .decide-open", rule("#decide .decide-open"), "flex: 1 1 auto", "min-width: 0")
 	expect(".rv-menu", rule(".rv-menu"), "max-width: calc(100vw")
 	expect(".rv-menu .rv-menu-item", rule(".rv-menu .rv-menu-item"), "min-height: 48px", "font-size: 16px")
@@ -244,6 +247,9 @@ func TestDecisionFooterIsAMenu(t *testing.T) {
 	shell := read("web/review.html")
 	if i, j := strings.Index(shell, `/r/assets/app.js"`), strings.Index(shell, `/r/assets/panel.js"`); i < 0 || j < 0 || i > j {
 		t.Error("review.html must load app.js (window.RVReact) before panel.js")
+	}
+	if i, j := strings.Index(shell, `/r/assets/comments.js"`), strings.Index(shell, `/r/assets/panel.js"`); i < 0 || j < 0 || i > j {
+		t.Error("review.html must load comments.js (window.RVComments) before panel.js")
 	}
 	if !strings.Contains(shell, `<link rel="stylesheet" href="/r/assets/app.css">`) {
 		t.Error("review.html does not link Mantine's stylesheet app.css")
@@ -261,7 +267,9 @@ func TestDecisionFooterIsAMenu(t *testing.T) {
 		"new ResizeObserver(setFooterHeight)",
 		"postMessage({ type: 'decided'",
 	)
-	for _, gone := range []string{"el('select'", "decide-submit", "Submit"} {
+	// The note lives in the comments panel, under its label; the footer has no Note toggle.
+	expect("panel.js (comments panel)", js, "'Note for the author'", "id: 'comments-open'", "C.summary(", "RV.focusNote();")
+	for _, gone := range []string{"el('select'", "decide-submit", "Submit", "note-toggle"} {
 		if strings.Contains(js, gone) {
 			t.Errorf("panel.js still has the picker and Submit: %q", gone)
 		}
