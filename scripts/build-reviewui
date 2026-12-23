@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Builds the review page's React + Mantine bundle: internal/api/reviewui/frontend (Vite, pnpm)
+# into internal/api/reviewui/web/dist/app.js and app.css, which go:embed ships in
+# claudio-server. Run by ./serve and ./dev-review before `go build`, and by .claudio/check.
+#
+# web/dist is committed, so `go build`, `go test ./...` and runner worktrees work without
+# Node. This script keeps it honest: --check rebuilds and fails when the result differs from
+# what is committed (someone changed the frontend and did not commit the build).
+#
+# Usage: scripts/build-reviewui [--check]
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+mode="${1:-build}"
+dist=internal/api/reviewui/web/dist
+
+# Node 24 from nvm, found the way ~/c/server/serve-in-place.sh does (git-sync runs us with no
+# login shell, and nvm's lazy-loading shell functions are not there).
+node24_bin=$(command ls -d "$HOME"/.nvm/versions/node/v24.*/bin 2>/dev/null | sort -V | tail -1 || true)
+if [ -n "$node24_bin" ]; then
+  export PATH="$node24_bin:$PATH"
+fi
+if ! command -v node >/dev/null 2>&1 || ! command -v pnpm >/dev/null 2>&1; then
+  if [ "$mode" = --check ]; then
+    echo "build-reviewui: skipped, Node 24 (nvm) or pnpm not found; $dist was not verified"
+    exit 0
+  fi
+  echo "build-reviewui: Node 24 (nvm) and pnpm are needed to build $dist" >&2
+  exit 1
+fi
+case "$(node --version)" in
+  v24.*) ;;
+  *) echo "build-reviewui: node is $(node --version), want v24 from nvm" >&2; exit 1 ;;
+esac
+
+cd internal/api/reviewui/frontend
+echo "==> pnpm install (review UI)"
+pnpm install --frozen-lockfile
+case "$mode" in
+  build)
+    echo "==> pnpm build (review UI)"
+    pnpm build
+    ;;
+  --check)
+    echo "==> pnpm build (review UI, checking the committed $dist)"
+    pnpm build
+    cd - >/dev/null
+    if [ -n "$(git status --porcelain -- "$dist")" ]; then
+      echo "build-reviewui: $dist is stale. Run scripts/build-reviewui and commit the result:" >&2
+      git status --short -- "$dist" >&2
+      exit 1
+    fi
+    ;;
+  *)
+    echo "usage: scripts/build-reviewui [--check]" >&2
+    exit 2
+    ;;
+esac

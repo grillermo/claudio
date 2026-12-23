@@ -1,0 +1,22 @@
+{
+  "name": "claudio-reviewui",
+  "private": true,
+  "type": "module",
+  "description": "React + Mantine part of the review page. Built into ../web/dist, which go:embed ships in claudio-server.",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@mantine/core": "9.9.1",
+    "@mantine/hooks": "9.9.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "6.3.1",
+    "vite": "8.4.5"
+  }
+}

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
+	"path"
 	"regexp"
 	"strings"
 	"testing"
@@ -154,6 +155,33 @@ func TestEmbeddedScriptsAvoidEvalAndDialogs(t *testing.T) {
 			if strings.Contains(src, bad) {
 				t.Errorf("%s uses %q", name, bad)
 			}
+		}
+	}
+}
+
+// The React + Mantine bundle from frontend/ is embedded and served like the hand-written assets:
+// content-hashed, typed, and with Mantine's CSS as a real stylesheet (the CSP blocks <style>).
+func TestReactBundleIsEmbeddedAndServed(t *testing.T) {
+	for _, name := range []string{"app.js", "app.css"} {
+		var hashed string
+		for h := range site.assets {
+			if regexp.MustCompile(`^` + regexp.QuoteMeta(strings.TrimSuffix(name, path.Ext(name))) + `\.[0-9a-f]{10}\` + path.Ext(name) + `$`).MatchString(h) {
+				hashed = h
+			}
+		}
+		if hashed == "" {
+			t.Fatalf("web/dist/%s is not embedded; run scripts/build-reviewui", name)
+		}
+		rec, body := get(t, "/r/assets/"+hashed)
+		if rec.Code != 200 {
+			t.Fatalf("%s: status %d", hashed, rec.Code)
+		}
+		checkSecurityHeaders(t, rec)
+		if name == "app.js" && !strings.HasPrefix(body, "var RVReact=") {
+			t.Errorf("app.js does not define window.RVReact: %.60q", body)
+		}
+		if name == "app.css" && !strings.Contains(body, "@layer mantine") {
+			t.Errorf("app.css lacks Mantine's layered styles")
 		}
 	}
 }

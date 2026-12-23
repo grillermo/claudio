@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# One command for the review page's dev loop: builds the React + Mantine bundle
+# (scripts/build-reviewui), then runs the review dev server, which embeds it, against an
+# in-memory fake of the review API. Arguments go to the dev server. Re-run after a change:
+# the pages are embedded at compile time.
+#
+#   ./dev-review                       # http://127.0.0.1:4611/r/2
+#   ./dev-review -addr 0.0.0.0:4611    # to try it on a phone
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
+export PATH="/usr/local/go/bin:$PATH"
+scripts/build-reviewui
+if [ "$#" -eq 0 ]; then
+  set -- -addr 127.0.0.1:4611
+fi
+exec go run ./internal/api/reviewui/devserver "$@"
