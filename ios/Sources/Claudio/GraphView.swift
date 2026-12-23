@@ -45,9 +45,11 @@ struct GraphView: View {
         store.graphs[app] ?? AppGraph(app: app)
     }
 
-    /// The graph as drawn, after the done-tasks filter.
+    /// The graph as drawn: never with answered questions, and without done tasks unless the
+    /// filter shows them.
     private var visibleGraph: AppGraph {
-        showDoneTasks ? graph : graph.hidingDoneTasks()
+        let shown = graph.hidingAnsweredQuestions()
+        return showDoneTasks ? shown : shown.hidingDoneTasks()
     }
 
     var body: some View {
