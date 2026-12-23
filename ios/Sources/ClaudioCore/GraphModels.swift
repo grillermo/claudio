@@ -345,12 +345,18 @@ extension AppGraph {
     /// The graph without done tasks, for the graph view's default filter. A question stays when
     /// an edge ties it to a task still shown, or when no edge ties it to any task; one tied only to
     /// done tasks goes with them. Edges lose a hidden end and go too, and so do projects left with
-    /// no task shown.
+    /// no task shown. A done task stays, though, when it is the originator of a follow-up still
+    /// shown (a "Follow-up to task #N" edge from it to a task that is not done), so the
+    /// follow-up never floats unconnected.
     public func hidingDoneTasks() -> AppGraph {
-        let doneTaskKeys = Set(nodes.compactMap { node in
+        let allDone = Set(nodes.compactMap { node in
             node.task?.displayStatus == "done" ? node.nodeKey : nil
         })
-        guard !doneTaskKeys.isEmpty else { return self }
+        guard !allDone.isEmpty else { return self }
+        let liveOriginators = Set(edges.compactMap { edge in
+            FollowUpContext.isFollowUpEdge(edge) && !allDone.contains(edge.toKey) ? edge.fromKey : nil
+        })
+        let doneTaskKeys = allDone.subtracting(liveOriginators)
 
         let taskKeys = Set(nodes.compactMap { $0.kind == "task" ? $0.nodeKey : nil })
         var linkedTasks: [String: (any: Bool, visible: Bool)] = [:]

@@ -27,22 +27,24 @@ type AddFollowUpTaskInput struct {
 
 // FollowUpOutput is the add_follow_up_task result.
 type FollowUpOutput struct {
-	ID              int64  `json:"id"`
-	Title           string `json:"title"`
-	App             string `json:"app"`
-	Status          string `json:"status"`
-	FollowsUp       int64  `json:"follows_up"`
-	WaitsOnOriginal bool   `json:"waits_on_original"`
-	Message         string `json:"message"`
+	ID               int64  `json:"id"`
+	Title            string `json:"title"`
+	App              string `json:"app"`
+	Status           string `json:"status"`
+	FollowsUp        int64  `json:"follows_up"`
+	LinkedToOriginal bool   `json:"linked_to_original"` // the edge from the original was added
+	WaitsOnOriginal  bool   `json:"waits_on_original"`  // linked, and the original is not done yet
+	Message          string `json:"message"`
 }
 
 // offersFollowUp says whether a task in status can get a follow-up: every status but cancelled.
 func offersFollowUp(status string) bool { return status != model.TaskStatusCancelled }
 
-// followUpEdge is the dependency a follow-up to original gets so it waits for it, or nil when
-// the original is done and there is nothing to wait for.
+// followUpEdge is the dependency a follow-up to original gets, for every status that offers a
+// follow-up, so the graph always connects the two. From a task that is not done the follow-up
+// waits for it; from a done task the edge is already satisfied. It is nil for a cancelled task.
 func followUpEdge(original model.Task) *model.AddDependencyRequest {
-	if original.Status == model.TaskStatusDone {
+	if !offersFollowUp(original.Status) {
 		return nil
 	}
 	return &model.AddDependencyRequest{DepKind: model.DepKindTask, DepID: original.ID,
@@ -97,8 +99,8 @@ func composeFollowUp(userText string, original model.Task) string {
 }
 
 // addFollowUpTask does what the app's "Add follow-up task" button does: it creates a task in
-// the original's app with the composed prompt and, unless the original is done, makes it wait
-// on the original. A failed edge keeps the created task and says so.
+// the original's app with the composed prompt and links it to the original with an edge, so it
+// waits on an original that is not done yet. A failed edge keeps the created task and says so.
 func addFollowUpTask(ctx context.Context, c *Client, in AddFollowUpTaskInput) (FollowUpOutput, error) {
 	if in.TaskID <= 0 {
 		return FollowUpOutput{}, errors.New("task_id is required: the number of the task to follow up, e.g. 39")
@@ -116,29 +118,32 @@ func addFollowUpTask(ctx context.Context, c *Client, in AddFollowUpTaskInput) (F
 		return FollowUpOutput{}, err
 	}
 	out := FollowUpOutput{FollowsUp: original.ID}
-	edge := followUpEdge(original)
 	var edgeErr error
-	if edge != nil {
+	if edge := followUpEdge(original); edge != nil {
 		if _, edgeErr = c.AddDependency(ctx, t.ID, *edge); edgeErr == nil {
-			out.WaitsOnOriginal = true
+			out.LinkedToOriginal = true
+			out.WaitsOnOriginal = original.Status != model.TaskStatusDone
 			if fresh, err := c.GetTask(ctx, t.ID); err == nil {
 				t = fresh // the edge may have placed it in the original's project
 			}
 		}
 	}
 	out.ID, out.Title, out.App, out.Status = t.ID, t.Title, t.App, t.Status
-	out.Message = followUpMessage(t, original, edge != nil, edgeErr)
+	out.Message = followUpMessage(t, original, edgeErr)
 	return out, nil
 }
 
 // followUpMessage says what add_follow_up_task did, including a failed edge.
-func followUpMessage(t, original model.Task, wantedEdge bool, edgeErr error) string {
+func followUpMessage(t, original model.Task, edgeErr error) string {
 	msg := fmt.Sprintf("Added follow-up task %d to %s as a %s.", t.ID, t.App, t.Status)
+	done := original.Status == model.TaskStatusDone
 	switch {
-	case !wantedEdge:
-		msg += fmt.Sprintf(" Task %d is done, so it does not wait on it.", original.ID)
+	case edgeErr != nil && done:
+		msg += fmt.Sprintf(" The follow-up was created, but it could not be linked to task %d (%v), so the graph does not connect them.", original.ID, edgeErr)
 	case edgeErr != nil:
-		msg += fmt.Sprintf(" The follow-up was created, but it could not be set to wait for task %d (%v); it may run before task %d finishes.", original.ID, edgeErr, original.ID)
+		msg += fmt.Sprintf(" The follow-up was created, but it could not be linked to task %d (%v); it may run before task %d finishes.", original.ID, edgeErr, original.ID)
+	case done:
+		msg += fmt.Sprintf(" It is linked to task %d on the graph; task %d is done, so it does not wait on it.", original.ID, original.ID)
 	default:
 		msg += fmt.Sprintf(" It waits on task %d (%s) and runs after it is done.", original.ID, original.Status)
 	}

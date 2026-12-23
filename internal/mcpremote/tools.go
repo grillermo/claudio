@@ -292,7 +292,7 @@ func Register(s *mcp.Server, c *Client) {
 			return nil, out, err
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "add_follow_up_task", Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
-		Description: "Add a follow-up to an existing task, as the app's \"Add follow-up task\" button does (e.g. \"add a follow-up to task 39: ...\"). The new task goes to the same app; its prompt is the given text followed by the original's title, branch, summary and prompt. Unless the original is done, the follow-up waits on it. Refuses cancelled or unknown tasks."},
+		Description: "Add a follow-up to an existing task, as the app's \"Add follow-up task\" button does (e.g. \"add a follow-up to task 39: ...\"). The new task goes to the same app; its prompt is the given text followed by the original's title, branch, summary and prompt. The follow-up is always linked to the original by a dependency edge, so the graph connects them; it waits on an original that is not done yet. Refuses cancelled or unknown tasks."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in AddFollowUpTaskInput) (*mcp.CallToolResult, FollowUpOutput, error) {
 			out, err := addFollowUpTask(ctx, c, in)
 			return nil, out, err
