@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connect Claudio to the Claude app</title>
+<!-- DEPLOY: replace every "&lt;connector-url&gt;" below with the public connector URL
+     (https://<public hostname>/mcp) and drop the placeholder banner. -->
+<style>
+  :root {
+    --bg: #faf9f6; --fg: #1f1d1a; --muted: #6b665e; --line: #e4e0d8;
+    --card: #ffffff; --accent: #c2603a; --code-bg: #f1eee8;
+    --ph-bg: #fff3c4; --ph-fg: #7a5200; --warn-bg: #fdf0ec;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1a1917; --fg: #ece9e3; --muted: #a39d93; --line: #34312d;
+      --card: #232220; --accent: #e08a62; --code-bg: #2c2a27;
+      --ph-bg: #4a3a10; --ph-fg: #ffe08a; --warn-bg: #3a2620;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg);
+    font: 17px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  main { max-width: 44rem; margin: 0 auto; padding: 1.5rem 1.1rem 4rem; }
+  h1 { font-size: 1.75rem; line-height: 1.25; margin: .5rem 0 .4rem; }
+  h2 { font-size: 1.25rem; margin: 2.2rem 0 .6rem; padding-bottom: .3rem; border-bottom: 1px solid var(--line); }
+  h3 { font-size: 1.05rem; margin: 1.4rem 0 .3rem; }
+  p, li { margin: .45rem 0; }
+  ul, ol { padding-left: 1.3rem; }
+  .lead { color: var(--muted); margin-top: 0; }
+  code {
+    font: .88em/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: var(--code-bg); padding: .1em .35em; border-radius: 4px; overflow-wrap: anywhere;
+  }
+  pre {
+    background: var(--code-bg); padding: .8rem .9rem; border-radius: 8px;
+    overflow-x: auto; font-size: .85rem; line-height: 1.45;
+  }
+  pre code { background: none; padding: 0; font-size: inherit; overflow-wrap: normal; }
+  .ph {
+    background: var(--ph-bg); color: var(--ph-fg); font-weight: 600;
+    padding: .05em .35em; border-radius: 4px; border: 1px dashed currentColor;
+  }
+  pre .ph { padding: 0 .2em; }
+  .callout {
+    background: var(--ph-bg); color: var(--fg); border-left: 4px solid var(--ph-fg);
+    padding: .7rem .9rem; border-radius: 6px; margin: 1rem 0;
+  }
+  .warn { background: var(--warn-bg); border-left-color: var(--accent); }
+  .steps { counter-reset: step; list-style: none; padding: 0; }
+  .steps > li {
+    counter-increment: step; position: relative; padding: .7rem .9rem .7rem 3rem;
+    background: var(--card); border: 1px solid var(--line); border-radius: 10px; margin: .6rem 0;
+  }
+  .steps > li::before {
+    content: counter(step); position: absolute; left: .8rem; top: .7rem;
+    width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--accent); color: #fff;
+    font-weight: 700; font-size: .9rem; display: flex; align-items: center; justify-content: center;
+  }
+  .tool { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: .7rem .9rem; margin: .7rem 0; }
+  .tool h3 { margin: 0 0 .2rem; font-size: 1rem; }
+  .tool h3 code { font-size: .95rem; color: var(--accent); background: none; padding: 0; }
+  .args { color: var(--muted); font-size: .92rem; margin: .1rem 0 .3rem; }
+  .tool p { margin: .3rem 0; }
+  .prompts li { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: .55rem .8rem; list-style: none; }
+  .prompts { padding: 0; }
+  .prompts .q { font-style: italic; }
+  .prompts .via { display: block; color: var(--muted); font-size: .88rem; }
+  b { font-weight: 650; }
+  footer { color: var(--muted); font-size: .85rem; margin-top: 3rem; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>Connect Claudio to the Claude app</h1>
+<p class="lead"><code>claudio-mcp</code> is a remote MCP server. Add it as a custom connector in
+Claude (claude.ai or the Claude iOS app) and you can ask a chat about your Claudio tasks, find
+them, add new ones and approve drafts.</p>
+
+<div class="callout" id="placeholder-note">
+  <b>Placeholder:</b> <span class="ph">&lt;connector-url&gt;</span> stands for the connector's
+  public URL, <code>https://&lt;public hostname&gt;/mcp</code>. The deploy step fills it in.
+  Until then, find it as the HTTPS hostname your tunnel routes to <code>localhost:4620</code>,
+  followed by <code>/mcp</code>.
+</div>
+
+<h2>What you need</h2>
+<ul>
+  <li><code>claudio-mcp</code> running next to <code>claudio-server</code>. <code>./serve</code>
+    starts it in the <code>claudio</code> tmux session (pane <code>mcp</code>,
+    <code>127.0.0.1:4620</code>), but only when <code>CLAUDIO_MCP_TOKEN</code> is set in the
+    server checkout's <code>.env</code>.</li>
+  <li>A tunnel route from an HTTPS hostname (port 443) to <code>localhost:4620</code>. Never
+    route it to 4610: the server's API has no authentication.</li>
+  <li>The token: the value of <code>CLAUDIO_MCP_TOKEN</code> in the server checkout's
+    <code>.env</code> (32 or more characters). If there is none yet, make one with
+    <code>openssl rand -hex 32</code>.</li>
+</ul>
+
+<h2>Add the connector</h2>
+<ol class="steps">
+  <li>Open <b>Settings &gt; Connectors</b> on claude.ai, or in the Claude iOS app.</li>
+  <li>Tap <b>Add custom connector</b>.</li>
+  <li>Name it, for example <code>Claudio</code>, and enter the URL
+    <span class="ph">&lt;connector-url&gt;</span>.</li>
+  <li>For sign-in, pick <b>API key</b>, send it as <b>Authorization: Bearer</b>, and paste the
+    token. The server takes no OAuth sign-in and no other header.</li>
+  <li>Save. Connectors added on claude.ai also show up in the iOS app.</li>
+  <li>In a chat, turn the Claudio connector on in the chat's tools menu if it is not on
+    already.</li>
+</ol>
+<p>Every request must carry <code>Authorization: Bearer &lt;token&gt;</code>. Without it, or with
+a wrong token, the server answers <code>401</code>. It serves only <code>/mcp</code>; any other
+path gets <code>404</code>.</p>
+
+<h2>Tools</h2>
+
+<div class="tool">
+  <h3><code>list_apps</code></h3>
+  <div class="args">No arguments.</div>
+  <p>The apps that have tasks, with how many are draft, queued, running, waiting for an answer
+  and needing review.</p>
+</div>
+
+<div class="tool">
+  <h3><code>list_projects</code></h3>
+  <div class="args"><code>app</code> (required)</div>
+  <p>An app's projects, with their status and whether you approved them.</p>
+</div>
+
+<div class="tool">
+  <h3><code>list_tasks</code></h3>
+  <div class="args"><code>app</code>, <code>project</code>, <code>status</code>,
+    <code>limit</code> (all optional)</div>
+  <p>Tasks newest first. <code>status</code>: <code>active</code> (default, every unfinished
+  task), <code>all</code>, <code>draft</code>, <code>queued</code>, <code>running</code>,
+  <code>completing</code>, <code>needs_review</code>, <code>on_hold</code>, <code>done</code> or
+  <code>cancelled</code>. <code>project</code> is an id or part of the title.
+  <code>limit</code> defaults to 20, max 100.</p>
+</div>
+
+<div class="tool">
+  <h3><code>get_task</code></h3>
+  <div class="args"><code>id</code> (required), <code>include_prompt</code></div>
+  <p>One task in full: status, project, summary, error, runner, branch, timestamps. The prompt
+  only with <code>include_prompt: true</code>.</p>
+</div>
+
+<div class="tool">
+  <h3><code>search_tasks</code></h3>
+  <div class="args"><code>query</code> (required), <code>scope</code>, <code>app</code>,
+    <code>project</code>, <code>limit</code></div>
+  <p>The Completed tab's fuzzy search (typos, partial words, accents) over title, project, app,
+  branch, session, summary and prompt, best match first. <code>203</code> or <code>#203</code>
+  finds that task id. <code>scope</code>: <code>all</code> (default), <code>done</code> or
+  <code>active</code>. <code>limit</code> defaults to 10, max 100.</p>
+</div>
+
+<div class="tool">
+  <h3><code>add_task</code></h3>
+  <div class="args"><code>app</code>, <code>prompt</code> (required), <code>title</code>,
+    <code>project</code></div>
+  <p>Adds a draft task. The orchestrator places it and queues it or leaves it for approval. An
+  unknown app is refused. <code>project</code> is an id or title of one of the app's projects.
+  The prompt must stand alone, because an unattended session runs it.</p>
+</div>
+
+<div class="tool">
+  <h3><code>approve_task</code></h3>
+  <div class="args"><code>id</code> (required)</div>
+  <p>Approves a draft (draft to queued), as the app's graph does. Refuses tasks that are not
+  drafts, are <code>on_hold</code> (you are editing them), or that the orchestrator has not
+  placed yet.</p>
+</div>
+
+<div class="tool">
+  <h3><code>approve_project</code></h3>
+  <div class="args"><code>id</code> (required)</div>
+  <p>Approves a project: its drafts are queued, and tasks placed in it later are queued at
+  once. Same as the app's <b>Approve project</b> button.</p>
+</div>
+
+<h2>Example prompts</h2>
+<ul class="prompts">
+  <li><span class="q">"What is the status of my tasks in claudio?"</span>
+    <span class="via"><code>list_tasks</code> with <code>app: claudio</code></span></li>
+  <li><span class="q">"Add a task to daisolar: make the invoice list sortable by date."</span>
+    <span class="via"><code>add_task</code></span></li>
+  <li><span class="q">"Approve the draft tasks of project X."</span>
+    <span class="via"><code>list_projects</code> to find its id, then <code>approve_project</code></span></li>
+  <li><span class="q">"Find the task about the review footer."</span>
+    <span class="via"><code>search_tasks</code></span></li>
+  <li><span class="q">"What did task 203 do, and did it fail?"</span>
+    <span class="via"><code>get_task</code></span></li>
+  <li><span class="q">"Which drafts are waiting for my approval?"</span>
+    <span class="via"><code>list_tasks</code> with <code>status: draft</code></span></li>
+</ul>
+
+<h2>Troubleshooting</h2>
+
+<h3>Claude says the connector failed to connect, or every call gets <code>401</code></h3>
+<p>The token is missing or wrong. Remove the connector and add it again (or edit it, if your
+Claude version allows), choose <b>API key</b> sent as <b>Authorization: Bearer</b>, and paste
+the current <code>CLAUDIO_MCP_TOKEN</code>. After a rotation, the old token no longer works.</p>
+
+<h3><code>404</code></h3>
+<p>The URL does not end in <code>/mcp</code>. The server serves nothing else.</p>
+
+<h3>The tunnel is down</h3>
+<p>The URL gives an error page from the tunnel instead of <code>401</code>. Check that the
+tunnel runs and routes the hostname to <code>localhost:4620</code>, and that the
+<code>mcp</code> pane in the <code>claudio</code> tmux session is alive. Restart both with
+<code>./serve</code> in the server checkout.</p>
+
+<h3><code>claudio-mcp</code> exits at start</h3>
+<p>With <code>CLAUDIO_MCP_TOKEN: bearer token must be at least 32 characters</code>: set a
+longer token in <code>.env</code>. If the token is not set at all, <code>./serve</code> prints
+<code>CLAUDIO_MCP_TOKEN unset: not starting claudio-mcp</code>.</p>
+
+<h3>Tools answer <code>claudio-server unreachable</code></h3>
+<p><code>claudio-mcp</code> runs but cannot reach the API at <code>CLAUDIO_URL</code>. Check
+<code>claudio-server</code> on the LAN: <code>GET /health</code> on port 4610 answers
+<code>{"ok":true}</code>.</p>
+
+<h3>Health check</h3>
+<p><code>claudio-mcp</code> has no health route. Without the token, a <code>401</code> means the
+tunnel and the server are up:</p>
+<pre><code>curl -s -o /dev/null -w '%{http_code}\n' -X POST '<span class="ph">&lt;connector-url&gt;</span>'</code></pre>
+<p>With the token, an <code>initialize</code> call returns <code>serverInfo</code>:</p>
+<pre><code>curl -s -X POST '<span class="ph">&lt;connector-url&gt;</span>' \
+  -H "Authorization: Bearer $CLAUDIO_MCP_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}'</code></pre>
+
+<h2>Security</h2>
+<div class="callout warn"><b>Single user.</b> There is one token and no accounts. Whoever holds
+it can read every task and add and approve work that runs unattended agents on your machines.
+Treat it like a password: keep it only in the server's <code>.env</code> (never commit it) and
+in the connector.</div>
+<ul>
+  <li><b>Only <code>claudio-mcp</code> is public.</b> It listens on loopback, serves only
+    <code>/mcp</code>, checks the token in constant time, and calls the API on the LAN. Never
+    point a tunnel at <code>claudio-server</code> (4610).</li>
+  <li><b>Rotate the token</b> if it may have leaked, or from time to time:
+    <ol>
+      <li><code>openssl rand -hex 32</code>, and put the new value in
+        <code>CLAUDIO_MCP_TOKEN</code> in the server checkout's <code>.env</code>.</li>
+      <li>Run <code>./serve</code> to restart <code>claudio-mcp</code>. The old token stops
+        working.</li>
+      <li>In Claude, edit the connector (or remove it and add it again) and paste the new
+        token.</li>
+    </ol>
+  </li>
+</ul>
+
+<footer>Source: <code>docs/claude-connector.md</code> in the Claudio repo; server code in
+<code>cmd/claudio-mcp</code> and <code>internal/mcpremote</code>.</footer>
+</main>
+</body>
+</html>
