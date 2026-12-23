@@ -81,7 +81,10 @@ struct GraphView: View {
         ]
     }
 
-    var body: some View {
+    /// The graph, or a placeholder while it loads or has nothing to show.
+    /// Kept out of `body` so the Release build type-checks it in time.
+    @ViewBuilder
+    private var graphContent: some View {
         Group {
             if loading && store.graphs[app] == nil {
                 ProgressView()
@@ -107,6 +110,52 @@ struct GraphView: View {
                 graphCanvas
             }
         }
+    }
+
+    @ToolbarContentBuilder
+    private var graphToolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            Menu {
+                Picker("Layout", selection: $layoutMode) {
+                    Label("Column", systemImage: "list.bullet.rectangle").tag(GraphLayoutMode.column)
+                    Label("Graph", systemImage: "point.3.connected.trianglepath.dotted").tag(GraphLayoutMode.branching)
+                }
+                if layoutMode == .branching {
+                    Picker("Direction", selection: $direction) {
+                        Label("Top-Bottom", systemImage: "arrow.down.square").tag(GraphDirection.topBottom)
+                        Label("Left-Right", systemImage: "arrow.right.square").tag(GraphDirection.leftRight)
+                    }
+                }
+            } label: {
+                Label(
+                    "Layout: \(layoutMode.title)",
+                    systemImage: layoutMode == .column
+                        ? "list.bullet.rectangle"
+                        : "point.3.connected.trianglepath.dotted"
+                )
+            }
+
+            Menu {
+                Toggle("Show done tasks", isOn: $showDoneTasks)
+            } label: {
+                Label(
+                    "Filter",
+                    systemImage: showDoneTasks
+                        ? "line.3.horizontal.decrease.circle"
+                        : "line.3.horizontal.decrease.circle.fill"
+                )
+            }
+
+            Button {
+                resetViewport()
+            } label: {
+                Label("Reset Zoom", systemImage: "viewfinder")
+            }
+        }
+    }
+
+    var body: some View {
+        graphContent
         .safeAreaInset(edge: .top, spacing: 0) {
             if let connectID = connectingForTaskID {
                 connectBanner(for: connectID)
@@ -116,46 +165,7 @@ struct GraphView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                Menu {
-                    Picker("Layout", selection: $layoutMode) {
-                        Label("Column", systemImage: "list.bullet.rectangle").tag(GraphLayoutMode.column)
-                        Label("Graph", systemImage: "point.3.connected.trianglepath.dotted").tag(GraphLayoutMode.branching)
-                    }
-                    if layoutMode == .branching {
-                        Picker("Direction", selection: $direction) {
-                            Label("Top-Bottom", systemImage: "arrow.down.square").tag(GraphDirection.topBottom)
-                            Label("Left-Right", systemImage: "arrow.right.square").tag(GraphDirection.leftRight)
-                        }
-                    }
-                } label: {
-                    Label(
-                        "Layout: \(layoutMode.title)",
-                        systemImage: layoutMode == .column
-                            ? "list.bullet.rectangle"
-                            : "point.3.connected.trianglepath.dotted"
-                    )
-                }
-
-                Menu {
-                    Toggle("Show done tasks", isOn: $showDoneTasks)
-                } label: {
-                    Label(
-                        "Filter",
-                        systemImage: showDoneTasks
-                            ? "line.3.horizontal.decrease.circle"
-                            : "line.3.horizontal.decrease.circle.fill"
-                    )
-                }
-
-                Button {
-                    resetViewport()
-                } label: {
-                    Label("Reset Zoom", systemImage: "viewfinder")
-                }
-            }
-        }
+        .toolbar { graphToolbar }
         .onAppear {
             DevLog.event("graph.appear", logFields)
             recomputeLayout()
