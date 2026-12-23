@@ -1,6 +1,11 @@
 # State machine libraries for task statuses: alternatives
 
-Status: proposal for review, version 2. Written 2026-12-22. Nothing in the code has changed yet.
+Status: proposal for review, version 3. Written 2026-12-22. Nothing in the code has changed yet.
+
+Decided in the version 2 review: the library is **qmuntal/stateless**; status changes go only
+through `POST /api/tasks/{id}/transitions/{trigger}` and PATCH is limited to title and prompt;
+of the odd transitions, **only `running → cancelled`** is allowed (no un-cancel, no reopening
+`done`). Sections 5 and 6 are written to those decisions.
 
 Goal: replace the task status rules that are spread across the store, the runner and the iOS app
 with one formal state machine. It should enforce and validate every transition, and its own
@@ -279,9 +284,7 @@ needs that looplab lacks: real guards and dynamic destinations (release). loopla
 Mermaid export and `SetState`, are easy to cover (a test that checks the hand-kept Mermaid
 against `ToGraph`, and an explicit `force` trigger).
 
-If you would rather have the larger community and native Mermaid, looplab/fsm is a reasonable
-second choice; the migration shape below works with it too, with `release_to_draft` and
-`release_to_queued` events in place of `PermitDynamic`.
+Decided in review: stateless. looplab/fsm is not a fallback.
 
 ### Shape of the refactor
 
@@ -292,7 +295,7 @@ second choice; the migration shape below works with it too, with `release_to_dra
    |---|---|---|---|
    | `approve` | draft | queued | — |
    | `move_to_draft` | queued | draft | — |
-   | `cancel` | draft, queued (superstate "not started") | cancelled | — |
+   | `cancel` | draft, queued (superstate "not started"), running | cancelled | — |
    | `hold` | draft, queued | on_hold | — |
    | `refresh_hold` | on_hold | on_hold (internal transition) | — |
    | `release` | on_hold | `prev_status` (`PermitDynamic`) | — |
@@ -304,28 +307,33 @@ second choice; the migration shape below works with it too, with `release_to_dra
    | `merge_failed` | completing | needs_review | — |
    | `session_lost` | running | needs_review | — |
    | `resolve` | needs_review | done | — |
-   | `restore` | cancelled | draft | deploy task: no other deploy in the project (today's check) |
 
-   Whether `restore` (un-cancel) should exist at all is an open question; today PATCH allows it.
+   `cancelled` and `done` are final: no trigger leaves them. Un-cancel (`cancelled → draft/queued`)
+   and reopening `done`, both possible through PATCH today, go away. The only odd transition kept
+   is `running → cancelled`, through `cancel`.
 
 2. **Store.** A `fire(tx, id, trigger, args)` helper builds a machine per call with
    `NewStateMachineWithExternalStorage`: the accessor returns the status read in the tx; the
    mutator runs `UPDATE tasks SET status=? … WHERE id=? AND status=?` and fails with a conflict if
    no row changed. That keeps today's race safety, and it is fine with the single connection
    because everything runs inside one `inTx`. `HoldTask`, `ReleaseTask`, `ClaimTask`,
-   `CompleteTask`, `MarkMerged` and `updateTask` call `fire`. Bulk paths (`settleDrafts`,
+   `CompleteTask`, `MarkMerged` and the new transitions handler call `fire`; `updateTask` no longer touches `status`. Bulk paths (`settleDrafts`,
    `ApproveProject`, `ReleaseExpiredHolds`) loop over rows and fire per task, or keep their set
    based `UPDATE` with a `WHERE status IN (lifecycle.Sources(trigger))` built from the table.
 
 3. **Side effects as entry actions.** `completed_at` on entering `done`, deploy re-wiring on
-   entering or leaving `cancelled`, and orchestrator queuing on release. Pushes stay out of the
+   entering `cancelled` (nothing leaves it any more), and orchestrator queuing on release.
+   Cancelling a running task also has to stop its agent: the store only writes the status, and
+   the runner's reaper, which already lists tmux sessions, kills the session of any task that is
+   now `cancelled`. The worktree and branch are left as they are. If the agent calls
+   `complete_task` before the reaper gets there, `/complete` answers 409 and nothing merges. Pushes stay out of the
    machine: the API compares before and after as `taskEvent` does now, or reads the trigger
    (`merge_failed` → push), which is clearer.
 
-4. **API.** PATCH `status` becomes a thin mapping to a trigger (`queued` from draft → `approve`,
-   `done` from needs_review → `resolve`, …) and answers **409** with the permitted triggers when
-   it isn't allowed. Better still, add `POST /api/tasks/{id}/transitions/{trigger}` and keep PATCH
-   for title and prompt. `MarkMerged` takes `merged`, `merge_failed`, `session_lost` or
+4. **API.** Every status change goes through `POST /api/tasks/{id}/transitions/{trigger}`,
+   which answers **409** with the permitted triggers when the trigger isn't allowed. PATCH
+   `/api/tasks/{id}` is limited to title and prompt and answers 400 when the body has `status`.
+   `MarkMerged` takes `merged`, `merge_failed`, `session_lost` or
    `launch_failed` as distinct triggers, so the reaper can't overwrite a `completing` task.
    `/complete` answers 409 instead of a silent no-op.
 
@@ -378,8 +386,8 @@ Touches: `internal/model` (types), new `internal/lifecycle`, `internal/store` (`
 
 ### Risks
 
-- **Behaviour change for clients.** Requests that succeed today (PATCH to any status, duplicate
-  `/merged`, `/complete` from the wrong state) start failing with 409. The runner must treat a
+- **Behaviour change for clients.** Requests that succeed today start failing: PATCH with
+  `status` (400), duplicate `/merged` and `/complete` from the wrong state (409). The runner must treat a
   conflict on `merged`/`session_lost` as "someone else already moved it", not as an error to retry.
 - **Two layers of truth.** The machine decides; the conditional `UPDATE` must still guard races.
   If they disagree (e.g. a bulk `UPDATE` not built from the table), the table stops being the
@@ -390,11 +398,15 @@ Touches: `internal/model` (types), new `internal/lifecycle`, `internal/store` (`
   done from one immutable config to avoid drift; measure if the runner's polling path gets hot.
 - **Old data.** Rows already in odd states (e.g. `on_hold` with an empty `prev_status`, handled
   today by falling back to `draft`) must stay readable; the dynamic release keeps that fallback.
-- **iOS versions.** Ship the server first: it adds the new fields and the transitions endpoint while
-  PATCH `status` keeps working through the mapping, so the installed app keeps working. Then ship
-  the app, which relies on the new fields only. The app has no fallback for an older server; with
-  one server and one phone that we deploy ourselves, a short-lived fallback is not worth a second
-  copy of the rules. The PATCH mapping can go once the new build is installed.
+- **iOS versions.** The installed app still sends PATCH `status`. Ship the server first with the
+  new fields, the transitions endpoint and a temporary PATCH `status` → trigger mapping for the
+  deploy window only; then ship the app, which uses the transitions endpoint and the new fields
+  only; then remove the mapping, so PATCH takes title and prompt only as decided. The mapping is
+  not a supported API, and the app has no fallback for an older server: with one server and one
+  phone that we deploy ourselves, neither is worth a second copy of the rules.
+- **Cancelling a running task.** Between the status write and the reaper's next pass the agent
+  keeps working in its session. That is harmless (its `complete_task` gets 409), but the session
+  lingers for up to one reaper interval.
 - **Logic creeping back into the app.** A new button or filter is tempting to write as a Swift
   `switch` on `status`. Rule for reviews: the app may compare `status` only to pick an icon or
   colour; anything that decides what the user may do comes from the server.
@@ -403,17 +415,15 @@ Touches: `internal/model` (types), new `internal/lifecycle`, `internal/store` (`
 
 ## 6. Open questions
 
-1. stateless (guards, dynamic release, external storage) or looplab/fsm (more stars, native
-   Mermaid, `SetState`)? The recommendation is stateless.
-2. Should PATCH `status` stay as a mapped compatibility path, or be replaced by
-   `POST /transitions/{trigger}` with PATCH limited to title and prompt?
-3. Which odd transitions should stay allowed: un-cancel (`cancelled → draft/queued`), reopening
-   `done`, `running → cancelled` (which would also need the runner to kill the session)?
-4. Should transitions be recorded in a `task_transitions` history table (who, trigger, from, to,
+Decided in the version 2 review, and no longer open: the library (stateless), PATCH `status`
+(replaced by `POST /transitions/{trigger}`, PATCH limited to title and prompt) and the odd
+transitions (only `running → cancelled`).
+
+1. Should transitions be recorded in a `task_transitions` history table (who, trigger, from, to,
    when)? Entry actions make that easy, and it would help debugging the reaper and merges.
-5. Do you want a forced-jump command for repairs (e.g. `claudio task force 123 queued`), and
+2. Do you want a forced-jump command for repairs (e.g. `claudio task force 123 queued`), and
    should it be CLI-only?
-6. Is a server-side `label` per action acceptable, or should the app keep its own wording for
+3. Is a server-side `label` per action acceptable, or should the app keep its own wording for
    each trigger? The proposal puts labels on the server, so a new trigger needs no app release.
-7. Should `needs_review` distinguish its causes (merge failed vs. session lost vs. launch failed)
+4. Should `needs_review` distinguish its causes (merge failed vs. session lost vs. launch failed)
    as separate statuses, or keep one status and carry the cause in `error`?
