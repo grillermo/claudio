@@ -3,6 +3,7 @@
 (function () {
   const RV = (window.RV = {
     anchor: window.RVAnchor,
+    drafts: window.RVDrafts.create((() => { try { return window.localStorage; } catch (e) { return null; } })()),
     state: { review: null, blocks: [], texts: [], annotations: [], diff: [], diffOn: false, ios: false, source: 'web' },
   });
 

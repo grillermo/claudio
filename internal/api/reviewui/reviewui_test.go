@@ -84,8 +84,8 @@ var assetRef = regexp.MustCompile(`/r/assets/([A-Za-z0-9._-]+)`)
 func TestAssetsAreHashedTypedAndImmutable(t *testing.T) {
 	_, page := get(t, "/r/1")
 	refs := assetRef.FindAllStringSubmatch(page, -1)
-	if len(refs) != 8 { // app.css, review.css + anchor, doc, select, app, panel, main
-		t.Fatalf("review shell references %d assets, want 8: %v", len(refs), refs)
+	if len(refs) != 9 { // app.css, review.css + anchor, drafts, doc, select, app, panel, main
+		t.Fatalf("review shell references %d assets, want 9: %v", len(refs), refs)
 	}
 	hashed := regexp.MustCompile(`^[a-z]+\.[0-9a-f]{10}\.(js|css)$`)
 	for _, m := range refs {
@@ -188,13 +188,14 @@ func TestReactBundleIsEmbeddedAndServed(t *testing.T) {
 }
 
 // Runs the page logic that needs no browser under node when it is installed; skipped otherwise:
-// jstest/anchor.test.js (anchors) and jstest/decide.test.js (the decision menu's actions).
+// jstest/anchor.test.js (anchors), jstest/drafts.test.js (what is kept in localStorage between
+// visits) and jstest/decide.test.js (the decision menu's actions).
 func TestPageJS(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")
 	}
-	out, err := exec.Command(node, "--test", "jstest/anchor.test.js", "jstest/decide.test.js").CombinedOutput()
+	out, err := exec.Command(node, "--test", "jstest/anchor.test.js", "jstest/drafts.test.js", "jstest/decide.test.js").CombinedOutput()
 	if err != nil {
 		t.Fatalf("node --test failed: %v\n%s", err, out)
 	}

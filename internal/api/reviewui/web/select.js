@@ -97,15 +97,24 @@
     RV.compose({ kind, anchor });
   };
 
-  // The composer: a bottom sheet with the quote and a text box. onSave(body) overrides create (used by edit).
-  RV.compose = function ({ kind, anchor, initial, onSave }) {
+  // What the open composer holds is kept per review until it is saved or cancelled, so leaving
+  // the page (another tab, the app in the background) and coming back shows it again.
+  function keepEditor(draft) {
+    if (RV.state.review) RV.state.drafts.saveEditor(RV.state.review.id, draft);
+  }
+
+  // The composer: a bottom sheet with the quote and a text box. onSave(body) overrides create
+  // (used by edit, which passes the annotation's id as `edit`).
+  RV.compose = function ({ kind, anchor, initial, onSave, edit = null, caret = null }) {
     const box = $('#composer');
     const ta = el('textarea', {
       rows: '3', maxlength: '16000',
       placeholder: kind === 'deletion' ? 'Reason (optional)' : 'Your comment',
     });
     ta.value = initial || '';
-    const close = () => { box.hidden = true; box.replaceChildren(); };
+    const keep = () => keepEditor({ kind, anchor, text: ta.value, edit, caret: ta.selectionEnd });
+    ta.addEventListener('input', keep);
+    const close = () => { box.hidden = true; box.replaceChildren(); keepEditor(null); };
     const save = el('button', { type: 'button', class: 'primary', text: kind === 'deletion' ? 'Mark for deletion' : 'Save' });
     save.addEventListener('click', async () => {
       const body = ta.value.trim();
@@ -125,6 +134,31 @@
     box.hidden = false;
     hideBar();
     ta.focus();
+    if (caret != null) ta.setSelectionRange(caret, caret);
+    keep();
+  };
+
+  RV.editAnnotation = function (a, text, caret = null) {
+    RV.compose({ kind: a.kind, anchor: a, initial: text, edit: a.id, caret, onSave: (body) => RV.updateAnnotation(a.id, body) });
+  };
+
+  // Reopens the composer left open on this review, if its text or annotation still exists.
+  RV.restoreEditor = function () {
+    const id = RV.state.review.id;
+    const d = RV.state.drafts.loadEditor(id);
+    if (!d) return;
+    if (!RV.isOpen()) { RV.state.drafts.saveEditor(id, null); return; }
+    if (d.edit != null) {
+      const a = RV.state.annotations.find((x) => x.id === d.edit);
+      if (a) RV.editAnnotation(a, d.text, d.caret); else RV.state.drafts.saveEditor(id, null);
+      return;
+    }
+    const ids = new Set(RV.state.blocks.map((b) => b.id));
+    if (ids.has(d.anchor.start_block) && ids.has(d.anchor.end_block)) {
+      RV.compose({ kind: d.kind, anchor: d.anchor, initial: d.text, caret: d.caret });
+    } else {
+      RV.state.drafts.saveEditor(id, null);
+    }
   };
 
   RV.commentOnBlock = function (i) {
@@ -149,6 +183,7 @@
   RV.closeTransient = function () {
     RV.$$('.menu').forEach((m) => m.remove());
     const box = $('#composer');
+    if (!box.hidden) keepEditor(null);
     box.hidden = true;
     box.replaceChildren();
     clearPending();
