@@ -134,24 +134,44 @@
     setFooterHeight();
   };
 
+  const DECISIONS = [
+    ['approved', 'Approve'],
+    ['approved_with_note', 'Approve with note'],
+    ['changes_requested', 'Send feedback'],
+    ['rejected', 'Reject'],
+  ];
+
+  function disarmReject() {
+    rejectArmedUntil = 0;
+    const b = $('#decide-submit');
+    if (b) b.textContent = 'Submit';
+  }
+
+  // One bar: Note, a decision picker and Submit. Picking only selects a decision; Submit sends it.
   RV.buildDecide = function () {
-    const btn = (label, cls, decision) => el('button', {
-      type: 'button', class: 'btn ' + cls, 'data-decision': decision,
-      onclick: () => RV.decide(decision), text: label,
-    });
     const ta = el('textarea', { id: 'note', rows: '3', maxlength: '30000', placeholder: 'General note (sent with your decision)', hidden: true });
     ta.addEventListener('input', () => {
       try { localStorage.setItem(noteKey(), ta.value); } catch (e) { /* private mode: the note is just not kept */ }
     });
+    const pick = el('select', { id: 'decision', class: 'btn pick', 'aria-label': 'Decision' },
+      el('option', { value: '', text: 'Decision…', disabled: true, selected: true }),
+      DECISIONS.map(([value, label]) => el('option', { value, text: label })));
+    const submit = el('button', { type: 'button', id: 'decide-submit', class: 'btn primary submit', text: 'Submit' });
+    pick.addEventListener('change', () => {
+      disarmReject();
+      submit.classList.toggle('bad', pick.value === 'rejected');
+      submit.classList.toggle('primary', pick.value !== 'rejected');
+    });
+    submit.addEventListener('click', () => {
+      if (!pick.value) { pick.focus(); RV.toast('Choose a decision first.'); return; }
+      RV.decide(pick.value);
+    });
     $('#decide').replaceChildren(
       ta,
       el('div', { class: 'row' },
-        el('button', { type: 'button', class: 'btn', text: 'Note', onclick: () => { ta.hidden = !ta.hidden; setFooterHeight(); } }),
-        el('span', { class: 'spacer' }),
-        btn('Approve', 'primary', 'approved'),
-        btn('Approve with note', '', 'approved_with_note'),
-        btn('Send feedback', '', 'changes_requested'),
-        btn('Reject', 'bad', 'rejected')),
+        el('button', { type: 'button', class: 'btn note-toggle', text: 'Note', onclick: () => { ta.hidden = !ta.hidden; setFooterHeight(); } }),
+        pick,
+        submit),
     );
   };
 
@@ -190,14 +210,14 @@
       return;
     }
     if (decision === 'rejected') { // two taps, because alert/confirm do nothing inside a bare WKWebView
-      const b = $('[data-decision="rejected"]');
       if (Date.now() > rejectArmedUntil) {
-        rejectArmedUntil = Date.now() + 4000;
-        b.textContent = 'Tap again to reject';
-        setTimeout(() => { b.textContent = 'Reject'; }, 4000);
+        const armed = Date.now() + 4000;
+        rejectArmedUntil = armed;
+        $('#decide-submit').textContent = 'Tap again to reject';
+        setTimeout(() => { if (rejectArmedUntil === armed) disarmReject(); }, 4000);
         return;
       }
-      b.textContent = 'Reject';
+      disarmReject();
     }
     setBusy(true);
     const res = await RV.api('POST', `/api/reviews/${r.id}/decision`, { decision, note, source: RV.state.source });

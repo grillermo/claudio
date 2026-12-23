@@ -170,30 +170,58 @@ func TestAnchorJS(t *testing.T) {
 	}
 }
 
-// The decision buttons sit in one row that never wraps: on a phone it scrolls sideways
-// instead of stacking the buttons into a tall footer that covers the document.
-func TestDecisionRowScrollsSidewaysInsteadOfWrapping(t *testing.T) {
-	css, err := webFS.ReadFile("web/review.css")
-	if err != nil {
-		t.Fatal(err)
+// The decisions live in one picker beside a Submit button, so the footer is three controls
+// that fit a phone: no row of buttons that wraps, scrolls sideways or overlaps the page.
+func TestDecisionFooterIsPickerAndSubmit(t *testing.T) {
+	read := func(name string) string {
+		b, err := webFS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
 	}
+	css := read("web/review.css")
 	rule := func(selector string) string {
-		m := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(selector) + ` \{([^}]*)\}`).FindSubmatch(css)
+		m := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(selector) + ` \{([^}]*)\}`).FindStringSubmatch(css)
 		if m == nil {
 			t.Fatalf("review.css has no top-level %q rule", selector)
 		}
-		return string(m[1])
+		return m[1]
 	}
+	expect := func(what, body string, wants ...string) {
+		t.Helper()
+		for _, want := range wants {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s lacks %q", what, want)
+			}
+		}
+	}
+
 	row := rule("#decide .row")
-	for _, want := range []string{"flex-wrap: nowrap", "overflow-x: auto", "-webkit-overflow-scrolling: touch"} {
-		if !strings.Contains(row, want) {
-			t.Errorf("#decide .row lacks %q: %s", want, row)
-		}
+	expect("#decide .row", row, "display: flex", "flex-wrap: nowrap")
+	if strings.Contains(row, "overflow-x") {
+		t.Errorf("#decide .row still scrolls sideways: %s", row)
 	}
-	btn := rule(".btn")
-	for _, want := range []string{"flex: 0 0 auto", "min-width: 120px", "white-space: nowrap"} {
-		if !strings.Contains(btn, want) {
-			t.Errorf(".btn lacks %q: %s", want, btn)
-		}
+	expect(".btn", rule(".btn"), "min-height: 48px", "font-size: 16px")
+	expect("#decide .pick", rule("#decide .pick"), "flex: 1 1 auto", "min-width: 0", "font-size: 16px")
+
+	js := read("web/panel.js")
+	expect("panel.js", js,
+		"el('select', { id: 'decision'",
+		"['approved', 'Approve']",
+		"['approved_with_note', 'Approve with note']",
+		"['changes_requested', 'Send feedback']",
+		"['rejected', 'Reject']",
+		"id: 'decide-submit'",
+		"RV.decide(pick.value)",
+		"'Tap again to reject'",
+		"postMessage({ type: 'decided'",
+	)
+	// Picking a decision must not send it: only Submit calls RV.decide.
+	if regexp.MustCompile(`pick\.addEventListener\('change'[^}]*RV\.decide`).MatchString(js) {
+		t.Error("choosing a decision sends it; only Submit should")
+	}
+	if strings.Contains(js, "data-decision") {
+		t.Error("panel.js still builds one button per decision")
 	}
 }
