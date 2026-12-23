@@ -42,6 +42,7 @@ the server answers `401`. It serves only `/mcp`; any other path gets `404`.
 | `get_task` | `id` (required), `include_prompt` | One task in full, and the way to read its results: the whole Markdown summary it wrote when it finished, plus status, project, error, runner, branch, timestamps. A summary over 60,000 characters is cut with a `[truncated, N more characters]` note. A task with no summary yet (draft, queued, running) says so in `message` with its status; an unknown id gives `no task with id N`. The prompt only with `include_prompt: true`. |
 | `search_tasks` | `query` (required), `scope`, `app`, `project`, `limit` | The Completed tab's fuzzy search (typos, partial words, accents) over title, project, app, branch, session, summary and prompt, best match first. `203` or `#203` finds that task id. `scope`: `all` (default), `done` or `active`. `limit` defaults to 10, max 100. |
 | `add_task` | `app`, `prompt` (required), `title`, `project` | Adds a draft task. The orchestrator places it and queues it or leaves it for approval. An unknown app is refused. `project` is an id or title of one of the app's projects. The prompt must stand alone, because an unattended session runs it. |
+| `add_follow_up_task` | `task_id`, `prompt` (required), `title` | Same as the app's **Add follow-up task** button. Adds a draft task to the original task's app. Its prompt is your text first, then a context block with the original's id, title, app, branch, status (when not done), summary (trimmed to about 3,000 characters, or "summary not available yet") and prompt (about 1,500 characters). Unless the original is done, the follow-up waits on it (a dependency edge "Follow-up to task #N"); if that edge cannot be added, the task is kept and `message` says so. Returns the new task's id, title, app, status and `waits_on_original`. Refuses unknown and cancelled tasks. |
 | `approve_task` | `id` (required) | Approves a draft (draft to queued), as the app's graph does. Refuses tasks that are not drafts, are `on_hold` (you are editing them), or that the orchestrator has not placed yet. |
 | `approve_project` | `id` (required) | Approves a project: its drafts are queued, and tasks placed in it later are queued at once. Same as the app's **Approve project** button. |
 
@@ -49,6 +50,8 @@ the server answers `401`. It serves only `/mcp`; any other path gets `404`.
 
 - "What is the status of my tasks in claudio?" (`list_tasks` with `app: claudio`)
 - "Add a task to daisolar: make the invoice list sortable by date." (`add_task`)
+- "Add a follow-up to task 39: document the new tool in the README." (`add_follow_up_task`
+  with `task_id: 39`)
 - "Approve the draft tasks of project X." (`list_projects` to find its id, then
   `approve_project`)
 - "Find the task about the review footer." (`search_tasks`)

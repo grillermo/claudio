@@ -147,8 +147,8 @@ flowchart LR
 A remote MCP server for the Claude apps (claude.ai and the Claude iOS app, as a custom
 connector), so a chat can check on tasks, find them, add them and approve them:
 `list_apps`, `list_projects`, `list_tasks`, `get_task`, `search_tasks` (the Completed tab's
-fuzzy search, over done and unfinished tasks), `add_task`, `approve_task` and
-`approve_project`. It speaks streamable HTTP at `/mcp` behind a bearer token, and calls the
+fuzzy search, over done and unfinished tasks), `add_task`, `add_follow_up_task` (the app's
+Add follow-up task button), `approve_task` and `approve_project`. It speaks streamable HTTP at `/mcp` behind a bearer token, and calls the
 server's API like any other client. See [Connect the Claude apps](#7-optional-connect-the-claude-apps).
 
 ## Installation

@@ -291,6 +291,12 @@ func Register(s *mcp.Server, c *Client) {
 			out, err := addTask(ctx, c, in)
 			return nil, out, err
 		})
+	mcp.AddTool(s, &mcp.Tool{Name: "add_follow_up_task", Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
+		Description: "Add a follow-up to an existing task, as the app's \"Add follow-up task\" button does (e.g. \"add a follow-up to task 39: ...\"). The new task goes to the same app; its prompt is the given text followed by the original's title, branch, summary and prompt. Unless the original is done, the follow-up waits on it. Refuses cancelled or unknown tasks."},
+		func(ctx context.Context, _ *mcp.CallToolRequest, in AddFollowUpTaskInput) (*mcp.CallToolResult, FollowUpOutput, error) {
+			out, err := addFollowUpTask(ctx, c, in)
+			return nil, out, err
+		})
 	mcp.AddTool(s, &mcp.Tool{Name: "approve_task", Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
 		Description: "Approve a draft task so it runs (draft -> queued), as approving it on the app's graph does. Refuses tasks that are not drafts, that the user is editing (on_hold), or that the orchestrator has not placed yet."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in ApproveTaskInput) (*mcp.CallToolResult, TaskOutput, error) {

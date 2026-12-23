@@ -158,3 +158,9 @@ func (c *Client) AppFolders(ctx context.Context) ([]string, error) {
 	}
 	return out.Apps, c.call(ctx, "GET", "/api/app-folders", nil, &out)
 }
+
+// AddDependency is POST /api/tasks/{id}/dependencies: task id waits on req's task or question.
+func (c *Client) AddDependency(ctx context.Context, id int64, req model.AddDependencyRequest) (model.Dependency, error) {
+	var out model.Dependency
+	return out, c.call(ctx, "POST", fmt.Sprintf("/api/tasks/%d/dependencies", id), req, &out)
+}
