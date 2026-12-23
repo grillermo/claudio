@@ -31,7 +31,6 @@ struct TaskDetailsView: View {
     @State private var prompt = ""
     @State private var lastSyncedTitle = ""
     @State private var lastSyncedPrompt = ""
-    @State private var completionSummary = ""
     @State private var loadedTaskID: Int64?
     @State private var busy = false
     @State private var saving = false
@@ -46,6 +45,8 @@ struct TaskDetailsView: View {
     @State private var heartbeat: Task<Void, Never>?
     /// The hold was refused with 409: the task started, so its fields turn read-only.
     @State private var startedWhileOpen = false
+    /// The server's message when it refused the hold.
+    @State private var lockedMessage: String?
 
     private enum EditField: Hashable {
         case title, prompt
@@ -150,9 +151,9 @@ struct TaskDetailsView: View {
 
     private func statusSection(for task: ClaudioTask) -> some View {
         Section("Status") {
-            let statusText = TaskStatusText.detailsPill(task.displayStatus)
+            let statusText = TaskStatusText.detailsPill(task.status == TaskHold.onHoldStatus ? TaskHold.onHoldStatus : task.badgeStatus)
             LabeledContent("State") {
-                StatusPill(text: statusText, color: taskStatusColor(task.displayStatus))
+                StatusPill(text: statusText, color: taskStatusColor(task.badgeStatus))
             }
             .copyOnTap(CopyOnTap.text(for: statusText, field: .status, editable: false))
             LabeledContent("App") {
@@ -221,7 +222,7 @@ struct TaskDetailsView: View {
         } else {
             Section("Details") {
                 if startedWhileOpen {
-                    Label(TaskHold.alreadyStartedNotice, systemImage: "lock.fill")
+                    Label(lockedMessage ?? "This task can no longer be edited.", systemImage: "lock.fill")
                         .font(.callout)
                         .foregroundStyle(.orange)
                 }
@@ -279,58 +280,23 @@ struct TaskDetailsView: View {
     }
 
     @ViewBuilder
-    private func actionsSection(for task: ClaudioTask, actions: [TaskDetailsAction]) -> some View {
-        if actions.contains(.markDone) {
-            Section("Complete Task") {
-                TextField("Summary (optional)", text: $completionSummary, axis: .vertical)
-                    .lineLimit(2...5)
-                    .dictation($completionSummary)
-                Button("Mark Done") {
-                    let trimmed = completionSummary.trimmingCharacters(in: .whitespacesAndNewlines)
-                    Task {
-                        await runAction {
-                            try await store.completeTask(task.id, app: task.app, summary: trimmed.isEmpty ? nil : trimmed)
+    private func actionsSection(for task: ClaudioTask, actions: [TaskAction]) -> some View {
+        if !actions.isEmpty {
+            Section("Actions") {
+                ForEach(actions) { action in
+                    Button(TaskStatusText.label(action.trigger), role: action.isDestructive ? .destructive : nil) {
+                        Task {
+                            await runAction {
+                                try await store.fire(task.id, trigger: action.trigger, app: task.app)
+                                // The transition ended any hold on the server; stop refreshing it.
+                                endEditing(release: false)
+                            }
                         }
                     }
-                }
-                .disabled(busy)
-            }
-        }
-        let buttons = actions.filter { $0 != .markDone }
-        if !buttons.isEmpty {
-            Section("Actions") {
-                ForEach(buttons, id: \.self) { action in
-                    actionButton(action, for: task)
+                    .disabled(busy)
                 }
             }
         }
-    }
-
-    private func actionButton(_ action: TaskDetailsAction, for task: ClaudioTask) -> some View {
-        let (label, role): (String, ButtonRole?) = switch action {
-        case .approve: ("Approve (Queue)", nil)
-        case .moveToDraft: ("Move to Draft", nil)
-        case .cancel: ("Cancel", .destructive)
-        case .markDone: ("Mark Done", nil)
-        case .retryMerge: ("Retry Merge (Mark Done)", nil)
-        case .markResolved: ("Mark Resolved", nil)
-        }
-        return Button(label, role: role) {
-            Task {
-                await runAction {
-                    switch action {
-                    case .approve: try await store.updateTask(task.id, app: task.app, status: "queued")
-                    case .moveToDraft: try await store.updateTask(task.id, app: task.app, status: "draft")
-                    case .cancel: try await store.updateTask(task.id, app: task.app, status: "cancelled")
-                    case .markDone, .retryMerge: try await store.completeTask(task.id, app: task.app, summary: nil)
-                    case .markResolved: try await store.updateTask(task.id, app: task.app, status: "done")
-                    }
-                    // The status change ended the hold on the server; stop refreshing it.
-                    endEditing(release: false)
-                }
-            }
-        }
-        .disabled(busy)
     }
 
     private func dependenciesSection(for task: ClaudioTask, showsDependsOn: Bool) -> some View {
@@ -454,10 +420,10 @@ struct TaskDetailsView: View {
             prompt = task.prompt
             lastSyncedTitle = task.title
             lastSyncedPrompt = task.prompt
-            completionSummary = ""
             errorMessage = nil
             if loadedTaskID != nil { endEditing(release: true) }
             startedWhileOpen = false
+            lockedMessage = nil
             loadedTaskID = task.id
             return
         }
@@ -501,7 +467,7 @@ struct TaskDetailsView: View {
     /// orchestrator and runner leave it alone, and refreshes the hold until editing ends.
     /// Hold failures never block editing; they are only logged.
     private func beginEditing() {
-        guard !editing, !startedWhileOpen, let task, TaskHold.canHold(status: task.status) else { return }
+        guard !editing, !startedWhileOpen, let task, task.holdable else { return }
         editing = true
         let id = task.id
         heartbeat?.cancel()
@@ -517,11 +483,12 @@ struct TaskDetailsView: View {
     /// session and turns the fields read-only.
     private func hold(_ id: Int64) async -> Bool {
         do {
-            try await store.holdTask(id)
+            try await store.fire(id, trigger: "hold", app: app ?? task?.app ?? "")
             return true
-        } catch let error as APIError where TaskHold.isAlreadyStarted(httpStatus: error.statusCode) {
+        } catch let error as APIError where error.statusCode == 409 {
             guard !Task.isCancelled else { return false }
-            holdLog.info("task \(id) already started; editing locked")
+            holdLog.info("task \(id) refused hold; editing locked")
+            lockedMessage = error.message
             startedWhileOpen = true
             endEditing(release: false)
             return false
@@ -544,7 +511,7 @@ struct TaskDetailsView: View {
         guard release, let id = loadedTaskID else { return }
         Task {
             do {
-                try await store.releaseTask(id)
+                try await store.fire(id, trigger: "release", app: app ?? task?.app ?? "")
             } catch {
                 holdLog.error("release task \(id) failed: \(error.localizedDescription)")
             }
