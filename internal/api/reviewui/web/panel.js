@@ -30,6 +30,7 @@
         el('a', { class: 'nav', href: '/r/', text: 'Reviews' }),
         el('span', { class: 'badge', text: 'v' + r.version }),
         el('span', { class: 'pill ' + p.cls, text: p.text }),
+        RV.findButton ? RV.findButton() : null,
         el('button', {
           type: 'button', id: 'notes-toggle', class: 'linkish',
           onclick: () => $('#drawer').classList.toggle('open'),
