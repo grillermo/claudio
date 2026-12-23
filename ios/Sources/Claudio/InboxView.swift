@@ -538,6 +538,7 @@ struct DraftTaskRow: View {
             HStack(spacing: 6) {
                 Text(task.app).font(.caption).foregroundStyle(.secondary)
                 ProjectNameLabel(name: projectTitle)
+                AwaitingOrchestratorTag(task: task)
                 StatusPill(text: TaskStatusText.detailsPill(task.displayStatus), color: taskStatusColor(task.displayStatus))
                 NeedsApprovalTag(task: task)
                 Spacer()
@@ -584,6 +585,27 @@ struct ProjectNameLabel: View {
                 .padding(.vertical, 1)
                 .background(.secondary.opacity(0.12), in: .capsule)
                 .accessibilityLabel("Project \(name)")
+        }
+    }
+}
+
+/// "Not placed yet" next to the app on a task the orchestrator has not placed in a project
+/// (TaskDisplay.isAwaitingOrchestrator), in ProjectNameLabel's style. Nothing otherwise.
+struct AwaitingOrchestratorTag: View {
+    var task: ClaudioTask
+
+    var body: some View {
+        if TaskDisplay.isAwaitingOrchestrator(task) {
+            Label(TaskDisplay.awaitingOrchestratorText, systemImage: "hourglass")
+                .labelStyle(.titleAndIcon)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1)
+                .background(.secondary.opacity(0.12), in: .capsule)
+                .accessibilityLabel("Not placed in a project yet")
         }
     }
 }

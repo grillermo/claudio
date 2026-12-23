@@ -100,3 +100,17 @@ private func deployTask(prompt: String = boilerplate, status: String = "queued",
     let without = try JSON.decoder.decode(ClaudioTask.self, from: Data("{\(base)}".utf8))
     #expect(without.projectTitle == nil)
 }
+
+@Test func awaitingOrchestratorOnlyForUnplacedDraftsAndHolds() {
+    func task(status: String, needed: Bool, project: Int64?) -> ClaudioTask {
+        ClaudioTask(id: 1, app: "claudio", projectId: project, prompt: "p", status: status, orchestratorNeeded: needed)
+    }
+    #expect(TaskDisplay.isAwaitingOrchestrator(task(status: "draft", needed: true, project: nil)))
+    #expect(TaskDisplay.isAwaitingOrchestrator(task(status: "on_hold", needed: true, project: nil)))
+    #expect(!TaskDisplay.isAwaitingOrchestrator(task(status: "draft", needed: false, project: nil)))
+    #expect(!TaskDisplay.isAwaitingOrchestrator(task(status: "draft", needed: true, project: 3)))
+    #expect(!TaskDisplay.isAwaitingOrchestrator(task(status: "on_hold", needed: true, project: 3)))
+    for status in ["queued", "running", "done", "failed", "cancelled", "needs_review"] {
+        #expect(!TaskDisplay.isAwaitingOrchestrator(task(status: status, needed: true, project: nil)))
+    }
+}
