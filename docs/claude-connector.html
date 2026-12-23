@@ -172,11 +172,13 @@ path gets <code>404</code>.</p>
   <p>Same as the app's <b>Add follow-up task</b> button. Adds a draft task to the original
   task's app. Its prompt is your text first, then a context block with the original's id,
   title, app, branch, status (when not done), summary (trimmed to about 3,000 characters, or
-  "summary not available yet") and prompt (about 1,500 characters). Unless the original is
-  done, the follow-up waits on it (a dependency edge "Follow-up to task #N"); if that edge
-  cannot be added, the task is kept and <code>message</code> says so. Returns the new task's
-  id, title, app, status and <code>waits_on_original</code>. Refuses unknown and cancelled
-  tasks.</p>
+  "summary not available yet") and prompt (about 1,500 characters). The follow-up is always
+  linked to the original by a dependency edge "Follow-up to task #N", so the graph connects
+  them, whatever the original's status; it waits on an original that is not done yet, while an
+  edge from a done task is already satisfied. If that edge cannot be added, the task is kept
+  and <code>message</code> says so. Returns the new task's id, title, app, status,
+  <code>linked_to_original</code> (the edge was added) and <code>waits_on_original</code>
+  (linked, and the original is not done). Refuses unknown and cancelled tasks.</p>
 </div>
 
 <div class="tool">

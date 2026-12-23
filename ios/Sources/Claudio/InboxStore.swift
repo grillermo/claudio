@@ -508,7 +508,8 @@ final class InboxStore {
         try? await refreshApp(app)
     }
 
-    /// Makes the follow-up `created` wait on `original` when the original is not done yet. A
+    /// Adds the edge from `original` to the follow-up `created`, whatever the original's status,
+    /// so the graph connects them (a done original is already satisfied, so nothing waits). A
     /// failed edge keeps the created task and only posts a notice.
     func linkFollowUp(_ created: ClaudioTask, to original: ClaudioTask) async {
         guard let edge = FollowUpContext.dependencyEdge(for: original) else { return }

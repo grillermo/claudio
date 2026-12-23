@@ -2,8 +2,8 @@ import SwiftUI
 import ClaudioCore
 
 /// The "Add follow-up task" section shown at the bottom of a task's form, for every status but
-/// cancelled. It opens VoiceTaskSheet as a follow-up to `task` (which makes the new task wait on
-/// `task` when it is not done yet); once that sheet has closed on a created task, `onCreated`
+/// cancelled. It opens VoiceTaskSheet as a follow-up to `task` (which links the new task to `task`
+/// on the graph, and makes it wait on `task` when that is not done yet); once that sheet has closed on a created task, `onCreated`
 /// gets it.
 struct FollowUpButton: View {
     var task: ClaudioTask

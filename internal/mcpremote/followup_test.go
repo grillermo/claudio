@@ -61,10 +61,10 @@ func TestComposeFollowUpPutsUserTextFirst(t *testing.T) {
 }
 
 func TestFollowUpEdgeAndRefusal(t *testing.T) {
-	if followUpEdge(model.Task{ID: 39, Status: model.TaskStatusDone}) != nil {
-		t.Fatal("a done original needs no edge")
+	if followUpEdge(model.Task{ID: 39, Status: model.TaskStatusCancelled}) != nil {
+		t.Fatal("a cancelled original gets no follow-up, so no edge")
 	}
-	for _, st := range []string{model.TaskStatusDraft, model.TaskStatusQueued, model.TaskStatusRunning,
+	for _, st := range []string{model.TaskStatusDone, model.TaskStatusDraft, model.TaskStatusQueued, model.TaskStatusRunning,
 		model.TaskStatusCompleting, model.TaskStatusNeedsReview, model.TaskStatusOnHold} {
 		e := followUpEdge(model.Task{ID: 39, Status: st})
 		if e == nil || *e != (model.AddDependencyRequest{DepKind: "task", DepID: 39, Source: "user", Reason: "Follow-up to task #39"}) {
@@ -79,7 +79,9 @@ func TestFollowUpEdgeAndRefusal(t *testing.T) {
 	}
 }
 
-func TestAddFollowUpTaskToADoneTask(t *testing.T) {
+// A done original still gets the edge, so the graph connects the two (task #448); it is
+// already satisfied, so the follow-up does not wait.
+func TestAddFollowUpTaskToADoneTaskLinksIt(t *testing.T) {
 	h := newHarness(t)
 	orig := h.task(t, model.CreateTaskRequest{App: "claudio", Title: "Connector", Prompt: "Build the connector"})
 	h.finish(t, orig.ID, "It works.")
@@ -87,7 +89,8 @@ func TestAddFollowUpTaskToADoneTask(t *testing.T) {
 
 	var out FollowUpOutput
 	h.call(t, "add_follow_up_task", map[string]any{"task_id": orig.ID, "prompt": "Document it", "title": "Docs"}, &out)
-	if out.App != "claudio" || out.Title != "Docs" || out.Status != model.TaskStatusDraft || out.WaitsOnOriginal || out.FollowsUp != orig.ID {
+	if out.App != "claudio" || out.Title != "Docs" || out.Status != model.TaskStatusDraft || !out.LinkedToOriginal || out.WaitsOnOriginal ||
+		out.FollowsUp != orig.ID || !strings.Contains(out.Message, fmt.Sprintf("linked to task %d on the graph", orig.ID)) {
 		t.Fatalf("got %+v", out)
 	}
 	stored, err := h.store.GetTask(out.ID)
@@ -97,8 +100,12 @@ func TestAddFollowUpTaskToADoneTask(t *testing.T) {
 	if stored.Prompt != composeFollowUp("Document it", orig) || !strings.Contains(stored.Prompt, "It works.") {
 		t.Fatalf("prompt: %q", stored.Prompt)
 	}
-	if deps := h.deps(t, out.ID); len(deps) != 0 {
-		t.Fatalf("want no edge to a done task, got %+v", deps)
+	deps := h.deps(t, out.ID)
+	if len(deps) != 1 || deps[0].DepKind != "task" || deps[0].DepID != orig.ID || deps[0].Reason != fmt.Sprintf("Follow-up to task #%d", orig.ID) {
+		t.Fatalf("want one edge from the done task %d, got %+v", orig.ID, deps)
+	}
+	if after, _ := h.store.GetTask(orig.ID); after.Status != model.TaskStatusDone {
+		t.Fatalf("the done original changed: %+v", after)
 	}
 }
 
@@ -109,7 +116,7 @@ func TestAddFollowUpTaskWaitsOnAnUnfinishedTask(t *testing.T) {
 
 	var out FollowUpOutput
 	h.call(t, "add_follow_up_task", map[string]any{"task_id": orig.ID, "prompt": ""}, &out)
-	if !out.WaitsOnOriginal || !strings.Contains(out.Message, fmt.Sprintf("waits on task %d", orig.ID)) {
+	if !out.LinkedToOriginal || !out.WaitsOnOriginal || !strings.Contains(out.Message, fmt.Sprintf("waits on task %d", orig.ID)) {
 		t.Fatalf("got %+v", out)
 	}
 	stored, _ := h.store.GetTask(out.ID)
@@ -154,7 +161,7 @@ func TestAddFollowUpTaskKeepsTheTaskWhenTheEdgeFails(t *testing.T) {
 	orig := h.task(t, model.CreateTaskRequest{App: "claudio", Title: "Draft"})
 	var out FollowUpOutput
 	h.call(t, "add_follow_up_task", map[string]any{"task_id": orig.ID, "prompt": "then this"}, &out)
-	if out.ID == 0 || out.WaitsOnOriginal || !strings.Contains(out.Message, "could not be set to wait") {
+	if out.ID == 0 || out.LinkedToOriginal || out.WaitsOnOriginal || !strings.Contains(out.Message, "could not be linked") {
 		t.Fatalf("got %+v", out)
 	}
 	if _, err := h.store.GetTask(out.ID); err != nil {
