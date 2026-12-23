@@ -4,8 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Connect Claudio to the Claude app</title>
-<!-- DEPLOY: replace every "&lt;connector-url&gt;" below with the public connector URL
-     (https://<public hostname>/mcp) and drop the placeholder banner. -->
 <style>
   :root {
     --bg: #faf9f6; --fg: #1f1d1a; --muted: #6b665e; --line: #e4e0d8;
@@ -41,11 +39,6 @@
     overflow-x: auto; font-size: .85rem; line-height: 1.45;
   }
   pre code { background: none; padding: 0; font-size: inherit; overflow-wrap: normal; }
-  .ph {
-    background: var(--ph-bg); color: var(--ph-fg); font-weight: 600;
-    padding: .05em .35em; border-radius: 4px; border: 1px dashed currentColor;
-  }
-  pre .ph { padding: 0 .2em; }
   .callout {
     background: var(--ph-bg); color: var(--fg); border-left: 4px solid var(--ph-fg);
     padding: .7rem .9rem; border-radius: 6px; margin: 1rem 0;
@@ -82,11 +75,9 @@
 Claude (claude.ai or the Claude iOS app) and you can ask a chat about your Claudio tasks, find
 them, add new ones and approve drafts.</p>
 
-<div class="callout" id="placeholder-note">
-  <b>Placeholder:</b> <span class="ph">&lt;connector-url&gt;</span> stands for the connector's
-  public URL, <code>https://&lt;public hostname&gt;/mcp</code>. The deploy step fills it in.
-  Until then, find it as the HTTPS hostname your tunnel routes to <code>localhost:4620</code>,
-  followed by <code>/mcp</code>.
+<div class="callout" id="connector-url">
+  <b>Connector URL:</b> <code>https://claudio-mcp.chiq.me/mcp</code><br>
+  Sign in with the API key: the <code>CLAUDIO_MCP_TOKEN</code> value from the server's <code>.env</code> (it was also sent to your phone by ntfy when the connector was deployed).
 </div>
 
 <h2>What you need</h2>
@@ -107,7 +98,7 @@ them, add new ones and approve drafts.</p>
   <li>Open <b>Settings &gt; Connectors</b> on claude.ai, or in the Claude iOS app.</li>
   <li>Tap <b>Add custom connector</b>.</li>
   <li>Name it, for example <code>Claudio</code>, and enter the URL
-    <span class="ph">&lt;connector-url&gt;</span>.</li>
+    <code>https://claudio-mcp.chiq.me/mcp</code>.</li>
   <li>For sign-in, pick <b>API key</b>, send it as <b>Authorization: Bearer</b>, and paste the
     token. The server takes no OAuth sign-in and no other header.</li>
   <li>Save. Connectors added on claude.ai also show up in the iOS app.</li>
@@ -230,9 +221,9 @@ longer token in <code>.env</code>. If the token is not set at all, <code>./serve
 <h3>Health check</h3>
 <p><code>claudio-mcp</code> has no health route. Without the token, a <code>401</code> means the
 tunnel and the server are up:</p>
-<pre><code>curl -s -o /dev/null -w '%{http_code}\n' -X POST '<span class="ph">&lt;connector-url&gt;</span>'</code></pre>
+<pre><code>curl -s -o /dev/null -w '%{http_code}\n' -X POST 'https://claudio-mcp.chiq.me/mcp'</code></pre>
 <p>With the token, an <code>initialize</code> call returns <code>serverInfo</code>:</p>
-<pre><code>curl -s -X POST '<span class="ph">&lt;connector-url&gt;</span>' \
+<pre><code>curl -s -X POST 'https://claudio-mcp.chiq.me/mcp' \
   -H "Authorization: Bearer $CLAUDIO_MCP_TOKEN" \
   -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' \
