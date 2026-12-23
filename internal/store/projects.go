@@ -756,7 +756,7 @@ func (p *pass) approveSmallProjects() error {
 }
 
 // isSmallProject reports whether a project holds one to maxSmallProjectTasks live tasks besides
-// its deploy task and has no edge that crosses its border.
+// its deploy task (a very simple project has none) and has no edge that crosses its border.
 func (s *Store) isSmallProject(projectID int64) (bool, error) {
 	var work int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM tasks WHERE project_id=? AND kind!='deploy' AND status!='cancelled'`, projectID).Scan(&work); err != nil {
@@ -773,26 +773,55 @@ func (s *Store) isSmallProject(projectID int64) (bool, error) {
 	return !crosses, err
 }
 
-// wireFinalTasks gives every project that got a task its final task, and makes that task wait
+// needsFinalTask reports whether a project that has no live deploy task should get one. A very
+// simple project, a single live task that is not a deploy task and no spec, ships no code and
+// gets none; once a second task joins it, it does.
+func (s *Store) needsFinalTask(projectID int64) (bool, error) {
+	var work int
+	var spec string
+	err := s.db.QueryRow(`SELECT (SELECT COUNT(*) FROM tasks WHERE project_id=p.id AND kind!='deploy' AND status!='cancelled'), p.spec_path
+		FROM projects p WHERE p.id=?`, projectID).Scan(&work, &spec)
+	if err != nil {
+		return false, err
+	}
+	return work > 1 || spec != "", nil
+}
+
+// ensureFinalTask gives a project its final (deploy) task when it has none and needs one
+// (needsFinalTask). It returns the task it created, or nil.
+func (s *Store) ensureFinalTask(projectID int64) (*model.Task, error) {
+	final, err := s.finalTask(projectID)
+	if err != nil || final != nil {
+		return nil, err
+	}
+	need, err := s.needsFinalTask(projectID)
+	if err != nil || !need {
+		return nil, err
+	}
+	proj, err := s.GetProject(projectID)
+	if err != nil {
+		return nil, err
+	}
+	t, err := s.insertTask(model.CreateTaskRequest{
+		App: proj.App, ProjectID: &projectID, Kind: model.TaskKindDeploy, Title: finalTaskTitle, Prompt: finalTaskPrompt(proj),
+	}, false)
+	if err != nil {
+		return nil, err
+	}
+	return &t, nil
+}
+
+// wireFinalTasks gives every project that got a task its final task (unless it is a very simple
+// project, see needsFinalTask), and makes that task wait
 // for all the others.
 func (p *pass) wireFinalTasks() error {
 	for _, id := range p.joined {
-		final, err := p.s.finalTask(id)
+		t, err := p.s.ensureFinalTask(id)
 		if err != nil {
 			return err
 		}
-		if final == nil {
-			proj, err := p.s.GetProject(id)
-			if err != nil {
-				return err
-			}
-			t, err := p.s.insertTask(model.CreateTaskRequest{
-				App: p.app, ProjectID: &id, Kind: model.TaskKindDeploy, Title: finalTaskTitle, Prompt: finalTaskPrompt(proj),
-			}, false)
-			if err != nil {
-				return err
-			}
-			p.res.Tasks = append(p.res.Tasks, t)
+		if t != nil {
+			p.res.Tasks = append(p.res.Tasks, *t)
 		}
 		added, cyclic, err := p.s.wireFinalTask(id, p.reasons)
 		if err != nil {

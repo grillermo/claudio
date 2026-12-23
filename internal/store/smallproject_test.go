@@ -54,8 +54,12 @@ func TestSmallProjectsAreApprovedAndQueued(t *testing.T) {
 				t.Fatalf("want one approved project, got %+v (skipped %+v)", res.Projects, res.SkippedEdges)
 			}
 			ts := projectTasks(t, s, res.Projects[0].ID)
-			if len(ts) != len(tc.tasks)+1 {
-				t.Fatalf("want the tasks and their deploy task, got %+v", ts)
+			want := len(tc.tasks) + 1 // and the deploy task
+			if len(tc.tasks) == 1 {
+				want = 1 // a very simple project has no deploy task
+			}
+			if len(ts) != want {
+				t.Fatalf("want %d tasks, got %+v", want, ts)
 			}
 			for _, tk := range ts {
 				if tk.Status != model.TaskStatusQueued {
@@ -68,6 +72,65 @@ func TestSmallProjectsAreApprovedAndQueued(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A very simple project, one task and nothing else, gets no deploy task until a second task joins.
+func TestASingleTaskProjectHasNoDeployTaskUntilASecondTaskJoins(t *testing.T) {
+	s, _ := newStore(t)
+	draft := addTask(t, s, model.CreateTaskRequest{Prompt: "research React libraries"})
+	res := placeDraft(t, s, draft, []model.SuggestedTask{independent("a", "Research")}, nil)
+	if len(res.Projects) != 1 || !res.Projects[0].Approved {
+		t.Fatalf("want one approved project, got %+v", res.Projects)
+	}
+	proj := res.Projects[0]
+	ts := projectTasks(t, s, proj.ID)
+	if len(ts) != 1 || ts[0].Kind != model.TaskKindTask || ts[0].Status != model.TaskStatusQueued {
+		t.Fatalf("want only the queued research task, got %+v", ts)
+	}
+	for _, tk := range res.Tasks {
+		if tk.Kind == model.TaskKindDeploy {
+			t.Fatalf("the pass created a deploy task: %+v", tk)
+		}
+	}
+
+	second := addTask(t, s, model.CreateTaskRequest{Prompt: "now ship a demo"})
+	placeDraft(t, s, second, []model.SuggestedTask{{ClientID: "b", Title: "Demo", Prompt: "ship a demo",
+		Placement: &model.Placement{Mode: model.PlacementFollowUp, ProjectID: &proj.ID, Reason: "builds on the research"}}},
+		[]model.SuggestedEdge{{FromKind: "task", FromID: ts[0].ID, ToClientID: "b", Reason: "needs the research"}})
+	ts = projectTasks(t, s, proj.ID)
+	if len(ts) != 3 || ts[2].Kind != model.TaskKindDeploy {
+		t.Fatalf("want the two tasks and a new deploy task, got %+v", ts)
+	}
+	deps, err := s.edgesOf(ts[2].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waits := map[int64]bool{}
+	for _, d := range deps {
+		if d.TaskID == ts[2].ID && d.DepKind == model.DepKindTask {
+			waits[d.DepID] = true
+		}
+	}
+	if !waits[ts[0].ID] || !waits[ts[1].ID] {
+		t.Fatalf("the deploy task should wait for both tasks, got %+v", deps)
+	}
+}
+
+func TestASingleTaskProjectIsDoneWhenItsTaskIs(t *testing.T) {
+	s, _ := newStore(t)
+	draft := addTask(t, s, model.CreateTaskRequest{Prompt: "answer a question"})
+	res := placeDraft(t, s, draft, []model.SuggestedTask{independent("a", "Question")}, nil)
+	ts := projectTasks(t, s, res.Projects[0].ID)
+	if len(ts) != 1 {
+		t.Fatalf("want one task, got %+v", ts)
+	}
+	if p, err := s.GetProject(res.Projects[0].ID); err != nil || p.Status != model.ProjectStatusActive {
+		t.Fatalf("before: %+v, %v; want active", p, err)
+	}
+	setStatus(t, s, ts[0].ID, model.TaskStatusDone)
+	if p, err := s.GetProject(res.Projects[0].ID); err != nil || p.Status != model.ProjectStatusDone {
+		t.Fatalf("after: %+v, %v; want done", p, err)
 	}
 }
 
