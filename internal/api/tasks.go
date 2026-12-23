@@ -2,11 +2,12 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
+	"claudio/internal/lifecycle"
 	"claudio/internal/model"
 	"claudio/internal/store"
 )
@@ -172,15 +173,35 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// updateTask serves PATCH /api/tasks/{id}: title and prompt, and only while the task is
+// holdable (a started task's prompt was already handed to its agent). A body with status is
+// the legacy way to change status: it maps to a trigger inside Store.UpdateTask until the
+// cutover removes it; its refusals are 409, and needs_review has no trigger.
 func (s *Server) updateTask(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		writeErr(w, 400, "bad id")
+	id, ok := taskID(w, r)
+	if !ok {
 		return
 	}
 	var req model.UpdateTaskRequest
 	if !readJSON(w, r, &req) {
 		return
+	}
+	cur, err := s.Store.GetTask(id)
+	if err != nil {
+		s.writeFireError(w, id, "", err)
+		return
+	}
+	if !cur.Holdable && ((req.Title != nil && strings.TrimSpace(*req.Title) != cur.Title) ||
+		(req.Prompt != nil && strings.TrimSpace(*req.Prompt) != cur.Prompt)) {
+		writeJSON(w, 409, conflictBody(fmt.Sprintf("cannot edit a %s task", words(cur.Status)), cur))
+		return
+	}
+	if req.Status != nil {
+		logLegacy(r, "PATCH status")
+		if *req.Status == model.TaskStatusNeedsReview { // no trigger leads there from the app
+			writeJSON(w, 409, conflictBody("cannot set status needs review by hand", cur))
+			return
+		}
 	}
 	task, err := s.Store.UpdateTask(id, req)
 	switch {
@@ -188,8 +209,13 @@ func (s *Server) updateTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, err.Error())
 	case errors.Is(err, store.ErrInvalidTask):
 		writeErr(w, 422, err.Error())
-	case transitionErrCode(err) != 0:
-		writeErr(w, transitionErrCode(err), err.Error())
+	case errors.Is(err, store.ErrTransitionRefused), errors.Is(err, store.ErrConflict):
+		now, gerr := s.Store.GetTask(id)
+		if gerr != nil {
+			writeErr(w, 500, gerr.Error())
+			return
+		}
+		writeJSON(w, 409, conflictBody(fmt.Sprintf("cannot change the status of a %s task", words(now.Status)), now))
 	case err != nil:
 		writeErr(w, 500, err.Error())
 	default:
@@ -310,151 +336,170 @@ func (s *Server) applySuggestions(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) claimTask(w http.ResponseWriter, r *http.Request) {
+// taskID reads {id}, writing the 400 itself.
+func taskID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		writeErr(w, 400, "bad id")
+		return 0, false
+	}
+	return id, true
+}
+
+// claimTask serves POST /api/tasks/{id}/claim: the legacy wrapper of the claim trigger. A
+// refused claim answers 409 with the task itself, as the runner reads it.
+func (s *Server) claimTask(w http.ResponseWriter, r *http.Request) {
+	logLegacy(r, "/claim")
+	id, ok := taskID(w, r)
+	if !ok {
 		return
 	}
 	var req model.ClaimRequest
 	if !readJSON(w, r, &req) {
 		return
 	}
-	task, err := s.Store.ClaimTask(id, req)
-	switch {
-	case errors.Is(err, store.ErrAlreadyClaimed):
-		writeJSON(w, 409, task)
-	case errors.Is(err, store.ErrNotFound):
-		writeErr(w, 404, err.Error())
-	case transitionErrCode(err) != 0:
-		writeErr(w, transitionErrCode(err), err.Error())
-	case err != nil:
-		writeErr(w, 500, err.Error())
-	default:
-		s.Hub.Publish(model.Event{Type: "task.updated", Task: &task})
-		writeJSON(w, 200, task)
+	task, err := s.fireTask(id, lifecycle.Claim, store.FireOpts{Actor: lifecycle.ActorRunner,
+		Args: lifecycle.Args{Claim: lifecycle.ClaimArgs(req)}})
+	if errors.Is(err, store.ErrTransitionRefused) || errors.Is(err, store.ErrConflict) {
+		cur, gerr := s.Store.GetTask(id)
+		if gerr != nil {
+			writeErr(w, 500, gerr.Error())
+			return
+		}
+		writeJSON(w, 409, cur)
+		return
 	}
+	if err != nil {
+		s.writeFireError(w, id, lifecycle.Claim, err)
+		return
+	}
+	writeJSON(w, 200, task)
 }
 
+// completeTask serves POST /api/tasks/{id}/complete: the legacy wrapper of complete (from
+// running) and retry_merge (from needs_review). A task in any other status answers 409.
 func (s *Server) completeTask(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		writeErr(w, 400, "bad id")
+	logLegacy(r, "/complete")
+	id, ok := taskID(w, r)
+	if !ok {
 		return
 	}
 	var req model.CompleteRequest
-	if r.ContentLength > 0 {
-		if !readJSON(w, r, &req) {
-			return
-		}
+	if r.ContentLength > 0 && !readJSON(w, r, &req) {
+		return
 	}
-	before, err := s.Store.GetTask(id)
-	var task model.Task
-	if err == nil {
-		task, err = s.Store.CompleteTask(id, req.Summary)
+	cur, err := s.Store.GetTask(id)
+	if err != nil {
+		s.writeFireError(w, id, lifecycle.Complete, err)
+		return
 	}
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		writeErr(w, 404, err.Error())
-	case transitionErrCode(err) != 0:
-		writeErr(w, transitionErrCode(err), err.Error())
-	case err != nil:
-		writeErr(w, 500, err.Error())
-	default:
-		s.Hub.Publish(model.Event{Type: "task.updated", Task: &task})
-		s.notifyTask(before, task)
-		writeJSON(w, 200, task)
+	trigger := lifecycle.Complete
+	if cur.Status == model.TaskStatusNeedsReview {
+		trigger = lifecycle.RetryMerge
 	}
+	task, err := s.fireTask(id, trigger, store.FireOpts{Actor: lifecycle.ActorAgent,
+		Args: lifecycle.Args{Summary: strings.TrimSpace(req.Summary)}})
+	if err != nil {
+		s.writeFireError(w, id, trigger, err)
+		return
+	}
+	writeJSON(w, 200, task)
 }
 
+// mergedTrigger picks the trigger a legacy POST /merged stands for from the task's status.
+func mergedTrigger(ok bool, status string) (lifecycle.Trigger, bool) {
+	if ok {
+		return lifecycle.Merged, true
+	}
+	switch status {
+	case model.TaskStatusCompleting:
+		return lifecycle.MergeFailed, true
+	case model.TaskStatusRunning:
+		return lifecycle.SessionLost, true
+	case model.TaskStatusQueued:
+		return lifecycle.LaunchFailed, true
+	}
+	return "", false
+}
+
+// markMerged serves POST /api/tasks/{id}/merged: the legacy wrapper of merged, merge_failed,
+// session_lost and launch_failed, picked from the task's status.
 func (s *Server) markMerged(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		writeErr(w, 400, "bad id")
+	logLegacy(r, "/merged")
+	id, ok := taskID(w, r)
+	if !ok {
 		return
 	}
 	var req model.MergedRequest
 	if !readJSON(w, r, &req) {
 		return
 	}
-	before, err := s.Store.GetTask(id)
-	var task model.Task
-	if err == nil {
-		task, err = s.Store.MarkMerged(id, req)
+	cur, err := s.Store.GetTask(id)
+	if err != nil {
+		s.writeFireError(w, id, lifecycle.Merged, err)
+		return
 	}
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		writeErr(w, 404, err.Error())
-	case transitionErrCode(err) != 0:
-		writeErr(w, transitionErrCode(err), err.Error())
-	case err != nil:
-		writeErr(w, 500, err.Error())
-	default:
-		s.Hub.Publish(model.Event{Type: "task.updated", Task: &task})
-		s.notifyTask(before, task)
-		writeJSON(w, 200, task)
+	trigger, ok := mergedTrigger(req.OK, cur.Status)
+	if !ok {
+		writeJSON(w, 409, conflictBody(fmt.Sprintf("cannot report a failed merge of a %s task", words(cur.Status)), cur))
+		return
 	}
+	task, err := s.fireTask(id, trigger, store.FireOpts{Actor: lifecycle.ActorRunner, Args: lifecycle.Args{Error: req.Error}})
+	if err != nil {
+		s.writeFireError(w, id, trigger, err)
+		return
+	}
+	writeJSON(w, 200, task)
 }
 
-// holdTask serves POST /api/tasks/{id}/hold: the app holds a draft or queued task while the
-// user edits it, and calls it again as a heartbeat to refresh the lease. The optional body is
-// a model.HoldRequest. 409 when the task has started.
+// holdTask serves POST /api/tasks/{id}/hold: the legacy wrapper of hold (a second call is the
+// heartbeat that refreshes the lease). The optional body is a model.HoldRequest.
 func (s *Server) holdTask(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		writeErr(w, 400, "bad id")
+	logLegacy(r, "/hold")
+	id, ok := taskID(w, r)
+	if !ok {
 		return
 	}
 	var req model.HoldRequest
-	if r.ContentLength > 0 {
-		if !readJSON(w, r, &req) {
-			return
-		}
-	}
-	if req.LeaseSeconds < 0 {
-		writeErr(w, 400, "bad lease_seconds")
+	if r.ContentLength > 0 && !readJSON(w, r, &req) {
 		return
 	}
-	lease := min(time.Duration(req.LeaseSeconds)*time.Second, model.MaxHoldLease)
-	task, err := s.Store.HoldTask(id, lease)
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		writeErr(w, 404, err.Error())
-	case errors.Is(err, store.ErrTaskStarted):
-		writeErr(w, 409, err.Error())
-	case transitionErrCode(err) != 0:
-		writeErr(w, transitionErrCode(err), err.Error())
-	case err != nil:
-		writeErr(w, 500, err.Error())
-	default:
-		s.Hub.Publish(model.Event{Type: "task.updated", Task: &task}) // hold_until moved, at least
-		writeJSON(w, 200, task)
+	args, err := transitionArgs(lifecycle.Hold, model.TransitionRequest{LeaseSeconds: req.LeaseSeconds})
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
 	}
+	task, err := s.fireTask(id, lifecycle.Hold, store.FireOpts{Actor: lifecycle.ActorUser, Args: args})
+	if err != nil {
+		s.writeFireError(w, id, lifecycle.Hold, err)
+		return
+	}
+	writeJSON(w, 200, task)
 }
 
-// releaseTask serves POST /api/tasks/{id}/release: the hold ends and the task goes back to
-// its prev_status. A task that is not on hold is returned unchanged.
+// releaseTask serves POST /api/tasks/{id}/release: the legacy wrapper of release. A task that
+// is not on hold is returned unchanged with 200, as before; the new route answers 409.
 func (s *Server) releaseTask(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil {
-		writeErr(w, 400, "bad id")
+	logLegacy(r, "/release")
+	id, ok := taskID(w, r)
+	if !ok {
 		return
 	}
-	before, _ := s.Store.GetTask(id)
-	task, err := s.Store.ReleaseTask(id)
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		writeErr(w, 404, err.Error())
-	case transitionErrCode(err) != 0:
-		writeErr(w, transitionErrCode(err), err.Error())
-	case err != nil:
-		writeErr(w, 500, err.Error())
-	default:
-		if before.Status == model.TaskStatusOnHold {
-			s.Hub.Publish(model.Event{Type: "task.updated", Task: &task})
-		}
-		writeJSON(w, 200, task)
+	cur, err := s.Store.GetTask(id)
+	if err != nil {
+		s.writeFireError(w, id, lifecycle.Release, err)
+		return
 	}
+	if cur.Status != model.TaskStatusOnHold {
+		writeJSON(w, 200, cur)
+		return
+	}
+	task, err := s.fireTask(id, lifecycle.Release, store.FireOpts{Actor: lifecycle.ActorUser})
+	if err != nil {
+		s.writeFireError(w, id, lifecycle.Release, err)
+		return
+	}
+	writeJSON(w, 200, task)
 }
 
 // transitionErrCode is the status for an error store.fire returned: 409 for a refused or

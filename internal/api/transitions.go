@@ -1,0 +1,126 @@
+package api
+
+import (
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"claudio/internal/lifecycle"
+	"claudio/internal/model"
+	"claudio/internal/store"
+)
+
+// words turns a trigger or status name into prose: underscores become spaces.
+func words(s string) string { return strings.ReplaceAll(s, "_", " ") }
+
+// errMissingArgs is a transition request that lacks what its trigger needs (422).
+var errMissingArgs = errors.New("missing arguments")
+
+// transitionArgs builds the arguments a trigger takes from the request body.
+func transitionArgs(t lifecycle.Trigger, req model.TransitionRequest) (lifecycle.Args, error) {
+	if req.LeaseSeconds < 0 {
+		return lifecycle.Args{}, errors.New("bad lease_seconds")
+	}
+	a := lifecycle.Args{
+		Lease:   min(time.Duration(req.LeaseSeconds)*time.Second, model.MaxHoldLease),
+		Summary: req.Summary,
+		Error:   req.Error,
+	}
+	if t == lifecycle.Claim {
+		if req.RunnerMachine == "" || req.TmuxSession == "" {
+			return a, fmt.Errorf("%w: claim needs runner_machine and tmux_session", errMissingArgs)
+		}
+		a.Claim = lifecycle.ClaimArgs{RunnerMachine: req.RunnerMachine, WorktreePath: req.WorktreePath,
+			Branch: req.Branch, TmuxSession: req.TmuxSession}
+	}
+	return a, nil
+}
+
+// transition serves POST /api/tasks/{id}/transitions/{trigger}: the one way to change a
+// task's status. The lifecycle table decides; this only maps the request and the errors.
+func (s *Server) transition(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, 400, "bad id")
+		return
+	}
+	trigger := lifecycle.Trigger(r.PathValue("trigger"))
+	var req model.TransitionRequest
+	if r.ContentLength > 0 && !readJSON(w, r, &req) {
+		return
+	}
+	if req.Actor == "" {
+		req.Actor = "user"
+	}
+	if !slices.Contains(model.TransitionActors, req.Actor) {
+		writeErr(w, 400, "bad actor "+strconv.Quote(req.Actor))
+		return
+	}
+	args, err := transitionArgs(trigger, req)
+	switch {
+	case errors.Is(err, errMissingArgs):
+		writeErr(w, 422, err.Error())
+		return
+	case err != nil:
+		writeErr(w, 400, err.Error())
+		return
+	}
+	task, err := s.fireTask(id, trigger, store.FireOpts{Actor: req.Actor, Args: args})
+	if err != nil {
+		s.writeFireError(w, id, trigger, err)
+		return
+	}
+	writeJSON(w, 200, task)
+}
+
+// fireTask fires one trigger and, when it went through, tells the app (task.updated, for
+// every trigger, the hold lease refresh included) and sends the push it calls for.
+func (s *Server) fireTask(id int64, t lifecycle.Trigger, o store.FireOpts) (model.Task, error) {
+	task, err := s.Store.Fire(id, t, o)
+	if err != nil {
+		return task, err
+	}
+	s.Hub.Publish(model.Event{Type: "task.updated", Task: &task})
+	s.notifyTrigger(t, task)
+	return task, nil
+}
+
+// writeFireError maps a Fire error to its response: 400 unknown trigger, 404 no such task, 409
+// refused or lost a race (with the permitted triggers and the task as it is now), else 500.
+func (s *Server) writeFireError(w http.ResponseWriter, id int64, t lifecycle.Trigger, err error) {
+	switch {
+	case errors.Is(err, store.ErrUnknownTrigger):
+		writeErr(w, 400, "unknown trigger "+strconv.Quote(string(t)))
+	case errors.Is(err, store.ErrNotFound):
+		writeErr(w, 404, err.Error())
+	case errors.Is(err, store.ErrTransitionRefused), errors.Is(err, store.ErrConflict):
+		cur, gerr := s.Store.GetTask(id)
+		if gerr != nil {
+			writeErr(w, 500, gerr.Error())
+			return
+		}
+		writeJSON(w, 409, conflictBody(fmt.Sprintf("cannot %s a %s task", words(string(t)), words(cur.Status)), cur))
+	default:
+		writeErr(w, 500, err.Error())
+	}
+}
+
+// conflictBody is the 409 body for a task in its current state.
+func conflictBody(msg string, cur model.Task) model.TransitionConflict {
+	permitted := make([]string, len(cur.Actions))
+	for i, a := range cur.Actions {
+		permitted[i] = a.Trigger
+	}
+	return model.TransitionConflict{Error: msg, Status: cur.Status, Permitted: permitted, Task: &cur}
+}
+
+// logLegacy notes a call to a legacy route so the cutover can see whether anything still
+// uses it. The routes are deleted once a day goes by without a line.
+func logLegacy(r *http.Request, route string) {
+	log.Printf("legacy route %s used by %s", route, r.RemoteAddr)
+}

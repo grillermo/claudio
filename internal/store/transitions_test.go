@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -174,5 +175,17 @@ func TestOpenAddsTaskTransitionsToAnExistingDatabase(t *testing.T) {
 	got, err := s.ListTransitions(5)
 	if err != nil || len(got) != 1 || got[0].Trigger != "approve" || got[0].FromStatus != "draft" || got[0].ToStatus != "queued" {
 		t.Fatalf("%+v, %v", got, err)
+	}
+}
+
+func TestListTransitionsWithoutHistoryIsEmptyNotNil(t *testing.T) {
+	s, _ := newStore(t)
+	task := taskIn(t, s, "draft", "")
+	got, err := s.ListTransitions(task.ID)
+	if err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("%v %v", got, err)
+	}
+	if _, err := s.ListTransitions(999); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown task: %v", err)
 	}
 }

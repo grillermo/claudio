@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -36,7 +37,7 @@ func TestCLIDoneAndAdd(t *testing.T) {
 	if err := run(srv.URL, srv.Client(), []string{"done", "--summary", "merged ok"}, "7"); err != nil {
 		t.Fatal(err)
 	}
-	if gotPath != "/api/tasks/7/complete" || gotBody["summary"] != "merged ok" {
+	if gotPath != "/api/tasks/7/transitions/complete" || gotBody["summary"] != "merged ok" || gotBody["actor"] != "agent" {
 		t.Fatalf("unexpected done request: %s %+v", gotPath, gotBody)
 	}
 }
@@ -55,7 +56,7 @@ func TestCLIDoneExplicitIDOverridesEnv(t *testing.T) {
 	if err := run(srv.URL, srv.Client(), []string{"done", "--summary", "done explicitly", "42"}, "7"); err != nil {
 		t.Fatal(err)
 	}
-	if gotPath != "/api/tasks/42/complete" || gotBody["summary"] != "done explicitly" {
+	if gotPath != "/api/tasks/42/transitions/complete" || gotBody["summary"] != "done explicitly" || gotBody["actor"] != "agent" {
 		t.Fatalf("expected explicit task id 42 to override env 7: got %s %+v", gotPath, gotBody)
 	}
 }
@@ -221,5 +222,27 @@ func TestCLIReviewErrors(t *testing.T) {
 	}
 	if len(*got) != 1 {
 		t.Errorf("only the last case may reach the server, got %d requests", len(*got))
+	}
+}
+
+func TestDoneFallsBackToRetryMergeFromNeedsReview(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/complete") {
+			w.WriteHeader(409)
+			_, _ = w.Write([]byte(`{"error":"cannot complete a needs review task","status":"needs_review","permitted":["retry_merge","resolve"]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"id":9,"title":"t","status":"completing"}`))
+	}))
+	defer srv.Close()
+	if err := run(srv.URL, srv.Client(), []string{"done", "9"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"/api/tasks/9/transitions/complete", "/api/tasks/9/transitions/retry_merge"}
+	if !slices.Equal(paths, want) {
+		t.Fatalf("paths %v, want %v", paths, want)
 	}
 }

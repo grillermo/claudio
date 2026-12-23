@@ -4,35 +4,32 @@ import (
 	"context"
 	"time"
 
+	"claudio/internal/lifecycle"
 	"claudio/internal/model"
 )
 
-// taskEvent names the push a task's change from before to after calls for, or "" for none.
-// Only deploys and errors reach the phone: a merged deploy task (its project is live), a task
-// that needs review and a failed merge. Merging an ordinary task is not pushed. Completing a
-// task is followed within seconds by its merge, so it is never news either.
-func taskEvent(before, after model.Task) string {
-	if before.Status == after.Status {
-		return ""
-	}
-	switch after.Status {
-	case model.TaskStatusNeedsReview:
-		if before.Status == model.TaskStatusCompleting {
-			return model.TaskEventMergeFailed
-		}
+// triggerEvent names the push a fired trigger calls for, or "" for none. Only deploys and
+// errors reach the phone: a merged deploy task (its project is live), a task that needs
+// review and a failed merge. Merging an ordinary task is not pushed, completing one is
+// followed within seconds by its merge, and a user's own resolve is never news to them.
+func triggerEvent(t lifecycle.Trigger, task model.Task) string {
+	switch t {
+	case lifecycle.MergeFailed:
+		return model.TaskEventMergeFailed
+	case lifecycle.SessionLost, lifecycle.LaunchFailed:
 		return model.TaskEventNeedsReview
-	case model.TaskStatusDone:
-		if after.Kind == model.TaskKindDeploy {
+	case lifecycle.Merged:
+		if task.Kind == model.TaskKindDeploy {
 			return model.TaskEventProjectDone
 		}
 	}
 	return ""
 }
 
-// notifyTask sends the push for a task's change, if it calls for one, without holding up the
+// notifyTrigger sends the push the trigger calls for, if any, without holding up the
 // response, as ask does for new questions.
-func (s *Server) notifyTask(before, after model.Task) {
-	event := taskEvent(before, after)
+func (s *Server) notifyTrigger(t lifecycle.Trigger, after model.Task) {
+	event := triggerEvent(t, after)
 	if s.Notifier == nil || event == "" {
 		return
 	}

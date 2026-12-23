@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -55,8 +56,8 @@ func run(baseURL string, client *http.Client, args []string, envTaskID string) e
 		if err != nil || id <= 0 {
 			return fmt.Errorf("claudio done: pass a task id or set CLAUDIO_TASK_ID")
 		}
-		var out model.Task
-		if err := postJSON(client, fmt.Sprintf("%s/api/tasks/%d/complete", baseURL, id), model.CompleteRequest{Summary: *summary}, &out); err != nil {
+		out, err := fireTransition(client, baseURL, id, "complete", model.TransitionRequest{Actor: "agent", Summary: *summary})
+		if err != nil {
 			return err
 		}
 		fmt.Printf("task #%d (%s) -> %s\n", out.ID, out.Title, out.Status)
@@ -85,6 +86,32 @@ func run(baseURL string, client *http.Client, args []string, envTaskID string) e
 	default:
 		return fmt.Errorf("unknown subcommand %q", args[0])
 	}
+}
+
+// fireTransition POSTs a trigger to the task. A 409 that permits retry_merge (the task is in
+// needs_review) is retried once as retry_merge, so an agent's complete still re-queues a failed
+// merge; any other refusal comes back as the server's message.
+func fireTransition(c *http.Client, baseURL string, id int64, trigger string, req model.TransitionRequest) (model.Task, error) {
+	var out model.Task
+	url := fmt.Sprintf("%s/api/tasks/%d/transitions/%s", baseURL, id, trigger)
+	err := postJSON(c, url, req, &out)
+	if err == nil {
+		return out, nil
+	}
+	const marker = "HTTP 409: "
+	if trigger == "complete" && strings.Contains(err.Error(), marker) {
+		raw := err.Error()[strings.Index(err.Error(), marker)+len(marker):]
+		var conflict model.TransitionConflict
+		if json.Unmarshal([]byte(raw), &conflict) == nil {
+			if slices.Contains(conflict.Permitted, "retry_merge") {
+				return fireTransition(c, baseURL, id, "retry_merge", req)
+			}
+			if conflict.Error != "" {
+				return out, fmt.Errorf("claudio: %s", conflict.Error)
+			}
+		}
+	}
+	return out, err
 }
 
 func postJSON(c *http.Client, url string, body, out any) error {

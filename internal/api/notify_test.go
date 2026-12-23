@@ -10,44 +10,33 @@ import (
 	"time"
 
 	"claudio/internal/hub"
+	"claudio/internal/lifecycle"
 	"claudio/internal/model"
 	"claudio/internal/store"
 )
 
-func TestTaskEvent(t *testing.T) {
-	task := func(status, kind string) model.Task { return model.Task{Status: status, Kind: kind} }
-	const (
-		queued     = model.TaskStatusQueued
-		running    = model.TaskStatusRunning
-		completing = model.TaskStatusCompleting
-		review     = model.TaskStatusNeedsReview
-		done       = model.TaskStatusDone
-		plain      = model.TaskKindTask
-		plan       = model.TaskKindPlan
-		execute    = model.TaskKindExecute
-		deploy     = model.TaskKindDeploy
-	)
+func TestTriggerEvent(t *testing.T) {
+	deploy := model.Task{Kind: model.TaskKindDeploy}
+	plain := model.Task{Kind: model.TaskKindTask}
 	cases := []struct {
-		name          string
-		before, after model.Task
-		want          string
+		name    string
+		trigger lifecycle.Trigger
+		task    model.Task
+		want    string
 	}{
-		{"could not start", task(queued, plain), task(review, plain), model.TaskEventNeedsReview},
-		{"session gone or idle", task(running, plain), task(review, plain), model.TaskEventNeedsReview},
-		{"merge failed", task(completing, plain), task(review, plain), model.TaskEventMergeFailed},
-		{"deploy merged", task(completing, deploy), task(done, deploy), model.TaskEventProjectDone},
-		{"task merged", task(completing, plain), task(done, plain), ""},
-		{"plan merged", task(completing, plan), task(done, plan), ""},
-		{"execute merged", task(completing, execute), task(done, execute), ""},
-		{"completed", task(running, plain), task(completing, plain), ""},
-		{"completed after review", task(review, deploy), task(completing, deploy), ""},
-		{"already in review", task(review, plain), task(review, plain), ""},
-		{"already done", task(done, deploy), task(done, deploy), ""},
-		{"already done task", task(done, plain), task(done, plain), ""},
+		{"merge failed", lifecycle.MergeFailed, plain, model.TaskEventMergeFailed},
+		{"session lost", lifecycle.SessionLost, plain, model.TaskEventNeedsReview},
+		{"launch failed", lifecycle.LaunchFailed, plain, model.TaskEventNeedsReview},
+		{"deploy merged", lifecycle.Merged, deploy, model.TaskEventProjectDone},
+		{"plain merged", lifecycle.Merged, plain, ""},
+		{"deploy resolved by the user", lifecycle.Resolve, deploy, ""},
+		{"complete", lifecycle.Complete, plain, ""},
+		{"hold refresh", lifecycle.Hold, plain, ""},
+		{"cancel", lifecycle.Cancel, plain, ""},
 	}
 	for _, c := range cases {
-		if got := taskEvent(c.before, c.after); got != c.want {
-			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		if got := triggerEvent(c.trigger, c.task); got != c.want {
+			t.Errorf("%s: triggerEvent = %q, want %q", c.name, got, c.want)
 		}
 	}
 }
