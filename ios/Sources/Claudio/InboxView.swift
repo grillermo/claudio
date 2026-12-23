@@ -45,7 +45,8 @@ struct InboxView: View {
                             onShowInGraph: showInGraph,
                             onReviewClosed: { openPath = InboxRoute.path(openPath, closingReview: $0) }
                         )
-                            .navigationTitle("Inbox")
+                            // No title: the tab bar already names this tab.
+                            .navigationBarTitleDisplayMode(.inline)
                             .toolbar { statusToolbar }
                     }
                 }
@@ -57,7 +58,8 @@ struct InboxView: View {
                             onShowInGraph: showInGraph,
                             onReviewClosed: { completedPath = CompletedRoute.path(completedPath, closingReview: $0) }
                         )
-                            .navigationTitle("Completed")
+                            // No title: the tab bar already names this tab.
+                            .navigationBarTitleDisplayMode(.inline)
                             .toolbar { statusToolbar }
                     }
                 }
