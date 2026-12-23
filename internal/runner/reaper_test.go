@@ -237,3 +237,52 @@ func TestStepKillsSessionOfDeletedTask(t *testing.T) {
 		t.Fatalf("want the kill consumed, got %+v, %v", k, err)
 	}
 }
+
+func TestReapFiresSessionLostWithoutReListing(t *testing.T) {
+	task := model.Task{ID: 5, Title: "gone", TmuxSession: "claude-gone", Status: "running"}
+	srv := newStubServer(t, nil, []model.Task{task})
+	r := &Runner{
+		Client:  NewClient(srv.URL, srv.Client()),
+		Machine: "pc",
+		TmuxBin: fakeActivityTmux(t, map[string]string{}), // every session is gone
+		active:  map[int64]string{5: "claude-gone"},
+	}
+	if err := r.Reap(context.Background()); err != nil {
+		t.Fatalf("Reap: %v", err)
+	}
+	var lists, lost int
+	for _, q := range srv.requests() {
+		switch {
+		case q.Method == "GET" && q.Path == "/api/tasks":
+			lists++
+		case q.Path == "/api/tasks/5/transitions/session_lost":
+			lost++
+			if q.Body.Actor != "reaper" || !strings.Contains(q.Body.Error, "ended without calling complete_task") {
+				t.Fatalf("want actor reaper and the reason, got %+v", q.Body)
+			}
+		}
+	}
+	if lists != 1 || lost != 1 {
+		t.Fatalf("want one list (no re-read before flagging) and one session_lost, got %d and %d: %+v", lists, lost, srv.requests())
+	}
+	if r.ActiveSlots() != 0 {
+		t.Fatalf("want the slot freed, got %d", r.ActiveSlots())
+	}
+}
+
+func TestReapTreatsAConflictAsAlreadyMoved(t *testing.T) {
+	task := model.Task{ID: 5, Title: "gone", TmuxSession: "claude-gone", Status: "running"}
+	srv := newStubServer(t, map[string]int{"/api/tasks/5/transitions/session_lost": 409}, []model.Task{task})
+	r := &Runner{
+		Client:  NewClient(srv.URL, srv.Client()),
+		Machine: "pc",
+		TmuxBin: fakeActivityTmux(t, map[string]string{}),
+		active:  map[int64]string{5: "claude-gone"},
+	}
+	if err := r.Reap(context.Background()); err != nil {
+		t.Fatalf("a 409 is not a reaper failure; Reap returned %v", err)
+	}
+	if r.ActiveSlots() != 0 {
+		t.Fatalf("want the slot freed on a conflict, got %d", r.ActiveSlots())
+	}
+}

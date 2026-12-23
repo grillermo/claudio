@@ -147,10 +147,12 @@ func (r *Runner) Reconcile(ctx context.Context) error {
 			continue
 		}
 		log.Printf("reconcile: task #%d (%s) tmux session %q missing -> needs_review", t.ID, t.Title, t.TmuxSession)
-		_, _ = r.Client.MarkMerged(ctx, t.ID, model.MergedRequest{
-			OK:    false,
+		if _, err := r.fireOrMoved(ctx, t.ID, triggerSessionLost, model.TransitionRequest{
+			Actor: actorRunner,
 			Error: fmt.Sprintf("tmux session %q not found on runner startup", t.TmuxSession),
-		})
+		}); err != nil {
+			log.Printf("reconcile: task #%d: %v", t.ID, err)
+		}
 	}
 	return nil
 }

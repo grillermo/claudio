@@ -469,3 +469,26 @@ func TestHandleMergeIgnoresAConflict(t *testing.T) {
 		t.Fatalf("want the slot freed, got %d", r.ActiveSlots())
 	}
 }
+
+func TestReconcileFiresSessionLostForAMissingSession(t *testing.T) {
+	task := model.Task{ID: 8, Title: "orphan", TmuxSession: "claude-orphan", Status: "running"}
+	srv := newStubServer(t, nil, []model.Task{task})
+	fakeTmux := filepath.Join(t.TempDir(), "tmux")
+	if err := os.WriteFile(fakeTmux, []byte("#!/bin/sh\nexit 1\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	r := &Runner{Client: NewClient(srv.URL, srv.Client()), Machine: "pc", TmuxBin: fakeTmux}
+	if err := r.Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var got *fired
+	for _, q := range srv.requests() {
+		if q.Path == "/api/tasks/8/transitions/session_lost" {
+			q := q
+			got = &q
+		}
+	}
+	if got == nil || got.Body.Actor != "runner" || !strings.Contains(got.Body.Error, "not found on runner startup") {
+		t.Fatalf("want session_lost by the runner with the startup reason, got %+v", srv.requests())
+	}
+}
