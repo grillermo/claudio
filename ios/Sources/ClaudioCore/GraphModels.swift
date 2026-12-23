@@ -8,6 +8,22 @@ public enum TaskKind: String, Codable, CaseIterable, Hashable, Sendable {
     case deploy  // the project's final task: integrate, deploy, notify
 }
 
+/// One button the server permits on a task (`actions` on every task JSON). The app draws it and
+/// fires `trigger` through APIRoutes.transition; it never decides which actions exist.
+public struct TaskAction: Codable, Hashable, Sendable, Identifiable {
+    public var trigger: String
+    /// "default" or "destructive".
+    public var style: String
+
+    public var id: String { trigger }
+    public var isDestructive: Bool { style == "destructive" }
+
+    public init(trigger: String, style: String = "default") {
+        self.trigger = trigger
+        self.style = style
+    }
+}
+
 /// Mirrors claudio-server's task and dependency graph JSON (internal/model/model.go).
 /// Keys are snake_case on the wire.
 public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
@@ -42,10 +58,15 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
     public var prevStatus: String?
     /// While on_hold: when the hold lapses by itself unless the app refreshes it.
     public var holdUntil: Date?
-    /// needs_approval: the server's verdict that the task won't run until the user approves it
-    /// (or its project). Absent from older servers and when false; read it through
-    /// TaskApproval.isNeeded, which falls back to the task's status.
-    public var needsApproval: Bool?
+    /// The server's verdict that the task won't run until the user approves it (or its project).
+    public var needsApproval: Bool
+    /// The status to show and group by (`display_status`): a held task shows the status its
+    /// release restores. Falls back to `status` only when the server sent none.
+    public var displayStatus: String
+    /// Whether title and prompt may be edited, and `hold` is permitted (`holdable`).
+    public var holdable: Bool
+    /// The buttons the server permits, in the order to draw them.
+    public var actions: [TaskAction]
 
     public init(
         id: Int64,
@@ -71,7 +92,10 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         completedAt: Date? = nil,
         prevStatus: String? = nil,
         holdUntil: Date? = nil,
-        needsApproval: Bool? = nil
+        needsApproval: Bool = false,
+        displayStatus: String? = nil,
+        holdable: Bool = false,
+        actions: [TaskAction] = []
     ) {
         self.id = id
         self.app = app
@@ -97,11 +121,53 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         self.prevStatus = prevStatus
         self.holdUntil = holdUntil
         self.needsApproval = needsApproval
+        self.displayStatus = displayStatus ?? status
+        self.holdable = holdable
+        self.actions = actions
     }
 
-    public var displayStatus: String {
-        if status == "running" && waitingForAnswer { return "waiting" }
-        return status
+    /// `displayStatus` plus the "waiting" pill for a running task that asked a question. Pills
+    /// and colours only; never use it to decide what the user may do.
+    public var badgeStatus: String {
+        displayStatus == "running" && waitingForAnswer ? "waiting" : displayStatus
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, app, projectId, projectTitle, kind, planPath, title, prompt, status
+        case waitingForAnswer, orchestratorNeeded, orchestratorError, runnerMachine, worktreePath
+        case branch, tmuxSession, summary, error, createdAt, startedAt, completedAt
+        case prevStatus, holdUntil, needsApproval, displayStatus, holdable, actions
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int64.self, forKey: .id)
+        app = try c.decode(String.self, forKey: .app)
+        projectId = try c.decodeIfPresent(Int64.self, forKey: .projectId)
+        projectTitle = try c.decodeIfPresent(String.self, forKey: .projectTitle)
+        kind = try c.decodeIfPresent(String.self, forKey: .kind)
+        planPath = try c.decodeIfPresent(String.self, forKey: .planPath)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        prompt = try c.decode(String.self, forKey: .prompt)
+        status = try c.decode(String.self, forKey: .status)
+        waitingForAnswer = try c.decodeIfPresent(Bool.self, forKey: .waitingForAnswer) ?? false
+        orchestratorNeeded = try c.decodeIfPresent(Bool.self, forKey: .orchestratorNeeded) ?? false
+        orchestratorError = try c.decodeIfPresent(String.self, forKey: .orchestratorError)
+        runnerMachine = try c.decodeIfPresent(String.self, forKey: .runnerMachine)
+        worktreePath = try c.decodeIfPresent(String.self, forKey: .worktreePath)
+        branch = try c.decodeIfPresent(String.self, forKey: .branch)
+        tmuxSession = try c.decodeIfPresent(String.self, forKey: .tmuxSession)
+        summary = try c.decodeIfPresent(String.self, forKey: .summary)
+        error = try c.decodeIfPresent(String.self, forKey: .error)
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        startedAt = try c.decodeIfPresent(Date.self, forKey: .startedAt)
+        completedAt = try c.decodeIfPresent(Date.self, forKey: .completedAt)
+        prevStatus = try c.decodeIfPresent(String.self, forKey: .prevStatus)
+        holdUntil = try c.decodeIfPresent(Date.self, forKey: .holdUntil)
+        needsApproval = try c.decodeIfPresent(Bool.self, forKey: .needsApproval) ?? false
+        displayStatus = try c.decodeIfPresent(String.self, forKey: .displayStatus) ?? status
+        holdable = try c.decodeIfPresent(Bool.self, forKey: .holdable) ?? false
+        actions = try c.decodeIfPresent([TaskAction].self, forKey: .actions) ?? []
     }
 
     /// The kind, with a missing or unknown value read as a plain task.

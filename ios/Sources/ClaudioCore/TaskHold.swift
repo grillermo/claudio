@@ -61,7 +61,6 @@ public enum TaskApproval {
     /// no orchestrator pass is waiting on counts: the server always reports those as needing
     /// approval, so the fallback never contradicts it.
     public static func isNeeded(_ task: ClaudioTask) -> Bool {
-        if task.needsApproval == true { return true }
-        return TaskHold.effectiveStatus(of: task) == "draft" && !task.orchestratorNeeded
+        task.needsApproval
     }
 }
