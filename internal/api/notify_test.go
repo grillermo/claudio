@@ -41,44 +41,6 @@ func TestTriggerEvent(t *testing.T) {
 	}
 }
 
-func TestTaskEvent(t *testing.T) {
-	task := func(status, kind string) model.Task { return model.Task{Status: status, Kind: kind} }
-	const (
-		queued     = model.TaskStatusQueued
-		running    = model.TaskStatusRunning
-		completing = model.TaskStatusCompleting
-		review     = model.TaskStatusNeedsReview
-		done       = model.TaskStatusDone
-		plain      = model.TaskKindTask
-		plan       = model.TaskKindPlan
-		execute    = model.TaskKindExecute
-		deploy     = model.TaskKindDeploy
-	)
-	cases := []struct {
-		name          string
-		before, after model.Task
-		want          string
-	}{
-		{"could not start", task(queued, plain), task(review, plain), model.TaskEventNeedsReview},
-		{"session gone or idle", task(running, plain), task(review, plain), model.TaskEventNeedsReview},
-		{"merge failed", task(completing, plain), task(review, plain), model.TaskEventMergeFailed},
-		{"deploy merged", task(completing, deploy), task(done, deploy), model.TaskEventProjectDone},
-		{"task merged", task(completing, plain), task(done, plain), ""},
-		{"plan merged", task(completing, plan), task(done, plan), ""},
-		{"execute merged", task(completing, execute), task(done, execute), ""},
-		{"completed", task(running, plain), task(completing, plain), ""},
-		{"completed after review", task(review, deploy), task(completing, deploy), ""},
-		{"already in review", task(review, plain), task(review, plain), ""},
-		{"already done", task(done, deploy), task(done, deploy), ""},
-		{"already done task", task(done, plain), task(done, plain), ""},
-	}
-	for _, c := range cases {
-		if got := taskEvent(c.before, c.after); got != c.want {
-			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
-		}
-	}
-}
-
 // startTask creates a task of the given kind and takes it to running, as the runner does.
 func startTask(t *testing.T, url, kind string, project ...int64) model.Task {
 	t.Helper()

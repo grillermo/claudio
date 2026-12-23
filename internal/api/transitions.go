@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"slices"
 	"strconv"
@@ -116,4 +117,10 @@ func conflictBody(msg string, cur model.Task) model.TransitionConflict {
 		permitted[i] = a.Trigger
 	}
 	return model.TransitionConflict{Error: msg, Status: cur.Status, Permitted: permitted, Task: &cur}
+}
+
+// logLegacy notes a call to a legacy route so the cutover can see whether anything still
+// uses it. The routes are deleted once a day goes by without a line.
+func logLegacy(r *http.Request, route string) {
+	log.Printf("legacy route %s used by %s", route, r.RemoteAddr)
 }
