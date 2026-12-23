@@ -84,8 +84,8 @@ var assetRef = regexp.MustCompile(`/r/assets/([A-Za-z0-9._-]+)`)
 func TestAssetsAreHashedTypedAndImmutable(t *testing.T) {
 	_, page := get(t, "/r/1")
 	refs := assetRef.FindAllStringSubmatch(page, -1)
-	if len(refs) != 9 { // app.css, review.css + anchor, drafts, doc, select, app, panel, main
-		t.Fatalf("review shell references %d assets, want 9: %v", len(refs), refs)
+	if len(refs) != 11 { // app.css, review.css + anchor, drafts, find, doc, select, app, panel, findbar, main
+		t.Fatalf("review shell references %d assets, want 11: %v", len(refs), refs)
 	}
 	hashed := regexp.MustCompile(`^[a-z]+\.[0-9a-f]{10}\.(js|css)$`)
 	for _, m := range refs {
@@ -189,13 +189,14 @@ func TestReactBundleIsEmbeddedAndServed(t *testing.T) {
 
 // Runs the page logic that needs no browser under node when it is installed; skipped otherwise:
 // jstest/anchor.test.js (anchors), jstest/drafts.test.js (what is kept in localStorage between
-// visits) and jstest/decide.test.js (the decision menu's actions).
+// visits), jstest/decide.test.js (the decision menu's actions) and jstest/find.test.js (the
+// find bar's matching).
 func TestPageJS(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")
 	}
-	out, err := exec.Command(node, "--test", "jstest/anchor.test.js", "jstest/drafts.test.js", "jstest/decide.test.js").CombinedOutput()
+	out, err := exec.Command(node, "--test", "jstest/anchor.test.js", "jstest/drafts.test.js", "jstest/decide.test.js", "jstest/find.test.js").CombinedOutput()
 	if err != nil {
 		t.Fatalf("node --test failed: %v\n%s", err, out)
 	}
@@ -287,4 +288,46 @@ func TestDecisionFooterIsAMenu(t *testing.T) {
 		}
 	}
 	expect("web/dist/app.js", bundle, "renderDecisionMenu", "Tap again to reject")
+}
+
+// Cmd+F opens web/findbar.js's bar. Its matches are CSS highlights over the existing text nodes,
+// never <mark>s or other DOM changes, so annotation anchoring (text offsets) is untouched.
+func TestFindBar(t *testing.T) {
+	read := func(name string) string {
+		b, err := webFS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	shell := read("web/review.html")
+	order := []string{"/r/assets/find.js\"", "/r/assets/doc.js\"", "/r/assets/panel.js\"", "/r/assets/findbar.js\"", "/r/assets/main.js\""}
+	last := -1
+	for _, ref := range order {
+		i := strings.Index(shell, ref)
+		if i < last {
+			t.Errorf("review.html must load %v in that order", order)
+		}
+		last = i
+	}
+	bar := read("web/findbar.js")
+	for _, want := range []string{"CSS.highlights.set('rv-find'", "CSS.highlights.set('rv-find-current'", "e.preventDefault()", "}, true);"} {
+		if !strings.Contains(bar, want) {
+			t.Errorf("findbar.js lacks %q", want)
+		}
+	}
+	for _, bad := range []string{"createElement('mark')", "splitText", "innerHTML", ".style."} {
+		if strings.Contains(bar, bad) {
+			t.Errorf("findbar.js must not change the document DOM or use inline style: %q", bad)
+		}
+	}
+	css := read("web/review.css")
+	for _, want := range []string{"::highlight(rv-find)", "::highlight(rv-find-current)", "#find {"} {
+		if !strings.Contains(css, want) {
+			t.Errorf("review.css lacks %q", want)
+		}
+	}
+	if !strings.Contains(read("web/doc.js"), "RV.find.refresh()") {
+		t.Error("RV.refresh does not re-run the search after a re-render")
+	}
 }
