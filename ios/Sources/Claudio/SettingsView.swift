@@ -29,6 +29,7 @@ struct SettingsView: View {
             #if canImport(UIKit)
             notificationsSection
             #endif
+            DevLogSection()
         }
         .navigationTitle("Settings")
         #if canImport(UIKit)
@@ -372,6 +373,33 @@ private struct AgentsSection: View {
             message = "Saved. The server now allows \(saved.effective) active agents; the next launch uses it."
         } catch {
             saveError = "Couldn't save: \(error.localizedDescription)"
+        }
+    }
+}
+
+/// Debug logging to claudio-runner's DevLog receiver (docs/devlog.md). Empty means off.
+private struct DevLogSection: View {
+    @AppStorage(DevLogEndpoint.settingKey) private var devLogURL = ""
+    @State private var endpoint: URL? = DevLog.endpoint
+
+    var body: some View {
+        Section {
+            TextField("DevLog URL", text: $devLogURL, prompt: Text("Off"))
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                .keyboardType(.URL)
+                #endif
+            LabeledContent("Sending to", value: endpoint?.absoluteString ?? "Off")
+        } header: {
+            Text("Debug Logging")
+        } footer: {
+            Text("A runner's DevLog receiver on the home network, e.g. <runner-host>:19480. Unauthenticated debugging only; leave empty to turn it off.")
+        }
+        .onChange(of: devLogURL) {
+            DevLog.reconfigure()
+            endpoint = DevLog.endpoint
+            DevLog.event("devlog.configured", ["endpoint": DevLog.endpoint?.absoluteString ?? "off"])
         }
     }
 }

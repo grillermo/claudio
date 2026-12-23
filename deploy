@@ -19,7 +19,7 @@
 #   ./deploy patch|minor|major
 #   ./deploy 1.1.0            # set an explicit version
 #   ./deploy --yes            # skip the confirmation prompt
-#   ./deploy --devlog         # instrumented build: DevLog -> scripts/devlog/server.py
+#   ./deploy --devlog         # instrumented build: DevLog -> claudio-runner on this Mac
 #
 # Release notes (shown on the install page):
 #
@@ -95,8 +95,9 @@ ITMS_URL     = "itms-services://?action=download-manifest&url=#{MANIFEST_URL}"
 # --- flags -----------------------------------------------------------------
 
 ASSUME_YES = !ARGV.delete("--yes").nil?
-# --devlog builds an instrumented release whose DevLog records go to
-# scripts/devlog/server.py on this machine (CLAUDIO_DEVLOG_URL overrides).
+# --devlog builds an instrumented release whose DevLog records go to the
+# claudio-runner on this machine (its -devlog-addr receiver, port 19480;
+# CLAUDIO_DEVLOG_URL overrides). See docs/devlog.md.
 DEVLOG = !ARGV.delete("--devlog").nil?
 
 # Repeatable "--flag value" / "--flag=value" options, pulled out of ARGV so the
@@ -129,8 +130,8 @@ NOTES   = take_option(ARGV, "--note", "--notes", "-n")
 
 # --- preflight ---------------------------------------------------------------
 
-if DEVLOG && !File.exist?(File.join(REPO_ROOT, "scripts/devlog/server.py"))
-  B.die("--devlog needs DevLog in the app and scripts/devlog/server.py; this app has neither yet")
+if DEVLOG && !File.exist?(File.join(REPO_ROOT, "ios/Sources/Claudio/DevLog.swift"))
+  B.die("--devlog needs ios/Sources/Claudio/DevLog.swift; this checkout has none")
 end
 
 puts "Publishing to #{Uploader.check!}" # dies now if no publish route works
