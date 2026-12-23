@@ -173,7 +173,7 @@ public enum InboxRoute: Hashable, Sendable {
     case question(Question)
     /// A task's details screen, opened from a running or draft row in the Next segment.
     case taskDetail(Int64)
-    /// A review, opened in the web view from a Next or Answered row or a push.
+    /// An open or revising review, opened in the web view from an Inbox row or a push.
     case review(Int64)
 
     /// The path that opens a question: through its task's screen when it has a task.
@@ -188,6 +188,17 @@ public enum InboxRoute: Hashable, Sendable {
 /// Where a tap or a push notification lands in the Completed tab's navigation stack.
 public enum CompletedRoute: Hashable, Sendable {
     case taskDetail(Int64)
+    /// An answered question, from the Answered questions section or a push.
+    case question(Question)
+    /// A decided or superseded review, from the Reviewed documents section or a push.
+    case review(Int64)
+
+    /// The Completed path after review `id` closes: drops the review when it is the top
+    /// screen, else returns the path unchanged (see InboxRoute.path(_:closingReview:)).
+    public static func path(_ path: [CompletedRoute], closingReview id: Int64) -> [CompletedRoute] {
+        guard path.last == .review(id) else { return path }
+        return Array(path.dropLast())
+    }
 }
 
 /// The app's bottom tab bar items, in the order they are shown. Settings is not a tab: it opens
@@ -210,32 +221,59 @@ public enum AppTab: Hashable, Sendable, CaseIterable {
         return (tapped, false)
     }
 
-    /// The tab a tapped push opens in: questions in the Inbox, task pushes in Completed.
-    public static func tab(for route: PushRoute) -> AppTab {
-        switch route {
-        case .question, .review: .inbox
-        case .taskDetail: .completed
-        }
+    /// The tab that lists a question: the Inbox while it is open, Completed once answered.
+    public static func tab(for question: Question) -> AppTab {
+        question.isOpen ? .inbox : .completed
+    }
+
+    /// The tab that lists a review: the Inbox while it is open or revising, Completed once
+    /// decided or superseded.
+    public static func tab(for review: Review) -> AppTab {
+        review.status == .open || review.status == .revising ? .inbox : .completed
+    }
+
+    /// The tab a tapped push opens in, given the question or review it names as the store has
+    /// it (nil when the store does not know it): open questions and reviews, and unknown ones,
+    /// in the Inbox; answered questions, decided reviews and task pushes in Completed.
+    public static func tab(for route: PushRoute, question: Question? = nil, review: Review? = nil) -> AppTab {
+        PushDestination.resolve(route, question: question, review: review).tab
     }
 }
 
-/// The Inbox screen's two soft tabs: what needs you next (tasks that need review, open
-/// questions grouped by task, running tasks, and draft tasks) and answered questions.
-public enum InboxSegment: String, CaseIterable, Hashable, Sendable, Identifiable {
-    case next
-    case answered
+/// Where a tapped push lands: a tab and the navigation path to set on that tab's stack.
+public enum PushDestination: Hashable, Sendable {
+    case inbox([InboxRoute])
+    case completed([CompletedRoute])
 
-    public var id: String { rawValue }
-
-    public var title: String {
+    public var tab: AppTab {
         switch self {
-        case .next: "Next"
-        case .answered: "Answered"
+        case .inbox: .inbox
+        case .completed: .completed
         }
     }
 
-    /// The segment that lists a question: Next while it is open, Answered otherwise.
-    public static func segment(for question: Question) -> InboxSegment {
-        question.isOpen ? .next : .answered
+    /// Resolves a push route against the question or review the store has for it (nil when
+    /// the store does not know it, even after a refresh).
+    ///
+    /// - A known open question opens in the Inbox, through its task's screen when it has one;
+    ///   an answered one opens on its own in Completed. An unknown question lands on the Inbox root.
+    /// - An open or revising review opens in the Inbox, a decided or superseded one in
+    ///   Completed. An unknown review opens in the Inbox anyway: the page loads by id.
+    /// - A task push opens the task's details in Completed.
+    public static func resolve(_ route: PushRoute, question: Question?, review: Review?) -> PushDestination {
+        switch route {
+        case .question(let id):
+            guard let question, question.id == id else { return .inbox([]) }
+            return AppTab.tab(for: question) == .inbox
+                ? .inbox(InboxRoute.path(to: question))
+                : .completed([.question(question)])
+        case .review(let id):
+            if let review, review.id == id, AppTab.tab(for: review) == .completed {
+                return .completed([.review(id)])
+            }
+            return .inbox([.review(id)])
+        case .taskDetail(let id):
+            return .completed([.taskDetail(id)])
+        }
     }
 }

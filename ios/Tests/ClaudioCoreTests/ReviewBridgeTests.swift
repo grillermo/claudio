@@ -47,4 +47,13 @@ import ClaudioCore
         #expect(InboxRoute.path([.review(8)], closingReview: 7) == [.review(8)])
         #expect(InboxRoute.path([.review(7), .task(3)], closingReview: 7) == [.review(7), .task(3)])
     }
+
+    @Test func closingPopsTheReviewOffTheCompletedPath() {
+        #expect(CompletedRoute.path([.review(7)], closingReview: 7) == [])
+        #expect(CompletedRoute.path([.taskDetail(3), .review(7)], closingReview: 7) == [.taskDetail(3)])
+        let once = CompletedRoute.path([.review(7)], closingReview: 7)
+        #expect(CompletedRoute.path(once, closingReview: 7) == [])
+        #expect(CompletedRoute.path([.review(8)], closingReview: 7) == [.review(8)])
+        #expect(CompletedRoute.path([.review(7), .taskDetail(3)], closingReview: 7) == [.review(7), .taskDetail(3)])
+    }
 }

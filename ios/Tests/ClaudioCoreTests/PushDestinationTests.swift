@@ -1,0 +1,65 @@
+import Foundation
+import Testing
+import ClaudioCore
+
+/// Where a tapped push lands now that answered questions and decided reviews live in the
+/// Completed tab.
+struct PushDestinationTests {
+    private func question(_ id: Int64, task: Int64? = nil, status: String = "open") -> Question {
+        Question(id: id, sessionId: "s\(id)", taskId: task, machine: "pc", cwd: "/c/claudio", app: "claudio",
+                 question: "Q\(id)?", header: "H", options: [], multiSelect: false, summary: "",
+                 attention: "silent", status: status, stale: false, answer: nil,
+                 createdAt: Date(timeIntervalSince1970: Double(id)), answeredAt: nil)
+    }
+
+    private func review(_ id: Int64, _ status: ReviewStatus) throws -> Review {
+        var r = try JSON.decoder.decode(Review.self, from: Data(ReviewModelTests.listJSON.utf8))
+        r.id = id
+        r.status = status
+        return r
+    }
+
+    @Test func openQuestionsOpenInTheInboxThroughTheirTask() {
+        let nested = question(4, task: 10)
+        #expect(PushDestination.resolve(.question(4), question: nested, review: nil) == .inbox([.task(10), .question(nested)]))
+        let loose = question(5)
+        #expect(PushDestination.resolve(.question(5), question: loose, review: nil) == .inbox([.question(loose)]))
+        #expect(AppTab.tab(for: .question(5), question: loose) == .inbox)
+    }
+
+    @Test func answeredQuestionsOpenOnTheirOwnInCompleted() {
+        let answered = question(6, task: 10, status: "answered")
+        #expect(PushDestination.resolve(.question(6), question: answered, review: nil) == .completed([.question(answered)]))
+        #expect(AppTab.tab(for: .question(6), question: answered) == .completed)
+    }
+
+    @Test func unknownQuestionsLandOnTheInboxRoot() {
+        #expect(PushDestination.resolve(.question(7), question: nil, review: nil) == .inbox([]))
+        // A question for another id is not the one the push named.
+        #expect(PushDestination.resolve(.question(7), question: question(8, status: "answered"), review: nil) == .inbox([]))
+    }
+
+    @Test func openAndRevisingReviewsOpenInTheInbox() throws {
+        #expect(PushDestination.resolve(.review(42), question: nil, review: try review(42, .open)) == .inbox([.review(42)]))
+        #expect(PushDestination.resolve(.review(42), question: nil, review: try review(42, .revising)) == .inbox([.review(42)]))
+        #expect(AppTab.tab(for: try review(42, .open)) == .inbox)
+        #expect(AppTab.tab(for: try review(42, .revising)) == .inbox)
+    }
+
+    @Test func decidedAndSupersededReviewsOpenInCompleted() throws {
+        #expect(PushDestination.resolve(.review(42), question: nil, review: try review(42, .decided)) == .completed([.review(42)]))
+        #expect(PushDestination.resolve(.review(42), question: nil, review: try review(42, .superseded)) == .completed([.review(42)]))
+        #expect(AppTab.tab(for: .review(42), review: try review(42, .decided)) == .completed)
+        #expect(AppTab.tab(for: try review(42, .superseded)) == .completed)
+    }
+
+    @Test func unknownReviewsStillOpenTheirPageInTheInbox() throws {
+        #expect(PushDestination.resolve(.review(42), question: nil, review: nil) == .inbox([.review(42)]))
+        #expect(PushDestination.resolve(.review(42), question: nil, review: try review(9, .decided)) == .inbox([.review(42)]))
+    }
+
+    @Test func taskPushesOpenTheTaskInCompleted() {
+        #expect(PushDestination.resolve(.taskDetail(15), question: nil, review: nil) == .completed([.taskDetail(15)]))
+        #expect(PushDestination.resolve(.taskDetail(15), question: nil, review: nil).tab == .completed)
+    }
+}
