@@ -38,9 +38,11 @@ public enum TaskHold {
 
 /// Labels for task statuses shown in pills and lists.
 public enum TaskStatusText {
-    /// The short label of a status: underscores read as spaces ("needs review", "on hold").
-    public static func label(_ status: String) -> String {
-        status.replacingOccurrences(of: "_", with: " ")
+    /// A status or a trigger as text: underscores read as spaces, first letter capitalized
+    /// ("Needs review", "Move to draft").
+    public static func label(_ name: String) -> String {
+        let words = name.replacingOccurrences(of: "_", with: " ")
+        return words.prefix(1).uppercased() + words.dropFirst()
     }
 
     /// The pill text on the task details screen: the long hold notice for a held task.

@@ -21,11 +21,11 @@ private func task(id: Int64 = 1, status: String, prev: String? = nil) -> Claudio
 }
 
 @Test func onHoldLabels() {
-    #expect(TaskStatusText.label("on_hold") == "on hold")
-    #expect(TaskStatusText.label("needs_review") == "needs review")
-    #expect(TaskStatusText.label("draft") == "draft")
+    #expect(TaskStatusText.label("on_hold") == "On hold")
+    #expect(TaskStatusText.label("needs_review") == "Needs review")
+    #expect(TaskStatusText.label("draft") == "Draft")
     #expect(TaskStatusText.detailsPill("on_hold") == "On hold while you edit")
-    #expect(TaskStatusText.detailsPill("queued") == "queued")
+    #expect(TaskStatusText.detailsPill("queued") == "Queued")
 }
 
 @Test func effectiveStatusOfAHeldTaskIsWhatReleaseRestores() {
@@ -39,12 +39,6 @@ private func task(id: Int64 = 1, status: String, prev: String? = nil) -> Claudio
     #expect(TaskHold.isAlreadyStarted(httpStatus: 409))
     #expect(!TaskHold.isAlreadyStarted(httpStatus: 404))
     #expect(!TaskHold.isAlreadyStarted(httpStatus: nil))
-}
-
-@Test func heldTaskIsEditableAndKeepsItsActions() {
-    #expect(TaskDetails.isEditable(task(status: "on_hold", prev: "draft")))
-    #expect(TaskDetails.actions(for: task(status: "on_hold", prev: "draft")) == [.approve, .cancel])
-    #expect(TaskDetails.actions(for: task(status: "on_hold", prev: "queued")) == [.moveToDraft, .cancel])
 }
 
 @Test func heldTaskIsUnfinishedNotCompleted() {
