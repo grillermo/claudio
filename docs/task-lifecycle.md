@@ -48,3 +48,76 @@ stateDiagram-v2
 | `running` | Complete · Cancel |
 | `needs_review` | Retry merge · Resolve |
 | `completing`, `done`, `cancelled` | none |
+
+## API
+
+### Firing a trigger
+
+`POST /api/tasks/{id}/transitions/{trigger}` is the one way to change a task's status. The
+lifecycle table decides whether the trigger is allowed; the route only maps the request and the
+errors. The body is optional JSON (`model.TransitionRequest`):
+
+| Field | Meaning |
+|---|---|
+| `actor` | `user` (default), `agent`, `runner`, `reaper`, `orchestrator` or `system`. For the history only |
+| `summary` | `complete`, `retry_merge`: the handoff summary |
+| `error` | `merge_failed`, `session_lost`, `launch_failed`: what went wrong |
+| `lease_seconds` | `hold`: lease length (capped at one hour; 0 means the default) |
+| `runner_machine`, `tmux_session`, `worktree_path`, `branch` | `claim`: the first two are required |
+
+| Code | When |
+|---|---|
+| 200 | The trigger fired; the body is the task as it is now |
+| 400 | Unknown trigger, bad actor, bad id or bad `lease_seconds` |
+| 404 | No such task |
+| 409 | The trigger is not allowed from the task's status, or another writer won the race. The body is `{error, status, permitted, task}`: `permitted` lists the user-facing triggers the task allows now |
+| 422 | The trigger lacks arguments it needs (`claim` without `runner_machine` and `tmux_session`) |
+
+A fired trigger publishes `task.updated` on the hub (the hold lease refresh included).
+
+### Task fields
+
+Every task the API returns carries `status` and `prev_status` (set while `on_hold`), plus the
+fields the app renders from:
+
+- `display_status`: `prev_status` while on hold (`draft` when empty), else `status`.
+- `needs_approval`: always present.
+- `holdable`: whether the task may be held and its title and prompt edited.
+- `actions`: `[{trigger, style}]`, the buttons to show, in display order (the table above).
+
+### History and edits
+
+- `GET /api/tasks/{id}/transitions` lists the task's status history, oldest first (404 for an
+  unknown task).
+- `PATCH /api/tasks/{id}` takes `title` and `prompt`. A task that is not holdable answers 409
+  when the edit changes either. A `status` in the body still works as a legacy mapping (below).
+
+### Pushes by trigger
+
+The push follows the trigger fired, not a comparison of statuses:
+
+| Trigger | Push |
+|---|---|
+| `merge_failed` | `merge_failed` |
+| `session_lost`, `launch_failed` | `needs_review` |
+| `merged` on a deploy task | `project_done` |
+| anything else | none |
+
+### Legacy routes (deleted at the cutover)
+
+These stay so old runners, proxies and apps keep working. Each logs `legacy route ... used by ...`;
+they go once a day passes without a line.
+
+| Legacy call | Fires |
+|---|---|
+| `POST /claim` | `claim` (actor runner); a refusal answers 409 with the bare task |
+| `POST /complete` | `complete` from `running`, `retry_merge` from `needs_review` (actor agent); else 409 |
+| `POST /merged {ok:true}` | `merged` |
+| `POST /merged {ok:false}` | `merge_failed` from `completing`, `session_lost` from `running`, `launch_failed` from `queued`; else 409 |
+| `POST /hold` | `hold` (a second call refreshes the lease) |
+| `POST /release` | `release`; a task not on hold is returned unchanged with 200 |
+| `PATCH {status:"queued"}` | `approve` |
+| `PATCH {status:"draft"}` | `move_to_draft` |
+| `PATCH {status:"cancelled"}` | `cancel` |
+| `PATCH {status:"done"}` | `resolve` |
+| `PATCH {status:"needs_review"}` | refused with 409 |
