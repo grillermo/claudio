@@ -299,15 +299,17 @@ struct OpenInboxList: View {
     }
 }
 
-/// The Completed tab's root: answered questions and reviewed (decided or superseded)
-/// documents in their own sections at the top, each hidden when empty and collapsible, then
-/// every done task, newest first, loaded a page at a time as the last row scrolls into view.
+/// The Completed tab's root: done tasks, answered questions and reviewed (decided or
+/// superseded) documents. A filter menu beside the search field (remembered under
+/// CompletedFilter.storageKey) picks All, one mixed list newest first with each row tagged by
+/// its kind, or only one kind. Done tasks load a page at a time as the last row scrolls into
+/// view; the list's rows and order come from CompletedList.items.
 ///
 /// Search: the field sits in the navigation bar drawer with `.automatic` display mode, so it
 /// is tucked under the large title and a short pull-down reveals it; pulling further, past the
 /// refresh threshold, is the List's own pull to refresh. Both are UIKit's scroll view gestures,
-/// so they never fight. A non-blank query swaps in the server-ranked results
-/// (store.completedSearch) and hides the questions and documents sections; clearing it brings
+/// so they never fight. A non-blank query swaps in the server-ranked task results
+/// (store.completedSearch) and matches questions and documents locally; clearing it brings
 /// back the normal list scrolled where it was.
 struct CompletedTasksView: View {
     var onCreated: (ClaudioTask) -> Void = { _ in }
@@ -315,44 +317,55 @@ struct CompletedTasksView: View {
     /// A review screen reported a decision: pop review `id` off the Completed path.
     var onReviewClosed: (Int64) -> Void = { _ in }
     @Environment(InboxStore.self) private var store
-    @AppStorage("completed.answeredQuestionsExpanded") private var questionsExpanded = true
-    @AppStorage("completed.reviewedDocumentsExpanded") private var reviewsExpanded = true
+    @AppStorage(CompletedFilter.storageKey) private var storedFilter = CompletedFilter.all.rawValue
     @State private var searchText = ""
-    /// Normal-list rows on screen, and the top one when a search started (to scroll back to).
+    /// Normal-list task rows on screen, and the top one when a search started (to scroll back to).
     @State private var visibleFeedIDs: Set<Int64> = []
     @State private var feedAnchorID: Int64?
 
+    private var filter: CompletedFilter { CompletedFilter(stored: storedFilter) }
+
     var body: some View {
         let searching = store.completedSearch.isActive
+        let feed = searching ? store.completedSearch.results : store.completed
+        let items = CompletedList.items(
+            filter: filter,
+            tasks: feed.tasks,
+            tasksHaveMore: feed.hasMore,
+            questions: store.answered,
+            reviews: store.answeredReviews,
+            query: searching ? store.completedSearch.query : ""
+        )
         ScrollViewReader { proxy in
             List {
-                if searching {
-                    searchRows(store.completedSearch.results)
-                } else {
-                    answeredSections
-                    Section {
-                        feedRows(store.completed)
-                    } header: {
-                        if hasAnsweredSections { Text("Completed tasks") }
+                ForEach(items) { item in
+                    itemRow(item, searching: searching)
+                }
+                if filter.showsTasks {
+                    footer(feed) {
+                        if searching { await store.retryCompletedSearch() } else { await store.retryCompleted() }
                     }
                 }
             }
-            .overlay { emptyState(searching: searching) }
+            .overlay { emptyState(items: items, feed: feed, searching: searching) }
             .onChange(of: searching) { wasSearching, isSearching in
                 if isSearching {
                     feedAnchorID = CompletedSearch.topVisible(in: store.completed.tasks, visible: visibleFeedIDs)
                 } else if wasSearching, let id = feedAnchorID {
                     feedAnchorID = nil
-                    Task { @MainActor in proxy.scrollTo(id, anchor: .top) }
+                    Task { @MainActor in proxy.scrollTo("task-\(id)", anchor: .top) }
                 }
             }
         }
         .searchable(
             text: $searchText,
             placement: .navigationBarDrawer(displayMode: .automatic),
-            prompt: "Search completed tasks"
+            prompt: filter.searchPrompt
         )
         .onChange(of: searchText) { store.setCompletedSearchText(searchText) }
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) { filterMenu }
+        }
         .task { await store.loadCompletedIfNeeded() }
         .refreshable {
             if store.completedSearch.isActive {
@@ -380,74 +393,63 @@ struct CompletedTasksView: View {
         }
     }
 
-    private var hasAnsweredSections: Bool {
-        !store.answered.isEmpty || !store.answeredReviews.isEmpty
-    }
-
-    /// The answered questions and reviewed documents, each in a section hidden when empty.
-    /// Row ids are prefixed so they never clash with the task ids scrollTo uses.
-    @ViewBuilder
-    private var answeredSections: some View {
-        if !store.answered.isEmpty {
-            Section {
-                if questionsExpanded {
-                    ForEach(store.answered) { q in
-                        NavigationLink(value: CompletedRoute.question(q)) { QuestionRow(question: q) }
-                            .id("question-\(q.id)")
-                    }
+    /// The filter picker: a filter icon (filled while a filter other than All is on).
+    private var filterMenu: some View {
+        Menu {
+            Picker("Show", selection: $storedFilter) {
+                ForEach(CompletedFilter.allCases, id: \.self) { f in
+                    Label(f.title, systemImage: f.systemImage).tag(f.rawValue)
                 }
-            } header: {
-                CollapsibleHeader(title: "Answered questions", count: store.answered.count, expanded: $questionsExpanded)
             }
-        }
-        if !store.answeredReviews.isEmpty {
-            Section {
-                if reviewsExpanded {
-                    ForEach(store.answeredReviews) { review in
-                        NavigationLink(value: CompletedRoute.review(review.id)) { ReviewRow(review: review) }
-                            .id("review-\(review.id)")
-                            .swipeActions {
-                                Button(role: .destructive) {
-                                    Task { try? await store.deleteReview(review) }
-                                } label: { Label("Delete", systemImage: "trash") }
-                            }
-                    }
-                }
-            } header: {
-                CollapsibleHeader(title: "Reviewed documents", count: store.answeredReviews.count, expanded: $reviewsExpanded)
-            }
+        } label: {
+            Image(systemName: filter == .all
+                ? "line.3.horizontal.decrease.circle"
+                : "line.3.horizontal.decrease.circle.fill")
+                .accessibilityLabel("Filter")
+                .accessibilityValue(filter.title)
         }
     }
 
+    /// One row; in All each row is tagged with its kind. Row ids match CompletedItem.id, so
+    /// scrollTo takes "task-<id>".
     @ViewBuilder
-    private func feedRows(_ feed: CompletedFeed) -> some View {
-        ForEach(feed.tasks) { task in
-            row(task)
-                .onAppear {
+    private func itemRow(_ item: CompletedItem, searching: Bool) -> some View {
+        let tagged = filter == .all
+        switch item {
+        case .task(let task):
+            NavigationLink(value: CompletedRoute.taskDetail(task.id)) {
+                CompletedTaskRow(
+                    task: task,
+                    projectTitle: store.projectTitle(for: task),
+                    seen: store.isSeen(task.id),
+                    kindTag: tagged ? .tasks : nil
+                )
+            }
+            .id(item.id)
+            .onAppear {
+                if searching {
+                    store.completedSearchRowAppeared(task.id)
+                } else {
                     visibleFeedIDs.insert(task.id)
                     store.completedRowAppeared(task.id)
                 }
-                .onDisappear { visibleFeedIDs.remove(task.id) }
-        }
-        footer(feed) { await store.retryCompleted() }
-    }
-
-    @ViewBuilder
-    private func searchRows(_ results: CompletedFeed) -> some View {
-        ForEach(results.tasks) { task in
-            row(task)
-                .onAppear { store.completedSearchRowAppeared(task.id) }
-        }
-        footer(results) { await store.retryCompletedSearch() }
-    }
-
-    private func row(_ task: ClaudioTask) -> some View {
-        NavigationLink(value: CompletedRoute.taskDetail(task.id)) {
-            CompletedTaskRow(
-                task: task,
-                projectTitle: store.projectTitle(for: task),
-                seen: store.isSeen(task.id)
-            )
+            }
+            .onDisappear { if !searching { visibleFeedIDs.remove(task.id) } }
+        case .question(let q):
+            NavigationLink(value: CompletedRoute.question(q)) {
+                QuestionRow(question: q, kindTag: tagged ? .questions : nil)
+            }
+            .id(item.id)
+        case .review(let review):
+            NavigationLink(value: CompletedRoute.review(review.id)) {
+                ReviewRow(review: review, kindTag: tagged ? .documents : nil)
+            }
+            .id(item.id)
+            .swipeActions {
+                Button(role: .destructive) {
+                    Task { try? await store.deleteReview(review) }
+                } label: { Label("Delete", systemImage: "trash") }
+            }
         }
     }
 
@@ -468,43 +470,42 @@ struct CompletedTasksView: View {
         }
     }
 
+    /// Shown once nothing is listed and, for filters that list tasks, the feed has settled.
     @ViewBuilder
-    private func emptyState(searching: Bool) -> some View {
-        let feed = searching ? store.completedSearch.results : store.completed
-        if feed.tasks.isEmpty, feed.loaded, feed.error == nil, !feed.isLoading, searching || !hasAnsweredSections {
-            if searching {
-                ContentUnavailableView("No matching tasks", systemImage: "magnifyingglass")
-            } else {
-                ContentUnavailableView("No completed tasks", systemImage: "checkmark.circle")
-            }
+    private func emptyState(items: [CompletedItem], feed: CompletedFeed, searching: Bool) -> some View {
+        let settled = !filter.showsTasks || (feed.loaded && feed.error == nil && !feed.isLoading)
+        if items.isEmpty, settled {
+            ContentUnavailableView(
+                filter.emptyTitle(searching: searching),
+                systemImage: searching ? "magnifyingglass" : filter.systemImage
+            )
         }
     }
 }
 
-/// A Completed section header that shows or hides its rows: title, row count and a chevron.
-struct CollapsibleHeader: View {
-    var title: String
-    var count: Int
-    @Binding var expanded: Bool
+/// A small tag naming a Completed row's kind (Task, Question, Document), shown in the All list.
+struct CompletedKindTag: View {
+    var kind: CompletedFilter
+
+    private var text: String {
+        switch kind {
+        case .questions: "Question"
+        case .documents: "Document"
+        default: "Task"
+        }
+    }
 
     var body: some View {
-        Button {
-            withAnimation { expanded.toggle() }
-        } label: {
-            HStack {
-                Text(title)
-                Text("\(count)").foregroundStyle(.secondary)
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .rotationEffect(.degrees(expanded ? 90 : 0))
-                    .foregroundStyle(.secondary)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(title), \(count)")
-        .accessibilityValue(expanded ? "Expanded" : "Collapsed")
-        .accessibilityHint(expanded ? "Hides these rows" : "Shows these rows")
+        Label(text, systemImage: kind.systemImage)
+            .labelStyle(.titleAndIcon)
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(.secondary.opacity(0.12), in: .capsule)
+            .accessibilityLabel(text)
     }
 }
 
@@ -531,6 +532,8 @@ struct CompletedTaskRow: View {
     var projectTitle: String?
     /// Already opened on this phone: drawn slightly muted, nothing else changes.
     var seen = false
+    /// The kind tag the mixed All list shows; nil elsewhere.
+    var kindTag: CompletedFilter?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -539,6 +542,7 @@ struct CompletedTaskRow: View {
                 .lineLimit(2)
             TaskSubtitle(task: task, projectTitle: projectTitle)
             HStack(spacing: 6) {
+                if let kindTag { CompletedKindTag(kind: kindTag) }
                 Text(task.app)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -718,10 +722,12 @@ struct TaskSubtitle: View {
     }
 }
 
-/// One review in the Inbox or the Completed tab's Reviewed documents: document icon, title, app, version, annotations.
+/// One review in the Inbox or the Completed tab: document icon, title, app, version, annotations.
 /// A revising review shows a spinner (an agent is on it); a decided one shows its decision.
 struct ReviewRow: View {
     var review: Review
+    /// The kind tag the Completed tab's mixed All list shows; nil elsewhere.
+    var kindTag: CompletedFilter?
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -729,6 +735,7 @@ struct ReviewRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(review.title).lineLimit(2)
                 HStack(spacing: 6) {
+                    if let kindTag { CompletedKindTag(kind: kindTag) }
                     Text(review.label)
                     Text("v\(review.version)")
                     if review.annotationCount > 0 {
@@ -754,10 +761,13 @@ struct ReviewRow: View {
 
 struct QuestionRow: View {
     var question: Question
+    /// The kind tag the Completed tab's mixed All list shows; nil elsewhere.
+    var kindTag: CompletedFilter?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
+                if let kindTag { CompletedKindTag(kind: kindTag) }
                 Text(question.header).font(.caption.bold())
                 Text(question.label).font(.caption).foregroundStyle(.secondary)
                 if question.stale {

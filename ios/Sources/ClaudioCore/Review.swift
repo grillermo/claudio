@@ -101,7 +101,7 @@ public enum ReviewGrouping {
         reviews.filter { $0.status == .open || $0.status == .revising }.newestFirst()
     }
 
-    /// The Completed tab's Reviewed documents section: decided and superseded reviews, newest first.
+    /// The Completed tab's documents (its Documents filter): decided and superseded reviews, newest first.
     public static func answered(_ reviews: [Review]) -> [Review] {
         reviews.filter { $0.status == .decided || $0.status == .superseded }.newestFirst()
     }
