@@ -236,7 +236,7 @@
     const t = e.target;
     const inMenu = t && t.closest && t.closest('[role="menu"]');
     // In the bar, Escape closes it. Elsewhere it does when nothing else is open to close first.
-    if (bar.contains(t) || (!inMenu && $('#composer').hidden && !RV.$$('.menu').length)) {
+    if (bar.contains(t) || (!inMenu && $('#composer').hidden)) {
       e.preventDefault();
       e.stopPropagation();
       RV.closeFind();

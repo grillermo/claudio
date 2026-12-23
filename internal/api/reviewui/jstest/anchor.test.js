@@ -61,6 +61,9 @@ test('sectionRange', () => {
   assert.deepEqual(A.sectionRange(blocks, 4), [4, 4]);
   assert.equal(A.sectionRange(blocks, 1), null);
   assert.equal(A.sectionRange(blocks, 9), null);
+  assert.deepEqual(A.selectionSection(blocks, 2, 2), [2, 3]);
+  assert.equal(A.selectionSection(blocks, 0, 1), null);
+  assert.equal(A.selectionSection(blocks, 1, 1), null);
 });
 
 test('clip', () => {
