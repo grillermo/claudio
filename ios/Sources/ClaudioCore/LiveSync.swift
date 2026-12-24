@@ -98,6 +98,35 @@ public struct FetchOrder {
     public var needsRetry: Bool { failed > applied }
 }
 
+/// The newest known value of a setting that events, fetches and saves all report.
+public struct SavedSetting<Value: Equatable> {
+    public private(set) var value: Value?
+    /// How many events arrived. A load or save during which this moved cannot tell which is newer.
+    public private(set) var events = 0
+    private var order = FetchOrder()
+
+    public init() {}
+
+    public mutating func received(_ value: Value) {
+        events += 1
+        apply(value, order.begin())
+    }
+
+    public mutating func beginFetch() -> Int { order.begin() }
+
+    /// Ignored when something newer than the fetch arrived meanwhile.
+    public mutating func fetched(_ value: Value, fetch: Int) { apply(value, fetch) }
+
+    /// A save's answer beats every fetch started before it, but not an event that came meanwhile.
+    public mutating func saved(_ value: Value, eventsAtStart: Int) {
+        if events == eventsAtStart { apply(value, order.begin()) }
+    }
+
+    private mutating func apply(_ new: Value, _ ticket: Int) {
+        if order.accept(ticket) { value = new }
+    }
+}
+
 /// Which things are on screen, when the same one can be on several screens or windows at once.
 public struct WatchCounter<Key: Hashable & Comparable> {
     private var counts: [Key: Int] = [:]

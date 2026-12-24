@@ -35,3 +35,46 @@ import ClaudioCore
     #expect(form.planModel == "sonnet")
     #expect(form.executeModel == "haiku")
 }
+
+/// The value went 3, 5 (missed, then fetched), 3: the last event must still be a change.
+@Test func aFetchedSettingIsRememberedSoAReturnToAnOldValueShows() {
+    var setting = SavedSetting<Int>()
+    setting.received(3)
+    let fetch = setting.beginFetch()
+    setting.fetched(5, fetch: fetch)
+    #expect(setting.value == 5)
+    setting.received(3)
+    #expect(setting.value == 3)
+}
+
+@Test func aSlowSettingFetchDoesNotUndoANewerEventOrSave() {
+    var setting = SavedSetting<Int>()
+    let first = setting.beginFetch()
+    setting.received(4)
+    setting.fetched(3, fetch: first)
+    #expect(setting.value == 4)
+
+    let second = setting.beginFetch()
+    setting.saved(6, eventsAtStart: setting.events)
+    setting.fetched(4, fetch: second)
+    #expect(setting.value == 6)
+}
+
+/// Which is newer cannot be known, so the event's value stays and the screen fetches again.
+@Test func aSaveOvertakenByAnEventIsNotRecorded() {
+    var setting = SavedSetting<Int>()
+    let start = setting.events
+    setting.received(5)
+    setting.saved(6, eventsAtStart: start)
+    #expect(setting.value == 5)
+    #expect(setting.events != start)
+    let again = setting.beginFetch()
+    setting.fetched(6, fetch: again)
+    #expect(setting.value == 6)
+}
+
+@Test func aPushHadToWaitOnlyAfterThreeSeconds() {
+    #expect(!PushDestination.hadToWait(.seconds(2)))
+    #expect(!PushDestination.hadToWait(.seconds(3)))
+    #expect(PushDestination.hadToWait(.seconds(4)))
+}

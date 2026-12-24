@@ -42,10 +42,10 @@ final class InboxStore {
     /// How many screens show the orchestrator queue. Events refetch it only while one does.
     @ObservationIgnored var queueWatchers = 0
     var connected = false
-    /// The settings as last saved on any device, from settings.updated; nil until one arrives.
-    private(set) var savedModelSettings: ModelSettings?
-    private(set) var savedAvailableModels: AvailableModels?
-    private(set) var savedAgentSettings: AgentSettings?
+    /// The settings as last heard from the server: events, fetches and saves all write them.
+    private(set) var savedModelSettings = SavedSetting<ModelSettings>()
+    private(set) var savedAvailableModels = SavedSetting<AvailableModels>()
+    private(set) var savedAgentSettings = SavedSetting<AgentSettings>()
     var lastError: String?
     /// A short, non-blocking message shown in a banner over the tabs until dismissed or it times out.
     var notice: String?
@@ -55,6 +55,9 @@ final class InboxStore {
             // Another server's backlog is not news.
             questionsLoaded = false
             reviewsLoaded = false
+            savedModelSettings = SavedSetting()
+            savedAvailableModels = SavedSetting()
+            savedAgentSettings = SavedSetting()
         }
     }
     /// The latest published iOS version, as the server announced it (app.version events).
@@ -365,7 +368,8 @@ final class InboxStore {
         }
     }
 
-    /// Fetches everything after a (re)connection, until it works. Only then is the app "Connected".
+    /// Fetches after a (re)connection until the questions and app counts arrive; only then is the
+    /// app "Connected". Tasks, reviews and graphs that failed are retried in the background.
     private func catchUpWithServer() async {
         var failures = 0
         while !Task.isCancelled {
@@ -386,6 +390,7 @@ final class InboxStore {
     }
 
     func refresh() async throws {
+        let server = serverURL
         appSyncTask?.cancel()
         let cardsFetch = cardsOrder.begin()
         let fetch = changesDuringFetch.begin()
@@ -411,6 +416,8 @@ final class InboxStore {
         let (openList, answeredList, appList) = try await (o, a, fetchedApps)
         let (taskList, reviewList) = await (fetchedTasks, fetchedReviews)
         try Task.checkCancellation()
+        // The old server's lists: its cards are not this one's, and its backlog is not news.
+        guard server == serverURL else { throw CancellationError() }
         setApps(appList, generation: listGen)
         if let taskList {
             setTasks(taskList, generation: tGen)
@@ -449,6 +456,7 @@ final class InboxStore {
         // Cancelled by a disconnect: leave its error on screen. The lists above are complete, and
         // a graph that was not fetched is left to the app sync.
         try Task.checkCancellation()
+        guard server == serverURL else { throw CancellationError() }
         if queueWatchers > 0 {
             scheduleQueueSync()
         }
@@ -533,9 +541,9 @@ final class InboxStore {
         if let version = event.iosVersion, version != publishedIOSVersion {
             publishedIOSVersion = version
         }
-        if let s = event.settings { savedModelSettings = s }
-        if let m = event.availableModels { savedAvailableModels = m }
-        if let a = event.agentSettings { savedAgentSettings = a }
+        if let s = event.settings { savedModelSettings.received(s) }
+        if let m = event.availableModels { savedAvailableModels.received(m) }
+        if let a = event.agentSettings { savedAgentSettings.received(a) }
         if let r = event.review {
             receive(.review(r, deleted: ReviewGrouping.isDeletion(event)))
             syncBadge()
@@ -735,26 +743,51 @@ final class InboxStore {
     }
 
     /// Settings' Models section: nil when the server has no model settings endpoint.
+    @discardableResult
     func modelSettings() async throws -> ModelSettings? {
-        try await client.modelSettings()
+        try await fetchSetting(\.savedModelSettings) { try await $0.modelSettings() }
     }
 
     /// Settings' Models section: nil when the server has no available-models endpoint.
+    @discardableResult
     func availableModels() async throws -> AvailableModels? {
-        try await client.availableModels()
+        try await fetchSetting(\.savedAvailableModels) { try await $0.availableModels() }
     }
 
     func updateModelSettings(_ update: ModelSettingsUpdate) async throws -> ModelSettings {
-        try await client.updateModelSettings(update)
+        try await saveSetting(\.savedModelSettings) { try await $0.updateModelSettings(update) }
     }
 
     /// Settings' Agents section: nil when the server has no agent settings endpoint.
+    @discardableResult
     func agentSettings() async throws -> AgentSettings? {
-        try await client.agentSettings()
+        try await fetchSetting(\.savedAgentSettings) { try await $0.agentSettings() }
     }
 
     func updateAgentSettings(_ update: AgentSettingsUpdate) async throws -> AgentSettings {
-        try await client.updateAgentSettings(update)
+        try await saveSetting(\.savedAgentSettings) { try await $0.updateAgentSettings(update) }
+    }
+
+    private func fetchSetting<Value>(
+        _ setting: ReferenceWritableKeyPath<InboxStore, SavedSetting<Value>>,
+        _ request: (APIClient) async throws -> Value?
+    ) async throws -> Value? {
+        let server = serverURL
+        let fetch = self[keyPath: setting].beginFetch()
+        let value = try await request(client)
+        if let value, server == serverURL { self[keyPath: setting].fetched(value, fetch: fetch) }
+        return value
+    }
+
+    private func saveSetting<Value>(
+        _ setting: ReferenceWritableKeyPath<InboxStore, SavedSetting<Value>>,
+        _ request: (APIClient) async throws -> Value
+    ) async throws -> Value {
+        let server = serverURL
+        let events = self[keyPath: setting].events
+        let value = try await request(client)
+        if server == serverURL { self[keyPath: setting].saved(value, eventsAtStart: events) }
+        return value
     }
 
     /// The Statistics screen's calls. They return nil when the server has no statistics routes.
@@ -817,6 +850,7 @@ final class InboxStore {
     /// false when one of them failed.
     private func syncApps() async -> Bool {
         let c = client
+        let server = serverURL
         let shown = watchedApps.keys
         let listGen = nextAppsGen()
         let tGen = nextTasksGen()
@@ -829,7 +863,7 @@ final class InboxStore {
         let (list, taskList, gotGraphs) = await (refreshedApps, refreshedTasks, graphsFetched)
         let reviewList = await refreshedReviews
         let missed = retry.map { changesDuringFetch.end($0.changes) } ?? []
-        guard !Task.isCancelled else { return true }
+        guard !Task.isCancelled, server == serverURL else { return true }
         if let retry {
             if let reviewList {
                 if reviewsOrder.accept(retry.reviews) {
@@ -868,6 +902,7 @@ final class InboxStore {
     /// Fetches the graphs of `apps` at once; false when one failed.
     private func fetchGraphs(_ apps: [String]) async -> Bool {
         let c = client
+        let server = serverURL
         let fetches = apps.map { ($0, beginGraphFetch($0)) }
         return await withTaskGroup(of: (String, Int, AppGraph?).self) { group in
             for (app, fetch) in fetches {
@@ -875,7 +910,8 @@ final class InboxStore {
             }
             var all = true
             for await (app, fetch, graph) in group {
-                if let graph { setGraph(graph, for: app, fetch: fetch) } else { all = false }
+                guard let graph else { all = false; continue }
+                if server == serverURL { setGraph(graph, for: app, fetch: fetch) }
             }
             return all
         }

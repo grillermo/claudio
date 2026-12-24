@@ -293,6 +293,9 @@ public enum PushDestination: Hashable, Sendable {
         }
     }
 
+    /// Whether a tapped push had to wait, by the time since it was first tried.
+    public static func hadToWait(_ elapsed: Duration) -> Bool { elapsed > .seconds(3) }
+
     /// What to say instead of opening a tapped push, or nil to open it. One that had to wait for
     /// the server comes when the user may be writing something that opening would throw away.
     /// A request in flight alone loses nothing (reconnecting itself registers the device).

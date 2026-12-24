@@ -22,8 +22,8 @@ struct InboxView: View {
     /// The tab bar's New Task item opens the voice New Task sheet.
     @State private var showingNewTask = false
     #if canImport(UIKit)
-    /// The route openPendingPush last started on: a second start for it means it had to wait.
-    @State private var attemptedPush: PushRoute?
+    /// The pending push and when it was first tried, until it is opened or dropped.
+    @State private var pushAttempt: (route: PushRoute, since: ContinuousClock.Instant)?
     #endif
 
     var body: some View {
@@ -255,10 +255,13 @@ struct InboxView: View {
     /// route stays pending and the fetch is retried. One that had to wait does not replace what
     /// is being typed or recorded (PushDestination.heldNotice).
     private func openPendingPush() async {
-        guard let route = PushManager.shared.pendingRoute else { return }
-        // Also started again when the connection comes or goes.
-        var waited = attemptedPush == route
-        attemptedPush = route
+        guard let route = PushManager.shared.pendingRoute else {
+            pushAttempt = nil
+            return
+        }
+        // Also started again when the connection comes or goes, so the first try is kept.
+        let since = pushAttempt.flatMap { $0.route == route ? $0.since : nil } ?? .now
+        pushAttempt = (route, since)
         var failures = 0
         while !hasItem(of: route) {
             do {
@@ -266,13 +269,13 @@ struct InboxView: View {
                 break
             } catch {
                 guard !Task.isCancelled, PushManager.shared.pendingRoute == route else { return }
-                waited = true
                 failures += 1
                 try? await Task.sleep(for: RetryDelay.after(failures: failures))
                 guard !Task.isCancelled, PushManager.shared.pendingRoute == route else { return }
             }
         }
         guard !Task.isCancelled, PushManager.shared.pendingRoute == route else { return }
+        let waited = PushDestination.hadToWait(since.duration(to: .now))
         var blockers: UpdateBlockers = []
         if waited {
             blockers = await AppActivity.shared.blockers()
@@ -303,7 +306,7 @@ struct InboxView: View {
                 completedPath = path
             }
         }
-        attemptedPush = nil
+        pushAttempt = nil
         PushManager.shared.pendingRoute = nil
     }
 
