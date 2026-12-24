@@ -29,6 +29,9 @@ struct SettingsView: View {
             #if canImport(UIKit)
             notificationsSection
             #endif
+            #if os(macOS)
+            HotKeySection()
+            #endif
             DevLogSection()
         }
         .navigationTitle("Settings")
