@@ -30,13 +30,19 @@ public enum VVTermLink {
         let payload = [
             "machine": machine,
             "session": session,
-            "command": "tmux attach -t \(shellQuoted(session))",
+            "command": attachCommand(session: session),
         ]
         guard let data = try? JSONSerialization.data(
             withJSONObject: payload,
             options: [.sortedKeys, .withoutEscapingSlashes]
         ) else { return nil }
         return String(decoding: data, as: UTF8.self)
+    }
+
+    /// The command the Shortcut types into VVTerm; also what the Mac's "Copy attach
+    /// command" button copies.
+    public static func attachCommand(session: String) -> String {
+        "tmux attach -t \(shellQuoted(session))"
     }
 
     /// The shortcuts:// URL that opens `tmuxSession` on `machine` in VVTerm, or nil

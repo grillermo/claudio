@@ -6,7 +6,7 @@ import UIKit
 
 /// "Open in VVTerm": runs the Shortcut that opens the task's tmux session on its
 /// runner machine in VVTerm. Renders nothing for a task without a runner machine
-/// and tmux session.
+/// and tmux session. On the Mac it also offers to copy the attach command.
 struct OpenInVVTermButton: View {
     var task: ClaudioTask
 
@@ -28,6 +28,9 @@ struct OpenInVVTermButton: View {
             } message: {
                 Text(problem ?? "")
             }
+            #if os(macOS)
+            CopyAttachCommandButton(task: task)
+            #endif
         }
     }
 

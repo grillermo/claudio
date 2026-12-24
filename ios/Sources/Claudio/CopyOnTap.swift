@@ -1,8 +1,5 @@
 import SwiftUI
 import ClaudioCore
-#if os(iOS)
-import UIKit
-#endif
 
 extension View {
     /// Tapping this view copies `text` to the clipboard, with a haptic and a short "Copied"
@@ -15,13 +12,6 @@ extension View {
     func copyOnTap(_ text: String?, linkAware: Bool = false) -> some View {
         modifier(CopyOnTapModifier(text: text, linkAware: linkAware))
     }
-}
-
-/// Puts the text on UIPasteboard.general.
-func copyToClipboard(_ text: String) {
-    #if os(iOS)
-    UIPasteboard.general.string = text
-    #endif
 }
 
 private struct CopyOnTapModifier: ViewModifier {
@@ -91,7 +81,7 @@ private struct CopyOnTapModifier: ViewModifier {
     }
 
     private func copy(_ text: String) {
-        copyToClipboard(text)
+        Pasteboard.copy(text)
         copies += 1
         withAnimation(.easeOut(duration: 0.15)) { showsBadge = true }
     }
