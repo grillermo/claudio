@@ -122,3 +122,43 @@ func TestEffortFromModel(t *testing.T) {
 		}
 	}
 }
+
+func TestFindAgyConversationsMatchesTheExactWorktreeAndItsChildren(t *testing.T) {
+	d := usagetest.NewAgyDir(t)
+	d.Add(t, "other19", "", "/w/task-19", agyTime, neon(1, 1, 0, 1))
+	d.Add(t, "root197", "", "/w/task-197", agyTime, neon(1, 1, 0, 1))
+	d.Add(t, "child1", "root197", "/w/elsewhere", "2026-12-22 19:30:00.5+00:00", neon(1, 1, 0, 1))
+	d.Add(t, "grandchild", "child1", "/w/elsewhere", agyTime, neon(1, 1, 0, 1))
+	d.Add(t, "stranger", "other19", "/w/task-19", agyTime, neon(1, 1, 0, 1))
+
+	got, err := FindAgyConversations(d.Dir+"/conversation_summaries.db", "/w/task-197")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, c := range got {
+		ids = append(ids, c.ID)
+	}
+	want := []string{"root197", "child1", "grandchild"}
+	if len(ids) != 3 || ids[0] != want[0] || ids[1] != want[1] || ids[2] != want[2] {
+		t.Fatalf("ids = %v, want %v (task-19 must not match task-197)", ids, want)
+	}
+	if got[1].ParentID != "root197" || got[1].LastModified.IsZero() {
+		t.Fatalf("child = %+v", got[1])
+	}
+}
+
+func TestFindAgyConversationsNothingForAnUnknownWorktree(t *testing.T) {
+	d := usagetest.NewAgyDir(t)
+	d.Add(t, "root197", "", "/w/task-197", agyTime, neon(1, 1, 0, 1))
+	got, err := FindAgyConversations(d.Dir+"/conversation_summaries.db", "/w/task-5")
+	if err != nil || len(got) != 0 {
+		t.Fatalf("got %v, %v; want none", got, err)
+	}
+}
+
+func TestFindAgyConversationsMissingSummariesIsAnError(t *testing.T) {
+	if _, err := FindAgyConversations(t.TempDir()+"/conversation_summaries.db", "/w/task-1"); err == nil {
+		t.Fatal("want an error when agy has no summaries database")
+	}
+}
