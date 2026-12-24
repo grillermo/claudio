@@ -87,10 +87,15 @@ func validateRun(r model.TaskRun) error {
 	}
 	counts := []int64{r.InputTokens, r.OutputTokens, r.ThinkingTokens, r.CacheReadTokens, r.CacheWriteTokens,
 		int64(r.APICalls), int64(r.Subagents), r.PeakContextTokens, r.ContextWindow}
+	seen := map[string]bool{}
 	for _, u := range r.Usage {
 		if strings.TrimSpace(u.Model) == "" {
 			return bad("usage rows need a model")
 		}
+		if seen[u.Model] {
+			return bad("duplicate usage row for model %q", u.Model)
+		}
+		seen[u.Model] = true
 		counts = append(counts, u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens,
 			int64(u.APICalls), u.PeakContextTokens)
 	}

@@ -179,6 +179,9 @@ func TestUpsertTaskRunsValidates(t *testing.T) {
 		"times":      func(r *model.TaskRun) { r.EndedAt = r.StartedAt.Add(-time.Second) },
 		"negative":   func(r *model.TaskRun) { r.OutputTokens = -1 },
 		"usage":      func(r *model.TaskRun) { r.Usage = []model.TaskRunUsage{{Model: ""}} },
+		"duplicate model": func(r *model.TaskRun) {
+			r.Usage = []model.TaskRunUsage{{Model: "claude-opus-5-5"}, {Model: "claude-opus-5-5"}}
+		},
 	}
 	for name, mutate := range bad {
 		r := claudeRun("x", t0, opusUsage())
