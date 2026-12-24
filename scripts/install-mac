@@ -1,49 +1,121 @@
 #!/usr/bin/env bash
-# Installs or updates Claudio for Mac from the release ./deploy-mac published: reads
-# claudio-mac-manifest.json, downloads the zip it names, checks its SHA-256 and replaces
-# /Applications/Claudio.app. Run it once on each Mac other than the one that deploys; after
-# that the app's update banner installs new releases itself.
+# Installs or updates Claudio for Mac in /Applications on the Mac it runs on:
 #
-#   scripts/install-mac             # from https://files.chiq.me (or CLAUDIO_UPLOAD_BASE)
-#   scripts/install-mac --no-open   # install without launching it
+#   1. builds ClaudioMac from this checkout (xcodegen + a Release xcodebuild archive, signed
+#      like ./deploy-mac: scripts/deploy/mac_builder.rb), or downloads the published zip
+#   2. quits the running Claudio, looks at /Applications/Claudio.app and sets it aside
+#   3. moves the new Claudio.app into /Applications, then deletes the old one
+#   4. opens it
 #
-# curl doesn't set the quarantine flag, so Gatekeeper opens the Development-signed,
-# un-notarized app without a prompt. A zip downloaded in a browser would be refused.
+#   scripts/install-mac              # build this checkout and install it (needs Xcode)
+#   scripts/install-mac --download   # install the release ./deploy-mac published instead
+#   scripts/install-mac --app PATH   # install an app that is already built (./deploy-mac)
+#   scripts/install-mac --no-open    # with any of the above: don't launch it afterwards
+#
+# Building needs the same gitignored config as ./deploy-mac: DEVELOPMENT_TEAM (and
+# CLAUDIO_BUNDLE_ID) in ios/Config/Local.xcconfig, and optionally CLAUDIO_UPLOAD_BASE in .env
+# for the manifest URL baked into the app. Nothing is bumped, committed or published.
+#
+# --download reads claudio-mac-manifest.json from CLAUDIO_UPLOAD_BASE (default
+# https://files.chiq.me), downloads the zip it names and checks its SHA-256. curl doesn't set
+# the quarantine flag, so Gatekeeper opens the Development-signed, un-notarized app without a
+# prompt; a zip downloaded in a browser would be refused.
+#
+# The old app keeps running while the new one builds or downloads, so a failed build leaves
+# it untouched. If the swap fails halfway, the old bundle is put back.
 set -euo pipefail
 
-if [ "$(uname -s)" != "Darwin" ]; then
-  echo "install-mac: Claudio for Mac installs on macOS only" >&2
-  exit 1
-fi
+die() { echo "install-mac: $*" >&2; exit 1; }
 
+mode=build
 open_after=1
-if [ "${1:-}" = "--no-open" ]; then open_after=0; fi
+given_app=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --download) mode=download ;;
+    --no-open) open_after=0 ;;
+    --app)
+      [ $# -ge 2 ] || die "--app needs the path of a Claudio.app"
+      mode=app
+      given_app="$2"
+      shift
+      ;;
+    -h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 0 ;;
+    *) die "unknown argument '$1' (use --download, --app PATH or --no-open)" ;;
+  esac
+  shift
+done
 
-base="${CLAUDIO_UPLOAD_BASE:-https://files.chiq.me}"
-base="${base%/}"
-dest="/Applications/Claudio.app"
-
-# A one-off query string so Cloudflare's edge asks the origin for the newest manifest.
-manifest="$(curl -fsSL --max-time 30 "$base/files/claudio-mac-manifest.json?t=$(date +%s)")"
-field() { printf '%s' "$manifest" | /usr/bin/plutil -extract "$1" raw -o - -; }
-url="$(field url)"
-want="$(field sha256 | tr '[:upper:]' '[:lower:]')"
-version="$(field version)"
-
-work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
-
-echo "Downloading Claudio for Mac $version"
-curl -fSL --progress-bar --max-time 600 "$url" -o "$work/Claudio.zip"
-got="$(shasum -a 256 "$work/Claudio.zip" | cut -d' ' -f1)"
-if [ "$got" != "$want" ]; then
-  echo "install-mac: checksum mismatch: got $got, the manifest says $want" >&2
-  exit 1
+if [ "$(uname -s)" != "Darwin" ]; then
+  die "Claudio for Mac installs on macOS only"
 fi
-/usr/bin/ditto -x -k "$work/Claudio.zip" "$work/unpacked"
-if [ ! -d "$work/unpacked/Claudio.app" ]; then
-  echo "install-mac: the zip has no Claudio.app" >&2
-  exit 1
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+dest="/Applications/Claudio.app"
+work="$(mktemp -d)"
+staged=""
+old=""
+
+# On any way out: if the old bundle was set aside and the new one never landed, put it back.
+cleanup() {
+  if [ -n "$old" ] && [ -d "$old" ] && [ ! -e "$dest" ]; then
+    mv "$old" "$dest" && echo "install-mac: put the previous $dest back" >&2
+  fi
+  if [ -n "$staged" ]; then rm -rf "$staged"; fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+plist() { /usr/bin/plutil -extract "$2" raw -o - "$1/Contents/Info.plist" 2>/dev/null || true; }
+
+# --- 1. get the new app -------------------------------------------------------
+
+case "$mode" in
+  build)
+    command -v ruby >/dev/null 2>&1 || die "building needs Ruby (macOS ships /usr/bin/ruby)"
+    echo "Building Claudio for Mac from $repo ($(git -C "$repo" rev-parse --abbrev-ref HEAD 2>/dev/null || echo '?') @ $(git -C "$repo" rev-parse --short HEAD 2>/dev/null || echo '?'))"
+    # The builder archives into $work and writes the built app's path to $work/app-path.
+    ruby -I "$repo/scripts/deploy" -r mac_builder \
+      -e 'File.write(ARGV[1], MacBuilder.build_local(ARGV[0]))' "$work" "$work/app-path"
+    new_app="$(cat "$work/app-path")"
+    ;;
+  download)
+    base="${CLAUDIO_UPLOAD_BASE:-https://files.chiq.me}"
+    base="${base%/}"
+    # A one-off query string so Cloudflare's edge asks the origin for the newest manifest.
+    manifest="$(curl -fsSL --max-time 30 "$base/files/claudio-mac-manifest.json?t=$(date +%s)")"
+    field() { printf '%s' "$manifest" | /usr/bin/plutil -extract "$1" raw -o - -; }
+    url="$(field url)"
+    want="$(field sha256 | tr '[:upper:]' '[:lower:]')"
+
+    echo "Downloading Claudio for Mac $(field version)"
+    curl -fSL --progress-bar --max-time 600 "$url" -o "$work/Claudio.zip"
+    got="$(shasum -a 256 "$work/Claudio.zip" | cut -d' ' -f1)"
+    if [ "$got" != "$want" ]; then
+      die "checksum mismatch: got $got, the manifest says $want"
+    fi
+    /usr/bin/ditto -x -k "$work/Claudio.zip" "$work/unpacked"
+    new_app="$work/unpacked/Claudio.app"
+    ;;
+  app)
+    new_app="$given_app"
+    ;;
+esac
+
+if [ ! -d "$new_app" ] || [ "$(plist "$new_app" CFBundleExecutable)" != "Claudio" ]; then
+  die "no Claudio.app to install at '$new_app'"
+fi
+version="$(plist "$new_app" CFBundleShortVersionString)"
+
+# --- 2. quit the running copy and set the old one aside ------------------------
+
+# Look before deleting: only a real Claudio bundle is replaced, never a symlink or some other
+# app that happens to sit at this path.
+if [ -e "$dest" ] || [ -L "$dest" ]; then
+  if [ -L "$dest" ] || [ ! -d "$dest" ] || [ "$(plist "$dest" CFBundleExecutable)" != "Claudio" ]; then
+    die "$dest is not a Claudio app bundle; move it away yourself and run this again"
+  fi
+  echo "Replacing Claudio $(plist "$dest" CFBundleShortVersionString) ($(plist "$dest" CFBundleIdentifier))"
 fi
 
 # Quit a running copy, and wait for it, before swapping the bundle under it.
@@ -54,11 +126,27 @@ for _ in $(seq 1 20); do
 done
 pkill -x Claudio 2>/dev/null || true
 
+# Copy the new bundle next to the old one first (ditto keeps the signature's symlinks and
+# extended attributes), so the swap below is two renames inside /Applications.
 staged="$dest.installing-$$"
 rm -rf "$staged"
-/usr/bin/ditto "$work/unpacked/Claudio.app" "$staged"
-rm -rf "$dest"
+/usr/bin/ditto "$new_app" "$staged"
+
+if [ -d "$dest" ]; then
+  old="$dest.old-$$"
+  mv "$dest" "$old"
+fi
+
+# --- 3. move the new one in, then delete the old one -----------------------------
+
 mv "$staged" "$dest"
+staged=""
+if [ -n "$old" ]; then
+  rm -rf "$old"
+  old=""
+fi
+
+# --- 4. open it ------------------------------------------------------------------
 
 if [ "$open_after" = 1 ]; then open "$dest"; fi
 echo "Installed Claudio for Mac $version in $dest"

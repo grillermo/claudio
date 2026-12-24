@@ -28,6 +28,17 @@ class MacBuilderTest < Minitest::Test
     assert_equal "Claudio-mac-0.2.0.zip", MacBuilder.zip_name("0.2.0")
   end
 
+  def test_manifest_url_for_a_publish_base
+    assert_equal "https://files.chiq.me/files/claudio-mac-manifest.json",
+                 MacBuilder.manifest_url("https://files.chiq.me")
+    assert_equal "http://host:8080/files/claudio-mac-manifest.json", MacBuilder.manifest_url("http://host:8080//")
+  end
+
+  # scripts/install-mac reads the built app from this path after build_local.
+  def test_archived_app_sits_inside_the_archive
+    assert_equal "/w/Claudio-mac.xcarchive/Products/Applications/Claudio.app", MacBuilder.archived_app("/w")
+  end
+
   def test_bumps_the_mac_target_only
     out = MacBuilder.bump_versions(YML, "0.2.0")
     assert_match(/ClaudioMac:.*MARKETING_VERSION: "0.2.0"/m, out)

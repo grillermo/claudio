@@ -175,6 +175,7 @@ Execute wave by wave (tasks in the same wave can run in parallel in isolated wor
   - [x] T19 menu bar item and floating New Task
   - [x] T20 `./deploy-mac` and `scripts/install-mac`
   - [x] T21 docs and smoke list
+  - [x] `scripts/install-mac` builds the checkout by default (quit, set the old app aside, move the new one into `/Applications`, open); `--download` installs the published zip and `--app PATH` installs an already built app (`./deploy-mac` uses that)
   - [ ] First release (`./deploy-mac 0.1.0`), `scripts/install-mac` on another Mac, and the smoke list
 
 ---
