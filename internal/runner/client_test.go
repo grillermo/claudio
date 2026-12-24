@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -76,5 +77,42 @@ func TestClientEndpoints(t *testing.T) {
 	settings, err := c.ModelSettings(ctx)
 	if err != nil || settings.PlanModel != "opus" || settings.AgyPlanEffort != "high" {
 		t.Fatalf("ModelSettings: %+v %v", settings, err)
+	}
+}
+
+func TestClientStatsPendingAsksForThisMachineAndLimit(t *testing.T) {
+	var gotPath, gotMachine, gotLimit string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotMachine, gotLimit = r.URL.Path, r.URL.Query().Get("machine"), r.URL.Query().Get("limit")
+		w.Write([]byte(`[{"id":7,"tmux_session":"agy-task-7-x"}]`))
+	}))
+	defer ts.Close()
+
+	tasks, err := NewClient(ts.URL, nil).StatsPending(context.Background(), "PC", 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotPath != "/api/runner/stats-pending" || gotMachine != "PC" || gotLimit != "20" {
+		t.Fatalf("asked %s machine=%q limit=%q", gotPath, gotMachine, gotLimit)
+	}
+	if len(tasks) != 1 || tasks[0].ID != 7 {
+		t.Fatalf("tasks = %+v", tasks)
+	}
+}
+
+func TestClientMarkNoRunsSendsTheNoneBody(t *testing.T) {
+	var method, path, body string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		method, path, body = r.Method, r.URL.Path, string(b)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer ts.Close()
+
+	if err := NewClient(ts.URL, nil).MarkNoRuns(context.Background(), 7); err != nil {
+		t.Fatal(err)
+	}
+	if method != http.MethodPut || path != "/api/tasks/7/runs" || body != `{"none":true}` {
+		t.Fatalf("got %s %s %s", method, path, body)
 	}
 }

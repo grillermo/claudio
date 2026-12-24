@@ -159,3 +159,24 @@ func (c *Client) PutTaskRuns(ctx context.Context, taskID int64, runs []model.Tas
 	}{Runs: runs}
 	return c.doJSON(ctx, http.MethodPut, fmt.Sprintf("/api/tasks/%d/runs", taskID), body, nil)
 }
+
+// StatsPending lists up to limit finished tasks run on machine whose statistics have not been
+// collected yet (GET /api/runner/stats-pending). The server decides which; an empty list means
+// the sweep is done.
+func (c *Client) StatsPending(ctx context.Context, machine string, limit int) ([]model.Task, error) {
+	q := url.Values{}
+	q.Set("machine", machine)
+	q.Set("limit", fmt.Sprintf("%d", limit))
+	var out []model.Task
+	err := c.doJSON(ctx, http.MethodGet, "/api/runner/stats-pending?"+q.Encode(), nil, &out)
+	return out, err
+}
+
+// MarkNoRuns tells the server the agent left nothing to read for a task, so it stops being
+// pending. The server stores it as a run with source 'none'.
+func (c *Client) MarkNoRuns(ctx context.Context, taskID int64) error {
+	body := struct {
+		None bool `json:"none"`
+	}{None: true}
+	return c.doJSON(ctx, http.MethodPut, fmt.Sprintf("/api/tasks/%d/runs", taskID), body, nil)
+}
