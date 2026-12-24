@@ -8,8 +8,8 @@ public enum CompletedRowState: Equatable, Sendable {
     case unseen, unopened, opened
 
     /// The state of one row. Opened wins over viewed, viewed over the baseline. A task completed
-    /// at or before `baseline` (the first launch of this version) starts as unopened, so old
-    /// history gets no dots; so does one with no baseline or no completion date.
+    /// at or before `baseline` (when marks were first kept for the server) starts as unopened,
+    /// so old history gets no dots; so does one with no baseline or no completion date.
     public static func of(opened: Bool, viewed: Bool, baseline: Date?, completedAt: Date?) -> CompletedRowState {
         if opened { return .opened }
         if viewed { return .unopened }
@@ -34,13 +34,14 @@ public enum CompletedRowState: Equatable, Sendable {
 }
 
 /// The completed tasks whose rows have been on screen long enough to count as seen, kept in
-/// UserDefaults and shared through TaskViews, in the same oldest-first, capped form as `SeenTasks`.
+/// UserDefaults per server and shared through TaskViews, in the same oldest-first, capped form
+/// as `SeenTasks`.
 public enum ViewedTasks {
-    /// The UserDefaults key holding the encoded ids.
+    /// The name the encoded ids are stored under, per server (PerServerKey).
     public static let storageKey = "viewedCompletedTaskIDs"
 
-    /// The UserDefaults key holding the baseline (seconds since 1970): tasks completed at or
-    /// before it start as unopened.
+    /// The name, per server (PerServerKey), of the stored baseline (seconds since 1970): tasks
+    /// completed at or before it start as unopened.
     public static let baselineKey = "completedRowStatesBaseline"
 
     /// How long a row must stay on screen before it counts as viewed.
@@ -62,7 +63,8 @@ public enum ViewedTasks {
     }
 
     /// The baseline from its stored value (anything UserDefaults returned), and whether it has
-    /// to be saved: a missing or unreadable value becomes `now`, the first run of this version.
+    /// to be saved: a missing or unreadable value becomes `now`, the first time marks are kept
+    /// for the server.
     public static func baseline(stored: Any?, now: Date) -> (date: Date, needsSave: Bool) {
         if let seconds = stored as? Double, seconds.isFinite, seconds > 0 {
             return (Date(timeIntervalSince1970: seconds), false)

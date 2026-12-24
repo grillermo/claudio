@@ -6,7 +6,7 @@ import Foundation
 struct DraftBox<Value: Codable & Equatable & Sendable> {
     private let key: String
 
-    init(_ name: String, server: URL) { key = "\(name)@\(server.absoluteString)" }
+    init(_ name: String, server: URL) { key = PerServerKey.of(name, server: server) }
 
     subscript(id: Int64) -> Value? {
         get { read()[id] }

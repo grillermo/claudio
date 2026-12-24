@@ -21,8 +21,8 @@ final class InboxStore {
     private(set) var seenTaskIDs: Set<Int64> = []
     /// Done tasks whose Completed row stayed on screen for the dwell; they lose the unseen dot.
     private(set) var viewedTaskIDs: Set<Int64> = []
-    /// Tasks completed at or before this start as unopened (no dot): the first run of the
-    /// version that added row states, so old history is not all marked new.
+    /// Tasks completed at or before this start as unopened (no dot): when this device first
+    /// kept marks for the server, or an earlier device did, so old history is not all marked new.
     private(set) var completedStatesBaseline: Date?
     var graphs: [String: AppGraph] = [:]
     /// Project titles by id, from loaded graphs and GET /api/apps/{app}/projects. Task rows
@@ -58,6 +58,11 @@ final class InboxStore {
             savedModelSettings = SavedSetting()
             savedAvailableModels = SavedSetting()
             savedAgentSettings = SavedSetting()
+            // Rows still waiting to be written belong to the old server.
+            if viewedFlush != nil { saveViewed(server: oldValue) }
+            // Not for the new server; a full sync with the old one sends its marks anyway.
+            viewedUnsent = []
+            loadSeenMarks()
             forgetTasks()
         }
     }
@@ -71,8 +76,6 @@ final class InboxStore {
         graphs = [:]
         loadedTasks = [:]
         deletedQuestions = []
-        // Not for the new server; the full sync sends this device's marks anyway.
-        viewedUnsent = []
         tasksGen &+= 1
         completedGen &+= 1
         completed = CompletedFeed()
@@ -132,16 +135,26 @@ final class InboxStore {
 
     init(serverURL: URL) {
         self.serverURL = serverURL
-        seenOrder = SeenTasks.decode(UserDefaults.standard.string(forKey: SeenTasks.storageKey))
+        PerServerKey.adoptSeenMarks(server: serverURL, in: UserDefaults.standard)
+        loadSeenMarks()
+    }
+
+    /// The UserDefaults key of a seen mark for the current server.
+    private func markKey(_ name: String) -> String { PerServerKey.of(name, server: serverURL) }
+
+    /// Shows the current server's marks, as kept on this device.
+    private func loadSeenMarks() {
+        let defaults = UserDefaults.standard
+        seenOrder = SeenTasks.decode(defaults.string(forKey: markKey(SeenTasks.storageKey)))
         seenTaskIDs = Set(seenOrder)
-        viewedOrder = ViewedTasks.decode(UserDefaults.standard.string(forKey: ViewedTasks.storageKey))
+        viewedOrder = ViewedTasks.decode(defaults.string(forKey: markKey(ViewedTasks.storageKey)))
         viewedTaskIDs = Set(viewedOrder)
         let baseline = ViewedTasks.baseline(
-            stored: UserDefaults.standard.object(forKey: ViewedTasks.baselineKey), now: Date()
+            stored: defaults.object(forKey: markKey(ViewedTasks.baselineKey)), now: Date()
         )
         completedStatesBaseline = baseline.date
         if baseline.needsSave {
-            UserDefaults.standard.set(ViewedTasks.encodeBaseline(baseline.date), forKey: ViewedTasks.baselineKey)
+            defaults.set(ViewedTasks.encodeBaseline(baseline.date), forKey: markKey(ViewedTasks.baselineKey))
         }
     }
 
@@ -160,12 +173,12 @@ final class InboxStore {
         seenOrder = merged.opened
         seenTaskIDs = Set(seenOrder)
         let defaults = UserDefaults.standard
-        defaults.set(ViewedTasks.encode(viewedOrder), forKey: ViewedTasks.storageKey)
-        defaults.set(SeenTasks.encode(seenOrder), forKey: SeenTasks.storageKey)
+        defaults.set(ViewedTasks.encode(viewedOrder), forKey: markKey(ViewedTasks.storageKey))
+        defaults.set(SeenTasks.encode(seenOrder), forKey: markKey(SeenTasks.storageKey))
         if let baseline = merged.baseline {
             let date = Date(timeIntervalSince1970: TimeInterval(baseline))
             completedStatesBaseline = date
-            defaults.set(ViewedTasks.encodeBaseline(date), forKey: ViewedTasks.baselineKey)
+            defaults.set(ViewedTasks.encodeBaseline(date), forKey: markKey(ViewedTasks.baselineKey))
         }
     }
 
@@ -185,7 +198,7 @@ final class InboxStore {
         guard seenOrder.last != id else { return }
         seenOrder = SeenTasks.marking(id, in: seenOrder)
         seenTaskIDs = Set(seenOrder)
-        UserDefaults.standard.set(SeenTasks.encode(seenOrder), forKey: SeenTasks.storageKey)
+        UserDefaults.standard.set(SeenTasks.encode(seenOrder), forKey: markKey(SeenTasks.storageKey))
         // The server the id belongs to, also if the user switches before the request starts.
         let c = client
         Task { try? await c.addTaskViews(TaskViews(opened: [id])) }
@@ -209,14 +222,20 @@ final class InboxStore {
 
     /// Writes the viewed ids now (also on going to the background) and drops a pending write.
     func flushViewed() {
-        viewedFlush?.cancel()
-        viewedFlush = nil
-        UserDefaults.standard.set(ViewedTasks.encode(viewedOrder), forKey: ViewedTasks.storageKey)
+        saveViewed(server: serverURL)
         guard !viewedUnsent.isEmpty else { return }
         let ids = viewedUnsent
         viewedUnsent = []
         let c = client
         Task { try? await c.addTaskViews(TaskViews(viewed: ids)) }
+    }
+
+    /// Writes the viewed ids as `server`'s and drops a pending write.
+    private func saveViewed(server: URL) {
+        viewedFlush?.cancel()
+        viewedFlush = nil
+        UserDefaults.standard.set(ViewedTasks.encode(viewedOrder),
+                                  forKey: PerServerKey.of(ViewedTasks.storageKey, server: server))
     }
 
     /// The Completed row state of a done task: unseen, unopened or opened.
@@ -443,7 +462,10 @@ final class InboxStore {
         var failures = 0
         while !Task.isCancelled {
             do {
+                let server = serverURL
                 for try await update in client.events() {
+                    // What the old server still sends after a switch is not about this one's ids.
+                    guard server == serverURL else { break }
                     switch update {
                     case .connected:
                         failures = 0
