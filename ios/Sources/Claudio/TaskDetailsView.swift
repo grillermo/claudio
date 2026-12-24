@@ -34,6 +34,8 @@ struct TaskDetailsView: View {
     @State private var loadedServer: URL?
     @State private var busy = false
     @State private var saving = false
+    /// The task is being moved to another app.
+    @State private var moving = false
     @State private var errorMessage: String?
     /// The task as it was when Delete was asked for, until the user answers.
     @State private var deletingTask: ClaudioTask?
@@ -52,14 +54,21 @@ struct TaskDetailsView: View {
     /// Repeats the hold every TaskHold.heartbeatInterval; set exactly while this editor holds
     /// the task on the server.
     @State private var heartbeat: Task<Void, Never>?
-    /// The release under way; the next hold waits for it, so they reach the server in order.
+    /// The release, or the heartbeat that was replaced; the next hold waits for it, so they reach
+    /// the server in order.
     @State private var releasing: Task<Void, Never>?
+    /// The hold call under way. It is never cut short: the server could still get it after the
+    /// release or the action that follows it.
+    @State private var holdCall: Task<Void, Error>?
     /// The server this editor's hold is on; a release is never sent to another one.
     @State private var holdServer: URL?
     /// When the user last typed, dictated, focused a field or came back to the app.
     @State private var lastInput = Date.now
     /// False once the screen is left, so a late focus or text change takes no hold.
     @State private var isShown = false
+    /// The app is in the background. A copy, since the heartbeat outlives the view value whose
+    /// scenePhase it would read.
+    @State private var inBackground = false
     /// The server's message when it refused the hold: the task started.
     @State private var lockedMessage: String?
     /// No list has the task, and the server says it does not exist.
@@ -100,6 +109,10 @@ struct TaskDetailsView: View {
         graphApp.flatMap { store.graphs[$0] }
     }
 
+    /// The app graph this screen loads and keeps current itself: the task's, unless it is the one
+    /// behind the sheet. A task moved from there is in another.
+    private var ownGraphApp: String? { context == .list || graphApp != app ? graphApp : nil }
+
     private var questions: [Question] {
         TaskDetails.openQuestions(forTask: taskID, in: store.open)
     }
@@ -132,6 +145,7 @@ struct TaskDetailsView: View {
         .unsentInput(busy || edit.hasChanges)
         .onAppear {
             isShown = true
+            inBackground = scenePhase == .background
             syncFields()
             updateHold()
         }
@@ -182,11 +196,15 @@ struct TaskDetailsView: View {
         }
         .onChange(of: dictatingTitle || dictatingPrompt) { userWasHere() }
         .onChange(of: scenePhase) {
+            inBackground = scenePhase == .background
             switch scenePhase {
             case .active:
                 // The lease may have lapsed meanwhile, so hold again before the next Save.
-                heartbeat?.cancel()
-                heartbeat = nil
+                if let beat = heartbeat {
+                    beat.cancel()
+                    releasing = beat
+                    heartbeat = nil
+                }
                 userWasHere()
             case .background where !edit.hasChanges:
                 focusedField = nil
@@ -202,12 +220,12 @@ struct TaskDetailsView: View {
         #if os(macOS)
         .focusedSceneValue(\.focusedTask, menuActions)
         #endif
-        .task(id: graphApp) {
+        .task(id: ownGraphApp) {
             // Outside the graph its app's graph may not be loaded yet; dependencies come from it.
-            guard context == .list, let app = graphApp else { return }
+            guard let app = ownGraphApp else { return }
             await store.loadGraphInBackground(app: app)
         }
-        .watchesGraph(of: context == .list ? graphApp : nil, in: store)
+        .watchesGraph(of: ownGraphApp, in: store)
     }
 
     @ViewBuilder
@@ -234,7 +252,8 @@ struct TaskDetailsView: View {
             }
             FixProblemButton(task: task, onCreated: onFollowUpCreated)
             actionsSection(for: task, actions: layout.actions)
-            dependenciesSection(for: task, showsDependsOn: layout.showsDependsOn)
+            // Connecting picks a task on the graph behind the sheet, which a moved task has left.
+            dependenciesSection(for: task, showsDependsOn: layout.showsDependsOn && task.app == app)
             dependentsSection(for: task)
             if layout.showsDelete {
                 deleteSection(for: task)
@@ -298,13 +317,19 @@ struct TaskDetailsView: View {
                 StatusPill(text: statusText, color: taskStatusColor(task.badgeStatus))
             }
             .copyOnTap(CopyOnTap.text(for: statusText, field: .status, editable: false))
-            LabeledContent("App") {
-                HStack(spacing: 6) {
-                    AwaitingOrchestratorTag(task: task)
-                    Text(task.app)
+            if TaskAppChange.isOffered(for: task) {
+                LabeledContent("App") {
+                    HStack(spacing: 6) {
+                        AwaitingOrchestratorTag(task: task)
+                        if moving { ProgressView().controlSize(.small) }
+                        TaskAppDropdown(task: task) { moveTask(task, to: $0) }
+                            .disabled(busy)
+                    }
                 }
+            } else {
+                LabeledContent("App", value: task.app)
+                    .copyOnTap(CopyOnTap.text(for: task.app, field: .app, editable: false))
             }
-                .copyOnTap(CopyOnTap.text(for: task.app, field: .app, editable: false))
             LabeledContent("Kind", value: task.taskKind.rawValue)
                 .copyOnTap(CopyOnTap.text(for: task.taskKind.rawValue, field: .kind, editable: false))
             ForEach(TaskDetails.times(for: task), id: \.label) { time in
@@ -352,7 +377,8 @@ struct TaskDetailsView: View {
                         Task { await saveEdits(for: task) }
                     }
                     .disabled(busy || !edit.canSave(over: task))
-                    if edit.hasChanges || heartbeat != nil {
+                    // Cancel also lets go of the hold, unless the open screen holds the task anyway.
+                    if edit.hasChanges || (TaskHold.appliesWhileOpen(task) ? focusedField != nil : heartbeat != nil) {
                         Spacer()
                         Button("Cancel", role: .cancel) { cancelEdits(for: task) }
                             .disabled(busy)
@@ -501,6 +527,8 @@ struct TaskDetailsView: View {
     private func fire(_ trigger: String, on task: ClaudioTask) {
         Task {
             await runAction {
+                // A hold landing after the action would hold the task in its new status.
+                _ = await holdCall?.result
                 try await store.fire(trigger, on: task, holder: holder)
                 // The transition ended this editor's hold; unsaved text needs a new one.
                 endHold(release: false)
@@ -744,14 +772,24 @@ struct TaskDetailsView: View {
         }
     }
 
-    /// Cancel: drops the local edits and lets the task go.
+    /// Cancel: drops the local edits and lets the task go, unless the open screen holds it.
     private func cancelEdits(for task: ClaudioTask) {
         focusedField = nil
         edit = TaskEdit(task)
-        endHold()
+        if !TaskHold.appliesWhileOpen(task) { endHold() }
     }
 
-    // MARK: Hold while editing
+    /// Moves the task to another app. Unsaved text is not sent and stays in the fields.
+    private func moveTask(_ task: ClaudioTask, to app: String) {
+        guard !busy, app != task.app else { return }
+        Task {
+            moving = true
+            defer { moving = false }
+            await runAction { try await store.moveTask(task, to: app) }
+        }
+    }
+
+    // MARK: Hold
 
     /// Something the user did in the editor.
     private func userWasHere() {
@@ -761,6 +799,8 @@ struct TaskDetailsView: View {
 
     private var needsHold: Bool {
         TaskHold.isNeeded(
+            whileOpen: TaskHold.appliesWhileOpen(task),
+            inForeground: !inBackground,
             focused: focusedField != nil,
             dictating: dictatingTitle || dictatingPrompt,
             unsaved: edit.hasChanges,
@@ -768,9 +808,9 @@ struct TaskDetailsView: View {
         )
     }
 
-    /// Holds the task on the server while it is being edited, so the orchestrator and runner
-    /// leave it alone, and lets it go when it is not. Hold failures never block editing; they
-    /// are only logged.
+    /// Holds the task on the server while it is being edited, or open and not placed yet, so the
+    /// orchestrator and runner leave it alone, and lets it go when it is not. Hold failures never
+    /// block editing; they are only logged.
     private func updateHold() {
         guard isShown, needsHold, let task, task.holdable else {
             endHold()
@@ -793,8 +833,12 @@ struct TaskDetailsView: View {
     /// One hold call. Returns false when the task already started (409); the task the server
     /// sent back then turns the fields read-only.
     private func hold(_ id: Int64) async -> Bool {
+        let app = graphApp ?? ""
+        let call = Task { try await store.fireHold("hold", id, app: app, holder: holder) }
+        holdCall = call
+        defer { holdCall = nil }
         do {
-            try await store.fireHold("hold", id, app: app ?? task?.app ?? "", holder: holder)
+            try await call.value
             lockedMessage = nil
             return true
         } catch let error as APIError where error.statusCode == 409 {
@@ -818,7 +862,7 @@ struct TaskDetailsView: View {
         beat.cancel()
         heartbeat = nil
         guard release, holdServer == store.serverURL, let id = loadedTaskID else { return }
-        let app = app ?? task?.app ?? ""
+        let app = graphApp ?? ""
         releasing = Task {
             await beat.value
             do {

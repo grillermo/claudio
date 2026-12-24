@@ -80,9 +80,37 @@ func (s *Store) requireOpen(reviewID int64) error {
 }
 
 // AddAnnotation saves an annotation on an open review (at most MaxReviewAnnotations).
+// With ClientKey, a repeat returns the annotation the first request saved.
 func (s *Store) AddAnnotation(reviewID int64, in model.AnnotationInput) (model.ReviewAnnotation, error) {
-	var out model.ReviewAnnotation
-	err := s.inTx(func(tx *Store) error {
+	out, _, err := s.AddAnnotationOnce(reviewID, in)
+	return out, err
+}
+
+// AddAnnotationOnce is AddAnnotation, and also reports whether this call saved it.
+func (s *Store) AddAnnotationOnce(reviewID int64, in model.AnnotationInput) (out model.ReviewAnnotation, created bool, err error) {
+	key, hash := "", ""
+	if in.ClientKey != "" {
+		key, hash = fmt.Sprintf("annotation:%d:%s", reviewID, in.ClientKey), requestHash(in)
+	}
+	err = s.inTx(func(tx *Store) error {
+		if key != "" {
+			// A body changed between the two tries is saved as an edit by the caller.
+			id, err := tx.createdBy(key, hash)
+			if err != nil && !errors.Is(err, ErrKeyReused) {
+				return err
+			}
+			if id != 0 {
+				as, qerr := tx.queryAnnotations(`WHERE id=?`, id)
+				if qerr != nil {
+					return qerr
+				}
+				if len(as) == 0 {
+					return ErrNotFound // saved, and deleted since
+				}
+				out = as[0]
+				return err
+			}
+		}
 		if err := tx.requireOpen(reviewID); err != nil {
 			return err
 		}
@@ -109,10 +137,13 @@ func (s *Store) AddAnnotation(reviewID int64, in model.AnnotationInput) (model.R
 		if err != nil {
 			return err
 		}
-		out = as[0]
+		out, created = as[0], true
+		if key != "" {
+			return tx.rememberKey(key, hash, id)
+		}
 		return nil
 	})
-	return out, err
+	return out, created && err == nil, err
 }
 
 // annotationReview returns the review an annotation belongs to, or ErrNotFound.
@@ -127,6 +158,13 @@ func (s *Store) annotationReview(id int64) (int64, error) {
 
 // UpdateAnnotation replaces the body of an annotation on an open review.
 func (s *Store) UpdateAnnotation(id int64, body string) (model.ReviewAnnotation, error) {
+	return s.UpdateAnnotationFrom(id, model.AnnotationUpdate{Body: body})
+}
+
+// UpdateAnnotationFrom is UpdateAnnotation for an edit that started from the annotation as it
+// was at ExpectedUpdatedAt. When it has another body since, that one is returned with ErrStale.
+func (s *Store) UpdateAnnotationFrom(id int64, u model.AnnotationUpdate) (model.ReviewAnnotation, error) {
+	body := u.Body
 	if len(body) > model.MaxAnnotationBody {
 		return model.ReviewAnnotation{}, fmt.Errorf("%w: body is over %d bytes", ErrInvalidReview, model.MaxAnnotationBody)
 	}
@@ -138,6 +176,16 @@ func (s *Store) UpdateAnnotation(id int64, body string) (model.ReviewAnnotation,
 		}
 		if err := tx.requireOpen(reviewID); err != nil {
 			return err
+		}
+		if u.ExpectedUpdatedAt != nil {
+			as, err := tx.queryAnnotations(`WHERE id=?`, id)
+			if err != nil {
+				return err
+			}
+			if as[0].Body != body && as[0].UpdatedAt.UnixMilli() != u.ExpectedUpdatedAt.UnixMilli() {
+				out = as[0]
+				return ErrStale
+			}
 		}
 		if _, err := tx.db.Exec(`UPDATE review_annotations SET body=?, updated_at=? WHERE id=?`, body, tx.Now().UnixMilli(), id); err != nil {
 			return err

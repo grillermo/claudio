@@ -47,6 +47,8 @@ textarea { font: inherit; width: 100%; color: var(--fg); background: var(--bg); 
 .banner { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 8px 0; font-size: 14px; }
 .banner.warn { background: var(--warn-bg); }
 .banner p { margin: 4px 0; }
+.unsent textarea { width: 100%; box-sizing: border-box; font: inherit; }
+.unsent button + button { margin-left: 8px; }
 .banner button { margin-top: 4px; border: 1px solid var(--line); background: var(--bg); border-radius: 8px; padding: 6px 10px; }
 
 /* layout: document column plus a notes column on wide screens */

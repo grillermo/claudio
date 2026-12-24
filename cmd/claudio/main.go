@@ -200,6 +200,9 @@ func runReview(baseURL string, client *http.Client, args []string, envTaskID str
 		return json.NewEncoder(stdout).Encode(out)
 	}
 	fmt.Fprintf(stdout, "review #%d v%d (%s)\n%s\n", out.ID, out.Version, out.Status, out.URL)
+	if out.UndeliveredFeedback != "" {
+		fmt.Fprintf(stdout, "The user had already commented on the previous version. These comments reached nobody else, so handle them now and publish another version if they change the document:\n\n%s\n", out.UndeliveredFeedback)
+	}
 	return nil
 }
 

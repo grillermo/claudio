@@ -122,6 +122,9 @@ func createReview(ctx context.Context, c *Client, in CreateReviewInput) (CreateR
 	if rv.Version > 1 {
 		msg += " The previous version is superseded."
 	}
+	if rv.UndeliveredFeedback != "" {
+		msg += " The user had already commented on the previous version. These comments reached nobody else, so handle them now and publish another version if they change the document:\n\n" + rv.UndeliveredFeedback
+	}
 	return CreateReviewOutput{ReviewID: rv.ID, Version: rv.Version, URL: url, Status: rv.Status, Message: msg}, nil
 }
 

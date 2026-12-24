@@ -29,7 +29,9 @@ import (
 // The revision callback runs inside the transaction on a single connection: it must only use the
 // review it is handed and must not call back into the Store, or it deadlocks.
 //
-// d.ApprovalNote, when set, is what the task stores instead of d.Note.
+// d.ApprovalNote, when set, builds what the task and a queued orchestrator job get instead of
+// d.Note. It is under the same rule as revision. With d.Seen, a review whose annotations are not
+// exactly those returns the stored review and ErrStale.
 func (s *Store) DecideReview(id int64, d model.ReviewDecision, revision func(model.Review) (model.CreateTaskRequest, error)) (model.Review, error) {
 	var stored model.Review
 	err := s.inTx(func(tx *Store) error {
@@ -40,6 +42,10 @@ func (s *Store) DecideReview(id int64, d model.ReviewDecision, revision func(mod
 		if r.Status != model.ReviewStatusOpen {
 			stored = r
 			return ErrReviewNotOpen
+		}
+		if d.Seen != nil && !sawAll(*d.Seen, r.Annotations) {
+			stored = r
+			return ErrStale
 		}
 		d.Note = strings.TrimSpace(d.Note)
 		hasFeedback := d.Note != "" || len(r.Annotations) > 0
@@ -80,9 +86,9 @@ func (s *Store) DecideReview(id int64, d model.ReviewDecision, revision func(mod
 			status, d.Decision, d.Note, d.Source, now, id); err != nil {
 			return err
 		}
-		taskNote := d.ApprovalNote
-		if taskNote == "" {
-			taskNote = d.Note
+		taskNote := d.Note
+		if d.ApprovalNote != nil {
+			taskNote = d.ApprovalNote(r, d)
 		}
 		if d.Decision == model.ReviewDecisionApproved || d.Decision == model.ReviewDecisionApprovedWithNote {
 			// An approved document goes straight to the orchestrator: nobody has to hand it on.
@@ -173,4 +179,21 @@ func (s *Store) approveForReview(taskID int64) error {
 	}
 	_, err = s.fire(taskID, lifecycle.Approve, FireOpts{Actor: lifecycle.ActorUser})
 	return err
+}
+
+// sawAll reports whether seen is exactly the annotations in now, each in its latest version.
+func sawAll(seen []model.SeenAnnotation, now []model.ReviewAnnotation) bool {
+	if len(seen) != len(now) {
+		return false
+	}
+	at := map[int64]int64{}
+	for _, a := range seen {
+		at[a.ID] = a.UpdatedAt.UnixMilli()
+	}
+	for _, a := range now {
+		if ms, ok := at[a.ID]; !ok || ms != a.UpdatedAt.UnixMilli() {
+			return false
+		}
+	}
+	return true
 }

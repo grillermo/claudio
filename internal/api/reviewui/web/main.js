@@ -16,24 +16,50 @@
     document.body.replaceChildren(p);
   }
 
-  async function fetchReview() {
+  // The review as the server has it, or null. A page that already shows it stays readable when
+  // the server cannot be reached or no longer has it, so typed text can still be copied; one
+  // that shows nothing yet waits for the server.
+  let goneTold = false;
+  async function fetchReview({ quiet = false } = {}) {
     const res = await RV.api('GET', `/api/reviews/${match[1]}`);
-    if (!res.ok) {
-      fatal(res.status === 404 ? 'This review does not exist. It may have been deleted.' : 'Could not load the review.');
-      return null;
-    }
-    return res.data;
+    if (res.ok) return res.data;
+    if (res.status === 404) {
+      if (!RV.state.review) fatal('This review does not exist. It may have been deleted.');
+      else if (!goneTold) { goneTold = true; RV.toast('This review was deleted. Copy anything you still need.'); }
+    } else if (!RV.state.review) waitForServer();
+    else if (!quiet) RV.toast('Offline. This is the version loaded last.');
+    return null;
   }
 
-  // Decided or superseded: nothing kept for this review is needed again.
+  const RETRY_MS = 5000;
+  let waiting = false;
+  // Nothing could be loaded: say so, and load the page again once the server answers.
+  function waitForServer() {
+    if (waiting) return;
+    waiting = true;
+    fatal('Could not load the review. It opens by itself once the server can be reached.');
+    const again = async () => {
+      const res = await RV.api('GET', `/api/reviews/${match[1]}`);
+      if (res.ok || res.status === 404) location.reload();
+    };
+    setInterval(again, RETRY_MS);
+    window.addEventListener('online', again);
+  }
+
   const finished = (r) => r.status === 'decided' || r.status === 'superseded';
 
+  // Shows r. When it was decided or replaced elsewhere, what was typed here stays in the drafts
+  // and web/unsent.js offers it back.
   function adopt(r) {
     RV.state.review = r;
     RV.state.blocks = r.blocks || [];
     RV.state.annotations = r.annotations || [];
-    if (finished(r)) RV.state.drafts.clear(r.id);
+    if (r.status !== 'open') { // hidden, not cancelled: its text is still in the drafts
+      $('#composer').hidden = true;
+      $('#composer').replaceChildren();
+    }
   }
+  RV.adopt = adopt;
 
   // --- scroll: kept as a block id plus a fraction of its height (web/drafts.js) ---
   const D = window.RVDrafts;
@@ -74,18 +100,38 @@
     RV.refresh();
   };
 
-  // Another device may have annotated or decided: look again when the page comes back.
-  document.addEventListener('visibilitychange', async () => {
-    if (document.hidden) { saveScrollSoon.flush(); return; }
-    if (!RV.state.review || RV.state.diffOn || !$('#composer').hidden) return;
-    const r = await fetchReview();
-    if (!r) return;
-    const sig = (x) => JSON.stringify([x.status, x.decision, x.annotations || []]);
-    if (sig(r) !== sig({ ...RV.state.review, annotations: RV.state.annotations })) {
+  // Another device may have annotated or decided: look again when the page comes back, when the
+  // network does, and every POLL_MS while it is on screen. Not while drawing the page again
+  // would get in the way: a comment being typed, a passage selected, dictation writing to a
+  // field, or a decision on its way.
+  const POLL_MS = 15000;
+  const selecting = () => { const s = window.getSelection(); return !!s && !s.isCollapsed; };
+  const busy = () => document.hidden || !RV.state.review || RV.state.diffOn || !$('#composer').hidden
+    || selecting() || !!(RV.mic && RV.mic.active()) || !!(RV.deciding && RV.deciding())
+    || !!$('#decide-menu [aria-expanded="true"]'); // the Decide menu: the tap counts what was seen
+  // What a redraw would change. By id: the server lists comments in document order, the page
+  // appends the ones made here.
+  const sig = (r, annotations) => JSON.stringify([r.status, r.decision, [...(annotations || [])].sort((a, b) => a.id - b.id)]);
+  const shown = () => sig(RV.state.review, RV.state.annotations);
+  async function pull(opts) {
+    if (busy()) return;
+    const before = shown();
+    const r = await fetchReview(opts);
+    // A change made here while the request was out is newer than this answer.
+    if (!r || busy() || shown() !== before) return;
+    if (sig(r, r.annotations) !== before) {
+      const comments = (list) => sig({}, list);
+      const news = comments(r.annotations) !== comments(RV.state.annotations);
       adopt(r);
       RV.refresh();
+      if (news) RV.toast('Comments changed on another device.');
     }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) saveScrollSoon.flush(); else pull();
   });
+  window.addEventListener('online', () => pull({ quiet: true }));
+  setInterval(() => pull({ quiet: true }), POLL_MS);
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { RV.closeTransient(); RV.closePanel(); return; }

@@ -7,8 +7,10 @@
 // Keys (values are JSON with t = last write, ms since epoch):
 //   rv:<id>:v<version>:scroll  {block, frac} or {y}   where the viewport's top was
 //   rv:<id>:note               {text, open}           the note textarea
-//   rv:<id>:editor             {kind, anchor, text, edit, caret}  the open composer
-// All of a review's keys go once it is decided or superseded (clear), and prune() drops
+//   rv:<id>:editor             {kind, anchor, text, edit, caret, base, key}  the open composer
+//   rv:<id>:aside              {items: [{text, quote}]}  comments a newer composer displaced
+// All of a review's keys go once this page decides it (clear). When it was decided or replaced
+// elsewhere, the texts stay and web/unsent.js offers them back. prune() drops
 // reviews untouched for 90 days or beyond the 50 most recently touched.
 (function () {
   const PREFIX = 'rv:';
@@ -19,6 +21,7 @@
   const scrollKey = (id, version) => `${PREFIX}${id}:v${version}:scroll`;
   const noteKey = (id) => `${PREFIX}${id}:note`;
   const editorKey = (id) => `${PREFIX}${id}:editor`;
+  const asideKey = (id) => `${PREFIX}${id}:aside`;
 
   const NONE = { length: 0, key: () => null, getItem: () => null, setItem() {}, removeItem() {} };
 
@@ -45,7 +48,25 @@
       return out;
     }
 
+    function loadAside(id) {
+      const v = read(asideKey(id));
+      return v && Array.isArray(v.items) ? v.items : [];
+    }
+    function saveAside(id, items) {
+      if (items.length) write(asideKey(id), { items });
+      else remove(asideKey(id));
+    }
+
     return {
+      loadAside,
+      addAside(id, item) { saveAside(id, [...loadAside(id), item]); },
+      // By content, not position: another tab may have changed the list since it was drawn.
+      dropAside(id, { text, quote }) {
+        const items = loadAside(id);
+        const i = items.findIndex((a) => a.text === text && a.quote === quote);
+        if (i >= 0) saveAside(id, items.filter((_, j) => j !== i));
+      },
+
       saveScroll(id, version, anchor) {
         if (anchor) write(scrollKey(id, version), anchor);
         else remove(scrollKey(id, version)); // at the top: nothing to restore
@@ -82,13 +103,16 @@
           kind: v.kind, anchor: v.anchor, text: typeof v.text === 'string' ? v.text : '',
           edit: v.edit == null ? null : v.edit,
           caret: Number.isFinite(v.caret) ? v.caret : null,
+          base: v.base || null, // edit: the annotation's updated_at when the edit began
+          key: v.key || null, // new comment: its client_key, the same on every retry
         };
       },
 
-      // Everything kept for review id, every version's scroll included.
-      clear(id) {
+      // Everything kept for review id, every version's scroll included. keepAside: a decision
+      // was sent, but the set-aside comments were not part of it.
+      clear(id, { keepAside = false } = {}) {
         const mine = PREFIX + id + ':';
-        for (const k of keys()) if (k && k.startsWith(mine)) remove(k);
+        for (const k of keys()) if (k && k.startsWith(mine) && !(keepAside && k === asideKey(id))) remove(k);
         remove(LEGACY_NOTE + id);
       },
 

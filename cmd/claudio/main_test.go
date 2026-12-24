@@ -200,6 +200,25 @@ func TestCLIReviewJSONAndRevision(t *testing.T) {
 	}
 }
 
+// Comments on the replaced version reach the agent that publishes from the command line.
+func TestCLIReviewPrintsUndeliveredComments(t *testing.T) {
+	srv, _ := reviewFixture(t, func(model.PostReviewRequest) (int, any) {
+		return 201, model.Review{ID: 10, Version: 2, Status: "open", URL: "/r/10", UndeliveredFeedback: "Rename the table."}
+	})
+	var out bytes.Buffer
+	stdout = &out
+	t.Cleanup(func() { stdout = os.Stdout })
+
+	if err := run(srv.URL, srv.Client(), []string{"review", "--review-id", "9", "docs/a.md"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	want := "review #10 v2 (open)\n" + srv.URL + "/r/10\n" +
+		"The user had already commented on the previous version. These comments reached nobody else, so handle them now and publish another version if they change the document:\n\nRename the table.\n"
+	if out.String() != want {
+		t.Fatalf("output = %q, want %q", out.String(), want)
+	}
+}
+
 func TestCLIReviewErrors(t *testing.T) {
 	srv, got := reviewFixture(t, func(model.PostReviewRequest) (int, any) {
 		return 409, map[string]string{"error": "review 9 is already decided"}

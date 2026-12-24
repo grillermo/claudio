@@ -360,6 +360,15 @@ public struct AppGraph: Codable, Hashable, Sendable {
         self.edges = edges
     }
 
+    /// The graph without task `id` and its edges: the task moved to another app.
+    public func removingTask(_ id: Int64) -> AppGraph {
+        let key = GraphNode(kind: "task", id: id).nodeKey
+        var graph = self
+        graph.nodes.removeAll { $0.nodeKey == key }
+        graph.edges.removeAll { $0.fromKey == key || $0.toKey == key }
+        return graph
+    }
+
     private enum CodingKeys: String, CodingKey {
         case app, projects, nodes, edges
     }
@@ -413,12 +422,15 @@ public struct CreateOnce: Sendable {
 public struct UpdateTaskRequest: Codable, Hashable, Sendable {
     public var title: String?
     public var prompt: String?
+    /// Moves the task to this app (TaskAppChange); a server from before that ignores it.
+    public var app: String?
     /// The revision the edit started from: 409 when a field sent here changed since.
     public var baseRevision: Int64?
 
-    public init(title: String? = nil, prompt: String? = nil, baseRevision: Int64? = nil) {
+    public init(title: String? = nil, prompt: String? = nil, app: String? = nil, baseRevision: Int64? = nil) {
         self.title = title
         self.prompt = prompt
+        self.app = app
         self.baseRevision = baseRevision
     }
 }

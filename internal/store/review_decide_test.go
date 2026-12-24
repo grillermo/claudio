@@ -78,12 +78,13 @@ func TestApproveWithNoteOrAnnotationsIsApprovedWithNote(t *testing.T) {
 
 	r3, task3 := reviewWithTask(t, s, model.TaskStatusDone)
 	d := decide(model.ReviewDecisionApprovedWithNote, "n")
-	d.ApprovalNote = "n\n\nFeedback on: \"q\"" // the caller's formatted note wins for the task
+	const formatted = "n\n\nFeedback on: \"q\"" // the caller's formatted note wins for the task
+	d.ApprovalNote = func(model.Review, model.ReviewDecision) string { return formatted }
 	if _, err := s.DecideReview(r3.ID, d, nil); err != nil {
 		t.Fatal(err)
 	}
-	if tk, _ := s.GetTask(task3.ID); tk.ApprovalNote != d.ApprovalNote {
-		t.Fatalf("approval_note = %q, want %q", tk.ApprovalNote, d.ApprovalNote)
+	if tk, _ := s.GetTask(task3.ID); tk.ApprovalNote != formatted {
+		t.Fatalf("approval_note = %q, want %q", tk.ApprovalNote, formatted)
 	}
 }
 
