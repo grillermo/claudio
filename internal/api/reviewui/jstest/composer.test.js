@@ -75,7 +75,7 @@ test('a new comment does not overwrite one waiting in the unsent box', () => {
   RV.compose({ kind: 'comment', anchor });
   assert.equal(box.hidden, true);
   assert.equal(drafts.loadEditor(9).text, 'keep me');
-  assert.deepEqual(calls.toasts, ['Copy or discard the unsaved comment first.']);
+  assert.deepEqual(calls.toasts, ['Discard the unsaved comment at the top of the page first.']);
 });
 
 test('an orphaned draft with no text is dropped, so composing is not blocked', () => {
@@ -111,4 +111,13 @@ test('editing a comment deleted elsewhere turns the text into a new comment', as
   assert.equal(sent.body.id, undefined);
   assert.match(sent.body.client_key, /^[0-9a-f]{32}$/);
   assert.equal(box.hidden, true);
+});
+
+test('no composer opens while a decision is on its way: its success would clear the text', () => {
+  const { RV, drafts, box, calls } = page();
+  RV.deciding = () => true;
+  RV.compose({ kind: 'comment', anchor });
+  assert.equal(box.hidden, true);
+  assert.equal(drafts.loadEditor(9), null);
+  assert.deepEqual(calls.toasts, ['Sending your decision. Try again in a moment.']);
 });

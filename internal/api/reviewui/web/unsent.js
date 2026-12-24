@@ -28,6 +28,8 @@
     const r = RV.state.review;
     const drafts = RV.state.drafts;
     const items = unsentTexts(drafts, r.id, { open: RV.isOpen(), orphan: !!RV.state.orphanEditor });
+    // Another tab can remove the stored draft: then nothing is waiting, and nothing should block.
+    if (!items.some((it) => it.kind === 'editor')) RV.state.orphanEditor = false;
     $('#unsent').replaceChildren(...items.map((it) => {
       const ta = el('textarea', { rows: '3', readonly: true, 'aria-label': it.label });
       ta.value = it.text;

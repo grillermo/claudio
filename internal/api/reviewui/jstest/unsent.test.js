@@ -1,8 +1,12 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 const Drafts = require('../web/drafts.js');
 const { unsentTexts } = require('../web/unsent.js');
+const src = fs.readFileSync(path.join(__dirname, '../web/unsent.js'), 'utf8');
 
 function drafts() {
   const m = new Map();
@@ -46,4 +50,18 @@ test('a comment draft keeps its key and the version it edits', () => { // R5, R3
   const got = d.loadEditor(9);
   assert.equal(got.base, 't4');
   assert.equal(got.key, 'k');
+});
+
+test('a draft removed by another tab no longer blocks composing and deciding', () => {
+  const d = drafts();
+  const box = { replaceChildren() {} };
+  const RV = { state: { review: { id: 9 }, drafts: d, orphanEditor: true }, $: () => box, isOpen: () => true };
+  const el = () => ({ append() {} });
+  vm.runInNewContext(src, { window: { RV: Object.assign(RV, { el, copyButton: el }) } });
+  d.saveEditor(9, { kind: 'comment', anchor, text: 'rename it' });
+  RV.renderUnsent();
+  assert.equal(RV.state.orphanEditor, true, 'still waiting');
+  d.saveEditor(9, null);
+  RV.renderUnsent();
+  assert.equal(RV.state.orphanEditor, false);
 });

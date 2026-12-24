@@ -304,6 +304,8 @@
     requestAnimationFrame(setFooterHeight);
   };
 
+  RV.deciding = () => busy;
+
   function setBusy(on) {
     busy = on;
     renderMenu();
@@ -328,7 +330,7 @@
     // A decision clears the drafts: a comment not saved yet would go with them.
     if (composerOpen() || RV.state.orphanEditor) {
       disarmReject();
-      RV.toast('Save or discard your comment first.');
+      RV.toast(composerOpen() ? 'Save or discard your comment first.' : 'Discard the unsaved comment at the top of the page first.');
       return;
     }
     const r = RV.state.review;

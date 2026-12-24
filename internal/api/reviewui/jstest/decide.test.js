@@ -107,13 +107,15 @@ test('tapping Approve sends it at once and tells the iOS app', async () => {
 });
 
 test('the menu is busy while the decision is in flight', async () => {
-  const { calls, tap } = page();
+  const { calls, tap, RV } = page();
   tap('approved');
   assert.equal(calls.menus[calls.menus.length - 1].busy, true);
+  assert.equal(RV.deciding(), true);
   tap('approved'); // a second tap while busy does nothing
   await flush();
   assert.equal(calls.api.length, 1);
   assert.equal(calls.menus[calls.menus.length - 1].busy, false);
+  assert.equal(RV.deciding(), false);
 });
 
 for (const [decision, toast] of [
@@ -233,9 +235,9 @@ test('a decision that missed a comment shows it instead', async () => { // R4
 const openBox = () => ({ hidden: false, replaceChildren() {} });
 const typed = { kind: 'comment', anchor: { start_block: 'b1', end_block: 'b1' }, text: 'half a thought' };
 
-for (const [name, composer, orphanEditor] of [
-  ['an open composer', openBox(), false],
-  ['a comment in the unsent box', { hidden: true }, true],
+for (const [name, composer, orphanEditor, toast] of [
+  ['an open composer', openBox(), false, 'Save or discard your comment first.'],
+  ['a comment in the unsent box', { hidden: true }, true, 'Discard the unsaved comment at the top of the page first.'],
 ]) {
   test(`no decision is sent over ${name}`, async () => {
     const storage = memory();
@@ -247,7 +249,7 @@ for (const [name, composer, orphanEditor] of [
     await flush();
     assert.equal(menu().armed, false);
     assert.equal(calls.api.length, 0);
-    assert.equal(calls.toasts[0], 'Save or discard your comment first.');
+    assert.equal(calls.toasts[0], toast);
     assert.ok(storage.getItem('rv:9:editor'));
   });
 }
