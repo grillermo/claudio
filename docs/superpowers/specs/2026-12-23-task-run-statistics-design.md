@@ -209,6 +209,11 @@ reconstruction above; the 5m one is the documented rate and is unverified here (
   not decoration on the views that manage tasks. No Run block in `TaskDetailsView`, no context
   bars in Completed rows or graph nodes, no new fields on the `Task` JSON that lists and events
   carry. A task's own numbers are one tap away inside Statistics (§8.2).
+  **Exception (task #673, asked for by the user):** the details of a *running* task show which
+  model is executing it. For that the `Task` JSON carries `agent`, `model_requested` and
+  `model_observed` (all omitted when empty), and `PUT /api/tasks/{id}/model` publishes
+  `task.updated` when the observed model changes. Nothing else moved: tokens, cost, context and
+  effort stay in the Statistics screen, and the runs' `model_requested` still comes from the claim.
 
 ## 5. Data model
 
@@ -359,7 +364,7 @@ transcript streams it (largest seen: 2 MB); the full backfill reads ~360 MB once
 
 `run_stats` (agent, models, totals, peak context, window, duration, cost) is computed by the stats
 routes only. The `Task` JSON used by `GET /api/tasks`, details and events does **not** change
-(D9); the requested `agent` / `model` / `effort` (D6) are stored on the `tasks` row but returned
+(D9, except the running task's agent and model, task #673); the requested `agent` / `model` / `effort` (D6) are stored on the `tasks` row but returned
 only through `GET /api/tasks/{id}/runs` and the stats routes.
 
 **Events.** None. A `PUT …/runs` publishes nothing, because no task view shows run data. The

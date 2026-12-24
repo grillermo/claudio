@@ -103,6 +103,9 @@ type Runner struct {
 	// StatsInterval is how often statsLoop sweeps for tasks without statistics; <= 0 means 10
 	// minutes. The loop runs only when AgyDir or ClaudeConfigDirs is set.
 	StatsInterval time.Duration
+	// ModelInterval is how often modelLoop checks which model each running task's session is
+	// using; <= 0 means 30 seconds. The loop runs only when AgyDir or ClaudeConfigDirs is set.
+	ModelInterval time.Duration
 	// BinaryReplaced reports that a new runner build is installed (see WatchBinary). Run then
 	// returns ErrBinaryReplaced between steps, once no orchestrator pass is in flight, so the
 	// caller can re-exec it; task sessions live in tmux and Reconcile restores them. nil never does.
@@ -112,6 +115,8 @@ type Runner struct {
 	active map[int64]string // taskID -> tmux_session
 	orch   sync.WaitGroup   // the orchestrator pass running in the background, if any
 	orchN  atomic.Int32     // how many orchestrator passes are in flight
+
+	modelErrs map[int64]string // taskID -> last live-model error logged; modelLoop only
 }
 
 func (r *Runner) init() {
@@ -184,6 +189,7 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 	if r.statsEnabled() {
 		go r.statsLoop(ctx)
+		go r.modelLoop(ctx)
 	}
 	defer r.WaitOrchestrator()
 	for {

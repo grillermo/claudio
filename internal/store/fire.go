@@ -180,9 +180,17 @@ func (h *fireHooks) OnExitHold(context.Context) error {
 	return err
 }
 
+// OnClaim records who runs the task and what it asked for, and forgets the model an earlier
+// attempt was seen using. A claim that names its agent replaces the requested model and effort
+// even when they are empty (the agent's default); one that does not comes from a runner that
+// predates run statistics, and keeps the stored values.
 func (h *fireHooks) OnClaim(_ context.Context, a lifecycle.ClaimArgs) error {
-	_, err := h.tx.db.Exec(`UPDATE tasks SET runner_machine=?, worktree_path=?, branch=?, tmux_session=?, agent=COALESCE(NULLIF(?,''), agent), model=COALESCE(NULLIF(?,''), model), effort=COALESCE(NULLIF(?,''), effort), started_at=? WHERE id=?`,
-		a.RunnerMachine, a.WorktreePath, a.Branch, a.TmuxSession, a.Agent, a.Model, a.Effort, h.tx.Now().UnixMilli(), h.before.ID)
+	_, err := h.tx.db.Exec(`UPDATE tasks SET runner_machine=?, worktree_path=?, branch=?, tmux_session=?, model_observed='', started_at=? WHERE id=?`,
+		a.RunnerMachine, a.WorktreePath, a.Branch, a.TmuxSession, h.tx.Now().UnixMilli(), h.before.ID)
+	if err != nil || a.Agent == "" {
+		return err
+	}
+	_, err = h.tx.db.Exec(`UPDATE tasks SET agent=?, model=?, effort=? WHERE id=?`, a.Agent, a.Model, a.Effort, h.before.ID)
 	return err
 }
 
