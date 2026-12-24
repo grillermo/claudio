@@ -93,7 +93,8 @@ flowchart LR
 - **Open in VVTerm** jumps into the agent's tmux session from the phone (through a Shortcut).
 - **Voice dictation** everywhere: New Task records as soon as it opens and transcribes live,
   and every free-text field has a mic. Speech-to-text runs on a mema server you point it at.
-- **Document review** screen with inline comments, section deletion, a diff between versions,
+- **Document review** screen with inline comments, section deletion, questions answered with
+  radio buttons or checkboxes, a diff between versions,
   and the four decisions.
 - **Push notifications** with deep links, and a Home Screen badge with the open question
   count.

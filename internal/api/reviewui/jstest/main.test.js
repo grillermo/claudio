@@ -7,6 +7,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const src = fs.readFileSync(path.join(__dirname, '../web/main.js'), 'utf8');
+const questionsSrc = fs.readFileSync(path.join(__dirname, '../web/questions.js'), 'utf8');
 const Drafts = require('../web/drafts.js');
 const flush = () => new Promise((r) => setImmediate(r));
 const OFFLINE = { ok: false, status: 0, data: { error: 'Network error' } };
@@ -18,11 +19,11 @@ async function page(first) {
   const listen = (type, fn) => { (p.on[type] = p.on[type] || []).push(fn); };
   const RV = {
     $: (sel) => (sel === '#composer' ? composer : p.menuOpen && sel === '#decide-menu [aria-expanded="true"]' ? {} : null), $$: () => [],
-    state: { drafts: Drafts.create(null), annotations: [] },
+    state: { drafts: Drafts.create(null), blocks: [], annotations: [], answers: [] },
     api: async () => p.answer,
     toast: (m) => p.toasts.push(m),
     refresh: () => { p.refreshed++; },
-    buildDecide() {}, restoreEditor() {}, closeTransient() {}, closePanel() {},
+    buildDecide() {}, renderSummary() {}, apiError() {}, restoreEditor() {}, closeTransient() {}, closePanel() {},
   };
   const document = {
     hidden: false, documentElement: { classList: { add() {} } }, addEventListener: listen,
@@ -32,11 +33,13 @@ async function page(first) {
     RV, RVDrafts: Drafts, scrollY: 0, scrollTo() {}, addEventListener: listen,
     getSelection: () => ({ isCollapsed: !p.selected }),
   };
-  vm.runInNewContext(src, {
+  const ctx = vm.createContext({
     window, document, URLSearchParams, history: {},
     location: { search: '', pathname: '/r/9', reload: () => { p.reloads++; } },
     setInterval: (fn) => { p.timers.push(fn); }, requestAnimationFrame: (f) => f(),
   });
+  vm.runInContext(questionsSrc, ctx);
+  vm.runInContext(src, ctx);
   await flush();
   return Object.assign(p, {
     RV, composer, document,
@@ -151,4 +154,38 @@ test('nothing is redrawn under an open Decide menu, and news from elsewhere is a
   await p.tick();
   assert.equal(p.refreshed, drawn + 1);
   assert.deepEqual(p.toasts, ['Comments changed on another device.']);
+});
+
+test('an answer picked elsewhere appears, and is announced', async () => {
+  const p = await page(review({ answers: [{ block: 'b1', selected: [0] }] }));
+  const drawn = p.refreshed;
+  await p.tick();
+  assert.equal(p.refreshed, drawn, 'the same answer is not news');
+  p.answer = review({ answers: [{ block: 'b1', selected: [1] }] });
+  await p.tick();
+  assert.equal(p.refreshed, drawn + 1);
+  assert.deepEqual(p.toasts, ['Answers changed on another device.']);
+});
+
+test('the poll does not undo a pick still being saved', async () => {
+  const p = await page(review());
+  const drawn = p.refreshed;
+  let save;
+  p.RV.api = (method) => (method === 'PUT' ? new Promise((r) => { save = r; }) : Promise.resolve(review()));
+  p.RV.pick('b1', [1]);
+  await p.tick();
+  assert.equal(p.refreshed, drawn);
+  assert.equal(p.RV.state.answers.length, 1);
+  save({ ok: true, status: 200, data: {} });
+  await flush();
+  assert.equal(p.RV.answersPending(), false);
+});
+
+test('the poll leaves a lost pick for the decision to notice', async () => {
+  const p = await page(review());
+  p.RV.api = async (method) => (method === 'PUT' ? OFFLINE : review());
+  p.RV.pick('b1', [1]);
+  await flush();
+  await p.tick();
+  assert.equal(await p.RV.answersSaved(), false);
 });

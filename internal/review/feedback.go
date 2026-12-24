@@ -27,6 +27,7 @@ type FeedbackInput struct {
 	Version     int
 	Decision    string // approved | approved_with_note | changes_requested | rejected
 	Note        string
+	Answers     []Answer // from Answers; nil when nothing was answered
 	Annotations []Annotation
 }
 
@@ -37,7 +38,8 @@ var decisionLabels = map[string]string{
 	"rejected":           "rejected",
 }
 
-// Feedback is the markdown handed to the agent: the general note, then every annotation in
+// Feedback is the markdown handed to the agent: the general note, the answers to the
+// document's questions (every option, the picked ones checked), then every annotation in
 // document order. Deletions say "Remove this" with the quote in a fence; comments say
 // "Feedback on" with the comment as a block quote.
 func Feedback(in FeedbackInput) string {
@@ -66,10 +68,11 @@ func Feedback(in FeedbackInput) string {
 	if note != "" {
 		fmt.Fprintf(&sb, "\n## Note\n%s\n", note)
 	}
-	if note == "" && len(anns) == 0 {
+	if note == "" && len(anns) == 0 && len(in.Answers) == 0 {
 		fmt.Fprintf(&sb, "\n%s — no notes.\n", strings.ToUpper(label[:1])+label[1:])
 		return sb.String()
 	}
+	writeAnswers(&sb, in.Answers)
 	for i, a := range anns {
 		ref := lineRef(a.LineStart, a.LineEnd)
 		body := strings.TrimSpace(a.Body)

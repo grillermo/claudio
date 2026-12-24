@@ -11,7 +11,7 @@ import (
 
 // brief is r without the heavy fields: what events, lists and create answers carry.
 func brief(r model.Review) model.Review {
-	r.Content, r.Blocks, r.Annotations = "", nil, nil
+	r.Content, r.Blocks, r.Annotations, r.Answers = "", nil, nil, nil
 	return r
 }
 

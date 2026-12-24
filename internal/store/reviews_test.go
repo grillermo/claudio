@@ -265,3 +265,31 @@ func TestDeleteReview(t *testing.T) {
 		t.Fatalf("missing: want ErrNotFound, got %v", err)
 	}
 }
+
+func TestSetAnswerReplacesClearsAndLocks(t *testing.T) {
+	s, _ := newStore(t)
+	r, _, err := s.CreateReview(model.CreateReviewRequest{App: "claudio", Title: "T", Content: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := func(block string, sel ...int) error {
+		_, err := s.SetAnswer(r.ID, block, model.AnswerInput{Selected: sel, Source: "ios"})
+		return err
+	}
+	for _, err := range []error{set("b10", 0), set("b2", 2, 0), set("b2", 1, 0), set("b3", 1), set("b3")} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.GetReview(r.ID)
+	if err != nil || len(got.Answers) != 2 || got.Answers[0].Block != "b2" || got.Answers[1].Block != "b10" ||
+		len(got.Answers[0].Selected) != 2 || got.Answers[0].Selected[0] != 0 {
+		t.Fatalf("answers: %+v, %v", got.Answers, err)
+	}
+	if _, err := s.DecideReview(r.ID, model.ReviewDecision{Decision: "rejected", Source: "web"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := set("b2", 0); !errors.Is(err, ErrReviewNotOpen) {
+		t.Fatalf("a decided review takes no answers, got %v", err)
+	}
+}

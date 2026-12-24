@@ -267,7 +267,7 @@ func TestCreateReviewDescriptionTellsAgentNotToWait(t *testing.T) {
 			continue
 		}
 		found = true
-		for _, want := range []string{"Commit the document", "print the", "Do not wait", "complete_task"} {
+		for _, want := range []string{"Commit the document", "print the", "Do not wait", "complete_task", "```radio", "```checkbox"} {
 			if !strings.Contains(tl.Description, want) {
 				t.Errorf("create_review description lacks %q: %q", want, tl.Description)
 			}
@@ -377,5 +377,19 @@ func TestCreateReviewPassesOnUndeliveredComments(t *testing.T) {
 	out, err := createReview(context.Background(), h.client, CreateReviewInput{ReviewID: 42, Content: "# v2", ChangeSummary: "x"})
 	if err != nil || !strings.Contains(out.Message, "Rename the table.") {
 		t.Fatalf("%+v, %v", out, err)
+	}
+}
+
+func TestGetReviewSpellsOutAnswers(t *testing.T) {
+	h := newReviewHarness(t)
+	h.getBody = model.Review{ID: 7, Version: 1, Status: model.ReviewStatusOpen,
+		Content: "```radio\nWhich store?\n- SQLite\n- Postgres\n```\n",
+		Answers: []model.ReviewAnswer{{Block: "b0", Selected: []int{1}, Source: "ios"}}}
+	var out GetReviewOutput
+	if failed, text := h.call(t, "get_review", map[string]any{"review_id": 7}, &out); failed {
+		t.Fatal(text)
+	}
+	if !strings.Contains(out.Feedback, "Which store?") || !strings.Contains(out.Feedback, "- [x] Postgres") {
+		t.Fatalf("feedback lacks the answer:\n%s", out.Feedback)
 	}
 }
