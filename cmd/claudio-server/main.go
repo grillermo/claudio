@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"log"
@@ -14,6 +15,7 @@ import (
 	"claudio/internal/api"
 	"claudio/internal/apppicker"
 	"claudio/internal/hub"
+	"claudio/internal/iosversion"
 	"claudio/internal/push"
 	"claudio/internal/store"
 )
@@ -59,6 +61,13 @@ func main() {
 	}
 	srv := &api.Server{Store: st, Hub: hub.New(), Notifier: notifier, MaxWait: 60 * time.Second, MaxAgents: maxAgents, Picker: picker,
 		ReviewBaseURL: strings.TrimRight(os.Getenv("CLAUDIO_PUBLIC_URL"), "/")}
+	if manifestURL := strings.TrimSpace(os.Getenv("CLAUDIO_IOS_MANIFEST_URL")); manifestURL != "" {
+		versions := &iosversion.Poller{URL: manifestURL, OnChange: func(v string) { srv.Hub.Publish(api.AppVersionEvent(v)) }}
+		srv.IOSVersion = versions.Latest
+		go versions.Run(context.Background())
+	} else {
+		log.Printf("ios version events disabled (CLAUDIO_IOS_MANIFEST_URL not set)")
+	}
 	envCap := "unset"
 	if maxAgents > 0 {
 		envCap = strconv.Itoa(maxAgents)
