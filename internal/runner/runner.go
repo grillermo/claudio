@@ -182,6 +182,9 @@ func (r *Runner) Run(ctx context.Context) error {
 	if r.Models != nil {
 		go r.modelsLoop(ctx)
 	}
+	if r.statsEnabled() {
+		go r.statsLoop(ctx)
+	}
 	defer r.WaitOrchestrator()
 	for {
 		if err := ctx.Err(); err != nil {

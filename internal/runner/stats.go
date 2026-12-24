@@ -129,3 +129,26 @@ func (r *Runner) sweepAll(ctx context.Context) {
 		log.Printf("stats: collected %d task(s)", done)
 	}
 }
+
+// statsEnabled reports whether this runner has any agent data to read. Without it the sweep
+// would only mark every task "none", so Run does not start it.
+func (r *Runner) statsEnabled() bool {
+	return r.AgyDir != "" || len(r.ClaudeConfigDirs) > 0
+}
+
+// statsLoop sweeps at start (which is the backfill on a runner that has never collected) and
+// then every StatsInterval until ctx ends.
+func (r *Runner) statsLoop(ctx context.Context) {
+	interval := r.StatsInterval
+	if interval <= 0 {
+		interval = defaultStatsInterval
+	}
+	for {
+		r.sweepAll(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(interval):
+		}
+	}
+}

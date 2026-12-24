@@ -215,3 +215,35 @@ func TestSweepPostsClaudeRunsFoundInTheConfigDirs(t *testing.T) {
 		t.Fatalf("put = %+v", p)
 	}
 }
+func TestStatsLoopSweepsAtStartAndEveryInterval(t *testing.T) {
+	d := usagetest.NewAgyDir(t)
+	srv, client := newStatsServer(t)
+	r := &Runner{Client: client, Machine: "PC", AgyDir: d.Dir, StatsInterval: 20 * time.Millisecond}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	finished := make(chan struct{})
+	go func() { r.statsLoop(ctx); close(finished) }()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for srv.getCount() < 3 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if srv.getCount() < 3 {
+		t.Fatalf("stats-pending called %d times, want at least 3 (one at start, then every interval)", srv.getCount())
+	}
+	cancel()
+	select {
+	case <-finished:
+	case <-time.After(3 * time.Second):
+		t.Fatal("statsLoop did not stop when its context ended")
+	}
+}
+
+func TestStatsEnabledOnlyWithADataDir(t *testing.T) {
+	if (&Runner{}).statsEnabled() {
+		t.Fatal("no data dir: the loop must stay off, so runners that do not run agents are untouched")
+	}
+	if !(&Runner{AgyDir: "/x"}).statsEnabled() || !(&Runner{ClaudeConfigDirs: []string{"/x"}}).statsEnabled() {
+		t.Fatal("a configured data dir turns the loop on")
+	}
+}
