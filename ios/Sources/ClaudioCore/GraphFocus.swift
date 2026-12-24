@@ -49,4 +49,26 @@ public enum GraphViewport {
         guard let node = layout.node(forKey: GraphNode(kind: "task", id: taskID).nodeKey) else { return nil }
         return centeringOffset(on: node.center, scale: scale, viewport: viewport)
     }
+
+    /// The zoom range of the pinch gesture and the Mac Graph menu.
+    public static let scaleRange: ClosedRange<Double> = 0.4...2.0
+
+    /// Multiplies `scale` by `factor` (clamped to scaleRange) and moves the offset so the
+    /// layout point under `anchor` (viewport coordinates) stays under it.
+    public static func zoomed(
+        scale: Double,
+        offset: GraphPoint,
+        by factor: Double,
+        around anchor: GraphPoint
+    ) -> (scale: Double, offset: GraphPoint) {
+        let newScale = min(max(scale * factor, scaleRange.lowerBound), scaleRange.upperBound)
+        let ratio = newScale / scale
+        return (
+            newScale,
+            GraphPoint(
+                x: anchor.x - ratio * (anchor.x - offset.x),
+                y: anchor.y - ratio * (anchor.y - offset.y)
+            )
+        )
+    }
 }
