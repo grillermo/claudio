@@ -103,6 +103,7 @@ struct QuestionDetailView: View {
             }
         }
         .navigationTitle(current.header)
+        .statusToolbar()
         #if os(macOS)
         // The form takes key focus itself (no ring), so the digits work before any field is clicked.
         .focusable()

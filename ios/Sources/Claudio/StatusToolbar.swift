@@ -1,0 +1,80 @@
+import SwiftUI
+import ClaudioCore
+
+// The navigation bar's status items: the connection plug and, rightmost, the three-dot menu.
+// InboxView marks its tab stacks with `tabStackScreens(showSettings:)`, every screen in them
+// applies `statusToolbar()`, and a sheet that reuses such a screen applies `sheetScreens()`.
+
+private struct ScreenPresentationKey: EnvironmentKey {
+    static let defaultValue = ScreenPresentation.sheet
+}
+
+private struct ShowSettingsKey: EnvironmentKey {
+    static let defaultValue: @MainActor @Sendable () -> Void = {}
+}
+
+private extension EnvironmentValues {
+    var screenPresentation: ScreenPresentation {
+        get { self[ScreenPresentationKey.self] }
+        set { self[ScreenPresentationKey.self] = newValue }
+    }
+
+    var showSettings: @MainActor @Sendable () -> Void {
+        get { self[ShowSettingsKey.self] }
+        set { self[ShowSettingsKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// Marks every screen inside, pushed ones included, as part of a tab's stack, and gives
+    /// their three-dot menu its Settings action.
+    func tabStackScreens(showSettings: @escaping @MainActor @Sendable () -> Void) -> some View {
+        environment(\.screenPresentation, .tabStack)
+            .environment(\.showSettings, showSettings)
+    }
+
+    /// Keeps the status items out of a sheet's screens. A sheet inherits the environment of
+    /// the screen that presents it, so one that reuses a tab screen has to say this.
+    func sheetScreens() -> some View {
+        environment(\.screenPresentation, .sheet)
+    }
+
+    /// Adds the plug and the three-dot menu to this screen's navigation bar. Does nothing in a
+    /// sheet, nor on the Mac, whose window has its own (MacSidebar, MacRootView).
+    func statusToolbar() -> some View {
+        statusToolbar { EmptyView() }
+    }
+
+    /// The same, with the screen's own trailing buttons, which go to the left of the plug. They
+    /// are passed in rather than set with a second `.toolbar` so the order is always the same.
+    func statusToolbar<Own: View>(@ViewBuilder own: () -> Own) -> some View {
+        modifier(StatusToolbarModifier(own: own()))
+    }
+}
+
+private struct StatusToolbarModifier<Own: View>: ViewModifier {
+    var own: Own
+    #if os(iOS)
+    @Environment(InboxStore.self) private var store
+    @Environment(\.screenPresentation) private var presentation
+    @Environment(\.showSettings) private var showSettings
+    #endif
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.toolbar {
+            if presentation.showsStatusItems {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    own
+                    ConnectionBadge(connected: store.connected)
+                    MoreMenu(onSettings: showSettings)
+                }
+            } else if Own.self != EmptyView.self {
+                ToolbarItemGroup(placement: .topBarTrailing) { own }
+            }
+        }
+        #else
+        content
+        #endif
+    }
+}

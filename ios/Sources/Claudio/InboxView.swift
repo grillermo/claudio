@@ -49,7 +49,7 @@ struct InboxView: View {
                             #if os(iOS)
                             .navigationBarTitleDisplayMode(.inline)
                             #endif
-                            .toolbar { statusToolbar }
+                            .statusToolbar()
                     }
                 }
                 // The number of rows in the Inbox's Next list (the app icon badge still
@@ -72,10 +72,11 @@ struct InboxView: View {
                             #if os(iOS)
                             .navigationBarTitleDisplayMode(.inline)
                             #endif
-                            .toolbar { statusToolbar }
+                            .statusToolbar()
                     }
                 }
             }
+            .tabStackScreens(showSettings: { showingSettings = true })
             #if canImport(UIKit)
             .background(TabBarBadgeTint(count: store.inboxSections.itemCount))
             #endif
@@ -138,13 +139,6 @@ struct InboxView: View {
                 if result.presentsNewTask { showingNewTask = true }
             }
         )
-    }
-
-    /// The plug connection icon and, beside it, the three-dot menu (Settings, room for more).
-    @ViewBuilder
-    private var statusToolbar: some View {
-        ConnectionBadge(connected: store.connected)
-        MoreMenu(onSettings: { showingSettings = true })
     }
 
     /// A task was just created from the New Task sheet: open its app's graph in the Apps tab,
@@ -451,6 +445,8 @@ struct CompletedTasksView: View {
             placement: .navigationBarDrawer(displayMode: .automatic),
             prompt: filter.searchPrompt
         )
+        // Searching keeps the navigation bar, so the plug and the three-dot menu stay visible.
+        .searchPresentationToolbarBehavior(.avoidHidingContent)
         #else
         .searchable(text: $searchText, placement: .toolbar, prompt: filter.searchPrompt)
         #endif

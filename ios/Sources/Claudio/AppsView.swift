@@ -29,7 +29,10 @@ struct AppsView: View {
                 }
             }
         }
-        .navigationTitle("Apps")
+        // No title: the tab bar already names this tab.
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
         .navigationDestination(for: String.self) { app in
             let _ = DevLog.event("apps.destination", [
                 "app": app, "graph": DevLog.graphState(store, app: app), "focus": DevLog.describe(store.graphFocus),
@@ -57,6 +60,7 @@ struct AppsView: View {
                 }
             }
         }
+        .statusToolbar()
     }
 }
 

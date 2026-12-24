@@ -57,6 +57,10 @@ struct OrchestratorQueueView: View {
             }
         }
         .navigationTitle("Orchestrator")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .statusToolbar()
         .refreshable {
             await store.loadOrchestrateQueue()
         }
