@@ -234,3 +234,28 @@ func TestOpenCountsRevisionsInAnExistingDatabase(t *testing.T) {
 		}
 	}
 }
+
+// T6: approving a project queues the drafts the user saw, not one added meanwhile.
+func TestApproveProjectTasksLeavesUnseenDrafts(t *testing.T) {
+	s, _ := newStore(t)
+	p := newProject(t, s, "claudio", "P")
+	mk := func() model.Task {
+		return addTask(t, s, model.CreateTaskRequest{App: "claudio", Prompt: "go", ProjectID: &p.ID})
+	}
+	seen, held, unseen := mk(), mk(), mk()
+	if _, err := s.HoldTask(held.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.ApproveProjectTasks(p.ID, []int64{seen.ID, held.ID})
+	if err != nil || len(res.Tasks) != 1 || res.Tasks[0].ID != seen.ID || res.Left != 1 || res.Project.Approved {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	for id, want := range map[int64]string{seen.ID: "queued", held.ID: "queued", unseen.ID: "draft"} {
+		if got, _ := s.GetTask(id); got.DisplayStatus != want {
+			t.Errorf("task %d shows %s, want %s", id, got.DisplayStatus, want)
+		}
+	}
+	if res, err = s.ApproveProjectTasks(p.ID, []int64{unseen.ID}); err != nil || res.Left != 0 || !res.Project.Approved {
+		t.Fatalf("the rest: %+v, %v", res, err)
+	}
+}
