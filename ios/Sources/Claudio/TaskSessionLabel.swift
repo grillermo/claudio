@@ -16,6 +16,7 @@ struct TaskSessionLabel: View {
     var body: some View {
         if let session = task.resumeSessionLabel {
             let label = Label(session, systemImage: "terminal")
+                .labelStyle(.rowTag)
                 .font(.caption2.monospaced())
                 .foregroundStyle(.secondary)
                 .lineLimit(1)

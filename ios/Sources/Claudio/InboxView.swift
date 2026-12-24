@@ -701,7 +701,7 @@ struct CompletedKindTag: View {
 
     var body: some View {
         Label(text, systemImage: kind.systemImage)
-            .labelStyle(.titleAndIcon)
+            .labelStyle(.rowTag)
             .font(.caption2)
             .foregroundStyle(.secondary)
             .lineLimit(1)
@@ -892,7 +892,7 @@ struct NeedsApprovalTag: View {
     var body: some View {
         if TaskApproval.isNeeded(task) {
             Label(TaskApproval.tagText, systemImage: "hand.raised.fill")
-                .labelStyle(.titleAndIcon)
+                .labelStyle(.rowTag)
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(.orange)
                 .padding(.horizontal, 6)
@@ -913,7 +913,7 @@ struct ProjectNameLabel: View {
     var body: some View {
         if let name {
             Label(name, systemImage: "tag")
-                .labelStyle(.titleAndIcon)
+                .labelStyle(.rowTag)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -933,7 +933,7 @@ struct AwaitingOrchestratorTag: View {
     var body: some View {
         if TaskDisplay.isAwaitingOrchestrator(task) {
             Label(TaskDisplay.awaitingOrchestratorText, systemImage: "hourglass")
-                .labelStyle(.titleAndIcon)
+                .labelStyle(.rowTag)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -976,6 +976,7 @@ struct ReviewRow: View {
                     Text("v\(review.version)")
                     if review.annotationCount > 0 {
                         Label("\(review.annotationCount)", systemImage: "text.bubble")
+                            .labelStyle(.rowTag)
                     }
                 }
                 .font(.caption).foregroundStyle(.secondary)
