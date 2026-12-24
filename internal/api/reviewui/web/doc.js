@@ -27,10 +27,13 @@
   };
 
   // Every non-GET carries Content-Type: application/json (the server's CSRF rule, spec section 12).
+  const API_TIMEOUT_MS = 60000; // every call is a small JSON request
   RV.api = async function (method, path, body) {
     const init = { method, credentials: 'same-origin', headers: {} };
     if (method !== 'GET') init.headers['Content-Type'] = 'application/json';
     if (body !== undefined) init.body = JSON.stringify(body);
+    // A stalled request must not keep the composer locked.
+    if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) init.signal = AbortSignal.timeout(API_TIMEOUT_MS);
     const failed = { ok: false, status: 0, data: { error: 'Network error' } };
     let res;
     let raw;

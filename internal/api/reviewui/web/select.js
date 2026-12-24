@@ -120,7 +120,6 @@
     if (RV.deciding && RV.deciding()) { RV.toast('Sending your decision. Try again in a moment.'); return; }
     if (edit == null && !key) key = newKey();
     composers += 1;
-    const mine = composers;
     const box = $('#composer');
     const ta = el('textarea', {
       rows: '3', maxlength: '16000',
@@ -134,8 +133,13 @@
     const save = el('button', { type: 'button', class: 'primary', text: kind === 'deletion' ? 'Mark for deletion' : 'Save' });
     const sending = (on) => { save.disabled = cancel.disabled = ta.readOnly = on; };
     save.addEventListener('click', async () => {
+      // Dictating: wait for the last words (as a decision does) before reading the text.
+      if (RV.mic && RV.mic.active()) {
+        save.disabled = cancel.disabled = true;
+        await RV.mic.settle();
+      }
       const body = ta.value.trim();
-      if (kind === 'comment' && !body) { ta.focus(); return; }
+      if (kind === 'comment' && !body) { sending(false); ta.focus(); return; }
       sending(true);
       const ok = onSave
         ? await onSave(body)
@@ -144,12 +148,12 @@
       if (!box.contains(ta)) {
         const d = RV.state.drafts.loadEditor(RV.state.review.id);
         const same = !!d && d.text.trim() === ta.value.trim();
-        if (ok) { if (same && d.key === key && d.edit === edit) keepEditor(null); return; }
-        // Not saved and displaced by other text: set it aside for the unsent box.
-        if (composers !== mine && !same && body) {
+        if (ok) {
+          if (same && d.key === key && d.edit === edit) keepEditor(null);
+        } else if (!same && body) { // not saved, and no draft holds it: set it aside
           RV.state.drafts.addAside(RV.state.review.id, { text: ta.value, quote: anchor.quote });
-          RV.renderUnsent();
         }
+        RV.renderUnsent();
         return;
       }
       if (ok) { close(); return; }

@@ -18,8 +18,8 @@
     if (editor && editor.text.trim()) {
       out.push({ kind: 'editor', label: `Your comment${on(editor.anchor.quote)} was not saved`, text: editor.text });
     }
-    drafts.loadAside(id).forEach((a, index) => {
-      out.push({ kind: 'aside', index, label: `Your comment${on(a.quote)} was not saved`, text: a.text });
+    drafts.loadAside(id).forEach((a) => {
+      out.push({ kind: 'aside', item: a, label: `Your comment${on(a.quote)} was not saved`, text: a.text });
     });
     return out;
   }
@@ -44,7 +44,7 @@
         el('button', {
           type: 'button', text: 'Discard', onclick: () => {
             if (it.kind === 'note') drafts.saveNote(r.id, { text: '', open: false });
-            else if (it.kind === 'aside') drafts.dropAside(r.id, it.index);
+            else if (it.kind === 'aside') drafts.dropAside(r.id, it.item);
             else { drafts.saveEditor(r.id, null); RV.state.orphanEditor = false; }
             RV.renderUnsent();
           },

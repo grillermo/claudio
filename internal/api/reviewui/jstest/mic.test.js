@@ -270,3 +270,13 @@ test('the next recording has a new session', () => {
   p.press(80);
   assert.deepEqual(p.posted[2], { type: 'mic.start', session: 2, text: '' });
 });
+
+test('dictation does not start on a read-only box (a comment being sent)', () => {
+  const p = page();
+  const ta = p.openComposer('x');
+  ta.readOnly = true;
+  ta.focus();
+  p.press(80);
+  assert.equal(p.posted.length, 0);
+  assert.equal(p.RV.mic.active(), false);
+});

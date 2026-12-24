@@ -79,9 +79,20 @@ test('text set aside is listed until discarded, and outlives a decision but not 
   assert.deepEqual(unsentTexts(d, 9, { open: true, orphan: false }).map((x) => x.text), ['older']);
   d.clear(9, { keepAside: true });
   assert.equal(d.loadAside(9).length, 1);
-  d.dropAside(9, 0);
+  d.dropAside(9, { text: 'older', quote: 'the table' });
   assert.equal(d.loadAside(9).length, 0);
   d.addAside(9, { text: 'x', quote: '' });
   d.clear(9);
   assert.equal(d.loadAside(9).length, 0);
+});
+
+test('discarding set-aside text removes that one, even after another tab changed the list', () => {
+  const d = drafts();
+  d.addAside(9, { text: 'one', quote: 'q' });
+  d.addAside(9, { text: 'two', quote: 'q' });
+  const shown = unsentTexts(d, 9, { open: true, orphan: false })[1]; // 'two', drawn second
+  d.dropAside(9, { text: 'one', quote: 'q' }); // the other tab
+  d.addAside(9, { text: 'three', quote: 'q' });
+  d.dropAside(9, shown.item);
+  assert.deepEqual(d.loadAside(9).map((x) => x.text), ['three']);
 });

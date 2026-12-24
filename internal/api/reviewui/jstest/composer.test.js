@@ -189,3 +189,39 @@ for (const [name, reply] of [
     assert.deepEqual(p.drafts.loadAside(9).map((x) => x.text), ['older']);
   });
 }
+
+test('Escape during a send that then fails keeps the text', async () => {
+  let answer;
+  const { RV, drafts, ta, save, calls } = page(() => new Promise((r) => { answer = r; }));
+  RV.compose({ kind: 'comment', anchor });
+  ta().value = 'typed';
+  const sent = save().fire('click');
+  RV.closeTransient();
+  answer({ ok: false, status: 0, data: {} });
+  await sent;
+  assert.deepEqual(drafts.loadAside(9).map((x) => x.text), ['typed']);
+  assert.equal(calls.unsent, 1);
+});
+
+test('a save that succeeds after the composer was hidden redraws the unsent box', async () => {
+  let answer;
+  const { RV, drafts, box, ta, save, calls } = page(() => new Promise((r) => { answer = r; }));
+  RV.compose({ kind: 'comment', anchor });
+  ta().value = 'typed';
+  ta().fire('input');
+  const sent = save().fire('click');
+  box.hidden = true; box.replaceChildren(); // decided elsewhere (main.js adopt): the draft stays
+  answer({ ok: true, status: 201, data: { id: 1 } });
+  await sent;
+  assert.equal(drafts.loadEditor(9), null);
+  assert.equal(calls.unsent, 1);
+});
+
+test('Save during dictation waits for the last words and sends them', async () => {
+  const { RV, ta, save, calls } = page();
+  RV.compose({ kind: 'comment', anchor });
+  ta().value = 'first';
+  RV.mic = { active: () => true, settle: async () => { assert.ok(!ta().readOnly); ta().value = 'first and last'; } };
+  await save().fire('click');
+  assert.equal(calls.api[0].body.body, 'first and last');
+});

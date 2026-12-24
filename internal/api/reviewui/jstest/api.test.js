@@ -29,3 +29,13 @@ test('a 2xx reply that is not JSON is a failed load; an empty 204 is not', async
   }
   assert.equal((await api(204, async () => '')).ok, true);
 });
+
+test('a stalled request gives up as a network error', async () => {
+  let asked;
+  const window = { RVDrafts: { create: () => ({}) } };
+  const AbortSignal = { timeout: (ms) => { asked = ms; return 'signal'; } };
+  const fetch = async (path, init) => { assert.equal(init.signal, 'signal'); throw new Error('TimeoutError'); };
+  vm.runInNewContext(src, { window, document: {}, fetch, AbortSignal });
+  assert.equal((await window.RV.api('GET', '/x')).status, 0);
+  assert.equal(asked, 60000);
+});

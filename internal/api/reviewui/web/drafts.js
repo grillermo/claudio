@@ -60,7 +60,12 @@
     return {
       loadAside,
       addAside(id, item) { saveAside(id, [...loadAside(id), item]); },
-      dropAside(id, index) { saveAside(id, loadAside(id).filter((_, i) => i !== index)); },
+      // By content, not position: another tab may have changed the list since it was drawn.
+      dropAside(id, { text, quote }) {
+        const items = loadAside(id);
+        const i = items.findIndex((a) => a.text === text && a.quote === quote);
+        if (i >= 0) saveAside(id, items.filter((_, j) => j !== i));
+      },
 
       saveScroll(id, version, anchor) {
         if (anchor) write(scrollKey(id, version), anchor);
