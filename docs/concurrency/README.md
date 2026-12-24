@@ -7,7 +7,7 @@ or in the background, without silently losing anything.
 - [`live-tests.md`](live-tests.md): what did go wrong with both apps running
 - [`design.md`](design.md): the shared approach, and what was rejected
 
-**State:** planned, not implemented.
+**State:** implemented.
 
 ## What changes for you
 
