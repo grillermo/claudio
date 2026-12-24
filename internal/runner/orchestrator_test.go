@@ -580,6 +580,102 @@ func TestOrchestratorPromptDoesNotBlockApprovedSpecs(t *testing.T) {
 	}
 }
 
+// An approved plan is implemented as it is: not planned again, not asked about, not done twice.
+func TestOrchestratorPromptImplementsApprovedPlans(t *testing.T) {
+	for _, want := range []string{
+		"## When the job attaches an approved plan or plan index",
+		"The approval is the go-ahead to implement it: create the tasks in this pass and never ask whether to implement it, whether it is approved or whether to proceed.",
+		"do not write them again, and emit no plan or execute task for them",
+		"Leave out every plan that is already implemented or under way",
+		"When no plan is left, create nothing for the document",
+		`emit exactly one task of kind "task" that carries out the whole plan, with plan_path set to the plan's path and that path in its prompt`,
+		"Add edges in the order the documents give",
+		"Place these tasks and one deploy task as independent in one new project, even when there is only one plan.",
+		"or implementing an attached approved plan; never call any other claudio MCP tool.",
+	} {
+		if !strings.Contains(orchestratorSystemPrompt, want) {
+			t.Errorf("system prompt is missing %q", want)
+		}
+	}
+	if !strings.Contains(orchestratorAgentFile, "So is an approved plan or plan index: create the tasks that implement it") {
+		t.Error("agy orchestrator agent does not say an approved plan is the go-ahead")
+	}
+}
+
+func TestBuildOrchestratorPromptForAnApprovedPlan(t *testing.T) {
+	repo := t.TempDir()
+	review := int64(15)
+	for _, job := range []model.OrchestrateJob{
+		{App: "claudio", DocumentPath: "docs/superpowers/plans/a-1.md"}, // handed on with orchestrate_app
+		{App: "claudio", DocumentPath: "docs/concurrency/README.md", ReviewID: &review},
+	} {
+		file := filepath.Join(repo, job.DocumentPath)
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte("# The plans"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		got, err := buildOrchestratorPrompt(repo, model.AppGraph{App: "claudio"}, job, "2026-12-24")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{
+			"This job attaches an approved plan or plan index (below): create the tasks that implement it without asking for confirmation",
+			"## Approved Plan (" + job.DocumentPath + ")\n# The plans",
+		} {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s: prompt is missing %q", job.DocumentPath, want)
+			}
+		}
+		if strings.Contains(got, "This job attaches an approved spec") || strings.Contains(got, "## Approved Spec (") {
+			t.Errorf("%s: prompt calls the plan a spec", job.DocumentPath)
+		}
+	}
+	spec := model.OrchestrateJob{DocumentPath: "docs/superpowers/specs/a-design.md", ReviewID: &review}
+	if attachesPlans(spec) || attachesPlans(model.OrchestrateJob{DocumentPath: "docs/spec.md"}) || attachesPlans(model.OrchestrateJob{}) {
+		t.Error("a spec, or no document, is taken for a plan")
+	}
+}
+
+func TestRunAcceptsAnApprovedPlanPass(t *testing.T) {
+	const plan = "docs/superpowers/plans/a-1.md"
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(plan)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, plan), []byte("# Plan"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	place := `"placement":{"mode":"independent","new_project_title":"Dark mode","reason":"approved plan"}`
+	work := `{"client_id":"a","title":"Dark mode","prompt":"p","kind":"task","plan_path":"` + plan + `",` + place + `}`
+	deploy := `{"client_id":"d","title":"Integrate, deploy and notify","prompt":"p","kind":"deploy",` + place + `}`
+	edge := `{"from_kind":"task","from_client_id":"a","to_client_id":"d","reason":"last"}`
+	for name, c := range map[string]struct{ payload, want string }{
+		"one task and its deploy": {`"new_tasks":[` + work + `,` + deploy + `],"edges":[` + edge + `]`, ""},
+		"already implemented":     {`"new_tasks":[],"edges":[]`, ""},
+		"no deploy task":          {`"new_tasks":[` + work + `],"edges":[]`, "has 0 deploy tasks"},
+		"plan written again": {`"new_tasks":[` + strings.Replace(work, `"kind":"task"`, `"kind":"plan"`, 1) + `,` + deploy + `],"edges":[` + edge + `]`,
+			"already written"},
+		"named as a spec": {`"project":{"title":"Dark mode","spec_path":"` + plan + `"},"new_tasks":[` + work + `,` + deploy + `],"edges":[` + edge + `]`,
+			"only for a spec"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := filepath.Join(t.TempDir(), "clauto")
+			if err := os.WriteFile(fake, []byte("#!/bin/sh\ncat >/dev/null\necho '{\"structured_output\":{\"summary\":\"ok\","+c.payload+"}}'\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			_, err := (&Orchestrator{ClautoBin: fake}).Run(context.Background(), dir, model.AppGraph{App: "claudio"}, model.OrchestrateJob{ID: 1, App: "claudio", DocumentPath: plan})
+			if c.want == "" && err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			if c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+				t.Fatalf("Run error = %v, want %q", err, c.want)
+			}
+		})
+	}
+}
+
 func TestOrchestratorSystemPromptStatesTheRules(t *testing.T) {
 	for _, want := range []string{
 		"you have Read, Grep and Glob",
@@ -589,7 +685,7 @@ func TestOrchestratorSystemPromptStatesTheRules(t *testing.T) {
 		"Never name the replaced task in an edge: it is cancelled, so use its replacements.",
 		"Leave project out when no spec is attached.",
 		"writing the plan uses at most 50% of a session's context window, and so does executing it",
-		"Kinds: use kind task for ordinary work. Use plan only for a task that writes a plan to its plan_path. Use execute only together with the plan task it runs, in this same output; work that carries out a plan already written is kind task, with the plan's path in its prompt.",
+		"Kinds: use kind task for ordinary work. Use plan only for a task that writes a plan to its plan_path. Use execute only together with the plan task it runs, in this same output; work that carries out a plan already written is kind task, with the plan's path in its prompt and in plan_path.",
 		"Give every new task a unique client_id. In edges, from_kind is task or question; name new tasks with from_client_id and to_client_id, and existing tasks and questions with from_id and to_id.",
 		"Decide how many plans it needs, from 1 to N. One plan is fine when it fits",
 		`plan_path "docs/superpowers/plans/<today>-<feature>-<K>.md"`,
@@ -600,7 +696,7 @@ func TestOrchestratorSystemPromptStatesTheRules(t *testing.T) {
 		"If it is done, start a new project linked to it",
 		`exactly one task of kind "deploy"`,
 		"The one exception is a very simple project: a new project with exactly one task of kind task that ships no code.",
-		"Anything that changes Go or iOS code, or anything that needs a deploy, still gets the deploy task, and a spec's project (plan and execute pairs) always ends with one. When in doubt, keep the deploy task.",
+		"Anything that changes Go or iOS code, or anything that needs a deploy, still gets the deploy task, and a spec's project (plan and execute pairs) and a project that implements an approved plan always end with one. When in doubt, keep the deploy task.",
 		"at most 50% of an agent's context window",
 		"Every edge has a one-line reason. Never make a cycle.",
 		"an edge's to_id may only name a draft or queued task",
@@ -618,7 +714,7 @@ func TestOrchestratorSystemPromptStatesTheRules(t *testing.T) {
 		"Read the code and graph first, then call ask_question whenever there are two or more reasonable, competing options",
 		"State 2-4 options with the recommended one first and a short recommendation, batch related questions in one call, pass a 2-4 sentence summary so the user can answer from their phone",
 		"Still proceed without asking when one option is clearly best or the choice is trivial or easily reversed, and never ask the same thing twice.",
-		"Never ask to confirm a step the job already settles, such as turning an attached approved spec into plans; never call any other claudio MCP tool.",
+		"Never ask to confirm a step the job already settles, such as turning an attached approved spec into plans or implementing an attached approved plan; never call any other claudio MCP tool.",
 	} {
 		if !strings.Contains(orchestratorSystemPrompt, want) {
 			t.Errorf("system prompt is missing %q", want)

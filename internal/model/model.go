@@ -609,6 +609,7 @@ type OrchestrateJob struct {
 	Error         string        `json:"error,omitempty"`
 	FinishedAt    *time.Time    `json:"finished_at,omitempty"`
 	SkippedEdges  []SkippedEdge `json:"skipped_edges,omitempty"` // suggested edges the server left out
+	ReviewID      *int64        `json:"review_id,omitempty"`     // the approved spec or plan review that queued it
 	CreatedAt     time.Time     `json:"created_at"`
 }
 

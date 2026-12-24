@@ -316,3 +316,52 @@ func TestApprovingNonSpecReviewQueuesNoOrchestrator(t *testing.T) {
 		t.Fatalf("jobs: %+v", jobs)
 	}
 }
+
+func TestApprovingPlanOrIndexReviewQueuesOrchestratorOnce(t *testing.T) {
+	const plan = "docs/superpowers/plans/2026-12-24-thing-1.md"
+	for name, c := range map[string]struct {
+		path, content string
+		implemented   bool
+		jobs          int
+	}{
+		"plan":              {plan, "# Plan\n", false, 1},
+		"index":             {"docs/thing/README.md", "# Plans\n\n1. [one](../superpowers/plans/2026-12-24-thing-1.md)\n", false, 1},
+		"unrelated":         {"docs/thing/README.md", "# Notes\n", false, 0},
+		"implemented plan":  {plan, "# Plan\n", true, 0},
+		"implemented index": {"docs/thing/README.md", "[one](../superpowers/plans/2026-12-24-thing-1.md)\n", true, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newReviewEnv(t)
+			if c.implemented {
+				if _, err := e.st.CreateTask(model.CreateTaskRequest{App: "claudio", Kind: model.TaskKindExecute, PlanPath: plan, Title: "Execute", Prompt: "go"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			body := newReviewBody(c.content)
+			body["path"] = c.path
+			var r model.Review
+			if code := e.call(t, "POST", "/api/reviews", body, &r); code != 201 {
+				t.Fatalf("create: %d", code)
+			}
+			e.wantPush(t)
+			events := e.events()
+			if code := e.call(t, "POST", decisionPath(r), map[string]string{"decision": "approved", "source": "ios"}, nil); code != 200 {
+				t.Fatalf("approve: %d", code)
+			}
+			want := "review.updated"
+			if c.jobs == 1 {
+				want += ",orchestrate.queued"
+			}
+			if got := eventTypes(events()); got != want {
+				t.Fatalf("events: %s, want %s", got, want)
+			}
+			if code := e.call(t, "POST", decisionPath(r), map[string]string{"decision": "approved", "source": "web"}, nil); code != 409 {
+				t.Fatalf("repeat approval: %d", code)
+			}
+			jobs := docJobsOf(t, e)
+			if len(jobs) != c.jobs || (c.jobs == 1 && (jobs[0].DocumentPath != c.path || jobs[0].App != "claudio")) {
+				t.Fatalf("jobs: %+v", jobs)
+			}
+		})
+	}
+}
