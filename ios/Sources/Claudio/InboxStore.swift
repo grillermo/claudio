@@ -45,7 +45,14 @@ final class InboxStore {
     var lastError: String?
     /// A short, non-blocking message shown in a banner over the tabs until dismissed or it times out.
     var notice: String?
-    var serverURL: URL
+    var serverURL: URL {
+        didSet {
+            guard serverURL != oldValue else { return }
+            // Another server's backlog is not news.
+            questionsLoaded = false
+            reviewsLoaded = false
+        }
+    }
     /// The latest published iOS version, as the server announced it (app.version events).
     private(set) var publishedIOSVersion: String?
     /// Bumped by View › Reconnect to Server (Mac); whoever runs `run()` restarts it on a change,
@@ -408,11 +415,11 @@ final class InboxStore {
         }
         ended = true
         let missed = changesDuringFetch.end(fetch)
+        let known = knownCards // before the lists are replaced
+        var newQuestions = false, newReviews = false // whether what they add is news
         let showCards = cardsOrder.accept(cardsFetch) // else newer lists are on screen
         if showCards {
-            #if os(macOS)
-            if questionsLoaded { notifyMissed(questions: openList) }
-            #endif
+            newQuestions = questionsLoaded
             questionsLoaded = true
             open = openList
             answered = answeredList
@@ -420,13 +427,19 @@ final class InboxStore {
         var showReviews = false
         if let reviewList {
             showReviews = reviewsOrder.accept(reviewsFetch)
-            if showReviews { showFetched(reviewList) }
+            if showReviews {
+                newReviews = reviewsLoaded
+                reviewsLoaded = true
+                reviews = reviewList
+            }
         } else {
             reviewsOrder.fail(reviewsFetch)
             scheduleAppSync()
         }
         // Only on the lists just replaced: a list from a newer fetch must not go back in time.
         for change in missed where change.isReview ? showReviews : showCards { apply(change) }
+        // After the replay: a card deleted or answered during the fetch is not announced.
+        notifyMissed(questions: newQuestions ? open : [], reviews: newReviews ? reviews : [], known: known)
         syncBadge()
         if await !fetchGraphs(watchedApps.keys) { scheduleAppSync() }
         // Cancelled by a disconnect: leave its error on screen. The lists above are complete, and
@@ -813,8 +826,11 @@ final class InboxStore {
         if let retry {
             if let reviewList {
                 if reviewsOrder.accept(retry.reviews) {
-                    showFetched(reviewList)
+                    let known = knownCards, newReviews = reviewsLoaded
+                    reviewsLoaded = true
+                    reviews = reviewList
                     for change in missed where change.isReview { apply(change) }
+                    notifyMissed(reviews: newReviews ? reviews : [], known: known)
                     syncBadge()
                 }
             } else {
@@ -830,23 +846,17 @@ final class InboxStore {
         return list != nil && taskList != nil && gotGraphs && !reviewsOrder.needsRetry
     }
 
-    /// Replaces the reviews with a fetched list.
-    private func showFetched(_ list: [Review]) {
-        #if os(macOS)
-        if reviewsLoaded { notifyMissed(reviews: list) }
-        #endif
-        reviewsLoaded = true
-        reviews = list
+    /// The cards the app has, by what a notification about them would open.
+    private var knownCards: Set<PushRoute> {
+        Set((open + answered).map { .question($0.id) } + reviews.map { .review($0.id) })
     }
 
-    #if os(macOS)
-    /// Notifies about the cards of a fetched list that the app does not have yet, so it is
-    /// called before the list replaces the one on screen.
-    private func notifyMissed(questions: [Question] = [], reviews fetched: [Review] = []) {
-        let known = Set((open + answered).map { PushRoute.question($0.id) } + reviews.map { .review($0.id) })
-        MacNotifier.shared.postMissed(questions: questions, reviews: fetched, known: known)
+    /// The Mac's notifications for cards a fetch brought that were not `known`.
+    private func notifyMissed(questions: [Question] = [], reviews: [Review] = [], known: Set<PushRoute>) {
+        #if os(macOS)
+        MacNotifier.shared.postMissed(questions: questions, reviews: reviews, known: known)
+        #endif
     }
-    #endif
 
     /// Fetches the graphs of `apps` at once; false when one failed.
     private func fetchGraphs(_ apps: [String]) async -> Bool {

@@ -63,3 +63,20 @@ struct PushDestinationTests {
         #expect(PushDestination.resolve(.taskDetail(15), question: nil, review: nil).tab == .completed)
     }
 }
+
+/// A push that had to wait must not replace a screen someone is writing on.
+@Test func aPushThatWaitedDoesNotInterruptWhatIsBeingWritten() {
+    func held(_ route: PushRoute, _ destination: PushDestination, waited: Bool = true, _ blockers: UpdateBlockers) -> String? {
+        destination.heldNotice(for: route, waited: waited, blockers: blockers)
+    }
+    for blocker: UpdateBlockers in [.typing, .dictating, .modal, .unsentInput] {
+        #expect(held(.question(4), .inbox([]), blocker) == "The question you tapped is in the Inbox.")
+    }
+    #expect(held(.review(2), .completed([.review(2)]), .typing) == "The review you tapped is in Completed.")
+    #expect(held(.taskDetail(3), .completed([.taskDetail(3)]), .typing) == "The task you tapped is in Completed.")
+    #expect(held(.question(4), .inbox([]), []) == nil)
+    // The first attempt opens as a tap always did.
+    #expect(held(.question(4), .inbox([]), waited: false, .typing) == nil)
+    // Reconnecting registers the device, which is a request in flight: nothing would be lost.
+    #expect(held(.question(4), .inbox([]), .sending) == nil)
+}

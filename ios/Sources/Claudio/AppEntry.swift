@@ -69,6 +69,12 @@ final class ClaudioMacAppDelegate: NSObject, NSApplicationDelegate {
         if let spec = GlobalHotKey.storedSpec { GlobalHotKey.shared.register(spec) }
     }
 
+    /// Switching back from another app does not change the scene phase on the Mac, so this
+    /// refetches, once however many windows are open.
+    func applicationDidBecomeActive(_ notification: Notification) {
+        Task { try? await store.refresh() }
+    }
+
     /// Closing the window keeps the app (its menu bar item and hotkey) running.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
