@@ -106,6 +106,9 @@ func (s *Store) migrateTasks() error {
 			return fmt.Errorf("add questions.deleted_at: %w", err)
 		}
 	}
+	if _, err := s.db.Exec(requestKeySchema); err != nil {
+		return fmt.Errorf("request key schema: %w", err)
+	}
 	if _, err := s.db.Exec(holdSchema); err != nil {
 		return fmt.Errorf("hold schema: %w", err)
 	}

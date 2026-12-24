@@ -161,14 +161,29 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	task, err := s.Store.CreateTask(req)
+	task, created, err := s.Store.CreateTaskOnce(req)
+	conflict := func(code, msg string) {
+		body := conflictBody(msg, task)
+		body.Code = code
+		writeJSON(w, 409, body)
+	}
 	switch {
+	case errors.Is(err, store.ErrKeyReused):
+		conflict(model.ConflictKeyReused, fmt.Sprintf("this was already created as task #%d in %s", task.ID, task.App))
+	case errors.Is(err, store.ErrFixExists):
+		conflict(model.ConflictFixExists, fmt.Sprintf("task #%d is already fixing this problem", task.ID))
+	case errors.Is(err, store.ErrNothingToFix):
+		conflict(model.ConflictNothingToFix, fmt.Sprintf("task #%d no longer needs a fix: it is %s", task.ID, words(task.Status)))
+	case errors.Is(err, store.ErrNotFound):
+		writeErr(w, 404, err.Error())
 	case errors.Is(err, store.ErrInvalidTask):
 		writeErr(w, 422, err.Error())
 	case err != nil:
 		writeErr(w, 500, err.Error())
 	default:
-		s.Hub.Publish(model.Event{Type: "task.created", Task: &task})
+		if created {
+			s.Hub.Publish(model.Event{Type: "task.created", Task: &task})
+		}
 		writeJSON(w, 200, task)
 	}
 }
