@@ -9,8 +9,7 @@ struct MacSettingsView: View {
             tab("Agents", "person.3") { AgentsSection() }
             tab("Models", "cpu") { ModelsSection() }
             tab("Voice", "mic") { VoiceInputSection() }
-            // Plan Task 13 replaces this with MacNotificationsSection.
-            tab("Notifications", "bell") { Text("Coming soon").foregroundStyle(.secondary) }
+            tab("Notifications", "bell") { MacNotificationsSection() }
             // Plan Task 18 replaces this with HotKeySection.
             tab("General", "keyboard") { Text("Coming soon").foregroundStyle(.secondary) }
             tab("Debug", "ladybug") { DevLogSection() }

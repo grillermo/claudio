@@ -319,6 +319,8 @@ final class InboxStore {
         lastError = nil
         #if canImport(UIKit)
         PushManager.shared.syncBadge(badgeCount)
+        #elseif os(macOS)
+        MacNotifier.shared.syncBadge(badgeCount)
         #endif
     }
 
@@ -365,10 +367,15 @@ final class InboxStore {
     }
 
     func apply(_ event: ServerEvent) {
+        #if os(macOS)
+        MacNotifier.shared.handle(event)
+        #endif
         if let r = event.review {
             reviews = ReviewGrouping.apply(r, deleted: ReviewGrouping.isDeletion(event), to: reviews)
             #if canImport(UIKit)
             PushManager.shared.syncBadge(badgeCount)
+            #elseif os(macOS)
+            MacNotifier.shared.syncBadge(badgeCount)
             #endif
         }
         if QuestionDeletion.isDeletion(event), let q = event.question {
@@ -688,6 +695,8 @@ final class InboxStore {
         answered.removeAll { $0.id == id }
         #if canImport(UIKit)
         PushManager.shared.syncBadge(badgeCount)
+        #elseif os(macOS)
+        MacNotifier.shared.syncBadge(badgeCount)
         #endif
     }
 
@@ -703,6 +712,8 @@ final class InboxStore {
         }
         #if canImport(UIKit)
         PushManager.shared.syncBadge(badgeCount)
+        #elseif os(macOS)
+        MacNotifier.shared.syncBadge(badgeCount)
         #endif
     }
 }

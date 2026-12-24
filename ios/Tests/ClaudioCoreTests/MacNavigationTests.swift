@@ -119,3 +119,34 @@ private func q(_ id: Int64, task: Int64? = nil, status: String = "open") -> Ques
     #expect(w.inboxSelection == .taskDetail(6))
     #expect(w.completedSelection == .review(2))
 }
+
+@Test func aClickedNotificationOpensItsInboxScreen() {
+    var s = MacWindowState()
+    s.sidebar = .app("claudio")
+    s.open(PushDestination.resolve(.question(4), question: q(4, task: 10), review: nil))
+    #expect(s.sidebar == .inbox)
+    #expect(s.inboxSelection == .task(10))
+}
+
+@Test func aClickedNotificationForAnAnsweredQuestionOpensCompleted() {
+    var s = MacWindowState()
+    let answered = q(4, status: "answered")
+    s.open(PushDestination.resolve(.question(4), question: answered, review: nil))
+    #expect(s.sidebar == .completed)
+    #expect(s.completedSelection == .question(answered))
+}
+
+@Test func aClickedNotificationForAQuestionTheStoreLostShowsTheInbox() {
+    var s = MacWindowState()
+    s.inboxSelection = .review(3)
+    s.open(PushDestination.resolve(.question(4), question: nil, review: nil))
+    #expect(s.sidebar == .inbox)
+    #expect(s.inboxSelection == nil)
+}
+
+@Test func aClickedReviewNotificationOpensTheReview() {
+    var s = MacWindowState()
+    s.open(PushDestination.resolve(.review(12), question: nil, review: nil))
+    #expect(s.sidebar == .inbox)
+    #expect(s.inboxSelection == .review(12))
+}

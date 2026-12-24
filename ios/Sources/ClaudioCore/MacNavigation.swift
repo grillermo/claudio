@@ -78,6 +78,20 @@ public struct MacWindowState: Hashable, Sendable {
         }
     }
 
+    /// A clicked notification, resolved by PushDestination as on iOS. The window shows one
+    /// screen per column, so it opens the path's first screen (a question's task screen when it
+    /// has a task, as `open(question:)` does); an empty path shows the list alone.
+    public mutating func open(_ destination: PushDestination) {
+        switch destination {
+        case .inbox(let path):
+            sidebar = .inbox
+            inboxSelection = path.first
+        case .completed(let path):
+            sidebar = .completed
+            completedSelection = path.first
+        }
+    }
+
     public mutating func showGraph(app: String) {
         sidebar = .app(app)
     }

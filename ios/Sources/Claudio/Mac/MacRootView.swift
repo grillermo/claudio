@@ -18,11 +18,28 @@ struct MacRootView: View {
             .toolbar { toolbar }
             .newTaskSheet(isPresented: $window.showingNewTask) { window.showCreated($0, store: store) }
             .task { await updateChecker.checkIfNeeded() }
+            .task { MacNotifier.shared.start() }
+            .onChange(of: MacNotifier.shared.pendingRoute, initial: true) { _, route in
+                guard let route else { return }
+                MacNotifier.shared.pendingRoute = nil
+                openNotification(route)
+            }
             .onChange(of: scenePhase) {
                 guard scenePhase == .active else { return }
                 Task { await updateChecker.checkIfNeeded() }
                 Task { try? await store.refresh() }
             }
+    }
+
+    /// A clicked notification: the same destination an iOS push tap resolves to.
+    private func openNotification(_ route: PushRoute) {
+        var question: Question?
+        if case .question(let id) = route {
+            question = store.open.first { $0.id == id } ?? store.answered.first { $0.id == id }
+        }
+        var review: Review?
+        if case .review(let id) = route { review = store.review(id: id) }
+        window.state.open(PushDestination.resolve(route, question: question, review: review))
     }
 
     @ViewBuilder private var splitView: some View {
