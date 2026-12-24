@@ -86,6 +86,10 @@ task still `on_hold`, and only ends the caller's lease. `approve` and `move_to_d
 runs out. No history row is written until then. `cancel` and delete end every lease. The legacy
 routes send no `holder`, so they act as the shared one.
 
+The apps hold a task while its title or prompt is being edited, and an unplaced draft (see "Moving
+an unplaced draft to another app") for as long as its details are open in the foreground
+(`TaskHold.isNeeded`).
+
 ### The runner's claim
 
 The runner claims with `expected_revision` set to the revision its prompt was built from. A claim
@@ -103,6 +107,39 @@ draft is not retitled or replaced either. When the draft to replace was held or 
   run again.
 - Any other job drops the replacement tasks and applies the rest; a later pass places the draft.
 
+The same happens, in the old app, when the draft was moved to another app meanwhile. In both cases
+the app's other unplaced drafts keep waiting for the next pass.
+
+While a draft is held, a pass never gives it a project or approves it. It may still add an edge to
+or from it: an edge is not a placement, and the pass that later replaces the draft hands it on. A
+release (or a lease that runs out) queues a pass for a draft that still waits for one. Retrying a
+failed pass makes the held drafts it failed wait again too.
+
+### Moving an unplaced draft to another app
+
+`PATCH /api/tasks/{id}` with `app` moves a task while it is *unplaced* (`model.Task.Unplaced`, "Not
+placed yet" in the apps): `orchestrator_needed`, no `project_id`, and `draft`, or `on_hold` with
+`prev_status` `draft`. The task may be held or not.
+
+- The name is treated as in task creation: trimmed, not empty (422), and `new-app` or `new app` in
+  any case is stored as `New App`. `GET /api/app-folders` lists the choices.
+- In any other state a different app answers 409 with `code: "app_locked"` and the current `task`,
+  and nothing in the request is saved. The task's own app is never a change.
+- With `base_revision`, an app that someone else changed after that revision answers 409 with
+  `code: "stale"` and `"app"` in `fields`. An edit of the title or prompt does not conflict with it.
+- The new app's pass is queued at once, or by the release when the draft is held. A pass of either
+  app that was already running leaves the task alone.
+- Edges whose other end is not in the new app are removed, as the orchestrator never links two
+  apps. An approved task that waited for the draft goes back to `draft`, as when a task is deleted.
+  Moving the draft back does not restore them.
+- The apps offer the move as the app dropdown in the task's details. They read the `app` of the
+  answer, since an older server ignores the field and answers 200.
+- It publishes `task.updated` for the task and for each task that waited for it, and
+  `dependency.deleted` for each edge removed.
+
+`POST /api/tasks/{id}/app` is something else: the runner's, for a New App task whose folder it has
+just created.
+
 ### Task fields
 
 Every task the API returns carries `status` and `prev_status` (set while `on_hold`), plus the
@@ -113,7 +150,7 @@ fields the app renders from:
 - `holdable`: whether the task may be held and its title and prompt edited.
 - `actions`: `[{trigger, style, confirm}]`, the buttons to show, in display order (the table
   above). `confirm`, when present, is the text to ask before posting the trigger.
-- `revision`: counts the changes to the title, prompt, shown status and incoming edges. Holds and
+- `revision`: counts the changes to the title, prompt, app (moved by the user), shown status and incoming edges. Holds and
   releases do not change it. Clients send it back to act only on what they had on screen.
 
 ### History and edits
@@ -123,7 +160,8 @@ fields the app renders from:
 - `PATCH /api/tasks/{id}` takes `title` and `prompt`. A task that is not holdable answers 409
   when the edit changes either. With `base_revision`, a text that someone else changed after that
   revision is not overwritten: 409 with `code: "stale"`, `fields` and the current `task`. Without
-  it (older clients) the last write wins. A `status` in the body still works as a legacy mapping (below).
+  it (older clients) the last write wins. It also takes `app` (see "Moving an unplaced draft to
+  another app"). A `status` in the body still works as a legacy mapping (below).
 - `DELETE /api/tasks/{id}?expected_revision=N` answers the same 409 when the task has changed.
   Queued tasks that waited for a deleted unfinished task go back to `draft`, except the deploy task of the same project.
 - `POST /api/projects/{id}/approve` queues the project's drafts. With `task_ids`, only the listed

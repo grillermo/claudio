@@ -47,7 +47,7 @@ Give every task in new_tasks a placement with a one-line reason:
 - dependency: it joins an existing project that is draft or active (set project_id), and some of that project's tasks that have not started (draft or queued) now wait on it: add edges from it into them.
 - follow_up: it waits on some of an existing project's tasks: add edges from those tasks into it. If that project is draft or active, join it with project_id. If it is done, start a new project linked to it: set new_project_title and linked_project_id, not project_id. A new project is linked to at most one finished project; its other tasks may be independent with the same title.
 Never set project_id to a done project.
-A draft task with no project_id was added by the user and still needs a place. Set replace_task_id to the oldest such task (replace_task_id may only name a draft task) and emit it again in new_tasks with its placement, split into several tasks if it is too big. Any others wait for the next pass. Never name the replaced task in an edge: it is cancelled, so use its replacements.
+A draft task with no project_id was added by the user and still needs a place. Set replace_task_id to the oldest such task (replace_task_id may only name a draft task, never one that is on_hold: the user has it open, and it waits for a later pass) and emit it again in new_tasks with its placement, split into several tasks if it is too big. Any others wait for the next pass. Never name the replaced task in an edge: it is cancelled, so use its replacements.
 
 ## Every project ends with one deploy task, unless it is very simple
 - Each new project gets exactly one task of kind "deploy", titled "Integrate, deploy and notify" and placed like the project's other tasks. Add an edge into it from every task of the project that no other task of the project waits on, so it runs last.
@@ -429,6 +429,9 @@ func CheckSuggestions(req model.SuggestionsRequest, graph model.AppGraph) error 
 		switch rt, ok := tasks[*id]; {
 		case !ok:
 			fail("replace_task_id %d is not a task in this app's graph", *id)
+		case rt.Unplaced():
+			// The user has it open. ApplySuggestions keeps it waiting; failing the pass here would
+			// mark the app's other drafts as failed too.
 		case rt.Status != model.TaskStatusDraft:
 			fail("replace_task_id %d is %s: only a draft task can be replaced", *id, rt.Status)
 		}

@@ -208,7 +208,9 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 }
 
 // updateTask serves PATCH /api/tasks/{id}: title and prompt, and only while the task is
-// holdable (a started task's prompt was already handed to its agent). With base_revision, a text
+// holdable (a started task's prompt was already handed to its agent), and app, only while the
+// orchestrator has not placed the draft (else 409, code "app_locked"). With base_revision, a text
+// or app
 // changed by someone else since is answered 409 with code "stale". A body with status is
 // the legacy way to change status: it maps to a trigger inside Store.UpdateTask until the
 // cutover removes it; its refusals are 409, and needs_review has no trigger.
@@ -234,10 +236,11 @@ func (s *Server) updateTask(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var task model.Task
+	var moved store.MoveEffects
 	var err error
 	edit := func() []model.Task {
-		task, err = s.Store.EditTask(id, req)
-		return []model.Task{task} // published below
+		task, moved, err = s.Store.EditTaskEffects(id, req)
+		return append([]model.Task{task}, moved.Tasks...) // published below
 	}
 	// A legacy status change can rewire the project's deploy task.
 	if cur, gerr := s.Store.GetTask(id); req.Status != nil && gerr == nil {
@@ -248,6 +251,14 @@ func (s *Server) updateTask(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, store.ErrStale):
 		s.writeStale(w, id, err)
+	case errors.Is(err, store.ErrAppLocked):
+		cur, ok := s.rereadTask(w, id)
+		if !ok {
+			return
+		}
+		body := conflictBody(err.Error(), cur)
+		body.Code = model.ConflictAppLocked
+		writeJSON(w, 409, body)
 	case errors.Is(err, store.ErrNotEditable):
 		cur, ok := s.rereadTask(w, id)
 		if !ok {
@@ -268,6 +279,12 @@ func (s *Server) updateTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 	default:
 		s.Hub.Publish(model.Event{Type: "task.updated", Task: &task})
+		for i := range moved.Removed {
+			s.Hub.Publish(model.Event{Type: "dependency.deleted", Dependency: &moved.Removed[i]})
+		}
+		for i := range moved.Tasks {
+			s.Hub.Publish(model.Event{Type: "task.updated", Task: &moved.Tasks[i]})
+		}
 		writeJSON(w, 200, task)
 	}
 }

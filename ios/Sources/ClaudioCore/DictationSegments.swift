@@ -30,6 +30,14 @@ public struct DictationSegments: Equatable, Sendable {
     public private(set) var live: Segment?
     /// Words of this recording's transcript already handed to frozen segments.
     public private(set) var consumedWords = 0
+    /// While true, transcript updates wait in `heldTranscript` and the live tail keeps its text.
+    public private(set) var isHeld = false
+    private var heldTranscript: MemaLiveTranscript?
+    /// The newest transcript the live tail shows, and the tail's texts before it, oldest first:
+    /// the screen may still be showing one of those (`hold(showing:)`).
+    private var appliedTranscript: MemaLiveTranscript?
+    private var earlierTailTexts: [String] = []
+    private static let maxEarlierTailTexts = 8
     private var nextID: Int
 
     /// One user segment holding `text` (it may be empty: there is always a field to type in).
@@ -53,6 +61,7 @@ public struct DictationSegments: Equatable, Sendable {
     /// Replaces everything with one user segment holding `text` (a send settled the prompt).
     /// Any live tail is dropped.
     public mutating func reset(to text: String) {
+        dropHold()
         live = nil
         consumedWords = 0
         frozen = [Segment(id: takeID(), text: text)]
@@ -62,9 +71,10 @@ public struct DictationSegments: Equatable, Sendable {
     /// earlier recording is frozen first; empty user segments are dropped.
     public mutating func startRecording() {
         if live != nil { stopRecording() }
+        dropHold()
         frozen.removeAll { $0.text.isEmpty }
         consumedWords = 0
-        live = Segment(id: takeID(), text: "")
+        startTail()
     }
 
     /// A transcript update: the live tail shows its words beyond those frozen. An empty
@@ -72,7 +82,40 @@ public struct DictationSegments: Equatable, Sendable {
     /// tail as it is: `finish` settles the final text.
     public mutating func apply(_ transcript: MemaLiveTranscript) {
         guard live != nil, !transcript.isEmpty, transcript.doneText == nil else { return }
-        live?.text = Self.words(transcript.displayText, after: consumedWords)
+        if isHeld {
+            heldTranscript = transcript
+            return
+        }
+        let words = Self.words(transcript.displayText, after: consumedWords)
+        appliedTranscript = transcript
+        if let shown = live?.text, shown != words {
+            earlierTailTexts = (earlierTailTexts + [shown]).suffix(Self.maxEarlierTailTexts)
+        }
+        live?.text = words
+    }
+
+    /// Stops transcript updates from reaching the live tail until `release()`. The sheet holds
+    /// from the moment a field starts editing until the focus change has frozen the tail: on iOS,
+    /// changing the text of the field being edited while the keyboard is computing an
+    /// autocorrection deadlocks the main thread.
+    ///
+    /// `shown` is the text on screen in that field. Speech may have reached the tail without being
+    /// drawn yet; drawing it now would be that same write, so the tail goes back to `shown` and
+    /// the words it loses come back on `release()`. Any other field's text changes nothing.
+    public mutating func hold(showing shown: String) {
+        guard let tail = live, !isHeld else { return }
+        isHeld = true
+        guard tail.text != shown, !frozen.contains(where: { $0.text == shown }),
+              earlierTailTexts.contains(shown) else { return }
+        live?.text = shown
+        heldTranscript = appliedTranscript
+    }
+
+    /// Ends `hold()` and shows the newest transcript that arrived meanwhile, if any.
+    public mutating func release() {
+        let transcript = heldTranscript
+        dropHold()
+        if let transcript { apply(transcript) }
     }
 
     /// The user tapped to edit while recording: the live tail becomes a user segment as it
@@ -84,7 +127,7 @@ public struct DictationSegments: Equatable, Sendable {
         guard let tail = live, force || !tail.text.isEmpty else { return false }
         consumedWords += MemaLiveTranscript.words(tail.text).count
         frozen.append(tail)
-        live = Segment(id: takeID(), text: "")
+        startTail()
         return true
     }
 
@@ -115,6 +158,7 @@ public struct DictationSegments: Equatable, Sendable {
     /// Ends the live tail without new words: kept as a user segment when it holds text.
     public mutating func stopRecording() {
         guard let tail = live else { return }
+        dropHold()
         live = nil
         consumedWords = 0
         if !tail.text.isEmpty || frozen.isEmpty { frozen.append(tail) }
@@ -127,6 +171,17 @@ public struct DictationSegments: Equatable, Sendable {
         if frozen.isEmpty && live == nil {
             frozen = [Segment(id: takeID(), text: "")]
         }
+    }
+
+    private mutating func startTail() {
+        live = Segment(id: takeID(), text: "")
+        appliedTranscript = nil
+        earlierTailTexts = []
+    }
+
+    private mutating func dropHold() {
+        isHeld = false
+        heldTranscript = nil
     }
 
     private mutating func takeID() -> Int {

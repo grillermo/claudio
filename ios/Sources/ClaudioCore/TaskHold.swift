@@ -1,24 +1,34 @@
 import Foundation
 
-/// The mechanics of holding a task while the user edits it in the app. The server decides
+/// The mechanics of holding a task while the user edits it, or has it open before it is placed. The server decides
 /// who may hold (the task's `holdable` flag) and which trigger fires (hold, release).
 public enum TaskHold {
     /// The status the server gives a held task.
     public static let onHoldStatus = "on_hold"
 
-    /// How often the edit screen repeats the hold call while editing. The server's lease is
+    /// How often the details screen repeats the hold call while it holds. The server's lease is
     /// 10 minutes (model.DefaultHoldLease), so a missed beat or two does not drop the hold.
     public static let heartbeatInterval: TimeInterval = 3 * 60
 
-    /// How long after the last input an open editor still holds its task. A cursor left in a
+    /// How long after the last input an editor still holds its task (see isNeeded). A cursor left in a
     /// field must not keep a queued task from running; the next keystroke holds it again.
     public static let idleLimit: TimeInterval = 10 * 60
 
-    /// Whether an editor keeps its hold: while the user types or dictates, and after that while
-    /// it has unsaved text, until the user has been idle for `idleLimit`. Focus alone is not
-    /// enough to protect: dictation, hiding the window and leaving the app all take it away.
-    public static func isNeeded(focused: Bool, dictating: Bool, unsaved: Bool, idle: TimeInterval) -> Bool {
-        (focused || dictating || unsaved) && idle < idleLimit
+    /// Whether having the task's details open is enough to hold it: while the orchestrator has
+    /// not placed it yet, so that it does not place the task under the reader.
+    public static func appliesWhileOpen(_ task: ClaudioTask?) -> Bool {
+        task.map(TaskDisplay.isAwaitingOrchestrator) ?? false
+    }
+
+    /// Whether an open details screen keeps its hold. With `whileOpen` (appliesWhileOpen) it does
+    /// for as long as it is in the foreground, however idle the user is. Otherwise, and in the
+    /// background, it does while the user types or dictates, and after that while it has unsaved
+    /// text, until the user has been idle for `idleLimit`. Focus alone is not enough to protect:
+    /// dictation, hiding the window and leaving the app all take it away.
+    public static func isNeeded(
+        whileOpen: Bool, inForeground: Bool, focused: Bool, dictating: Bool, unsaved: Bool, idle: TimeInterval
+    ) -> Bool {
+        (whileOpen && inForeground) || ((focused || dictating || unsaved) && idle < idleLimit)
     }
 
     /// The pill shown on a held task.

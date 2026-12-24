@@ -65,9 +65,8 @@ struct VoiceTaskSheet: View {
     @State private var segments = DictationSegments()
     @State private var apps: [String] = []
     @State private var filter = ""
-    /// The App dropdown is open, and what its filter field holds.
+    /// The App dropdown is open.
     @State private var appPickerOpen = false
-    @State private var appQuery = ""
     @State private var lastApp: String?
     @State private var createOnce = CreateOnce()
     /// The send under way, so Cancel can stop it before the task is created.
@@ -220,6 +219,11 @@ struct VoiceTaskSheet: View {
             }
         }
         .disabled(isBusy)
+        #if os(iOS)
+        .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidBeginEditingNotification)) { note in
+            if let field = note.object as? UITextView { holdDictation(showing: field.text) }
+        }
+        #endif
         .onChange(of: focusedSegment) { _, focused in focusChanged(to: focused) }
         .onChange(of: text) { scheduleAutoPick() }
     }
@@ -278,7 +282,24 @@ struct VoiceTaskSheet: View {
             segments.freezeLive(force: focused == segments.live?.id)
         }
         segments.pruneEmpty(keeping: focused)
+        segments.release()
     }
+
+    #if os(iOS)
+    /// A field has just become first responder. `focusedSegment` only says so a little later, and
+    /// until then the tapped field may still be the live tail. Speech written into it in that gap
+    /// can land while the keyboard computes an autocorrection, and UIKit then waits forever on its
+    /// own task queue: the app locks up until iOS kills it. So speech waits for `focusChanged`,
+    /// or for a moment when the focus turns out not to change.
+    private func holdDictation(showing shown: String) {
+        guard segments.isRecording, !segments.isHeld else { return }
+        segments.hold(showing: shown)
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(500))
+            segments.release()
+        }
+    }
+    #endif
 
     /// Puts the caret in segment `id` without counting it as a tap to edit.
     private func focus(_ id: Int?) {
@@ -294,99 +315,33 @@ struct VoiceTaskSheet: View {
                 ProgressView().controlSize(.small)
             }
             Spacer()
-            Button {
-                restoreFocus = focusedSegment
-                appPickerOpen = true
-            } label: {
-                HStack(spacing: 4) {
-                    Text(selectedApp ?? "Automatic").lineLimit(1)
-                    Image(systemName: "chevron.up.chevron.down").font(.caption)
-                }
-            }
-            .popover(isPresented: $appPickerOpen, arrowEdge: .bottom) {
-                appPicker.presentationCompactAdaptation(.popover)
-            }
-            .onChange(of: appPickerOpen) { _, open in
-                if open {
-                    Task { @MainActor in
-                        await Task.yield()
-                        if appPickerOpen { appFilterFocused = true }
-                    }
-                } else {
-                    appQuery = ""
-                    appFilterFocused = false
-                    let restore = restoreFocus
-                    restoreFocus = nil
-                    if restore != nil && !isBusy {
-                        Task { @MainActor in
-                            await Task.yield()
-                            if !appPickerOpen && !isBusy { focus(restore) }
-                        }
-                    }
-                }
-            }
+            AppDropdown(
+                apps: apps,
+                selected: selectedApp,
+                isOpen: $appPickerOpen,
+                filterFocused: $appFilterFocused,
+                onOpen: { restoreFocus = focusedSegment },
+                onClose: restoreEditorFocus,
+                onPick: pickFromDropdown
+            )
             .disabled(isBusy)
         }
     }
 
-    /// The dropdown's open state: a filter field over Automatic and the app folders. Opening
-    /// focuses the filter field; closing releases it and restores editor focus if it was active,
-    /// without interrupting dictation.
-    private var appPicker: some View {
-        let shown = VoiceAppAutoPick.filteredApps(
-            VoiceAppAutoPick.menuApps(folders: apps, selected: selectedApp), query: appQuery)
-        let showsAutomatic = VoiceAppAutoPick.showsAutomatic(query: appQuery)
-        return VStack(alignment: .leading, spacing: 0) {
-            TextField("Filter apps", text: $appQuery)
-                .focused($appFilterFocused)
-                .textFieldStyle(.roundedBorder)
-                .autocorrectionDisabled()
-                #if os(iOS)
-                .textInputAutocapitalization(.never)
-                #endif
-                .padding(10)
-            Divider()
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    if showsAutomatic {
-                        appPickerRow("Automatic", checked: selectedApp == nil) { pickFromDropdown(nil) }
-                        if !shown.isEmpty { Divider() }
-                    }
-                    ForEach(shown, id: \.self) { app in
-                        appPickerRow(app, checked: app == selectedApp) { pickFromDropdown(app) }
-                    }
-                    if shown.isEmpty && !showsAutomatic {
-                        Text("No matching apps")
-                            .foregroundStyle(.secondary)
-                            .padding(12)
-                    }
-                }
-            }
-            .frame(maxHeight: 320)
+    /// Closing the dropdown gives the caret back to the segment that had it, without
+    /// interrupting dictation.
+    private func restoreEditorFocus() {
+        let restore = restoreFocus
+        restoreFocus = nil
+        guard restore != nil, !isBusy else { return }
+        Task { @MainActor in
+            await Task.yield()
+            if !appPickerOpen && !isBusy { focus(restore) }
         }
-        .frame(minWidth: 240, idealWidth: 280)
     }
 
-    private func appPickerRow(_ title: String, checked: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack {
-                Image(systemName: "checkmark")
-                    .opacity(checked ? 1 : 0)
-                    .foregroundStyle(Color.accentColor)
-                Text(title).lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-    }
-
-    /// A row tapped in the dropdown: close it, clear the filter, then choose as before.
+    /// A row tapped in the dropdown.
     private func pickFromDropdown(_ app: String?) {
-        appPickerOpen = false
-        appQuery = ""
         if let app { store.rememberNewTaskApp(app) }
         chooseApp(app)
     }
