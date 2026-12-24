@@ -82,7 +82,7 @@ func (s *Server) transition(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	task, err := s.fireTask(id, trigger, store.FireOpts{Actor: req.Actor, Args: args})
+	task, err := s.fireTask(id, trigger, store.FireOpts{Actor: req.Actor, Args: args, ExpectedRevision: req.ExpectedRevision})
 	if err != nil {
 		s.writeFireError(w, id, trigger, err)
 		return
@@ -115,6 +115,8 @@ func (s *Server) writeFireError(w http.ResponseWriter, id int64, t lifecycle.Tri
 		writeErr(w, 400, "unknown trigger "+strconv.Quote(string(t)))
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, 404, err.Error())
+	case errors.Is(err, store.ErrStale):
+		s.writeStale(w, id, err)
 	case errors.Is(err, store.ErrTransitionRefused), errors.Is(err, store.ErrConflict):
 		cur, gerr := s.Store.GetTask(id)
 		if gerr != nil {
@@ -134,6 +136,36 @@ func conflictBody(msg string, cur model.Task) model.TransitionConflict {
 		permitted[i] = a.Trigger
 	}
 	return model.TransitionConflict{Error: msg, Status: cur.Status, Permitted: permitted, Task: &cur}
+}
+
+// writeStale answers a write made from an older revision: 409, code "stale", the changed texts
+// and the task as it is now, so the client can show both versions.
+func (s *Server) writeStale(w http.ResponseWriter, id int64, err error) {
+	cur, gerr := s.Store.GetTask(id)
+	if gerr != nil {
+		writeErr(w, 500, gerr.Error())
+		return
+	}
+	body := conflictBody(err.Error(), cur)
+	body.Code = model.ConflictStale
+	var stale *store.StaleError
+	if errors.As(err, &stale) {
+		body.Fields = stale.Fields
+	}
+	writeJSON(w, 409, body)
+}
+
+// expectedRevision reads ?expected_revision=, for a request without a body; 0 when absent.
+func expectedRevision(r *http.Request) (int64, error) {
+	v := r.URL.Query().Get("expected_revision")
+	if v == "" {
+		return 0, nil
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || n < 0 {
+		return 0, errors.New("bad expected_revision")
+	}
+	return n, nil
 }
 
 // logLegacy notes a call to a legacy route so the cutover can see whether anything still

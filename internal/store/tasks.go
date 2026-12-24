@@ -609,46 +609,58 @@ func (s *Store) wouldCycle(taskID, depID int64) (bool, error) {
 }
 
 // DeleteTask removes a task, its dependency edges, and clears any question.task_id references.
-func (s *Store) DeleteTask(id int64) (model.Task, error) {
-	task, err := s.GetTask(id)
+func (s *Store) DeleteTask(id int64) (model.Task, error) { return s.DeleteTaskAt(id, 0) }
+
+// DeleteTaskAt is DeleteTask for a caller that saw the task at revision expected: a task that
+// has moved past it is kept (ErrStale). 0 skips the check.
+func (s *Store) DeleteTaskAt(id, expected int64) (model.Task, error) {
+	var task model.Task
+	err := s.inTx(func(tx *Store) error {
+		var err error
+		if task, err = tx.GetTask(id); err != nil {
+			return err
+		}
+		if err := checkRevision(task, expected); err != nil {
+			return err
+		}
+		return tx.deleteTask(task)
+	})
 	if err != nil {
 		return model.Task{}, err
 	}
-	tx, err := s.begin()
-	if err != nil {
-		return model.Task{}, err
+	return task, nil
+}
+
+// deleteTask does the work of DeleteTaskAt. It must run inside inTx.
+func (s *Store) deleteTask(task model.Task) error {
+	id := task.ID
+	if _, err := s.db.Exec(`DELETE FROM task_dependencies WHERE task_id=? OR (dep_kind='task' AND dep_id=?)`, id, id); err != nil {
+		return err
 	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(`DELETE FROM task_dependencies WHERE task_id=? OR (dep_kind='task' AND dep_id=?)`, id, id); err != nil {
-		return model.Task{}, err
+	if _, err := s.db.Exec(`UPDATE questions SET task_id=NULL WHERE task_id=?`, id); err != nil {
+		return err
 	}
-	if _, err := tx.Exec(`UPDATE questions SET task_id=NULL WHERE task_id=?`, id); err != nil {
-		return model.Task{}, err
+	if _, err := s.db.Exec(`DELETE FROM task_run_usage WHERE run_id IN (SELECT id FROM task_runs WHERE task_id=?)`, id); err != nil {
+		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM task_run_usage WHERE run_id IN (SELECT id FROM task_runs WHERE task_id=?)`, id); err != nil {
-		return model.Task{}, err
+	if _, err := s.db.Exec(`DELETE FROM task_runs WHERE task_id=?`, id); err != nil {
+		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM task_runs WHERE task_id=?`, id); err != nil {
-		return model.Task{}, err
+	if _, err := s.db.Exec(`DELETE FROM task_transitions WHERE task_id=?`, id); err != nil {
+		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM task_transitions WHERE task_id=?`, id); err != nil {
-		return model.Task{}, err
-	}
-	if _, err := tx.Exec(`DELETE FROM tasks WHERE id=?`, id); err != nil {
-		return model.Task{}, err
+	if _, err := s.db.Exec(`DELETE FROM tasks WHERE id=?`, id); err != nil {
+		return err
 	}
 	// A deleted task's agent must stop: queue its session for the runner that owns it. A done
 	// task's session was killed by its merge, and one never claimed has none.
 	if task.TmuxSession != "" && task.RunnerMachine != "" && task.Status != model.TaskStatusDone {
-		if _, err := tx.Exec(`INSERT INTO session_kills(task_id, runner_machine, tmux_session, created_at) VALUES(?,?,?,?)`,
+		if _, err := s.db.Exec(`INSERT INTO session_kills(task_id, runner_machine, tmux_session, created_at) VALUES(?,?,?,?)`,
 			id, task.RunnerMachine, task.TmuxSession, s.Now().UnixMilli()); err != nil {
-			return model.Task{}, err
+			return err
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return model.Task{}, err
-	}
-	return task, nil
+	return nil
 }
 
 // NextSessionKill takes the oldest session queued for runner to kill, or returns nil when
