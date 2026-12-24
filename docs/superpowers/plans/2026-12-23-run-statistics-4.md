@@ -18,7 +18,7 @@ In this plan (spec §8 options A, B, C, D as ONE screen; §7 stats routes and JS
 - `APIRoutes` for `GET /api/tasks/{id}/runs`, `/api/stats`, `/api/stats/top`, `/api/stats/tasks`.
 - Pure helpers with unit tests: `StatsFilters`/`StatsRange`, `StatsFormat`, `StatsAggregation`.
 - `StatisticsView` (B) holding range picker + filter chips, KPI tiles, tokens/cost stacked bar chart per day by model, agent split bar, model table, context histogram, leaderboard (C), task search (B), context bars on leaderboard and search rows only (D), and the per-task run page `TaskRunView` (A).
-- One navigation entry: a **Statistics row in Settings** (spec Q2 recommendation). On macOS, where `SettingsView` is not shown, one Statistics tab in `MacSettingsView` (that platform's single entry).
+- One navigation entry: a **Statistics row in Settings** (spec Q2 recommendation). On macOS, where `SettingsView` is not shown, one Statistics tab in `MacSettingsView` (that platform's single entry). *Changed since: on iOS the entry is now an item in the three-dot menu, not a Settings row.*
 - `APIClient` + `InboxStore` calls; a 404 from an older server shows "no statistics yet".
 
 Not in this plan (owned elsewhere or excluded):

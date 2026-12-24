@@ -2,14 +2,18 @@ import SwiftUI
 import ClaudioCore
 
 // The navigation bar's status items: the connection plug and, rightmost, the three-dot menu.
-// InboxView marks its tab stacks with `tabStackScreens(showSettings:)`, every screen in them
-// applies `statusToolbar()`, and a sheet that reuses such a screen applies `sheetScreens()`.
+// InboxView marks its tab stacks with `tabStackScreens(showSettings:showStatistics:)`, every
+// screen in them applies `statusToolbar()`, and a sheet that reuses such a screen applies `sheetScreens()`.
 
 private struct ScreenPresentationKey: EnvironmentKey {
     static let defaultValue = ScreenPresentation.sheet
 }
 
 private struct ShowSettingsKey: EnvironmentKey {
+    static let defaultValue: @MainActor @Sendable () -> Void = {}
+}
+
+private struct ShowStatisticsKey: EnvironmentKey {
     static let defaultValue: @MainActor @Sendable () -> Void = {}
 }
 
@@ -23,14 +27,23 @@ private extension EnvironmentValues {
         get { self[ShowSettingsKey.self] }
         set { self[ShowSettingsKey.self] = newValue }
     }
+
+    var showStatistics: @MainActor @Sendable () -> Void {
+        get { self[ShowStatisticsKey.self] }
+        set { self[ShowStatisticsKey.self] = newValue }
+    }
 }
 
 extension View {
     /// Marks every screen inside, pushed ones included, as part of a tab's stack, and gives
-    /// their three-dot menu its Settings action.
-    func tabStackScreens(showSettings: @escaping @MainActor @Sendable () -> Void) -> some View {
+    /// their three-dot menu its Settings and Statistics actions.
+    func tabStackScreens(
+        showSettings: @escaping @MainActor @Sendable () -> Void,
+        showStatistics: @escaping @MainActor @Sendable () -> Void
+    ) -> some View {
         environment(\.screenPresentation, .tabStack)
             .environment(\.showSettings, showSettings)
+            .environment(\.showStatistics, showStatistics)
     }
 
     /// Keeps the status items out of a sheet's screens. A sheet inherits the environment of
@@ -58,6 +71,7 @@ private struct StatusToolbarModifier<Own: View>: ViewModifier {
     @Environment(InboxStore.self) private var store
     @Environment(\.screenPresentation) private var presentation
     @Environment(\.showSettings) private var showSettings
+    @Environment(\.showStatistics) private var showStatistics
     #endif
 
     func body(content: Content) -> some View {
@@ -67,7 +81,7 @@ private struct StatusToolbarModifier<Own: View>: ViewModifier {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     own
                     ConnectionBadge(connected: store.connected)
-                    MoreMenu(onSettings: showSettings)
+                    MoreMenu(onSettings: showSettings, onStatistics: showStatistics)
                 }
             } else if Own.self != EmptyView.self {
                 ToolbarItemGroup(placement: .topBarTrailing) { own }
