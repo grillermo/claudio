@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Type-checks the Swift package (ClaudioCore + the SwiftUI Claudio module) for macOS on Linux,
+# against xtool's Darwin SDK. Catches iOS-only APIs leaking into shared code. It does not link
+# or sign the app: that is ./deploy-mac on a Mac. Skips (exit 0) where the SDK is missing.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../ios"
+swiftly_env="$HOME/.local/share/swiftly/env.sh"
+sdk="$HOME/.swiftpm/swift-sdks/darwin.artifactbundle"
+if [ ! -f "$swiftly_env" ] || [ ! -d "$sdk" ]; then
+  echo "check-macos-build: no swiftly or Darwin SDK here, skipped"
+  exit 0
+fi
+# shellcheck source=/dev/null
+. "$swiftly_env"
+# The default Swift Build system can't find the macosx platform in xtool's SDK; native can.
+swift build --build-system native --swift-sdk arm64-apple-macosx \
+  --scratch-path .build/macos --target Claudio 2>&1 | grep -v "has been deprecated" || exit "${PIPESTATUS[0]}"
