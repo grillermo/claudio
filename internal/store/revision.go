@@ -62,6 +62,17 @@ func checkRevision(t model.Task, expected int64) error {
 	return nil
 }
 
+// editedDuring reports whether a user edited the task's texts after job was claimed, so the
+// pass worked from the old ones. A pass without a job (an old runner) is never told so.
+func (s *Store) editedDuring(id int64, job model.OrchestrateJob) (bool, error) {
+	if job.ClaimedAt == nil {
+		return false, nil
+	}
+	var edited bool
+	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM tasks WHERE id=? AND edited_at>=?)`, id, job.ClaimedAt.UnixMilli()).Scan(&edited)
+	return edited, err
+}
+
 // EditTask is a user's PATCH: UpdateTask plus the checks that need the same transaction. A new
 // text on a task that has started is ErrNotEditable. With BaseRevision set, a text that someone
 // else changed after that revision is not overwritten (ErrStale), unless it already equals the
@@ -92,6 +103,11 @@ func (s *Store) EditTask(id int64, req model.UpdateTaskRequest) (model.Task, err
 			}
 			if len(fields) > 0 {
 				return &StaleError{Fields: fields, Task: cur}
+			}
+		}
+		if newTitle || newPrompt {
+			if _, err := tx.db.Exec(`UPDATE tasks SET edited_at=? WHERE id=?`, tx.Now().UnixMilli(), id); err != nil {
+				return err
 			}
 		}
 		out, err = tx.updateTask(id, req)
