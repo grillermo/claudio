@@ -746,3 +746,41 @@ func TestCheckSuggestionsToleratesFourWordProjectNames(t *testing.T) {
 		t.Fatalf("CheckSuggestions: %v", err)
 	}
 }
+
+// A follow-up split into several tasks may link only its first task to the finished project
+// and place the rest as independent under the same title (task #518's pass): one project.
+func TestCheckSuggestionsAcceptsAFollowUpProjectLinkedByOneTask(t *testing.T) {
+	indep := &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "macOS app build", Reason: "same project"}
+	req := model.SuggestionsRequest{
+		NewTasks: []model.SuggestedTask{
+			{ClientID: "plan-1", Title: "Write plan 1", Prompt: "p", Kind: model.TaskKindPlan, PlanPath: "docs/p1.md",
+				Placement: &model.Placement{Mode: model.PlacementFollowUp, NewProjectTitle: "macOS app build", LinkedProjectID: ptr(2), Reason: "splits #20's plan"}},
+			{ClientID: "exec-1", Title: "Execute plan 1", Prompt: "e", Kind: model.TaskKindExecute, PlanPath: "docs/p1.md", PlanClientID: "plan-1", Placement: indep},
+			{ClientID: "deploy", Title: "Integrate, deploy and notify", Prompt: "ship", Kind: model.TaskKindDeploy, Placement: indep},
+		},
+		Edges: []model.SuggestedEdge{
+			{FromKind: "task", FromID: 20, ToClientID: "plan-1", Reason: "builds on 20"},
+			{FromKind: "task", FromClientID: "plan-1", ToClientID: "exec-1", Reason: "runs the plan"},
+			{FromKind: "task", FromClientID: "exec-1", ToClientID: "deploy", Reason: "ships it"},
+		},
+	}
+	if err := CheckSuggestions(req, checkGraph()); err != nil {
+		t.Fatalf("CheckSuggestions: %v", err)
+	}
+}
+
+func TestCheckSuggestionsRejectsANewProjectWithTwoLinks(t *testing.T) {
+	graph := checkGraph()
+	graph.Projects = append(graph.Projects, model.Project{ID: 3, App: "claudio", Title: "Old", Status: model.ProjectStatusDone})
+	follow := func(id string, link int64) model.SuggestedTask {
+		return model.SuggestedTask{ClientID: id, Title: id, Prompt: id, Kind: model.TaskKindTask,
+			Placement: &model.Placement{Mode: model.PlacementFollowUp, NewProjectTitle: "Fixes", LinkedProjectID: ptr(link), Reason: "r"}}
+	}
+	deploy := follow("deploy", 2)
+	deploy.Kind = model.TaskKindDeploy
+	req := model.SuggestionsRequest{NewTasks: []model.SuggestedTask{follow("a", 2), follow("b", 3), deploy}}
+	err := CheckSuggestions(req, graph)
+	if err == nil || !strings.Contains(err.Error(), `new project "Fixes" is linked to projects 2 and 3`) {
+		t.Fatalf("got %v", err)
+	}
+}
