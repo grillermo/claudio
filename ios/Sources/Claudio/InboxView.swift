@@ -310,12 +310,15 @@ struct InboxRootView: View {
 }
 
 /// The Inbox's Next list: tasks that need review, documents to review, tasks with open questions,
-/// open questions with no task, running tasks, then draft tasks.
+/// open questions with no task, running tasks, then draft tasks, those of one project together
+/// (DraftGrouping).
 struct OpenInboxList: View {
     var sections: InboxSections
     /// The Mac split view's selection: rows set it instead of pushing. iOS passes none.
     var selection: Binding<InboxRoute?>? = nil
     @Environment(InboxStore.self) private var store
+    /// Projects whose approval is running: their header button is disabled.
+    @State private var approvingProjects: Set<Int64> = []
 
     var body: some View {
         SelectableList(selection: selection) {
@@ -358,10 +361,22 @@ struct OpenInboxList: View {
                     }
                 }
             }
-            if !sections.drafts.isEmpty {
-                Section("Drafts") {
-                    ForEach(sections.drafts) { task in
+            ForEach(DraftGrouping.sections(sections.drafts, projectName: store.projectTitle(for:))) { section in
+                Section {
+                    ForEach(section.tasks) { task in
                         draftRow(task)
+                    }
+                } header: {
+                    if let project = section.project {
+                        DraftProjectHeader(
+                            title: project.title,
+                            draftCount: section.tasks.count,
+                            canApprove: section.canApproveProject,
+                            isApproving: approvingProjects.contains(project.id),
+                            onApprove: { approveProject(project.id, app: project.app) }
+                        )
+                    } else {
+                        Text("Drafts")
                     }
                 }
             }
@@ -424,9 +439,12 @@ struct OpenInboxList: View {
     }
 
     /// Approves every draft of the project; the store then refetches the tasks, so the whole
-    /// cluster leaves Drafts. A failure shows in the notice banner.
+    /// cluster leaves Drafts. A failure shows in the notice banner. Does nothing while the
+    /// project's approval is already running.
     private func approveProject(_ projectID: Int64, app: String) {
+        guard approvingProjects.insert(projectID).inserted else { return }
         Task {
+            defer { approvingProjects.remove(projectID) }
             do {
                 try await store.approveProject(projectID, app: app)
             } catch {
@@ -445,6 +463,39 @@ struct OpenInboxList: View {
                 store.notice = error.localizedDescription
             }
         }
+    }
+}
+
+/// The header over the drafts of one project: its name, how many drafts are listed, and
+/// "Approve project" when the server permits approving one of them.
+struct DraftProjectHeader: View {
+    var title: String
+    var draftCount: Int
+    var canApprove: Bool
+    var isApproving: Bool
+    var onApprove: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).lineLimit(2)
+                Text("\(draftCount) drafts").font(.caption).foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 8)
+            if canApprove {
+                Button("Approve project", action: onApprove)
+                    .font(.subheadline.weight(.semibold))
+                    .buttonStyle(.bordered)
+                    .tint(.green)
+                    .fixedSize()
+                    .disabled(isApproving)
+                    .accessibilityLabel("Approve project \(title)")
+            }
+        }
+        .textCase(nil)
+        .padding(.vertical, 2)
     }
 }
 
