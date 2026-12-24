@@ -1,7 +1,9 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 
@@ -27,7 +29,9 @@ func (s *Server) approveProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req model.ApproveProjectRequest
-	if r.ContentLength > 0 && !readJSON(w, r, &req) {
+	// Not ContentLength > 0: a chunked body has none, and ignoring its task_ids approves everything.
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		writeErr(w, 400, "bad json: "+err.Error())
 		return
 	}
 	res, err := s.Store.ApproveProjectTasks(id, req.TaskIDs)

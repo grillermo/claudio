@@ -77,13 +77,20 @@ func TestCancelAsksFirstOnlyWhileAnAgentRuns(t *testing.T) {
 		model.TaskStatusQueued:  "",
 		model.TaskStatusRunning: "This stops the running agent.",
 	} {
+		cancels := 0
 		for _, a := range holdFixture(t, s, status).Actions {
+			if a.Trigger == "cancel" {
+				cancels++
+			}
 			if a.Trigger == "cancel" && a.Confirm != want {
 				t.Errorf("%s: confirm %q, want %q", status, a.Confirm, want)
 			}
 			if a.Trigger != "cancel" && a.Confirm != "" {
 				t.Errorf("%s: %s asks %q", status, a.Trigger, a.Confirm)
 			}
+		}
+		if cancels != 1 {
+			t.Errorf("%s: %d cancel actions", status, cancels)
 		}
 	}
 }

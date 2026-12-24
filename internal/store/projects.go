@@ -118,7 +118,7 @@ func (s *Store) ApproveProject(id int64) (model.ApproveProjectResult, error) {
 
 // ApproveProjectTasks is ApproveProject for a client that names the drafts it had on screen in
 // only (nil means every draft). A draft it does not name is left alone and counted in Left, and
-// the project is then not marked approved: that would queue the unseen drafts later.
+// the project's own approval is then left as it was: setting it would queue the unseen drafts later.
 func (s *Store) ApproveProjectTasks(id int64, only []int64) (model.ApproveProjectResult, error) {
 	var out model.ApproveProjectResult
 	err := s.inTx(func(tx *Store) error {

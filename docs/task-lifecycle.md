@@ -71,7 +71,7 @@ errors. The body is optional JSON (`model.TransitionRequest`):
 | 200 | The trigger fired; the body is the task as it is now |
 | 400 | Unknown trigger, bad actor, bad id or bad `lease_seconds` |
 | 404 | No such task |
-| 409 | The trigger is not allowed from the task's status, or another writer won the race. The body is `{error, status, permitted, task}`: `permitted` lists the user-facing triggers the task allows now |
+| 409 | The trigger is not allowed from the task's status, another writer won the race, or the task moved past `expected_revision` (`code: "stale"`). The body is `{error, status, permitted, task}`: `permitted` lists the user-facing triggers the task allows now |
 | 422 | The trigger lacks arguments it needs (`claim` without `runner_machine` and `tmux_session`) |
 
 A fired trigger publishes `task.updated` on the hub (the hold lease refresh included).
@@ -97,9 +97,11 @@ fields the app renders from:
   when the edit changes either. With `base_revision`, a text that someone else changed after that
   revision is not overwritten: 409 with `code: "stale"`, `fields` and the current `task`. Without
   it (older clients) the last write wins. A `status` in the body still works as a legacy mapping (below).
-
 - `DELETE /api/tasks/{id}?expected_revision=N` answers the same 409 when the task has changed.
-  Queued tasks that waited for a deleted unfinished task go back to `draft`.
+  Queued tasks that waited for a deleted unfinished task go back to `draft`, except the deploy task of the same project.
+- `POST /api/projects/{id}/approve` queues the project's drafts. With `task_ids`, only the listed
+  ones: `left` in the answer counts the others, and the project is marked approved only when it
+  is 0. An empty list approves none; without the field every draft is approved.
 
 ### Pushes by trigger
 

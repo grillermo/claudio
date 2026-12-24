@@ -713,9 +713,10 @@ type ApproveProjectResult struct {
 }
 
 // ApproveProjectRequest is the optional body of POST /api/projects/{id}/approve. TaskIDs are the
-// drafts the client showed; only those are approved. Without it every draft is.
+// drafts the client showed; only those are approved, so an empty list approves none. Without it
+// (or null) every draft is.
 type ApproveProjectRequest struct {
-	TaskIDs []int64 `json:"task_ids,omitempty"`
+	TaskIDs []int64 `json:"task_ids"`
 }
 
 // SuggestionsResult is what one orchestrator pass added, and the response of

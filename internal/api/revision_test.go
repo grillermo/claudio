@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -208,5 +209,42 @@ func TestApproveProjectTakesTheDraftsOnScreen(t *testing.T) {
 	var res model.ApproveProjectResult
 	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil || len(res.Tasks) != 1 || res.Tasks[0].ID != ids[0] || res.Left != 1 {
 		t.Fatalf("%d %+v %v", resp.StatusCode, res, err)
+	}
+}
+
+// A list that names none of the drafts approves none, also when the body has no Content-Length.
+func TestApproveProjectNeverWidensTheList(t *testing.T) {
+	for name, body := range map[string]io.Reader{
+		"empty list":     strings.NewReader(`{"task_ids":[]}`),
+		"unknown id":     strings.NewReader(`{"task_ids":[999,999]}`),
+		"chunked":        io.MultiReader(strings.NewReader(`{"task_ids":[999]}`)),
+		"not valid json": strings.NewReader(`{`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv, st, _ := newCappedServer(t, 4)
+			p, err := st.CreateProject(model.CreateProjectRequest{App: "claudio", Title: "P"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			task, err := st.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "go", ProjectID: &p.ID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := http.Post(fmt.Sprintf("%s/api/projects/%d/approve", srv.URL, p.ID), "application/json", body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if want := map[bool]int{true: 400, false: 200}[name == "not valid json"]; resp.StatusCode != want {
+				t.Fatalf("status %d, want %d", resp.StatusCode, want)
+			}
+			got, err := st.GetTask(task.ID)
+			if err != nil || got.Status != model.TaskStatusDraft {
+				t.Fatalf("task: %s, %v", got.Status, err)
+			}
+			if p, err := st.GetProject(p.ID); err != nil || p.Approved {
+				t.Fatalf("project approved: %v, %v", p.Approved, err)
+			}
+		})
 	}
 }
