@@ -326,12 +326,10 @@ struct OpenInboxList: View {
                 }
             }
             if !sections.taskless.isEmpty {
-                Section {
+                Section(InboxSections.tasklessTitle(hasTaskGroups: !sections.taskGroups.isEmpty)) {
                     ForEach(sections.taskless) { q in
                         NavigationLink(value: InboxRoute.question(q)) { QuestionRow(question: q) }
                     }
-                } header: {
-                    if !sections.taskGroups.isEmpty { Text("Other questions") }
                 }
             }
             if !sections.running.isEmpty {

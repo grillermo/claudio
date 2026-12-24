@@ -304,3 +304,11 @@ private func task(_ id: Int64, status: String, created: Double, started: Double?
     )
     #expect(both.itemCount == 1)
 }
+
+@Test func tasklessSectionIsTitledQuestionsWhenItStandsAlone() {
+    #expect(InboxSections.tasklessTitle(hasTaskGroups: false) == "Questions")
+}
+
+@Test func tasklessSectionIsTitledOtherQuestionsBelowTasks() {
+    #expect(InboxSections.tasklessTitle(hasTaskGroups: true) == "Other questions")
+}
