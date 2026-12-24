@@ -80,7 +80,7 @@ flowchart LR
   retry.
 - **Task details** shared by the graph, the Inbox and the Completed tab: state, app, kind,
   timestamps, summary, runner machine and tmux session, plus editing, dependencies, Mark Done,
-  Delete and *Show in app graph* (only that task's project or linked tasks). A task you are editing is put **on hold**, so the runner
+  Delete and a floating *Show in app graph* button (only that task's project or linked tasks). A task you are editing is put **on hold**, so the runner
   doesn't start it under you.
 - **Add follow-up task** on any task but a cancelled one (the new task waits for the original
   to complete), and **Fix this problem** on a task that needs review or failed, each opening a New Task with the context filled in.

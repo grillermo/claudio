@@ -39,6 +39,11 @@ struct TaskDetailsView: View {
     @State private var showingFollowUp = false
     /// Which editable field has the keyboard; focusing one starts an edit session.
     @FocusState private var focusedField: EditField?
+    /// A field's mic is recording into it; the field gives up its focus meanwhile.
+    @State private var dictatingTitle = false
+    @State private var dictatingPrompt = false
+    /// The floating "Show in app graph" button's height with its padding, reserved below the last row.
+    @State private var showInGraphHeight: CGFloat = 66
     /// True from the first focus on the title or prompt until Save, Cancel, leaving the screen
     /// or the app going to the background. The task is held on the server meanwhile.
     @State private var editing = false
@@ -113,6 +118,7 @@ struct TaskDetailsView: View {
     @ViewBuilder
     private func form(for task: ClaudioTask) -> some View {
         let layout = TaskDetailsLayout(task: task, context: context)
+        let graphTarget = layout.showsShowInGraph ? GraphFocusTarget(task: task) : nil
         Form {
             ErrorSection(message: errorMessage)
             statusSection(for: task)
@@ -127,19 +133,6 @@ struct TaskDetailsView: View {
                         .copyOnTap(CopyOnTap.text(for: summary, field: .summary, editable: false), linkAware: true)
                 }
             }
-            if layout.showsShowInGraph, let target = GraphFocusTarget(task: task) {
-                Section {
-                    Button {
-                        DevLog.event("showInGraph.button", [
-                            "task": String(task.id), "app": target.app, "context": String(describing: context),
-                            "graph": DevLog.graphState(store, app: target.app),
-                        ])
-                        onShowInGraph(target)
-                    } label: {
-                        Label("Show in app graph", systemImage: "point.3.connected.trianglepath.dotted")
-                    }
-                }
-            }
             if layout.showsRuntime {
                 runtimeSection(for: task, layout: layout)
             }
@@ -151,7 +144,45 @@ struct TaskDetailsView: View {
             if layout.showsDelete {
                 deleteSection(for: task)
             }
+            if graphTarget != nil {
+                // Room to scroll the last row clear of the floating button. A row, because a
+                // safeAreaInset can leak into pushed screens and contentMargins into the
+                // Markdown views' own scroll views.
+                Section {
+                    Color.clear
+                        .frame(height: showInGraphHeight)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                        .accessibilityHidden(true)
+                }
+            }
         }
+        .overlay(alignment: .bottom) {
+            // Hidden while typing or dictating: it would ride up on the keyboard and cover the field.
+            if let graphTarget, focusedField == nil, !dictatingTitle, !dictatingPrompt {
+                showInGraphButton(for: task, target: graphTarget)
+            }
+        }
+    }
+
+    /// "Show in app graph", floating above the tab bar however far the form is scrolled.
+    private func showInGraphButton(for task: ClaudioTask, target: GraphFocusTarget) -> some View {
+        Button {
+            DevLog.event("showInGraph.button", [
+                "task": String(task.id), "app": target.app, "context": String(describing: context),
+                "graph": DevLog.graphState(store, app: target.app),
+            ])
+            onShowInGraph(target)
+        } label: {
+            Label("Show in app graph", systemImage: "point.3.connected.trianglepath.dotted")
+                .font(.headline)
+        }
+        .buttonStyle(.borderedProminent)
+        .buttonBorderShape(.capsule)
+        .controlSize(.large)
+        .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
+        .padding(.vertical, 8)
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { showInGraphHeight = $0 }
     }
 
     // MARK: Sections
@@ -208,11 +239,11 @@ struct TaskDetailsView: View {
             Section("Details") {
                 TextField("Title", text: $title)
                     .focused($focusedField, equals: .title)
-                    .dictation($title)
+                    .dictation($title, isRecording: $dictatingTitle)
                 TextField("Prompt", text: $prompt, axis: .vertical)
                     .lineLimit(3...10)
                     .focused($focusedField, equals: .prompt)
-                    .dictation($prompt)
+                    .dictation($prompt, isRecording: $dictatingPrompt)
                 HStack {
                     Button(saving ? "Saving…" : "Save") {
                         Task { await saveEdits(for: task) }
