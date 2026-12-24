@@ -191,7 +191,8 @@ Run on immunemac before each Mac release (none of it is covered by automated tes
    digits and ⌘↩; delete by right-click and ⌫.
 2. **Completed:** filter menu; ⌘F search; scrolling to the end loads more; open a done task,
    an answered question and a decided review.
-3. **Task details:** server actions, edit on hold, Fix this problem, Add follow-up (⇧⌘N), Show
+3. **Task details:** server actions, edit on hold, a "Not placed yet" draft held while open and its
+   app dropdown, Fix this problem, Add follow-up (⇧⌘N), Show
    in app graph (⌘G), Depends on…, Copy session, Open in VVTerm, Copy attach command, Delete.
 4. **Graph:** pan (drag, two-finger scroll), pinch, ⌘-scroll zoom, ⌘0/⌘=/⌘-, layout,
    direction, Show done, Show all after Show in app graph, Approve N, edge Remove, Connect, re-run orchestrator, right-click

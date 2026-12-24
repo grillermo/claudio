@@ -86,6 +86,10 @@ task still `on_hold`, and only ends the caller's lease. `approve` and `move_to_d
 runs out. No history row is written until then. `cancel` and delete end every lease. The legacy
 routes send no `holder`, so they act as the shared one.
 
+The apps hold a task while its title or prompt is being edited, and an unplaced draft (see "Moving
+an unplaced draft to another app") for as long as its details are open in the foreground
+(`TaskHold.isNeeded`).
+
 ### The runner's claim
 
 The runner claims with `expected_revision` set to the revision its prompt was built from. A claim
@@ -128,6 +132,8 @@ placed yet" in the apps): `orchestrator_needed`, no `project_id`, and `draft`, o
 - Edges whose other end is not in the new app are removed, as the orchestrator never links two
   apps. An approved task that waited for the draft goes back to `draft`, as when a task is deleted.
   Moving the draft back does not restore them.
+- The apps offer the move as the app dropdown in the task's details. They read the `app` of the
+  answer, since an older server ignores the field and answers 200.
 - It publishes `task.updated` for the task and for each task that waited for it, and
   `dependency.deleted` for each edge removed.
 

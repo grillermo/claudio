@@ -50,7 +50,7 @@ private func task(id: Int64 = 1, status: String, prev: String? = nil, display: S
 /// T13 (only the mic), N3, T2 and E5 (unsaved text without focus), T12 (a forgotten cursor).
 @Test func theHoldFollowsTheUnsavedTextNotTheCursor() {
     func needed(focused: Bool = false, dictating: Bool = false, unsaved: Bool = false, idle: TimeInterval = 0) -> Bool {
-        TaskHold.isNeeded(focused: focused, dictating: dictating, unsaved: unsaved, idle: idle)
+        TaskHold.isNeeded(whileOpen: false, inForeground: true, focused: focused, dictating: dictating, unsaved: unsaved, idle: idle)
     }
     #expect(needed(focused: true))
     #expect(needed(dictating: true))
@@ -58,4 +58,30 @@ private func task(id: Int64 = 1, status: String, prev: String? = nil, display: S
     #expect(!needed())
     #expect(!needed(focused: true, idle: 10 * 60))
     #expect(!needed(unsaved: true, idle: 10 * 60))
+}
+
+/// A task the orchestrator has not placed is held by having its details open.
+@Test func anOpenUnplacedTaskIsHeldWithoutAnEditOrAnIdleLimit() {
+    func needed(foreground: Bool, focused: Bool = false, unsaved: Bool = false, idle: TimeInterval = 0) -> Bool {
+        TaskHold.isNeeded(whileOpen: true, inForeground: foreground, focused: focused, dictating: false, unsaved: unsaved, idle: idle)
+    }
+    #expect(needed(foreground: true))
+    #expect(needed(foreground: true, idle: 24 * 60 * 60))
+    #expect(!needed(foreground: false))
+    // In the background it is an editor like any other: unsaved text keeps the hold for a while.
+    #expect(needed(foreground: false, unsaved: true, idle: 9 * 60))
+    #expect(!needed(foreground: false, unsaved: true, idle: 10 * 60))
+}
+
+@Test func onlyUnplacedTasksAreHeldWhileOpen() {
+    func task(_ status: String, needed: Bool, project: Int64? = nil, display: String? = nil) -> ClaudioTask {
+        ClaudioTask(id: 1, app: "claudio", projectId: project, prompt: "p", status: status, orchestratorNeeded: needed, displayStatus: display)
+    }
+    #expect(TaskHold.appliesWhileOpen(task("draft", needed: true)))
+    // Its own hold does not end it.
+    #expect(TaskHold.appliesWhileOpen(task("on_hold", needed: true, display: "draft")))
+    #expect(!TaskHold.appliesWhileOpen(task("draft", needed: false)))
+    #expect(!TaskHold.appliesWhileOpen(task("draft", needed: true, project: 3)))
+    #expect(!TaskHold.appliesWhileOpen(task("queued", needed: true)))
+    #expect(!TaskHold.appliesWhileOpen(nil))
 }
