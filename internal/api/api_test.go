@@ -334,3 +334,31 @@ func TestWaitReturnsAnAnswerDeletedFromTheInbox(t *testing.T) {
 		t.Fatalf("a deleted question is still in the graph: %+v", graph.Nodes)
 	}
 }
+
+// Asking again after the user answered and deleted the card gets the same card and its answer,
+// and announces nothing new.
+func TestAskAgainReusesADeletedCard(t *testing.T) {
+	_, st, _ := newCappedServer(t, 4)
+	req := model.AskRequest{Session: model.Session{ID: "s", Machine: "pc", Cwd: "/c/claudio"},
+		Questions: []model.QuestionInput{{Question: "One?", Header: "H", Options: []model.Option{{Label: "Red"}}}}}
+	first, _, err := st.Ask(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Answer(first[0].ID, model.Answer{Selected: []string{"Red"}, Source: "app"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DeleteQuestion(first[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	all, created, err := st.Ask(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 1 || all[0].ID != first[0].ID || all[0].Answer == nil || len(created) != 0 {
+		t.Fatalf("all %+v, created %+v", all, created)
+	}
+	if listed, err := st.List(model.StatusAnswered, 10); err != nil || len(listed) != 0 {
+		t.Fatalf("the card is listed again: %+v %v", listed, err)
+	}
+}

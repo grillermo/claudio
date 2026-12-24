@@ -153,7 +153,8 @@ func (s *Store) Heartbeat(sess model.Session) error {
 
 // Ask stores the questions of one ask_question call and returns one card per question.
 // A question identical to an open one, or to one answered within ReattachWindow, from the
-// same machine and cwd is reattached: its card is reused and moved to this session.
+// same machine and cwd is reattached: its card is reused and moved to this session. A card the
+// user deleted from the inbox is reused too, with its answer, and stays hidden.
 // created lists the cards that are new.
 func (s *Store) Ask(req model.AskRequest) (all []model.Question, created []model.Question, err error) {
 	if err := s.Heartbeat(req.Session); err != nil {
