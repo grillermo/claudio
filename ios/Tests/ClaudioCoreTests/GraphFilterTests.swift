@@ -51,7 +51,61 @@ private func keys(_ g: AppGraph) -> [String] { g.nodes.map(\.nodeKey).sorted() }
                      nodes: [task(1, "done", project: 1), task(2, "done", project: 2), task(3, "draft", project: 2)])
     let f = g.hidingDoneTasks()
     #expect(f.projects.map(\.id) == [2])
-    #expect(keys(f) == ["task:3"])
+    #expect(keys(f) == ["task:2", "task:3"])
+}
+
+@Test func hidingDoneTasksKeepsTheDoneTasksOfAClusterWithAnUnfinishedTask() {
+    let g = AppGraph(app: "a",
+                     projects: [Project(id: 1, app: "a", title: "Live")],
+                     nodes: [task(1, "done", project: 1), task(2, "done", project: 1), task(3, "queued", project: 1)],
+                     edges: [edge("task", 1, "task", 2), edge("task", 2, "task", 3)])
+    let f = g.hidingDoneTasks()
+    #expect(keys(f) == ["task:1", "task:2", "task:3"])
+    #expect(f.projects.map(\.id) == [1])
+    #expect(f.edges.map(\.edgeKey) == g.edges.map(\.edgeKey))
+}
+
+@Test func hidingDoneTasksHidesAFullyDoneClusterAndDoneTasksWithoutAProject() {
+    let g = AppGraph(app: "a",
+                     projects: [Project(id: 1, app: "a", title: "Done"), Project(id: 2, app: "a", title: "Live")],
+                     nodes: [task(1, "done", project: 1), task(2, "done", project: 1), task(3, "done"),
+                             task(4, "done", project: 2), task(5, "running", project: 2)],
+                     edges: [edge("task", 1, "task", 2), edge("task", 3, "task", 5), edge("task", 4, "task", 5)])
+    let f = g.hidingDoneTasks()
+    #expect(keys(f) == ["task:4", "task:5"])
+    #expect(f.projects.map(\.id) == [2])
+    #expect(f.edges.map(\.edgeKey) == [edge("task", 4, "task", 5).edgeKey])
+}
+
+@Test func hidingDoneTasksDoesNotCountCancelledTasksAsUnfinished() {
+    let g = AppGraph(app: "a",
+                     projects: [Project(id: 1, app: "a", title: "P")],
+                     nodes: [task(1, "done", project: 1), task(2, "cancelled", project: 1)],
+                     edges: [edge("task", 1, "task", 2)])
+    let f = g.hidingDoneTasks()
+    #expect(keys(f) == ["task:2"])
+    #expect(f.edges.isEmpty)
+}
+
+@Test func hidingDoneTasksIgnoresUnfinishedTasksOfOtherProjectsAndLooseOnes() {
+    // An unfinished task with no project, or in another project, keeps no done task alive;
+    // a project with no task at all is dropped.
+    let g = AppGraph(app: "a",
+                     projects: [Project(id: 1, app: "a", title: "Done"), Project(id: 2, app: "a", title: "Live"),
+                                Project(id: 3, app: "a", title: "Empty")],
+                     nodes: [task(1, "done", project: 1), task(2, "queued", project: 2), task(3, "draft")])
+    let f = g.hidingDoneTasks()
+    #expect(keys(f) == ["task:2", "task:3"])
+    #expect(f.projects.map(\.id) == [2])
+}
+
+@Test func hidingDoneTasksKeepsQuestionsOfDoneTasksKeptByTheirCluster() {
+    let g = AppGraph(app: "a",
+                     nodes: [task(1, "done", project: 1), task(2, "queued", project: 1), question(10)],
+                     edges: [edge("task", 1, "question", 10, "asked_by")])
+    let f = g.hidingDoneTasks()
+    #expect(keys(f) == ["question:10", "task:1", "task:2"])
+    #expect(f.edges.count == 1)
 }
 
 @Test func hidingDoneTasksKeepsTheDoneOriginatorOfALiveFollowUp() {
