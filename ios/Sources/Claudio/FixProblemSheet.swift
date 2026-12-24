@@ -118,6 +118,7 @@ struct FixProblemSheet: View {
         }
         creating = true
         errorMessage = nil
+        openFix = nil
         Task {
             do {
                 let created = try await store.createTaskFromSheet(createOnce.stamp(request))
