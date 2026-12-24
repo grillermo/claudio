@@ -237,25 +237,26 @@ func agyConfigForKind(kind, fallbackModel string, cfg AgyTaskModels) (mdl, effor
 // launchAgy starts an agy task in a new detached tmux session that the runner names and
 // owns, and returns the session name.
 func (r *Runner) launchAgy(ctx context.Context, worktreePath, branch string, taskID int64, taskKind, prompt string) (string, error) {
-	return r.launchAgyWithSettings(ctx, worktreePath, branch, taskID, taskKind, prompt, model.ModelSettings{})
+	l, err := r.launchAgyWithSettings(ctx, worktreePath, branch, taskID, taskKind, prompt, model.ModelSettings{})
+	return l.Session, err
 }
 
-func (r *Runner) launchAgyWithSettings(ctx context.Context, worktreePath, branch string, taskID int64, taskKind, prompt string, overrides model.ModelSettings) (string, error) {
+func (r *Runner) launchAgyWithSettings(ctx context.Context, worktreePath, branch string, taskID int64, taskKind, prompt string, overrides model.ModelSettings) (launched, error) {
 	bin, err := exec.LookPath(r.AgyBin)
 	if err != nil {
-		return "", fmt.Errorf("agy not found (%s): %w", r.AgyBin, err)
+		return launched{}, fmt.Errorf("agy not found (%s): %w", r.AgyBin, err)
 	}
 	arg, err := launchPrompt(ctx, worktreePath, taskID, prompt+agyTaskInstructions(taskID))
 	if err != nil {
-		return "", err
+		return launched{}, err
 	}
 	absWT, err := filepath.Abs(worktreePath)
 	if err != nil {
-		return "", err
+		return launched{}, err
 	}
 	trust, err := json.Marshal(map[string][]string{"trustedWorkspaces": {absWT}})
 	if err != nil {
-		return "", err
+		return launched{}, err
 	}
 
 	base := agySessionBase(absWT, branch)
@@ -287,9 +288,9 @@ func (r *Runner) launchAgyWithSettings(ctx context.Context, worktreePath, branch
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("start agy in tmux: %v (stderr: %s)", err, strings.TrimSpace(stderr.String()))
+		return launched{}, fmt.Errorf("start agy in tmux: %v (stderr: %s)", err, strings.TrimSpace(stderr.String()))
 	}
-	return session, nil
+	return launched{Session: session, Agent: model.AgentAgy, Model: mdl, Effort: effort}, nil
 }
 
 // runAgyOrchestrator runs one orchestrator pass with agy and returns the JSON of its final

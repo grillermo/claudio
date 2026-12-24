@@ -92,6 +92,11 @@ type Runner struct {
 	CheckTimeout  time.Duration // limit for an app's .claudio/check; <= 0 means defaultCheckTimeout
 	ReapInterval  time.Duration // how often Run looks for stuck sessions; <= 0 never does
 	IdleTimeout   time.Duration // idle time after which a session is stuck; <= 0 only flags gone sessions
+	// ClaudeConfigDirs are the Claude Code config dirs (glob patterns allowed) searched for a
+	// merged task's transcript; empty disables usage collection. UsageWait is how long a merge
+	// waits for the session's closing cost-state (0 = 10 s, negative = do not wait).
+	ClaudeConfigDirs []string
+	UsageWait        time.Duration
 	// BinaryReplaced reports that a new runner build is installed (see WatchBinary). Run then
 	// returns ErrBinaryReplaced between steps, once no orchestrator pass is in flight, so the
 	// caller can re-exec it; task sessions live in tmux and Reconcile restores them. nil never does.
@@ -294,16 +299,20 @@ func (r *Runner) handleRun(ctx context.Context, task model.Task, upTasks []model
 		return r.failLaunch(ctx, task.ID, err)
 	}
 	prompt := ComposeTaskPrompt(task, upTasks, upQs)
-	session, err := r.launchTask(ctx, wtPath, branch, task.ID, task.Kind, prompt)
+	l, err := r.launchTaskInfo(ctx, wtPath, branch, task.ID, task.Kind, prompt)
 	if err != nil {
 		return r.failLaunch(ctx, task.ID, err)
 	}
+	session := l.Session
 	_, err = r.Client.Fire(ctx, task.ID, triggerClaim, model.TransitionRequest{
 		Actor:         actorRunner,
 		RunnerMachine: r.Machine,
 		WorktreePath:  wtPath,
 		Branch:        branch,
 		TmuxSession:   session,
+		Agent:         l.Agent,
+		Model:         l.Model,
+		Effort:        l.Effort,
 	})
 	if errors.Is(err, ErrConflict) {
 		// Another runner claimed it, or the task was cancelled while the agent started.
@@ -339,6 +348,7 @@ func (r *Runner) handleMerge(ctx context.Context, task model.Task) error {
 	if task.TmuxSession != "" {
 		r.tmuxKillSession(ctx, task.TmuxSession)
 	}
+	r.postRunsForMerge(ctx, task)
 	_, ferr := r.fireOrMoved(ctx, task.ID, triggerMerged, model.TransitionRequest{Actor: actorRunner})
 	return ferr
 }
@@ -376,8 +386,24 @@ func launchPrompt(ctx context.Context, worktreePath string, taskID int64, prompt
 	return fmt.Sprintf("You are Claudio task #%d. Your full task prompt is too long to pass inline, so it is in %s. Read that whole file first and follow it exactly: it is your task, including its upstream context and how to finish (complete_task).", taskID, path), nil
 }
 
+// launched is what a launch decided: the tmux session and what the agent was asked to run.
+// Model and Effort are what was passed on the command line after vetting and fallback;
+// "" means the agent's own default. They go to the server in the claim (run statistics).
+type launched struct {
+	Session string
+	Agent   string // model.AgentClaude or model.AgentAgy
+	Model   string
+	Effort  string
+}
+
 // launchTask starts the task's agent in its own tmux session and returns the session name.
 func (r *Runner) launchTask(ctx context.Context, worktreePath, branch string, taskID int64, taskKind, prompt string) (string, error) {
+	l, err := r.launchTaskInfo(ctx, worktreePath, branch, taskID, taskKind, prompt)
+	return l.Session, err
+}
+
+// launchTaskInfo is launchTask plus the agent, model and effort the task was launched with.
+func (r *Runner) launchTaskInfo(ctx context.Context, worktreePath, branch string, taskID int64, taskKind, prompt string) (launched, error) {
 	var overrides model.ModelSettings
 	if r.Client != nil {
 		s, err := r.Client.ModelSettings(ctx)
@@ -396,13 +422,14 @@ func (r *Runner) launchTask(ctx context.Context, worktreePath, branch string, ta
 }
 
 func (r *Runner) launchClauton(ctx context.Context, worktreePath string, taskID int64, taskKind, prompt string) (string, error) {
-	return r.launchClautonWithSettings(ctx, worktreePath, taskID, taskKind, prompt, model.ModelSettings{})
+	l, err := r.launchClautonWithSettings(ctx, worktreePath, taskID, taskKind, prompt, model.ModelSettings{})
+	return l.Session, err
 }
 
-func (r *Runner) launchClautonWithSettings(ctx context.Context, worktreePath string, taskID int64, taskKind, prompt string, overrides model.ModelSettings) (string, error) {
+func (r *Runner) launchClautonWithSettings(ctx context.Context, worktreePath string, taskID int64, taskKind, prompt string, overrides model.ModelSettings) (launched, error) {
 	arg, err := launchPrompt(ctx, worktreePath, taskID, prompt)
 	if err != nil {
-		return "", err
+		return launched{}, err
 	}
 	args := []string{
 		"--unattended", "--detached",
@@ -424,17 +451,18 @@ func (r *Runner) launchClautonWithSettings(ctx context.Context, worktreePath str
 			mdl, firstRejectionLine(stderr+stdout), taskID, cmp.Or(fallback, "Claude's default model"))
 		log.Printf("task #%d: %s", taskID, msg)
 		r.recordModelWarning(ctx, model.ModelWarning{Agent: model.AgentClaude, Model: mdl, Fallback: fallback, TaskID: taskID, Message: msg})
-		stdout, stderr, err = r.runClauton(ctx, worktreePath, args, fallback, effort, arg)
+		mdl = fallback
+		stdout, stderr, err = r.runClauton(ctx, worktreePath, args, mdl, effort, arg)
 	}
 	if err != nil {
-		return "", fmt.Errorf("clauton failed: %v (stderr: %s)", err, strings.TrimSpace(stderr))
+		return launched{}, fmt.Errorf("clauton failed: %v (stderr: %s)", err, strings.TrimSpace(stderr))
 	}
 	lines := strings.Split(strings.TrimSpace(stdout), "\n")
 	session := strings.TrimSpace(lines[len(lines)-1])
 	if session == "" {
-		return "", fmt.Errorf("clauton did not print a tmux session name")
+		return launched{}, fmt.Errorf("clauton did not print a tmux session name")
 	}
-	return session, nil
+	return launched{Session: session, Agent: model.AgentClaude, Model: mdl, Effort: effort}, nil
 }
 
 // runClauton runs clauton with the base args plus --model/--effort when set and the prompt.
