@@ -72,7 +72,7 @@ type AskRequest struct {
 
 // Event is pushed to app clients over the WebSocket.
 type Event struct {
-	Type       string      `json:"type"` // question.{created,updated,deleted}, task.{created,updated}, dependency.{created,deleted}, orchestrate.{queued,updated}, settings.updated, review.{created,updated,deleted}, review.annotation.{created,updated,deleted}
+	Type       string      `json:"type"` // question.{created,updated,deleted}, task.{created,updated}, dependency.{created,deleted}, orchestrate.{queued,updated}, settings.updated, review.{created,updated,deleted}, review.annotation.{created,updated,deleted}, app.version
 	Question   *Question   `json:"question,omitempty"`
 	Task       *Task       `json:"task,omitempty"`
 	Dependency *Dependency `json:"dependency,omitempty"`
@@ -90,6 +90,8 @@ type Event struct {
 	Review *Review `json:"review,omitempty"`
 	// ReviewAnnotation is set on review.annotation.created, .updated and .deleted.
 	ReviewAnnotation *ReviewAnnotation `json:"review_annotation,omitempty"`
+	// IOSVersion is set on app.version: the latest published iOS version, e.g. "0.47.0".
+	IOSVersion string `json:"ios_version,omitempty"`
 }
 
 // Agent names used in AvailableModels and ModelWarning.
