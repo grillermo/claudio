@@ -35,6 +35,15 @@ token, number, model name, filter box, the New Task voice field) goes in
 `dictation-allowlist.txt` with the reason instead. `scripts/check-dictation`, run by
 `.claudio/check`, fails on any field that is in neither. See `docs/dictation-audit.md`.
 
+## Markdown text
+
+- `SelectableMarkdownView`: a question's context. One text view (UITextView / NSTextView), so a
+  selection can span blocks. Use it where people copy parts of a text.
+- `MarkdownTextView`: a task's summary and prompt, one SwiftUI `Text` per block, copied whole with
+  `.copyOnTap`. On iOS, `.textSelection(.enabled)` cannot select a range.
+
+Both render `MarkdownText.blocks` from ClaudioCore and open only http, https and mailto links.
+
 ## OTA deploy (`./deploy`)
 
 `./deploy` bumps the `ClaudioiOS` target's `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `ios/project.yml`, regenerates `ios/Claudio.xcodeproj` with `xcodegen`, builds an ad-hoc-signed `.ipa` and its OTA `manifest.plist`, publishes them to `files.chiq.me`, and commits, tags (`claudio-ota-vX.Y.Z`), and pushes.
