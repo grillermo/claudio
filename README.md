@@ -82,9 +82,10 @@ flowchart LR
   retry.
 - **Task details** shared by the graph, the Inbox and the Completed tab: state, app, kind,
   timestamps, summary, runner machine and tmux session, plus editing, dependencies, Mark Done,
-  Delete and a floating *Show in app graph* button (only that task's project or linked tasks). A task you are editing is put **on hold**, so the runner
+  Delete and floating *Show in Graph* (only that task's project or linked tasks) and
+  *Add follow-up* buttons. A task you are editing is put **on hold**, so the runner
   doesn't start it under you.
-- **Add follow-up task** on any task but a cancelled one (the new task waits for the original
+- **Add follow-up** on any task but a cancelled one (the new task waits for the original
   to complete), and **Fix this problem** on a task that needs review or failed, each opening a New Task with the context filled in.
 - **Open in VVTerm** jumps into the agent's tmux session from the phone (through a Shortcut).
 - **Voice dictation** everywhere: New Task records as soon as it opens and transcribes live,
@@ -177,7 +178,7 @@ A remote MCP server for the Claude apps (claude.ai and the Claude iOS app, as a 
 connector), so a chat can check on tasks, find them, add them and approve them:
 `list_apps`, `list_projects`, `list_tasks`, `get_task`, `search_tasks` (the Completed tab's
 fuzzy search, over done and unfinished tasks), `add_task`, `add_follow_up_task` (the app's
-Add follow-up task button), `approve_task` and `approve_project`. It speaks streamable HTTP at `/mcp` behind a bearer token, and calls the
+Add follow-up button), `approve_task` and `approve_project`. It speaks streamable HTTP at `/mcp` behind a bearer token, and calls the
 server's API like any other client. See [Connect the Claude apps](#7-optional-connect-the-claude-apps).
 
 ## Installation
