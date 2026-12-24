@@ -102,6 +102,7 @@ struct QuestionDetailView: View {
                 }
             }
         }
+        .unsentInput(sending || (current.answer == nil && draft != AnswerDraft()))
         .navigationTitle(current.header)
         .statusToolbar()
         #if os(macOS)

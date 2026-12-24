@@ -12,7 +12,9 @@ struct InboxView: View {
     /// The Apps tab's stack: an app name opens that app's graph.
     @State private var appsPath: [String] = []
     @State private var updateChecker = UpdateChecker()
+    #if os(iOS)
     @State private var updateInstaller = UpdateInstaller()
+    #endif
     /// The three-dot menu's Settings item opens SettingsView in a sheet.
     @State private var showingSettings = false
     /// The tab bar's New Task item opens the voice New Task sheet.
@@ -20,13 +22,7 @@ struct InboxView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let version = updateChecker.availableVersion, let url = updateChecker.installURL {
-                UpdateBannerView(
-                    version: version,
-                    onInstall: { updateInstaller.install(url, using: openURL) },
-                    onDismiss: { updateChecker.dismiss() }
-                )
-            }
+            updateBanner
             if let notice = store.notice {
                 NoticeBannerView(message: notice) {
                     if store.notice == notice { store.notice = nil }
@@ -96,6 +92,15 @@ struct InboxView: View {
         .task {
             await updateChecker.checkIfNeeded()
         }
+        #if os(iOS)
+        .onChange(of: store.publishedIOSVersion, initial: true) {
+            if let version = store.publishedIOSVersion { updateChecker.received(version: version) }
+        }
+        .task(id: AutoPromptKey(version: updateChecker.availableVersion, sceneActive: scenePhase == .active)) {
+            await promptForUpdateWhenIdle()
+        }
+        .onAppear { updateInstaller.beforeExit = { store.flushViewed() } }
+        #endif
         .onChange(of: selectedTab) { old, new in
             DevLog.event("tab.changed", [
                 "from": DevLog.describe(old), "to": DevLog.describe(new),
@@ -109,7 +114,9 @@ struct InboxView: View {
             ])
         }
         .onChange(of: scenePhase) {
+            #if os(iOS)
             updateInstaller.scenePhaseChanged(scenePhase)
+            #endif
             if scenePhase != .active { store.flushViewed() }
             if scenePhase == .active {
                 Task { await updateChecker.checkIfNeeded() }
@@ -127,6 +134,56 @@ struct InboxView: View {
         }
         #endif
     }
+
+    #if os(iOS)
+    private struct AutoPromptKey: Equatable {
+        var version: String?
+        var sceneActive: Bool
+    }
+
+    @ViewBuilder
+    private var updateBanner: some View {
+        if let countdown = updateInstaller.countdown {
+            UpdateCountdownView(remaining: countdown.remaining, held: countdown.held) { updateInstaller.keepOpen() }
+        } else if let version = updateChecker.availableVersion {
+            UpdateBannerView(version: version, onInstall: installUpdate, onDismiss: { updateChecker.dismiss() })
+        }
+    }
+
+    private func installUpdate() {
+        guard let url = updateChecker.installURL else { return }
+        updateChecker.markPrompted()
+        updateInstaller.install(url, using: openURL)
+    }
+
+    /// Opens the install link of a new version by itself, once per version, as soon as the user
+    /// is not in the middle of anything (UpdateAutoPrompt).
+    private func promptForUpdateWhenIdle() async {
+        while !Task.isCancelled {
+            // Nothing to prompt for: don't look at what the user is doing.
+            guard autoPromptDecision(blockers: []) != .skip else { return }
+            let blockers = await AppActivity.shared.blockers()
+            guard !Task.isCancelled else { return }
+            switch autoPromptDecision(blockers: blockers) {
+            case .skip:
+                return
+            case .prompt:
+                DevLog.event("update.autoPrompt", ["version": updateChecker.availableVersion ?? "nil"])
+                installUpdate()
+                return
+            case .wait:
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
+    }
+
+    private func autoPromptDecision(blockers: UpdateBlockers) -> UpdateAutoPrompt.Decision {
+        updateChecker.autoPromptDecision(
+            sceneActive: scenePhase == .active, installing: updateInstaller.isInstalling, blockers: blockers)
+    }
+    #else
+    private var updateBanner: some View { EmptyView() }
+    #endif
 
     /// The TabView's selection: a tap on an action item (New Task) opens its sheet instead of
     /// changing the selected tab.

@@ -18,6 +18,15 @@ The code is a Swift package (`Package.swift`):
 - **Release install on the phone** (Mac only): `./deploy` from the repo root.
 - **macOS compile check on the PC:** `scripts/check-macos-build`; the Mac app itself is below.
 
+## Self-update on iOS
+
+`InboxView` learns of a new version from the server's `app.version` event or, without one, from
+the manifest check at launch and on returning to the foreground. `UpdateAutoPrompt` decides when
+to open the install link, `UpdateInstallFlow` when to quit; `AppActivity` reports what the user is
+in the middle of. A screen that keeps unsent input in its state must say so with
+`.unsentInput(_:)`, or an update can quit the app under it. Sheets, focused fields, dictation and
+`APIClient` writes are noticed without it.
+
 ## Text fields get a mic
 
 Every free-text `TextField` / `TextEditor` ends its modifier chain with `.dictation($binding)`
