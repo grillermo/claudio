@@ -85,6 +85,9 @@ func (s *Store) migrateTasks() error {
 	if _, err := s.db.Exec(transitionSchema); err != nil {
 		return fmt.Errorf("transition schema: %w", err)
 	}
+	if _, err := s.db.Exec(fixSchema); err != nil {
+		return fmt.Errorf("fix schema: %w", err)
+	}
 	cols, err := s.columns("questions")
 	if err != nil {
 		return err

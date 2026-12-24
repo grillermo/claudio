@@ -28,6 +28,7 @@ func main() {
 		log.Fatalf("open %s: %v", *dbPath, err)
 	}
 	defer st.Close()
+	backfillConflictFixes(st)
 
 	var notifier api.Notifier
 	keyPath := os.Getenv("APNS_KEY_PATH")
@@ -65,6 +66,24 @@ func main() {
 	log.Printf("claudio-server listening on %s (agent cap: the max_agents setting, else CLAUDIO_MAX_AGENTS=%s, else %d; the orchestrator counts as one)", *addr, envCap, api.DefaultMaxAgents)
 	go pruneEvery(24*time.Hour, nil, st.PruneReviews)
 	log.Fatal(http.ListenAndServe(*addr, srv.Handler()))
+}
+
+// backfillConflictFixes queues a fix task for each task stuck in needs_review on a merge
+// conflict from before the solver existed, and logs what it did. It is idempotent, so it runs
+// on every start; an error is logged and the server starts anyway. No client is connected
+// yet, so there is no event to publish: the app sees the tasks on its next fetch.
+func backfillConflictFixes(st *store.Store) {
+	res, err := st.BackfillConflictFixes()
+	for _, r := range res {
+		if r.Fix != nil {
+			log.Printf("backfill: task %d is stuck on a merge conflict; queued fix task %d", r.TaskID, r.Fix.ID)
+		} else {
+			log.Printf("backfill: task %d is stuck on a merge conflict; no fix task: %s", r.TaskID, r.Skipped)
+		}
+	}
+	if err != nil {
+		log.Printf("backfill merge-conflict fixes: %v", err)
+	}
 }
 
 // maxAgentsFromEnv reads CLAUDIO_MAX_AGENTS, the cap on running agents (task sessions plus
