@@ -82,7 +82,7 @@ func (s *Server) transition(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	task, err := s.fireTask(id, trigger, store.FireOpts{Actor: req.Actor, Args: args, ExpectedRevision: req.ExpectedRevision})
+	task, err := s.fireTask(id, trigger, store.FireOpts{Actor: req.Actor, Args: args, ExpectedRevision: req.ExpectedRevision, Holder: req.Holder})
 	if err != nil {
 		s.writeFireError(w, id, trigger, err)
 		return

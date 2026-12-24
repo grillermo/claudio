@@ -372,6 +372,10 @@ type TransitionRequest struct {
 	// ExpectedRevision is the revision the caller acted on; a task that has moved past it answers
 	// 409 with code "stale". 0 (older clients) skips the check.
 	ExpectedRevision int64 `json:"expected_revision,omitempty"`
+	// Holder names the open editor behind a hold or a release, and behind an approve or
+	// move_to_draft sent from that editor. The task stays on hold until every holder released it
+	// or ran out. Older clients send none and share one holder.
+	Holder string `json:"holder,omitempty"`
 }
 
 // ReportModelRequest is the body of PUT /api/tasks/{id}/model: the model a running task's

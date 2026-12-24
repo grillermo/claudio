@@ -103,3 +103,21 @@ func TestRunnerNextReleasesAnExpiredHold(t *testing.T) {
 
 // setClock moves the store's clock. Requests are not in flight, so no handler reads Now meanwhile.
 func setClock(st *store.Store, t time.Time) { st.Now = func() time.Time { return t } }
+
+// T2 over HTTP: an older app (no holder) leaving does not end a newer app's hold.
+func TestHoldersAreSeparateOverHTTP(t *testing.T) {
+	srv, st, _ := newCappedServer(t, 4)
+	task := readyTask(t, st, "claudio")
+	transition(t, srv.URL, task.ID, "hold", model.TransitionRequest{Holder: "mac-1"})
+	transition(t, srv.URL, task.ID, "hold", nil)
+	if code, raw := transition(t, srv.URL, task.ID, "release", nil); code != 200 {
+		t.Fatalf("release: %d %s", code, raw)
+	}
+	if w := nextWork(t, srv, "runner=pc&timeout=1"); w.Kind != "none" {
+		t.Fatalf("handed out while the Mac edits: %+v", w)
+	}
+	transition(t, srv.URL, task.ID, "release", model.TransitionRequest{Holder: "mac-1"})
+	if w := nextWork(t, srv, "runner=pc&timeout=1"); w.Kind != "run" {
+		t.Fatalf("not handed out after both left: %+v", w)
+	}
+}

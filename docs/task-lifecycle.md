@@ -63,18 +63,45 @@ errors. The body is optional JSON (`model.TransitionRequest`):
 | `summary` | `complete`, `retry_merge`: the handoff summary |
 | `error` | `merge_failed`, `session_lost`, `launch_failed`: what went wrong |
 | `lease_seconds` | `hold`: lease length (capped at one hour; 0 means the default) |
+| `holder` | An id the client makes up for each open editor. `hold` and `release`, and `approve` and `move_to_draft` sent from that editor (see below). Absent: the one holder all older clients share |
 | `expected_revision` | The task `revision` the caller acted on. A task that has moved past it answers 409 with `code: "stale"`. Absent: no check |
 | `runner_machine`, `tmux_session`, `worktree_path`, `branch` | `claim`: the first two are required |
 
 | Code | When |
 |---|---|
-| 200 | The trigger fired; the body is the task as it is now |
+| 200 | The trigger was accepted; the body is the task as it is now (still `on_hold` when another editor holds it) |
 | 400 | Unknown trigger, bad actor, bad id or bad `lease_seconds` |
 | 404 | No such task |
 | 409 | The trigger is not allowed from the task's status, another writer won the race, or the task moved past `expected_revision` (`code: "stale"`). The body is `{error, status, permitted, task}`: `permitted` lists the user-facing triggers the task allows now |
 | 422 | The trigger lacks arguments it needs (`claim` without `runner_machine` and `tmux_session`) |
 
 A fired trigger publishes `task.updated` on the hub (the hold lease refresh included).
+
+### Several editors
+
+Each `holder` has its own lease, and `hold_until` is the latest of them. While another holder's
+lease is live, a `release`, `approve` or `move_to_draft` on an `on_hold` task answers 200 with the
+task still `on_hold`, and only ends the caller's lease. `approve` and `move_to_draft` also change
+`prev_status` (and `revision`), so they take effect when the last editor releases or its lease
+runs out. No history row is written until then. `cancel` and delete end every lease. The legacy
+routes send no `holder`, so they act as the shared one.
+
+### The runner's claim
+
+The runner claims with `expected_revision` set to the revision its prompt was built from. A claim
+answered 409 or 404 (the task was edited, held, taken or deleted) stops the session it just
+started. When the server cannot be reached it retries, and stops the session if the claim never
+gets through. A 409 on a retry counts as claimed when the task already has that session.
+
+### Orchestrator passes
+
+A pass works from the drafts as they were when its job was claimed. A draft whose title or prompt
+the user edited since then is not retitled or replaced, and, if it was waiting for the orchestrator, keeps waiting. A held
+draft is not retitled or replaced either. When the draft to replace was held or edited:
+
+- A job with a document (an approved spec or plan) applies nothing and goes back to `queued`, to
+  run again.
+- Any other job drops the replacement tasks and applies the rest; a later pass places the draft.
 
 ### Task fields
 
