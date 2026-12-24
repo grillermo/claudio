@@ -342,8 +342,9 @@ func (t Task) AwaitsApproval(projectApproved bool) bool {
 
 // TaskAction is one button of a task: a user-facing trigger the task permits now.
 type TaskAction struct {
-	Trigger string `json:"trigger"` // the name to POST to /api/tasks/{id}/transitions/{trigger}
-	Style   string `json:"style"`   // "default" or "destructive"
+	Trigger string `json:"trigger"`           // the name to POST to /api/tasks/{id}/transitions/{trigger}
+	Style   string `json:"style"`             // "default" or "destructive"
+	Confirm string `json:"confirm,omitempty"` // when set, the client asks this before it posts the trigger
 }
 
 // TransitionRequest is the optional body of POST /api/tasks/{id}/transitions/{trigger}. A

@@ -14,6 +14,7 @@ func decorate(t *model.Task) {
 	t.Holdable = lifecycle.Holdable(row)
 	t.Actions = []model.TaskAction{}
 	for _, tr := range lifecycle.Permitted(row) {
-		t.Actions = append(t.Actions, model.TaskAction{Trigger: string(tr), Style: lifecycle.Style(tr)})
+		t.Actions = append(t.Actions, model.TaskAction{Trigger: string(tr), Style: lifecycle.Style(tr),
+			Confirm: lifecycle.Confirm(tr, row.Status)})
 	}
 }

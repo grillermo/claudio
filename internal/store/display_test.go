@@ -69,3 +69,21 @@ func TestTaskActionsNeverNil(t *testing.T) {
 		t.Fatalf("cancelled: %+v", got)
 	}
 }
+
+// T5: only cancelling a live agent needs a confirmation.
+func TestCancelAsksFirstOnlyWhileAnAgentRuns(t *testing.T) {
+	s, _ := newStore(t)
+	for status, want := range map[string]string{
+		model.TaskStatusQueued:  "",
+		model.TaskStatusRunning: "This stops the running agent.",
+	} {
+		for _, a := range holdFixture(t, s, status).Actions {
+			if a.Trigger == "cancel" && a.Confirm != want {
+				t.Errorf("%s: confirm %q, want %q", status, a.Confirm, want)
+			}
+			if a.Trigger != "cancel" && a.Confirm != "" {
+				t.Errorf("%s: %s asks %q", status, a.Trigger, a.Confirm)
+			}
+		}
+	}
+}
