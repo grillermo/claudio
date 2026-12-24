@@ -269,9 +269,15 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, s.withURL(brief(rev)))
 		return
 	}
+	answer := s.withURL(brief(rev))
 	if prev != nil {
 		if old, err := s.Store.GetReview(prev.ID); err == nil {
 			s.publishReview("review.updated", old)
+			// Comments on a version that was still open never went to a revision task: hand them
+			// to the agent that replaced it.
+			if prev.Status == model.ReviewStatusOpen && len(old.Annotations) > 0 {
+				answer.UndeliveredFeedback = feedbackFor(old, model.ReviewDecisionChangesRequested, "")
+			}
 		}
 	}
 	s.publishReview("review.created", rev)
@@ -285,7 +291,7 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 		event = model.ReviewEventRevised
 	}
 	s.notifyReview(rev, event)
-	writeJSON(w, 201, s.withURL(brief(rev)))
+	writeJSON(w, 201, answer)
 }
 
 func (s *Server) addAnnotation(w http.ResponseWriter, r *http.Request) {
