@@ -7,9 +7,10 @@ import ClaudioCore
 /// gets it.
 struct FollowUpButton: View {
     var task: ClaudioTask
+    /// Owned by the screen, so the Mac Task menu (⇧⌘N) can open the sheet too.
+    @Binding var showingFollowUp: Bool
     var onCreated: (ClaudioTask) -> Void
 
-    @State private var showingFollowUp = false
     /// The follow-up task the sheet created, handed to onCreated after dismissal so navigation
     /// does not fight the sheet closing.
     @State private var createdFollowUp: ClaudioTask?

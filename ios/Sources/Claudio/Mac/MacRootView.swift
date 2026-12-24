@@ -13,6 +13,8 @@ struct MacRootView: View {
     @State private var window = MacWindowModel()
     @Environment(UpdateChecker.self) private var updateChecker
     @State private var installingUpdate = false
+    /// The task on screen in the detail column, for ⌫ in the list (Edit › Delete).
+    @FocusedValue(\.focusedTask) private var focusedTask
 
     var body: some View {
         splitView
@@ -20,6 +22,7 @@ struct MacRootView: View {
             .toolbar { toolbar }
             .overlay(alignment: .top) { palette }
             .newTaskSheet(isPresented: $window.showingNewTask) { window.showCreated($0, store: store) }
+            .focusedSceneValue(\.macWindow, window)
             .task { await updateChecker.checkIfNeeded() }
             .onAppear { MacRouter.shared.openWindow = openWindow }
             .onChange(of: MacRouter.shared.pending, initial: true) { applyPendingRoute() }
@@ -67,6 +70,8 @@ struct MacRootView: View {
             } content: {
                 listColumn
                     .navigationSplitViewColumnWidth(min: 300, ideal: 380)
+                    // ⌫ on the selected task's row: the same confirmation as Task › Delete Task….
+                    .onDeleteCommand(perform: focusedTask?.delete)
             } detail: {
                 MacDetailView(window: window)
             }
@@ -169,15 +174,19 @@ struct MacRootView: View {
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
+            // ⌘K lives on View › Command Palette (MacCommands).
             Button("Search", systemImage: "magnifyingglass") { window.showingPalette.toggle() }
-                .keyboardShortcut("k", modifiers: .command)
                 .help("Search or run a command (⌘K)")
         }
         ToolbarItem(placement: .primaryAction) {
             Button("New Task", systemImage: "plus") { window.showingNewTask = true }
         }
         ToolbarItem(placement: .primaryAction) {
-            MoreMenu(onSettings: { openSettings() })
+            MoreMenu(
+                onSettings: { openSettings() },
+                onQueue: { window.state.sidebar = .queue },
+                onRefresh: { Task { try? await store.refresh() } }
+            )
         }
     }
 }

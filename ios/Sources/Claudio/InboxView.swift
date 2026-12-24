@@ -304,6 +304,14 @@ struct OpenInboxList: View {
                                     .tint(.green)
                                 }
                             }
+                            #if os(macOS)
+                            // The swipe's action on a right-click (the Mac has no swipe).
+                            .contextMenu {
+                                if TaskDisplay.canSwipeApprove(task) {
+                                    Button("Approve", systemImage: "checkmark.circle") { approve(task) }
+                                }
+                            }
+                            #endif
                     }
                 }
             }
@@ -541,6 +549,13 @@ struct CompletedTasksView: View {
                     Task { try? await store.deleteReview(review) }
                 } label: { Label("Delete", systemImage: "trash") }
             }
+            #if os(macOS)
+            .contextMenu {
+                Button("Delete", systemImage: "trash", role: .destructive) {
+                    Task { try? await store.deleteReview(review) }
+                }
+            }
+            #endif
         }
     }
 
@@ -877,9 +892,18 @@ struct QuestionRow: View {
 /// The three-dot menu next to the plug icon. Add new items here.
 struct MoreMenu: View {
     var onSettings: () -> Void
+    /// The Mac window's extra items; iOS passes neither.
+    var onQueue: (() -> Void)? = nil
+    var onRefresh: (() -> Void)? = nil
     var body: some View {
         Menu {
             Button("Settings", systemImage: "gear", action: onSettings)
+            if let onQueue {
+                Button("Orchestrator Queue", systemImage: "list.bullet.rectangle", action: onQueue)
+            }
+            if let onRefresh {
+                Button("Refresh", systemImage: "arrow.clockwise", action: onRefresh)
+            }
         } label: {
             Image(systemName: "ellipsis.circle")
                 .accessibilityLabel("More")
