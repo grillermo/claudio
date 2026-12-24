@@ -657,12 +657,24 @@ const (
 	OrchestrateFailed  = "failed"
 )
 
+// What the document of a job queued by an approved review is, which decides what the pass does with it.
+const (
+	DocumentKindSpec  = "spec"     // turn it into plans
+	DocumentKindPlan  = "plan"     // a plan or plan index: implement it
+	DocumentKindOther = "document" // anything else: decide what comes next, if anything
+)
+
+// AttachesDocument reports whether the job hands the pass a document. One published as content
+// has no path, only its review.
+func (j OrchestrateJob) AttachesDocument() bool { return j.DocumentPath != "" || j.ReviewID != nil }
+
 // OrchestrateJob is one orchestrator pass in the server's queue, shared by every app.
 type OrchestrateJob struct {
 	ID            int64         `json:"id"`
 	App           string        `json:"app"`
-	LegacyProject string        `json:"project,omitempty"` // old name of App; see compat.go
-	DocumentPath  string        `json:"document_path,omitempty"`
+	LegacyProject string        `json:"project,omitempty"`       // old name of App; see compat.go
+	DocumentPath  string        `json:"document_path,omitempty"` // empty for a review published without a file
+	DocumentKind  string        `json:"document_kind,omitempty"` // DocumentKind*; empty when nobody said (orchestrate_app)
 	Summary       string        `json:"summary,omitempty"`
 	Status        string        `json:"status"`
 	ClaimedBy     string        `json:"claimed_by,omitempty"`
@@ -671,7 +683,7 @@ type OrchestrateJob struct {
 	Error         string        `json:"error,omitempty"`
 	FinishedAt    *time.Time    `json:"finished_at,omitempty"`
 	SkippedEdges  []SkippedEdge `json:"skipped_edges,omitempty"` // suggested edges the server left out
-	ReviewID      *int64        `json:"review_id,omitempty"`     // the approved spec or plan review that queued it
+	ReviewID      *int64        `json:"review_id,omitempty"`     // the approved review that queued it
 	CreatedAt     time.Time     `json:"created_at"`
 }
 

@@ -22,7 +22,9 @@ review the documents they write, from an inbox in your pocket.
 2. **The orchestrator places it.** A planning agent reads the app's code and its task graph,
    then puts the task in a project: a new one, a dependency of unfinished work, or a follow-up
    to work that is done. An approved spec becomes **plan/execute task pairs**, plus one
-   **deploy** task per project. When two or more reasonable options compete (which project,
+   **deploy** task per project. An approved plan is implemented, and for any other document
+   you approve (an evaluation, a proposal) it decides whether a task should follow, usually one
+   that writes a spec. When two or more reasonable options compete (which project,
    how to split the work, what order), it asks you first.
 3. **You approve the draft** on the app graph. Small projects (one or two tasks) are approved
    and queued on their own.

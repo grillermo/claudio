@@ -73,7 +73,7 @@ func TestApprovingPlanOrIndexQueuesOneOrchestrateJob(t *testing.T) {
 			if _, err := s.DecideReview(r.ID, decide(model.ReviewDecisionApproved, ""), nil); !errors.Is(err, ErrReviewNotOpen) {
 				t.Fatalf("repeat approval: %v", err)
 			}
-			if err := s.queueReviewJob(r, c.path, "again"); err != nil { // a replay is a no-op
+			if err := s.queueReviewJob(r, model.DocumentKindPlan, c.path, "again"); err != nil { // a replay is a no-op
 				t.Fatal(err)
 			}
 			jobs := docJobs(t, s)
@@ -145,9 +145,8 @@ func TestTasksThatDoNotImplementThePlanDoNotBlockIt(t *testing.T) {
 	}
 }
 
-func TestUnrelatedOrUnapprovedPlanReviewQueuesNoJob(t *testing.T) {
+func TestUnapprovedPlanReviewQueuesNoJob(t *testing.T) {
 	s, _ := newStore(t)
-	approve(t, s, "docs/notes.md", "# Notes\n\n[design](design.md)", "")
 	rejected := mustCreate(t, s, reviewReq(planA, "# P"))
 	if _, err := s.DecideReview(rejected.ID, decide(model.ReviewDecisionRejected, "no"), nil); err != nil {
 		t.Fatal(err)

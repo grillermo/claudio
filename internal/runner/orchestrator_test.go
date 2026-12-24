@@ -525,6 +525,15 @@ func TestCheckSuggestionsReportsEveryProblem(t *testing.T) {
 	}
 }
 
+// promptFor builds the prompt of a job whose document is a file in repo.
+func promptFor(repo string, g model.AppGraph, job model.OrchestrateJob, today string) (string, error) {
+	doc, err := (&Orchestrator{}).readDocument(context.Background(), repo, job)
+	if err != nil {
+		return "", err
+	}
+	return buildOrchestratorPrompt(g, job, doc, today)
+}
+
 func TestBuildOrchestratorPromptForAnApprovedSpec(t *testing.T) {
 	repo := t.TempDir()
 	spec := filepath.Join(repo, "docs", "spec.md")
@@ -535,7 +544,7 @@ func TestBuildOrchestratorPromptForAnApprovedSpec(t *testing.T) {
 		t.Fatal(err)
 	}
 	job := model.OrchestrateJob{ID: 3, App: "claudio", DocumentPath: "docs/spec.md", Summary: "spec approved"}
-	got, err := buildOrchestratorPrompt(repo, model.AppGraph{App: "claudio", Projects: []model.Project{}}, job, "2026-12-21")
+	got, err := promptFor(repo, model.AppGraph{App: "claudio", Projects: []model.Project{}}, job, "2026-12-21")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -552,7 +561,7 @@ func TestBuildOrchestratorPromptForAnApprovedSpec(t *testing.T) {
 }
 
 func TestBuildOrchestratorPromptWithoutASpec(t *testing.T) {
-	got, err := buildOrchestratorPrompt(t.TempDir(), model.AppGraph{App: "claudio"}, model.OrchestrateJob{App: "claudio"}, "2026-12-21")
+	got, err := promptFor(t.TempDir(), model.AppGraph{App: "claudio"}, model.OrchestrateJob{App: "claudio"}, "2026-12-21")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -591,7 +600,7 @@ func TestOrchestratorPromptImplementsApprovedPlans(t *testing.T) {
 		`emit exactly one task of kind "task" that carries out the whole plan, with plan_path set to the plan's path and that path in its prompt`,
 		"Add edges in the order the documents give",
 		"Place these tasks and one deploy task as independent in one new project, even when there is only one plan.",
-		"or implementing an attached approved plan; never call any other claudio MCP tool.",
+		"or implementing an attached approved plan; never call any other claudio MCP tool yourself.",
 	} {
 		if !strings.Contains(orchestratorSystemPrompt, want) {
 			t.Errorf("system prompt is missing %q", want)
@@ -616,7 +625,7 @@ func TestBuildOrchestratorPromptForAnApprovedPlan(t *testing.T) {
 		if err := os.WriteFile(file, []byte("# The plans"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		got, err := buildOrchestratorPrompt(repo, model.AppGraph{App: "claudio"}, job, "2026-12-24")
+		got, err := promptFor(repo, model.AppGraph{App: "claudio"}, job, "2026-12-24")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -631,10 +640,6 @@ func TestBuildOrchestratorPromptForAnApprovedPlan(t *testing.T) {
 		if strings.Contains(got, "This job attaches an approved spec") || strings.Contains(got, "## Approved Spec (") {
 			t.Errorf("%s: prompt calls the plan a spec", job.DocumentPath)
 		}
-	}
-	spec := model.OrchestrateJob{DocumentPath: "docs/superpowers/specs/a-design.md", ReviewID: &review}
-	if attachesPlans(spec) || attachesPlans(model.OrchestrateJob{DocumentPath: "docs/spec.md"}) || attachesPlans(model.OrchestrateJob{}) {
-		t.Error("a spec, or no document, is taken for a plan")
 	}
 }
 
@@ -714,7 +719,7 @@ func TestOrchestratorSystemPromptStatesTheRules(t *testing.T) {
 		"Read the code and graph first, then call ask_question whenever there are two or more reasonable, competing options",
 		"State 2-4 options with the recommended one first and a short recommendation, batch related questions in one call, pass a 2-4 sentence summary so the user can answer from their phone",
 		"Still proceed without asking when one option is clearly best or the choice is trivial or easily reversed, and never ask the same thing twice.",
-		"Never ask to confirm a step the job already settles, such as turning an attached approved spec into plans or implementing an attached approved plan; never call any other claudio MCP tool.",
+		"Never ask to confirm a step the job already settles, such as turning an attached approved spec into plans or implementing an attached approved plan; never call any other claudio MCP tool yourself.",
 	} {
 		if !strings.Contains(orchestratorSystemPrompt, want) {
 			t.Errorf("system prompt is missing %q", want)

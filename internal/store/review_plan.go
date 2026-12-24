@@ -104,7 +104,7 @@ func (s *Store) queuePlanReview(r model.Review, docPath string, plans []string, 
 	if note = strings.TrimSpace(note); note != "" {
 		summary += ". The user's approval note, guidance for the implementation:\n" + note
 	}
-	return s.queueReviewJob(r, docPath, summary)
+	return s.queueReviewJob(r, model.DocumentKindPlan, docPath, summary)
 }
 
 // planImplemented reports whether a task of the review's app that is not cancelled carries out

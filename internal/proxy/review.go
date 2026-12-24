@@ -41,7 +41,7 @@ type CreateReviewOutput struct {
 
 const createReviewDescription = `Put a markdown document (a spec, a plan, any .md/.txt file) in front of the user for review and return at once. It does not wait for the user.
 Commit the document, call create_review, print the returned URL for the user, and finish your turn, or call complete_task if you are in a Claudio task. Do not wait for approval, do not poll, and do not call ask_question about the review: the server pushes a notification to the user's phone, who reads the document in the Claudio app, comments on or deletes any span of text, and decides: approve, approve with a note, send feedback or reject.
-The decision reaches Claudio's task system without you: an approval is recorded on the originating task (task_id, which defaults to CLAUDIO_TASK_ID), and an approved spec, plan or plan index also goes to the orchestrator, so do not call orchestrate_app for it; "send feedback" queues a revision task that edits the file and calls create_review again with review_id set to this review's id and a change_summary, which publishes the next version and notifies the user again; a rejection is recorded on the task.
+The decision reaches Claudio's task system without you: an approval is recorded on the originating task (task_id, which defaults to CLAUDIO_TASK_ID), and every approved document also goes to the orchestrator (a spec becomes plans, a plan or plan index is implemented, and for anything else, such as an evaluation or a proposal, it decides whether a task should follow, usually one that writes a spec), so do not call orchestrate_app for it; "send feedback" queues a revision task that edits the file and calls create_review again with review_id set to this review's id and a change_summary, which publishes the next version and notifies the user again; a rejection is recorded on the task.
 Give exactly one of path (a file under your working directory or ~/c, .md/.markdown/.mdx/.txt, at most 1 MiB, UTF-8) or content. summary is required for a first version: 2-4 sentences on what the document is and what to look at. When publishing a revised version, pass review_id and change_summary (summary and title may be left out).
 Use get_review later only if you need the user's decision or annotations.`
 
@@ -130,7 +130,8 @@ func createReview(ctx context.Context, c *Client, in CreateReviewInput) (CreateR
 
 // GetReviewInput is the get_review argument.
 type GetReviewInput struct {
-	ReviewID int64 `json:"review_id" jsonschema:"id returned by create_review"`
+	ReviewID       int64 `json:"review_id" jsonschema:"id returned by create_review"`
+	IncludeContent bool  `json:"include_content,omitempty" jsonschema:"also return the reviewed document's text, in review.content"`
 }
 
 // GetReviewOutput is the get_review result.
@@ -139,7 +140,7 @@ type GetReviewOutput struct {
 	Feedback string       `json:"feedback"`
 }
 
-const getReviewDescription = `Read the state of a review made with create_review: its status (open, revising, decided, superseded), the user's decision and note, its annotations, and "feedback", the same markdown the revision task is given (comments and deletions in document order, with line numbers and quotes). Use it to find out what the user decided after a resume, or to read the annotations of a review you are revising. It returns at once and never waits for the user.`
+const getReviewDescription = `Read the state of a review made with create_review: its status (open, revising, decided, superseded), the user's decision and note, its annotations, and "feedback", the same markdown the revision task is given (comments and deletions in document order, with line numbers and quotes). Use it to find out what the user decided after a resume, or to read the annotations of a review you are revising. Pass include_content to also get the text of the document, exactly as the user reviewed it, for when its file is missing or may have changed. It returns at once and never waits for the user.`
 
 func registerGetReview(s *mcp.Server, c *Client) {
 	mcp.AddTool(s, &mcp.Tool{Name: "get_review", Description: getReviewDescription},
@@ -157,7 +158,10 @@ func getReview(ctx context.Context, c *Client, in GetReviewInput) (GetReviewOutp
 	if err != nil {
 		return GetReviewOutput{}, err
 	}
-	rv.Content, rv.Blocks = "", nil
+	rv.Blocks = nil
+	if !in.IncludeContent {
+		rv.Content = ""
+	}
 	rv.URL = reviewfile.AbsURL(c.BaseURL, rv.URL)
 
 	sorted := append([]model.ReviewAnnotation(nil), rv.Annotations...)

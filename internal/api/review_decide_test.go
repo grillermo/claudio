@@ -52,7 +52,7 @@ func TestApproveMarksTaskApprovedAndQueuesDraft(t *testing.T) {
 	if after.ApprovalStatus != model.TaskApprovalApproved || after.ApprovedAt == nil || after.Status != model.TaskStatusQueued {
 		t.Fatalf("task: %+v", after)
 	}
-	if got := eventTypes(events()); got != "review.updated,task.updated" {
+	if got := eventTypes(events()); got != "review.updated,orchestrate.queued,task.updated" {
 		t.Fatalf("events: %s", got)
 	}
 	select {
@@ -302,17 +302,17 @@ func TestApprovingSpecReviewQueuesOrchestratorOnce(t *testing.T) {
 	}
 }
 
-func TestApprovingNonSpecReviewQueuesNoOrchestrator(t *testing.T) {
+func TestApprovingOtherDocumentQueuesOrchestrator(t *testing.T) {
 	e := newReviewEnv(t)
 	r := specReview(t, e, "docs/spec.md")
 	events := e.events()
 	if c := e.call(t, "POST", decisionPath(r), map[string]string{"decision": "approved", "source": "ios"}, nil); c != 200 {
 		t.Fatalf("approve: %d", c)
 	}
-	if got := eventTypes(events()); got != "review.updated" {
+	if got := eventTypes(events()); got != "review.updated,orchestrate.queued" {
 		t.Fatalf("events: %s", got)
 	}
-	if jobs := docJobsOf(t, e); len(jobs) != 0 {
+	if jobs := docJobsOf(t, e); len(jobs) != 1 || jobs[0].DocumentKind != model.DocumentKindOther {
 		t.Fatalf("jobs: %+v", jobs)
 	}
 }
@@ -326,7 +326,7 @@ func TestApprovingPlanOrIndexReviewQueuesOrchestratorOnce(t *testing.T) {
 	}{
 		"plan":              {plan, "# Plan\n", false, 1},
 		"index":             {"docs/thing/README.md", "# Plans\n\n1. [one](../superpowers/plans/2026-12-24-thing-1.md)\n", false, 1},
-		"unrelated":         {"docs/thing/README.md", "# Notes\n", false, 0},
+		"unrelated":         {"docs/thing/README.md", "# Notes\n", false, 1},
 		"implemented plan":  {plan, "# Plan\n", true, 0},
 		"implemented index": {"docs/thing/README.md", "[one](../superpowers/plans/2026-12-24-thing-1.md)\n", true, 0},
 	} {

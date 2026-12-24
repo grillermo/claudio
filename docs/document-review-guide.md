@@ -131,6 +131,16 @@ second one gets "This review was already decided."
 Without a linked task, the decision is still stored on the review; there is just no task to
 update.
 
+Approving, with a note or without, also hands the document to the orchestrator, once per review:
+
+- a **spec** (`docs/superpowers/specs/*-design.md`) becomes plan and execute tasks;
+- a **plan** (`docs/superpowers/plans/*.md`), or a document that links to plans, is implemented,
+  unless its plans already have their tasks;
+- for **any other document** the orchestrator decides what comes next. An evaluation or a proposal
+  gets one task that writes a spec from it and follows your note. A guide, a report or a sample,
+  or a document whose work already has a task, gets nothing. When the next step is unclear it asks
+  you.
+
 ## Versions, diffs and `get_review`
 
 The revision task edits the document, commits it, calls `create_review` with `review_id` set to
@@ -147,6 +157,7 @@ On version 2 and later, the page shows a **Changes in vN** banner with the chang
 
 Agents read a review's state with the `get_review` MCP tool (`review_id`). It returns the review
 (status, decision, note, annotations) and `feedback`, the same markdown a revision task gets.
+With `include_content` it also returns the text of the document as you reviewed it.
 It returns at once; use it after a resume or while revising, never in a polling loop.
 
 ## Tips and limits

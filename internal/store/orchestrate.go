@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
 	"strings"
 	"time"
 
@@ -25,7 +26,7 @@ const hasWork = `NOT (j.document_path='' AND j.summary=? AND NOT EXISTS (
 	SELECT 1 FROM tasks t WHERE t.app=j.app AND t.status='draft' AND t.orchestrator_needed=1))`
 
 const jobColumns = `j.id, j.app, j.document_path, j.summary, j.status, j.claimed_by, j.claimed_at,
-	j.lease_until, j.error, j.finished_at, j.skipped_edges, j.review_id, j.created_at`
+	j.lease_until, j.error, j.finished_at, j.skipped_edges, j.review_id, j.document_kind, j.created_at`
 
 // addOrchestrateColumns gives orchestrate_jobs its status and lease. It runs at every Open and
 // changes nothing the second time.
@@ -42,7 +43,8 @@ func (s *Store) addOrchestrateColumns() error {
 		{"error", "TEXT NOT NULL DEFAULT ''"},
 		{"finished_at", "INTEGER"},
 		{"skipped_edges", "TEXT NOT NULL DEFAULT ''"}, // JSON []model.SkippedEdge
-		{"review_id", "INTEGER"},                      // the approved spec or plan review that queued it
+		{"review_id", "INTEGER"},                      // the approved review that queued it
+		{"document_kind", "TEXT NOT NULL DEFAULT ''"}, // model.DocumentKind*
 	} {
 		if cols[c.name] {
 			continue
@@ -54,7 +56,7 @@ func (s *Store) addOrchestrateColumns() error {
 	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS orchestrate_jobs_status ON orchestrate_jobs(status, app)`); err != nil {
 		return fmt.Errorf("index orchestrate_jobs.status: %w", err)
 	}
-	// One job per approved spec or plan review, however often the approval is replayed.
+	// One job per approved review, however often the approval is replayed.
 	if _, err := s.db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS orchestrate_jobs_review ON orchestrate_jobs(review_id) WHERE review_id IS NOT NULL`); err != nil {
 		return fmt.Errorf("index orchestrate_jobs.review_id: %w", err)
 	}
@@ -77,7 +79,9 @@ func (s *Store) addOrchestrateColumns() error {
 // queued job when there is one, since every pass sees the app's whole graph. A document the
 // server already handed on returns that job instead of a second one: a queued or running job
 // for the same app and path, or the job its review's approval queued (unless it failed),
-// so a session that calls orchestrate_app after approving does not get the plans twice.
+// so a session that calls orchestrate_app after approving does not get the plans twice. A done
+// job of a DocumentKindOther document does not count: its pass may have created nothing, and
+// asking for the document by name then asks for more.
 func (s *Store) QueueOrchestrate(app string, req model.OrchestrateRequest) (model.OrchestrateJob, error) {
 	app = strings.TrimSpace(app)
 	if app == "" {
@@ -103,7 +107,8 @@ func (s *Store) QueueOrchestrate(app string, req model.OrchestrateRequest) (mode
 func (s *Store) findOrAddJob(app string, req model.OrchestrateRequest) (model.OrchestrateJob, error) {
 	if req.DocumentPath != "" {
 		jobs, err := s.queryJobs(`WHERE j.app=? AND j.document_path=? AND (j.status IN ('queued','running')
-			OR (j.review_id IS NOT NULL AND j.status != 'failed')) ORDER BY j.id ASC LIMIT 1`, app, req.DocumentPath)
+			OR (j.review_id IS NOT NULL AND j.status != 'failed' AND j.document_kind != ?)) ORDER BY j.id ASC LIMIT 1`,
+			app, req.DocumentPath, model.DocumentKindOther)
 		if err != nil {
 			return model.OrchestrateJob{}, err
 		}
@@ -150,18 +155,37 @@ func (s *Store) queueSpecReview(r model.Review, docPath, note string) error {
 	if note = strings.TrimSpace(note); note != "" {
 		summary += ". The user's approval note, guidance for the plans:\n" + note
 	}
-	return s.queueReviewJob(r, docPath, summary)
+	return s.queueReviewJob(r, model.DocumentKindSpec, docPath, summary)
+}
+
+// queueDocumentReview queues the orchestrator pass that decides what follows from an approved
+// document that is neither a spec nor a plan, once per review. The pass reads the approved text
+// from the review, so the document needs no file: docPath may be empty, or name a file that only
+// exists on another branch.
+func (s *Store) queueDocumentReview(r model.Review, note string) error {
+	docPath := strings.TrimSpace(r.Path)
+	if docPath != "" {
+		docPath = outsideWorktree(path.Clean(docPath))
+	}
+	summary := fmt.Sprintf("Document review #%d (%s) approved: decide what comes next", r.ID, r.Title)
+	if r.TaskID != nil {
+		summary += fmt.Sprintf(". It was published by task #%d", *r.TaskID)
+	}
+	if note = strings.TrimSpace(note); note != "" {
+		summary += ". The user's approval note, guidance for what comes next:\n" + note
+	}
+	return s.queueReviewJob(r, model.DocumentKindOther, docPath, summary)
 }
 
 // queueReviewJob queues the job of an approved review; a second one for the same review is a no-op.
-func (s *Store) queueReviewJob(r model.Review, docPath, summary string) error {
-	_, err := s.db.Exec(`INSERT OR IGNORE INTO orchestrate_jobs(app, document_path, summary, status, created_at, review_id)
-		VALUES(?,?,?,'queued',?,?)`,
-		r.App, docPath, summary, s.Now().UnixMilli(), r.ID)
+func (s *Store) queueReviewJob(r model.Review, kind, docPath, summary string) error {
+	_, err := s.db.Exec(`INSERT OR IGNORE INTO orchestrate_jobs(app, document_kind, document_path, summary, status, created_at, review_id)
+		VALUES(?,?,?,?,'queued',?,?)`,
+		r.App, kind, docPath, summary, s.Now().UnixMilli(), r.ID)
 	return err
 }
 
-// OrchestrateJobForReview returns the job an approved spec or plan review queued, or ErrNotFound.
+// OrchestrateJobForReview returns the job an approved review queued, or ErrNotFound.
 func (s *Store) OrchestrateJobForReview(reviewID int64) (model.OrchestrateJob, error) {
 	jobs, err := s.queryJobs(`WHERE j.review_id=?`, reviewID)
 	if err != nil {
@@ -188,6 +212,16 @@ func (s *Store) NextOrchestrateJob() (*model.OrchestrateJob, error) {
 // every app) or when nothing is queued. A running job whose lease has run out goes back to
 // queued first, so a runner that died mid-pass does not block the queue.
 func (s *Store) ClaimOrchestrateJob(runner string, lease time.Duration) (*model.OrchestrateJob, error) {
+	return s.claimJob(runner, lease, true)
+}
+
+// ClaimSpecOrPlanJob is ClaimOrchestrateJob for a runner from before DocumentKindOther, which
+// would implement such a document as if it were a plan. Those jobs stay queued.
+func (s *Store) ClaimSpecOrPlanJob(runner string, lease time.Duration) (*model.OrchestrateJob, error) {
+	return s.claimJob(runner, lease, false)
+}
+
+func (s *Store) claimJob(runner string, lease time.Duration, otherDocuments bool) (*model.OrchestrateJob, error) {
 	now := s.Now().UnixMilli()
 	tx, err := s.begin()
 	if err != nil {
@@ -209,7 +243,8 @@ func (s *Store) ClaimOrchestrateJob(runner string, lease time.Duration) (*model.
 		return nil, err
 	}
 	var id int64
-	err = tx.QueryRow(`SELECT id FROM orchestrate_jobs WHERE status='queued' ORDER BY id ASC LIMIT 1`).Scan(&id)
+	err = tx.QueryRow(`SELECT id FROM orchestrate_jobs WHERE status='queued' AND (? OR document_kind!=?) ORDER BY id ASC LIMIT 1`,
+		otherDocuments, model.DocumentKindOther).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, tx.Commit() // keep the deletes
 	}
@@ -360,7 +395,7 @@ func (s *Store) queryJobs(where string, args ...any) ([]model.OrchestrateJob, er
 		var skipped string
 		var created int64
 		if err := rows.Scan(&j.ID, &j.App, &j.DocumentPath, &j.Summary, &j.Status, &j.ClaimedBy, &claimed,
-			&lease, &j.Error, &finished, &skipped, &review, &created); err != nil {
+			&lease, &j.Error, &finished, &skipped, &review, &j.DocumentKind, &created); err != nil {
 			return nil, err
 		}
 		if skipped != "" {

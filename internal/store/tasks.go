@@ -1172,7 +1172,7 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 				}
 				// A document's new tasks mix its own with the draft's replacement and cannot be
 				// told apart, so none is applied and the same job runs again.
-				if job.DocumentPath != "" {
+				if job.AttachesDocument() {
 					return p.res, s.requeueJob(job.ID)
 				}
 				// Otherwise they are all the replacement: they are dropped, and settleDrafts,
@@ -1263,7 +1263,7 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 	// already had a project, or placing nothing, settles them, so passes end.
 	placedOne := p.replaced != nil && p.replaced.ProjectID == nil && p.replaced.OrchestratorNeeded && len(p.joined) > 0
 	// Skipping a held draft placed nothing, so the app's other unplaced drafts wait too.
-	keepWaiting := job.DocumentPath != "" || placedOne || heldSkipped
+	keepWaiting := job.AttachesDocument() || placedOne || heldSkipped
 	if err := s.settleDrafts(app, job, "", keepWaiting); err != nil {
 		return p.res, err
 	}

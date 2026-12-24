@@ -103,7 +103,7 @@ A pass works from the drafts as they were when its job was claimed. A draft whos
 the user edited since then is not retitled or replaced, and, if it was waiting for the orchestrator, keeps waiting. A held
 draft is not retitled or replaced either. When the draft to replace was held or edited:
 
-- A job with a document (an approved spec or plan) applies nothing and goes back to `queued`, to
+- A job with a document (an approved spec, plan or other document) applies nothing and goes back to `queued`, to
   run again.
 - Any other job drops the replacement tasks and applies the rest; a later pass places the draft.
 

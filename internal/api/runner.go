@@ -60,7 +60,8 @@ func (s *Server) orchestrateLease() time.Duration {
 // deleted task on this runner's machine), merge (never capped),
 // then orchestrate (when no job is claimed and a slot is free), then run (while under the
 // cap). ?can_run=0 still holds back run work, for runners that keep a cap of their own.
-// ?runner= names the runner that claims an orchestrate job.
+// ?runner= names the runner that claims an orchestrate job, and ?documents=1 says it knows the
+// jobs of approved documents that are neither a spec nor a plan.
 func (s *Server) runnerNext(w http.ResponseWriter, r *http.Request) {
 	canRun := r.URL.Query().Get("can_run") != "0"
 	runner := runnerName(r)
@@ -68,6 +69,10 @@ func (s *Server) runnerNext(w http.ResponseWriter, r *http.Request) {
 	killsFor := ""
 	if r.URL.Query().Get("kills") == "1" {
 		killsFor = strings.TrimSpace(r.URL.Query().Get("runner"))
+	}
+	claimJob := s.Store.ClaimSpecOrPlanJob
+	if r.URL.Query().Get("documents") == "1" {
+		claimJob = s.Store.ClaimOrchestrateJob
 	}
 	timeout := s.MaxWait
 	if secs, err := strconv.Atoi(r.URL.Query().Get("timeout")); err == nil && secs > 0 && time.Duration(secs)*time.Second < timeout {
@@ -104,7 +109,7 @@ func (s *Server) runnerNext(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if load.CanOrchestrate() {
-			if job, err := s.Store.ClaimOrchestrateJob(runner, s.orchestrateLease()); err != nil {
+			if job, err := claimJob(runner, s.orchestrateLease()); err != nil {
 				writeErr(w, 500, err.Error())
 				return
 			} else if job != nil {
