@@ -6,13 +6,14 @@ import ClaudioCore
     let task = ClaudioTask(id: 42, app: "narratey", title: "", prompt: "Add a speed control", status: "draft")
     let target = GraphFocusTarget(createdTask: task)
     #expect(target == GraphFocusTarget(app: "narratey", taskID: 42))
+    #expect(!target.isolates)
     #expect(target.nodeKey == "task:42")
 }
 
 @Test func showInGraphTargetUsesTheTasksAppAndID() throws {
     let task = ClaudioTask(id: 7, app: "claudio", title: "Done thing", prompt: "p", status: "done")
     let target = try #require(GraphFocusTarget(task: task))
-    #expect(target == GraphFocusTarget(app: "claudio", taskID: 7))
+    #expect(target == GraphFocusTarget(app: "claudio", taskID: 7, isolates: true))
     #expect(target.nodeKey == "task:7")
 }
 

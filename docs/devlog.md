@@ -93,11 +93,13 @@ so after reproducing a blank Apps screen the log shows which step did not happen
 | `graph.viewport` | The canvas got a size |
 | `graph.takeFocus.start` / `.pending` / `.end` | GraphView took the focus, refreshed, set it pending, cleared it |
 | `graph.takeFocus.otherApp` / `.cancelled` / `.showDone` | Early returns, and showing done tasks to reach the node |
-| `graph.focus.waitViewport` / `.noNode` / `.applied` | Centering: waiting for a size, no node in the layout, or panned (offset, scale) |
+| `graph.isolation` | The graph was filtered to one task's graph or back to the full one (`isolation`, `isolated`, `visibleNodes`, `totalNodes`) |
+| `graph.focus.waitViewport` / `.waitGraph` / `.noNode` / `.applied` | Centering: waiting for a size, for the graph to load, no node in the layout, or panned (offset, scale) |
 | `graph.highlight.cleared` | The node's highlight faded |
 
 Most `graph.*` records also carry the view's state: `content`, `graph`, `visibleNodes`,
-`layoutNodes`, `layoutSize`, `viewport`, `offset`, `scale`, `loading`, `focus` and `pending`.
+`layoutNodes`, `layoutSize`, `viewport`, `offset`, `scale`, `loading`, `focus`, `pending` and
+`isolation` (the task whose graph alone is shown).
 
 Reading a blank screen: `appsPath.changed` to `[app]` with no `apps.destination` or
 `graph.appear` after it means the Apps stack never built the graph screen; `graph.content`

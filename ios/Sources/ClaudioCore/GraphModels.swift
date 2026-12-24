@@ -466,3 +466,45 @@ extension AppGraph {
         )
     }
 }
+
+extension AppGraph {
+    /// Only the graph `taskID` belongs to, whatever its tasks' statuses, or nil when no such task
+    /// is on this graph. With a project that is the project's tasks; without one, the task and
+    /// every task that dependency edges connect it to, in either direction (also through a
+    /// question they wait on). Questions asked by a kept task, or that one waits on, stay; so do
+    /// the edges between kept nodes and the projects of kept tasks. Never empty.
+    public func isolated(toTask taskID: Int64) -> AppGraph? {
+        guard let root = nodes.first(where: { $0.kind == "task" && $0.id == taskID }) else { return nil }
+
+        var keptTasks: Set<String> = [root.nodeKey]
+        if let project = root.task?.projectId {
+            keptTasks.formUnion(nodes.filter { $0.task?.projectId == project }.map(\.nodeKey))
+        } else {
+            var neighbours: [String: [String]] = [:]
+            for edge in edges where !edge.isAskedBy {
+                neighbours[edge.fromKey, default: []].append(edge.toKey)
+                neighbours[edge.toKey, default: []].append(edge.fromKey)
+            }
+            var pending = [root.nodeKey]
+            while let key = pending.popLast() {
+                for next in neighbours[key] ?? [] where keptTasks.insert(next).inserted {
+                    pending.append(next)
+                }
+            }
+        }
+
+        // Questions hang off the kept tasks by either kind of edge.
+        let keptKeys = edges.reduce(into: keptTasks) { keys, edge in
+            if edge.toKind == "question", keptTasks.contains(edge.fromKey) { keys.insert(edge.toKey) }
+            if edge.fromKind == "question", keptTasks.contains(edge.toKey) { keys.insert(edge.fromKey) }
+        }
+        let kept = nodes.filter { keptKeys.contains($0.nodeKey) }
+        let shownProjects = Set(kept.compactMap { $0.task?.projectId })
+        return AppGraph(
+            app: app,
+            projects: projects.filter { shownProjects.contains($0.id) },
+            nodes: kept,
+            edges: edges.filter { keptKeys.contains($0.fromKey) && keptKeys.contains($0.toKey) }
+        )
+    }
+}

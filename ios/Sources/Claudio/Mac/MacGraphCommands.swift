@@ -19,9 +19,9 @@ struct MacGraphCommands: Commands {
                 .disabled(graph == nil)
             Divider()
             Button(graph?.showDoneTasks == true ? "Hide Done Tasks" : "Show Done Tasks") {
-                graph?.toggleShowDone()
+                graph?.toggleShowDone?()
             }
-            .disabled(graph == nil)
+            .disabled(graph?.toggleShowDone == nil)
             Button("Switch Direction") { graph?.toggleDirection?() }
                 .disabled(graph?.toggleDirection == nil)
         }

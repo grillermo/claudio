@@ -32,6 +32,9 @@ struct GraphView: View {
     /// A focus taken from the store once the graph is refreshed, waiting for the canvas to
     /// have a size.
     @State private var pendingFocus: GraphFocusTarget?
+    /// Set by a task's "Show in app graph": only that task's graph is drawn, until Show all or
+    /// a focus that does not isolate.
+    @State private var isolation: GraphFocusTarget?
     /// The task node flashed after it was brought into view.
     @State private var highlightedTaskID: Int64?
 
@@ -48,9 +51,17 @@ struct GraphView: View {
         store.graphs[app] ?? AppGraph(app: app)
     }
 
+    /// The isolated task's own graph, or nil when nothing is isolated or its task is not on the
+    /// graph (then the full graph shows).
+    private var isolatedGraph: AppGraph? {
+        guard let isolation, isolation.app == app else { return nil }
+        return graph.hidingAnsweredQuestions().isolated(toTask: isolation.taskID)
+    }
+
     /// The graph as drawn: never with answered questions, and without done tasks unless the
-    /// filter shows them.
+    /// filter shows them. An isolated graph keeps its done tasks.
     private var visibleGraph: AppGraph {
+        if let isolatedGraph { return isolatedGraph }
         let shown = graph.hidingAnsweredQuestions()
         return showDoneTasks ? shown : shown.hidingDoneTasks()
     }
@@ -78,6 +89,7 @@ struct GraphView: View {
             "loading": String(loading),
             "focus": DevLog.describe(store.graphFocus),
             "pending": DevLog.describe(pendingFocus),
+            "isolation": DevLog.describe(isolation),
         ]
     }
 
@@ -118,7 +130,7 @@ struct GraphView: View {
     private var graphMenu: some View {
         Menu {
             layoutPickers
-            Toggle("Show done tasks", isOn: $showDoneTasks)
+            doneTasksToggle
             Button("Reset Zoom", systemImage: "viewfinder") { resetViewport() }
         } label: {
             Label("Graph options", systemImage: "slider.horizontal.3")
@@ -140,7 +152,7 @@ struct GraphView: View {
             }
 
             Menu {
-                Toggle("Show done tasks", isOn: $showDoneTasks)
+                doneTasksToggle
             } label: {
                 Label(
                     "Filter",
@@ -158,6 +170,12 @@ struct GraphView: View {
         }
     }
     #endif
+
+    /// Off limits while one task's graph is isolated: that always shows its done tasks.
+    private var doneTasksToggle: some View {
+        Toggle("Show done tasks", isOn: $showDoneTasks)
+            .disabled(isolatedGraph != nil)
+    }
 
     @ViewBuilder
     private var layoutPickers: some View {
@@ -199,8 +217,13 @@ struct GraphView: View {
     private var graphScreen: some View {
         graphContent
         .safeAreaInset(edge: .top, spacing: 0) {
-            if let connectID = connectingForTaskID {
-                connectBanner(for: connectID)
+            VStack(spacing: 0) {
+                if let isolatedGraph {
+                    isolationBanner(for: isolatedGraph)
+                }
+                if let connectID = connectingForTaskID {
+                    connectBanner(for: connectID)
+                }
             }
         }
         .navigationTitle(app)
@@ -218,7 +241,10 @@ struct GraphView: View {
             DevLog.event("graph.content", logFields.merging(["from": old]) { a, _ in a })
         }
         .onChange(of: graph) {
-            recomputeLayout()
+            graphChanged()
+        }
+        .onChange(of: app) {
+            isolation = nil
         }
         .onChange(of: direction) {
             recomputeLayout()
@@ -382,6 +408,8 @@ struct GraphView: View {
             return
         }
         DevLog.event("graph.takeFocus.start", logFields)
+        // Before the refresh, so the previous filter never shows meanwhile.
+        setIsolation(focus.isolates ? focus : nil, revealing: focus.taskID)
         try? await store.loadGraph(app: app)
         guard !Task.isCancelled else {
             DevLog.event("graph.takeFocus.cancelled", logFields.merging(["target": DevLog.describe(focus)]) { a, _ in a })
@@ -403,6 +431,43 @@ struct GraphView: View {
         DevLog.event("graph.takeFocus.end", logFields)
     }
 
+    /// Isolates a task's graph, or shows the full one again (nil), and moves the canvas to
+    /// `taskID`: the layout changes size, so the old offset could leave it off screen.
+    private func setIsolation(_ target: GraphFocusTarget?, revealing taskID: Int64) {
+        guard isolation != target else { return }
+        isolation = target
+        recomputeLayout()
+        if !center(onTask: taskID) { resetViewport() }
+        DevLog.event("graph.isolation", logFields.merging([
+            "isolated": String(isolatedGraph != nil), "totalNodes": String(graph.nodes.count),
+        ]) { a, _ in a })
+    }
+
+    /// The store has a new graph for this app: lay it out, drop an isolation whose task is gone
+    /// from it, and center a focus that was waiting for the graph.
+    private func graphChanged() {
+        if let isolation, store.graphs[app] != nil, isolatedGraph == nil {
+            setIsolation(nil, revealing: isolation.taskID)
+        } else {
+            recomputeLayout()
+        }
+        applyPendingFocus()
+    }
+
+    /// Pans so the task's node is mid-viewport; false when it is not drawn or there is no size yet.
+    private func center(onTask taskID: Int64) -> Bool {
+        guard viewportSize.width > 0, viewportSize.height > 0,
+              let target = GraphViewport.focusOffset(
+                forTask: taskID,
+                in: cachedLayout,
+                scale: Double(scale),
+                viewport: GraphSize(width: Double(viewportSize.width), height: Double(viewportSize.height))
+              ) else { return false }
+        offset = CGSize(width: target.x, height: target.y)
+        lastOffset = offset
+        return true
+    }
+
     /// Centers and highlights the pending task node. Without a node on the graph it just stays
     /// on the graph as it is.
     private func applyPendingFocus() {
@@ -411,21 +476,21 @@ struct GraphView: View {
             DevLog.event("graph.focus.waitViewport", logFields)
             return
         }
+        // takeFocus's own load is dropped when a newer one started; that one brings the graph.
+        guard store.graphs[app] != nil else {
+            DevLog.event("graph.focus.waitGraph", logFields)
+            return
+        }
         pendingFocus = nil
-        guard let target = GraphViewport.focusOffset(
-            forTask: focus.taskID,
-            in: cachedLayout,
-            scale: Double(scale),
-            viewport: GraphSize(width: Double(viewportSize.width), height: Double(viewportSize.height))
-        ) else {
+        let centered = withAnimation(.easeInOut(duration: 0.35)) {
+            guard center(onTask: focus.taskID) else { return false }
+            highlightedTaskID = focus.taskID
+            return true
+        }
+        guard centered else {
             DevLog.event("graph.focus.noNode", logFields.merging(["target": DevLog.describe(focus)]) { a, _ in a })
             return
         }
-        withAnimation(.easeInOut(duration: 0.35)) {
-            offset = CGSize(width: target.x, height: target.y)
-            highlightedTaskID = focus.taskID
-        }
-        lastOffset = offset
         DevLog.event("graph.focus.applied", logFields.merging([
             "target": DevLog.describe(focus), "highlight": String(focus.taskID),
         ]) { a, _ in a })
@@ -529,6 +594,29 @@ struct GraphView: View {
             }
         default:
             EmptyView()
+        }
+    }
+
+    /// Says the graph is filtered to one task's graph, with the way back to the full one.
+    private func isolationBanner(for shown: AppGraph) -> some View {
+        let hasProject = shown.nodes.contains { $0.task?.id == isolation?.taskID && $0.task?.projectId != nil }
+        return HStack(spacing: 12) {
+            Image(systemName: "line.3.horizontal.decrease.circle.fill")
+                .foregroundStyle(.tint)
+            Text(hasProject ? "Showing one project" : "Showing linked tasks only")
+                .font(.subheadline.weight(.medium))
+            Spacer(minLength: 8)
+            Button("Show all") {
+                if let isolation { setIsolation(nil, revealing: isolation.taskID) }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.regularMaterial)
+        .overlay(alignment: .bottom) {
+            Divider()
         }
     }
 
@@ -647,7 +735,7 @@ struct GraphView: View {
                 withAnimation(.easeInOut(duration: 0.15)) { zoom(by: 0.8) }
             },
             showDoneTasks: showDoneTasks,
-            toggleShowDone: { showDoneTasks.toggle() },
+            toggleShowDone: isolatedGraph == nil ? { showDoneTasks.toggle() } : nil,
             toggleDirection: layoutMode == .branching
                 ? { direction = direction == .topBottom ? .leftRight : .topBottom }
                 : nil

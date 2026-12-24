@@ -18,7 +18,7 @@ struct TaskDetailsView: View {
     /// The task's app when the presenter knows it (the graph), so the task is found in that
     /// graph before the task list has it.
     var app: String? = nil
-    /// "Show in app graph": opens the task's app graph with its node in view.
+    /// "Show in app graph": opens the app graph on this task's own graph, its node in view.
     var onShowInGraph: (GraphFocusTarget) -> Void = { _ in }
     /// Gets the follow-up or fix task created from this one, once its New Task sheet has closed.
     var onFollowUpCreated: (ClaudioTask) -> Void = { _ in }
@@ -127,13 +127,6 @@ struct TaskDetailsView: View {
                         .copyOnTap(CopyOnTap.text(for: summary, field: .summary, editable: false), linkAware: true)
                 }
             }
-            if layout.showsRuntime {
-                runtimeSection(for: task, layout: layout)
-            }
-            FixProblemButton(task: task, onCreated: onFollowUpCreated)
-            actionsSection(for: task, actions: layout.actions)
-            dependenciesSection(for: task, showsDependsOn: layout.showsDependsOn)
-            dependentsSection(for: task)
             if layout.showsShowInGraph, let target = GraphFocusTarget(task: task) {
                 Section {
                     Button {
@@ -147,6 +140,13 @@ struct TaskDetailsView: View {
                     }
                 }
             }
+            if layout.showsRuntime {
+                runtimeSection(for: task, layout: layout)
+            }
+            FixProblemButton(task: task, onCreated: onFollowUpCreated)
+            actionsSection(for: task, actions: layout.actions)
+            dependenciesSection(for: task, showsDependsOn: layout.showsDependsOn)
+            dependentsSection(for: task)
             FollowUpButton(task: task, showingFollowUp: $showingFollowUp, onCreated: onFollowUpCreated)
             if layout.showsDelete {
                 deleteSection(for: task)

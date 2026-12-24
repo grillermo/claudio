@@ -1,26 +1,30 @@
 import Foundation
 
-/// Where the app goes after a task is created: that task's app graph, with its node in view.
+/// Where the app goes after a task is created, or from a task's "Show in app graph": that task's
+/// app graph, with its node in view.
 public struct GraphFocusTarget: Hashable, Sendable {
     public var app: String
     public var taskID: Int64
+    /// Whether the graph shows only this task's own graph (AppGraph.isolated(toTask:)).
+    public var isolates: Bool
 
-    public init(app: String, taskID: Int64) {
+    public init(app: String, taskID: Int64, isolates: Bool = false) {
         self.app = app
         self.taskID = taskID
+        self.isolates = isolates
     }
 
-    /// The task as the server returned it from the create call.
+    /// The task as the server returned it from the create call, among the app's other tasks.
     public init(createdTask task: ClaudioTask) {
         self.init(app: task.app, taskID: task.id)
     }
 
     /// The "Show in app graph" link on a task's details: nil when the task names no app,
-    /// since there is no graph to open then.
+    /// since there is no graph to open then. It shows only the task's own graph.
     public init?(task: ClaudioTask) {
         let app = task.app.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !app.isEmpty else { return nil }
-        self.init(app: app, taskID: task.id)
+        self.init(app: app, taskID: task.id, isolates: true)
     }
 
     /// The task's node key on the graph ("task:12").

@@ -180,7 +180,7 @@ Run on immunemac before each Mac release (none of it is covered by automated tes
 3. **Task details:** server actions, edit on hold, Fix this problem, Add follow-up (⇧⌘N), Show
    in app graph (⌘G), Depends on…, Copy session, Open in VVTerm, Copy attach command, Delete.
 4. **Graph:** pan (drag, two-finger scroll), pinch, ⌘-scroll zoom, ⌘0/⌘=/⌘-, layout,
-   direction, Show done, Approve N, edge Remove, Connect, re-run orchestrator, right-click
+   direction, Show done, Show all after Show in app graph, Approve N, edge Remove, Connect, re-run orchestrator, right-click
    Open Details.
 5. **Review:** comments, delete a section, diff, each of the four decisions closes the screen.
 6. **New Task:** the ⌘N sheet and the ⌃⌥Space panel from another app (field focused, Cancel

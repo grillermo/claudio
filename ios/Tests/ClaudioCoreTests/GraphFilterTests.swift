@@ -140,3 +140,82 @@ private func keys(_ g: AppGraph) -> [String] { g.nodes.map(\.nodeKey).sorted() }
     let g = AppGraph(app: "a", nodes: [task(1, "queued"), question(5)], edges: [edge("question", 5, "task", 1)])
     #expect(g.hidingAnsweredQuestions() == g)
 }
+
+// MARK: isolated(toTask:)
+
+/// Two project clusters joined by an edge, plus loose tasks: 20 → 21 → 22, 23 → 21 and 30 alone.
+private let mixed = AppGraph(
+    app: "a",
+    projects: [Project(id: 1, app: "a", title: "One"), Project(id: 2, app: "a", title: "Two")],
+    nodes: [
+        task(1, "done", project: 1), task(2, "queued", project: 1), task(3, "cancelled", project: 1),
+        task(10, "queued", project: 2),
+        task(20, "done"), task(21, "running"), task(22, "queued"), task(23, "done"), task(30, "done"),
+    ],
+    edges: [
+        edge("task", 1, "task", 2), edge("task", 2, "task", 10),
+        edge("task", 20, "task", 21), edge("task", 21, "task", 22), edge("task", 23, "task", 21),
+    ]
+)
+
+@Test func isolatingAProjectTaskKeepsOnlyItsClusterWithDoneTasks() throws {
+    for id in [Int64(1), 2, 3] {
+        let g = try #require(mixed.isolated(toTask: id))
+        #expect(keys(g) == ["task:1", "task:2", "task:3"])
+        #expect(g.projects.map(\.id) == [1])
+        #expect(g.edges.map(\.edgeKey) == [edge("task", 1, "task", 2).edgeKey])
+    }
+}
+
+@Test func isolatingAFinishedProjectKeepsItsDoneTasks() throws {
+    let g = AppGraph(app: "a", projects: [Project(id: 1, app: "a", title: "Done")],
+                     nodes: [task(1, "done", project: 1), task(2, "done", project: 1), task(3, "queued")])
+    #expect(keys(g.hidingDoneTasks()) == ["task:3"])
+    #expect(keys(try #require(g.isolated(toTask: 1))) == ["task:1", "task:2"])
+}
+
+@Test func isolatingATaskWithoutProjectKeepsItsConnectedTasksBothWays() throws {
+    for id in [Int64(20), 21, 22, 23] {
+        let g = try #require(mixed.isolated(toTask: id))
+        #expect(keys(g) == ["task:20", "task:21", "task:22", "task:23"])
+        #expect(g.edges.count == 3)
+        #expect(g.projects.isEmpty)
+    }
+}
+
+@Test func isolatingATaskWithNoEdgesKeepsItAlone() throws {
+    let g = try #require(mixed.isolated(toTask: 30))
+    #expect(keys(g) == ["task:30"])
+    #expect(g.edges.isEmpty)
+    #expect(try !GraphLayout.compute(for: g).nodes.isEmpty)
+}
+
+@Test func isolatingAnUnknownTaskGivesNoGraph() {
+    #expect(mixed.isolated(toTask: 99) == nil)
+    #expect(AppGraph(app: "a").isolated(toTask: 1) == nil)
+    // A question's id is not a task's.
+    #expect(AppGraph(app: "a", nodes: [question(5)]).isolated(toTask: 5) == nil)
+}
+
+@Test func isolatingKeepsTheQuestionsOfKeptTasksOnly() throws {
+    let g = AppGraph(
+        app: "a",
+        nodes: [
+            task(1, "running", project: 1), task(2, "queued", project: 1), task(3, "running"), task(4, "queued"),
+            question(10), question(11), question(12), question(13),
+        ],
+        edges: [
+            edge("task", 1, "question", 10, "asked_by"),
+            edge("question", 11, "task", 2), // waited on by a kept task, asked by another
+            edge("task", 3, "question", 11, "asked_by"),
+            edge("task", 3, "question", 12, "asked_by"),
+            edge("question", 12, "task", 4),
+        ]
+    ) // question 13 has no task
+    let project = try #require(g.isolated(toTask: 1))
+    #expect(keys(project) == ["question:10", "question:11", "task:1", "task:2"])
+    #expect(project.edges.count == 2)
+    // Asking a question is no dependency, so it does not join task 4 to task 3.
+    #expect(keys(try #require(g.isolated(toTask: 3))) == ["question:11", "question:12", "task:3"])
+    #expect(keys(try #require(g.isolated(toTask: 4))) == ["question:12", "task:4"])
+}
