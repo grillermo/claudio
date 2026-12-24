@@ -372,7 +372,9 @@ the tools with their arguments, example prompts and troubleshooting are in
 | `CLAUDIO_MCP_TOKEN` | `claudio-mcp` | Bearer token the Claude connector sends (32+ characters; required). `./serve` starts `claudio-mcp` only when it is set |
 
 Runner flags worth knowing: `-check-timeout` (10m), `-reap-interval` (5m), `-idle-timeout`
-(45m), `-orchestrator-model` (`sonnet`), `-machine`, `-apps-dir`, and `-devlog-addr` /
+(45m), `-orchestrator-model` (`sonnet`), `-machine`, `-apps-dir`, `-claude-config-dirs` and
+`-agy-dir` (`CLAUDIO_AGY_DIR`, default `~/.gemini/antigravity-cli`, opened read-only: where the runner reads
+token usage for run statistics; a sweep every 10 minutes collects it for finished tasks that have none), and `-devlog-addr` /
 `-devlog-file` (`CLAUDIO_DEVLOG_ADDR`, `CLAUDIO_DEVLOG_FILE`; see [docs/devlog.md](docs/devlog.md)). Models, effort and the
 agent cap set from the phone's Settings override the flags and environment for the next launch.
 
