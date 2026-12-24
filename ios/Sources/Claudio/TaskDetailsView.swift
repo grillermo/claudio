@@ -35,9 +35,10 @@ struct TaskDetailsView: View {
     @State private var busy = false
     @State private var saving = false
     @State private var errorMessage: String?
-    @State private var confirmingDelete = false
+    /// The task as it was when Delete was asked for, until the user answers.
+    @State private var deletingTask: ClaudioTask?
     /// The action waiting for the user's confirmation.
-    @State private var confirmingAction: TaskAction?
+    @State private var confirming: PendingAction?
     @State private var showingFollowUp = false
     /// Names this editor's hold on the server.
     @State private var holder = UUID().uuidString
@@ -57,6 +58,13 @@ struct TaskDetailsView: View {
     @State private var startedWhileOpen = false
     /// The server's message when it refused the hold.
     @State private var lockedMessage: String?
+
+    /// An action and the task as it was when the user picked it, so that the server refuses
+    /// the answer when the task changed while the dialog was open.
+    private struct PendingAction {
+        var action: TaskAction
+        var task: ClaudioTask
+    }
 
     private enum EditField: Hashable {
         case title, prompt
@@ -100,6 +108,10 @@ struct TaskDetailsView: View {
         .unsentInput(busy || title != lastSyncedTitle || prompt != lastSyncedPrompt)
         .onAppear { syncFields() }
         .onChange(of: task) { syncFields() }
+        .onChange(of: task?.actions) {
+            // Kept, the question would reopen by itself once the action is offered again.
+            if let pending = confirming, task?.actions.contains(pending.action) != true { confirming = nil }
+        }
         .onChange(of: task?.status, initial: true) {
             // A push can open this before the task loads, so mark once it shows as done.
             if let status = task?.status, SeenTasks.shouldMark(status: status) { store.markSeen(taskID) }
@@ -341,20 +353,33 @@ struct TaskDetailsView: View {
         if !actions.isEmpty {
             Section("Actions") {
                 ForEach(actions) { action in
+                    // "Cancel" beside the dialog's own Cancel would read as two of the same.
+                    let cancelsTask = action.trigger == "cancel"
                     Button(TaskStatusText.label(action.trigger), role: action.isDestructive ? .destructive : nil) {
-                        if action.confirm == nil { fire(action.trigger, on: task) } else { confirmingAction = action }
+                        if action.confirm == nil {
+                            fire(action.trigger, on: task)
+                        } else {
+                            confirming = PendingAction(action: action, task: task)
+                        }
                     }
                     .disabled(busy)
                     .confirmationDialog(
                         "\(TaskStatusText.label(action.trigger)) task #\(task.id)?",
-                        isPresented: Binding(get: { confirmingAction == action }, set: { if !$0 { confirmingAction = nil } }),
-                        titleVisibility: .visible
-                    ) {
-                        Button(TaskStatusText.label(action.trigger), role: action.isDestructive ? .destructive : nil) {
-                            fire(action.trigger, on: task)
+                        isPresented: Binding(get: { confirming?.action == action }, set: { if !$0 { confirming = nil } }),
+                        titleVisibility: .visible,
+                        presenting: confirming
+                    ) { pending in
+                        Button(
+                            cancelsTask ? "Cancel task" : TaskStatusText.label(action.trigger),
+                            role: action.isDestructive ? .destructive : nil
+                        ) {
+                            fire(pending.action.trigger, on: pending.task)
                         }
-                    } message: {
-                        Text(action.confirm ?? "")
+                        if cancelsTask {
+                            Button("Keep it", role: .cancel) {}
+                        }
+                    } message: { pending in
+                        Text(pending.action.confirm ?? "")
                     }
                 }
             }
@@ -383,7 +408,7 @@ struct TaskDetailsView: View {
             showInGraph: target.map { t in { onShowInGraph(t) } },
             addFollowUp: FollowUpContext.offersFollowUp(for: task) ? { showingFollowUp = true } : nil,
             approve: approvable && !busy ? { fire(TaskDisplay.approveTrigger, on: task) } : nil,
-            delete: layout.showsDelete && !busy ? { confirmingDelete = true } : nil
+            delete: layout.showsDelete && !busy ? { deletingTask = self.task } : nil
         )
     }
     #endif
@@ -506,26 +531,27 @@ struct TaskDetailsView: View {
         let stopsAgent = TaskDetails.deleteStopsAgent(task)
         return Section {
             Button("Delete Task", role: .destructive) {
-                confirmingDelete = true
+                deletingTask = task
             }
             .disabled(busy)
             .confirmationDialog(
                 "Delete task #\(task.id)?",
-                isPresented: $confirmingDelete,
-                titleVisibility: .visible
-            ) {
+                isPresented: Binding(get: { deletingTask != nil }, set: { if !$0 { deletingTask = nil } }),
+                titleVisibility: .visible,
+                presenting: deletingTask
+            ) { asked in
                 Button("Delete", role: .destructive) {
                     Task {
                         await runAction {
-                            try await store.deleteTask(task)
+                            try await store.deleteTask(asked)
                             endEditing(release: false)
                             dismiss()
-                            onDelete(task.id)
+                            onDelete(asked.id)
                         }
                     }
                 }
-            } message: {
-                Text(TaskDetails.deleteMessage(for: task, in: graph))
+            } message: { asked in
+                Text(TaskDetails.deleteMessage(for: asked, in: graph))
             }
         } footer: {
             if stopsAgent {

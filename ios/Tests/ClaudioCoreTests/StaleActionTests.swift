@@ -47,4 +47,11 @@ private func json(_ body: some Encodable) throws -> String {
     #expect(TaskDetails.deleteMessage(for: x, in: nil) == "This removes the task and its dependency links.")
     #expect(TaskDetails.deleteMessage(for: x, in: graph(1)).hasSuffix("One task depends on it; if it is queued, it goes back to draft."))
     #expect(TaskDetails.deleteMessage(for: x, in: graph(2)).hasSuffix("2 tasks depend on it; the queued ones go back to draft."))
+    // A done task's work is already there, so nothing goes back to draft.
+    let done = ClaudioTask(id: 1, app: "a", prompt: "p", status: "done")
+    #expect(TaskDetails.deleteMessage(for: done, in: graph(2)) == "This removes the task and its dependency links.")
+    // A running one says both: the agent stops and the tasks that wait on it.
+    let running = ClaudioTask(id: 1, app: "a", prompt: "p", status: "running", tmuxSession: "s")
+    #expect(TaskDetails.deleteMessage(for: running, in: graph(2))
+        == "This stops the agent and kills its tmux session. Its worktree and branch are kept. 2 tasks depend on it; the queued ones go back to draft.")
 }
