@@ -2,7 +2,12 @@
 
 `claudio-server` and `claudio-mcp` move from the Mac Mini (`192.168.1.1`) to the PC
 (`192.168.1.3`). Every app and agent then talks straight to the PC, and the Mac Mini is not
-needed. The code is ready; this is the cutover, in order.
+needed.
+
+> **Done on 2026-12-24** (task #677), with a 6-second gap. Counts matched: 690 tasks, 85
+> questions, 14 reviews. Backups from that moment are in `~/backups/claudio-move/` on both
+> machines, and the old database is still on the Mac Mini. **Still open:** the Mac Mini's two
+> Caddy doors forward to the PC for sessions that started before the move; see step 11.
 
 > **New address: `http://192.168.1.3:4610`**, for every client, at home and away.
 
@@ -64,9 +69,6 @@ Then at <https://login.tailscale.com/admin/machines>, open **pc > Edit route set
 approve `192.168.1.3/32`. While there, choose **Disable key expiry** for `pc`: its key expires
 on 2027-06-20, and away-from-home access would stop that day. This route has not been tried yet;
 step 8 checks it.
-
-For off-site backups, put AWS credentials that can write to the backup bucket in `~/.aws` on the
-PC (`config` and `credentials`; the Mac Mini has both).
 
 ### 2. Update the PC's own clients
 
@@ -180,7 +182,7 @@ Open the app at home, then on mobile data with Tailscale on. **Settings > Server
 *Connected* both times. If only the second fails, the Tailscale route is not approved; until it is,
 set the Server URL to `http://100.88.253.119:4610`.
 
-### 9. Turn on the nightly backup
+### 9. Turn on the backup
 
 ```bash
 systemctl --user link ~/c/server/db-backup.linux.service
@@ -188,9 +190,9 @@ systemctl --user enable --now ~/c/server/db-backup.linux.timer
 systemctl --user start db-backup.linux.service && journalctl --user -u db-backup.linux -n 20
 ```
 
-It keeps 7 archives in `~/backups/databases` and uploads to S3. Without AWS credentials it still
-writes the local archive, then sends a failure notification every night. To go local only, add
-`Environment=NO_UPLOAD=1` to the service.
+Every 6 hours it keeps an archive in `~/backups/databases` (one per day, last 7) and sends a
+checked copy to the Mac Mini's `~/backups/pc-databases`. The Mac Mini's own nightly backup puts
+that copy in its archive and uploads it to S3, so the PC needs no AWS credentials.
 
 ### 10. Check the boot path
 
@@ -204,16 +206,16 @@ curl -s http://192.168.1.3:4610/health
 Once nothing uses the old door (`netstat -an | grep '\.4610 '` on the Mac Mini shows only
 `LISTEN`):
 
-- [ ] `~/c/server/after-reboot.sh`: remove `"claudio"` (if step 6 has not).
+- [x] `~/c/server/after-reboot.sh`: remove `"claudio"`.
 - [ ] `~/c/server/Caddyfile`: remove both claudio blocks, then `./reload`.
-- [ ] `~/c/server/backup-sqlite.list`: remove `claudio/data/claudio.db`, or it keeps backing up
-      the stale copy.
-- [ ] `~/c/server/docs/tailscale.md`: the macmini row no longer serves claudio.
-- [ ] `~/c/agents-configs/reference/my-machines.md`: the PC's Linux address is static, and the PC
+- [x] `~/c/server/backup-sqlite.list`: back up the PC's copy instead of the frozen
+      `claudio/data/claudio.db`.
+- [x] `~/c/server/docs/tailscale.md`: the macmini row no longer serves claudio.
+- [x] `~/c/agents-configs/reference/my-machines.md`: the PC's Linux address is static, and the PC
       is reachable away from home over Tailscale.
 - [ ] This repo: delete `previous` and the probe from `internal/serverurl`, so clients only know
       the PC.
-- [ ] Leave the old database on the Mac Mini.
+- [x] Leave the old database on the Mac Mini.
 
 ## Rolling back
 
@@ -224,7 +226,7 @@ The Mac Mini keeps its checkout, `.env` and database, so going back takes a minu
 2. If the PC server had taken writes worth keeping, copy its database back the way step 4 does,
    moving the Mac Mini's `data/claudio.db*` aside first. Otherwise those writes are lost.
 3. Mac Mini: undo the Caddy change and `./reload`, put `"claudio"` back in `after-reboot.sh`, then
-   `cd ~/c/claudio && ./serve`.
+   `cd ~/c/claudio && CLAUDIO_ROLLBACK=1 ./serve` (without it, `./serve` refuses on a Mac).
 4. Point `claudio-mcp.chiq.me` back:
    `./routes modify claudio-mcp.chiq.me http://127.0.0.1:4620 --tunnel macmini-production`.
 5. Restart `claudio-runner` when idle. While the PC does not answer, clients that start find the
