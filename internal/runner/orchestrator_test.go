@@ -222,7 +222,7 @@ func TestCheckSuggestionsAcceptsTheSpecPass(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := CheckSuggestions(req, checkGraph()); err != nil {
+	if err := CheckSuggestions(req, checkGraph(), nil); err != nil {
 		t.Fatalf("CheckSuggestions: %v", err)
 	}
 }
@@ -248,7 +248,7 @@ func TestCheckSuggestionsAcceptsPlacementsIntoExistingProjects(t *testing.T) {
 			{FromKind: "task", FromClientID: "c", ToClientID: "c-deploy", Reason: "ships c"},
 		},
 	}
-	if err := CheckSuggestions(req, checkGraph()); err != nil {
+	if err := CheckSuggestions(req, checkGraph(), nil); err != nil {
 		t.Fatalf("CheckSuggestions: %v", err)
 	}
 }
@@ -260,7 +260,7 @@ func TestCheckSuggestionsAcceptsASingleTaskWithoutDeploy(t *testing.T) {
 			{ClientID: "a", Title: "Research", Prompt: "answer by ntfy", Kind: kind,
 				Placement: &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "React research", Reason: "a question"}},
 		}}
-		if err := CheckSuggestions(req, checkGraph()); err != nil {
+		if err := CheckSuggestions(req, checkGraph(), nil); err != nil {
 			t.Fatalf("kind %q: CheckSuggestions: %v", kind, err)
 		}
 	}
@@ -438,7 +438,7 @@ func TestCheckSuggestionsRejectsBrokenRules(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := CheckSuggestions(tc.req, checkGraph())
+			err := CheckSuggestions(tc.req, checkGraph(), nil)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("error = %v, want it to contain %q", err, tc.want)
 			}
@@ -449,7 +449,7 @@ func TestCheckSuggestionsRejectsBrokenRules(t *testing.T) {
 func TestCheckSuggestionsAcceptsAnEdgeFromAQuestion(t *testing.T) {
 	req := model.SuggestionsRequest{Edges: []model.SuggestedEdge{
 		{FromKind: "question", FromID: 30, ToID: 12, Reason: "12 needs the answer"}}}
-	if err := CheckSuggestions(req, checkGraph()); err != nil {
+	if err := CheckSuggestions(req, checkGraph(), nil); err != nil {
 		t.Fatalf("CheckSuggestions: %v", err)
 	}
 }
@@ -464,7 +464,7 @@ func TestCheckSuggestionsAcceptsAnExecuteTaskWithItsPlanEdge(t *testing.T) {
 		},
 		Edges: []model.SuggestedEdge{{FromKind: "task", FromClientID: "plan-1", ToClientID: "exec-1", Reason: "plan first"}},
 	}
-	if err := CheckSuggestions(req, checkGraph()); err != nil {
+	if err := CheckSuggestions(req, checkGraph(), nil); err != nil {
 		t.Fatalf("CheckSuggestions: %v", err)
 	}
 }
@@ -482,11 +482,11 @@ func TestCheckSuggestionsCountsAReplacedDeployTaskOnce(t *testing.T) {
 			{ClientID: "d", Kind: model.TaskKindDeploy,
 				Placement: &model.Placement{Mode: model.PlacementDependency, ProjectID: ptr(1), Reason: "replaces 11"}}},
 	}
-	if err := CheckSuggestions(req, g); err != nil {
+	if err := CheckSuggestions(req, g, nil); err != nil {
 		t.Fatalf("CheckSuggestions: %v", err)
 	}
 	req.ReplaceTaskID = nil
-	if err := CheckSuggestions(req, g); err == nil {
+	if err := CheckSuggestions(req, g, nil); err == nil {
 		t.Fatal("a second deploy task without replacing the first was accepted")
 	}
 }
@@ -501,7 +501,7 @@ func TestCheckSuggestionsIgnoresACancelledDeployTask(t *testing.T) {
 	req := model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
 		{ClientID: "d", Kind: model.TaskKindDeploy,
 			Placement: &model.Placement{Mode: model.PlacementDependency, ProjectID: ptr(1), Reason: "r"}}}}
-	if err := CheckSuggestions(req, g); err != nil {
+	if err := CheckSuggestions(req, g, nil); err != nil {
 		t.Fatalf("CheckSuggestions: %v", err)
 	}
 }
@@ -514,7 +514,7 @@ func TestCheckSuggestionsReportsEveryProblem(t *testing.T) {
 		},
 		Edges: []model.SuggestedEdge{{FromKind: "task", FromID: 12, ToID: 10}},
 	}
-	err := CheckSuggestions(req, checkGraph())
+	err := CheckSuggestions(req, checkGraph(), nil)
 	if err == nil {
 		t.Fatal("want errors")
 	}
@@ -531,7 +531,7 @@ func promptFor(repo string, g model.AppGraph, job model.OrchestrateJob, today st
 	if err != nil {
 		return "", err
 	}
-	return buildOrchestratorPrompt(g, job, doc, today)
+	return buildOrchestratorPrompt(g, job, doc, today, nil)
 }
 
 func TestBuildOrchestratorPromptForAnApprovedSpec(t *testing.T) {
@@ -549,7 +549,7 @@ func TestBuildOrchestratorPromptForAnApprovedSpec(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"## Job\nApp: claudio\nToday: 2026-12-21\nTrigger summary: spec approved",
+		"## Job\nApp: claudio\nToday: 2026-12-21\nOther apps: none listed, so move no draft in this pass\nTrigger summary: spec approved",
 		"This job attaches an approved spec (below): turn it into plans without asking for confirmation, then place the oldest draft task that has no project, if there is one.",
 		`"projects": []`,
 		"## Approved Spec (docs/spec.md)\n# Dark mode\nEvery screen gets a dark theme.",
@@ -843,7 +843,7 @@ func TestCheckSuggestionsToleratesFourWordProjectNames(t *testing.T) {
 		{ClientID: "a", Title: "A", Prompt: "a", Kind: model.TaskKindTask, Placement: placed},
 		{ClientID: "d", Title: "Deploy", Prompt: "ship", Kind: model.TaskKindDeploy, Placement: placed},
 	}}
-	if err := CheckSuggestions(req, checkGraph()); err != nil {
+	if err := CheckSuggestions(req, checkGraph(), nil); err != nil {
 		t.Fatalf("CheckSuggestions: %v", err)
 	}
 }
@@ -865,7 +865,7 @@ func TestCheckSuggestionsAcceptsAFollowUpProjectLinkedByOneTask(t *testing.T) {
 			{FromKind: "task", FromClientID: "exec-1", ToClientID: "deploy", Reason: "ships it"},
 		},
 	}
-	if err := CheckSuggestions(req, checkGraph()); err != nil {
+	if err := CheckSuggestions(req, checkGraph(), nil); err != nil {
 		t.Fatalf("CheckSuggestions: %v", err)
 	}
 }
@@ -880,7 +880,7 @@ func TestCheckSuggestionsRejectsANewProjectWithTwoLinks(t *testing.T) {
 	deploy := follow("deploy", 2)
 	deploy.Kind = model.TaskKindDeploy
 	req := model.SuggestionsRequest{NewTasks: []model.SuggestedTask{follow("a", 2), follow("b", 3), deploy}}
-	err := CheckSuggestions(req, graph)
+	err := CheckSuggestions(req, graph, nil)
 	if err == nil || !strings.Contains(err.Error(), `new project "Fixes" is linked to projects 2 and 3`) {
 		t.Fatalf("got %v", err)
 	}
@@ -891,11 +891,11 @@ func TestCheckSuggestionsRejectsANewProjectWithTwoLinks(t *testing.T) {
 func TestCheckSuggestionsLetsAHeldDraftThrough(t *testing.T) {
 	held := model.Task{ID: 7, App: "claudio", Status: model.TaskStatusOnHold, PrevStatus: model.TaskStatusDraft, OrchestratorNeeded: true}
 	graph := model.AppGraph{App: "claudio", Nodes: []model.GraphNode{{Kind: "task", ID: 7, Task: &held}}}
-	if err := CheckSuggestions(model.SuggestionsRequest{ReplaceTaskID: ptr(7)}, graph); err != nil {
+	if err := CheckSuggestions(model.SuggestionsRequest{ReplaceTaskID: ptr(7)}, graph, nil); err != nil {
 		t.Fatal(err)
 	}
 	held.PrevStatus = model.TaskStatusQueued
-	if err := CheckSuggestions(model.SuggestionsRequest{ReplaceTaskID: ptr(7)}, graph); err == nil {
+	if err := CheckSuggestions(model.SuggestionsRequest{ReplaceTaskID: ptr(7)}, graph, nil); err == nil {
 		t.Fatal("a held queued task is not a draft")
 	}
 }

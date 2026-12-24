@@ -422,6 +422,9 @@ func (s *Server) applySuggestions(w http.ResponseWriter, r *http.Request) {
 	for i := range res.Dependencies {
 		s.Hub.Publish(model.Event{Type: "dependency.created", Dependency: &res.Dependencies[i]})
 	}
+	for i := range res.RemovedDependencies { // by a move; publishingChanges announced its tasks
+		s.Hub.Publish(model.Event{Type: "dependency.deleted", Dependency: &res.RemovedDependencies[i]})
+	}
 	if req.JobID > 0 { // also when the pass was rejected: its job has failed
 		if job, err := s.Store.GetOrchestrateJob(req.JobID); err == nil {
 			s.Hub.Publish(model.Event{Type: "orchestrate.updated", OrchestrateJob: &job})

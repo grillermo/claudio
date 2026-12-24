@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"claudio/internal/apppicker"
 	"claudio/internal/model"
 )
 
@@ -57,6 +59,15 @@ Give every task in new_tasks a placement with a one-line reason:
 Never set project_id to a done project.
 A draft task with no project_id was added by the user and still needs a place. Set replace_task_id to the oldest such task (replace_task_id may only name a draft task, never one that is on_hold: the user has it open, and it waits for a later pass) and emit it again in new_tasks with its placement, split into several tasks if it is too big. Any others wait for the next pass. Never name the replaced task in an edge: it is cancelled, so use its replacements.
 
+## When a draft belongs to another app
+The user files drafts by voice and sometimes under the wrong app. Suspect it when a draft that has no project is clearly about another app's code: it names another app in the Job section's Other apps, or a screen, feature or file that this repository does not have and one of those apps plainly does. When it plainly fits this app, do not ask.
+1. Always call ask_question before you return a move, even when you are sure. Name the draft (its id and title, or its first words) and the app you suggest, with moving it there as the first option and keep it in this app as the other. Ask about every misfiled draft of the graph in one call, one question per draft.
+2. For each draft the user agrees to move, add {task_id, app, reason} to move_tasks, with app exactly as written in Other apps. When the user names a different app of that list, move it there. The server moves the draft, and that app's next pass places it. Do not also emit it in new_tasks, name it in replace_task_id or in an edge, or give it a title.
+3. For each draft the user keeps here, or answers in any other way, add its id to keep_app_task_ids and place it as usual when its turn comes.
+4. Never ask about or move a draft with app_confirmed: true: its app is settled. When an answered question in the graph already settles a draft's app, act on that answer instead of asking again.
+5. Move only a draft that has no project: never one that is on_hold, placed, started or finished. New App is not an app to move to.
+6. After the moves, place the oldest draft that stays, as usual. When none stays, return empty new_tasks and edges.
+
 ## Every project ends with one deploy task, unless it is very simple
 - Each new project gets exactly one task of kind "deploy", titled "Integrate, deploy and notify" and placed like the project's other tasks. Add an edge into it from every task of the project that no other task of the project waits on, so it runs last.
 - The one exception is a very simple project: a new project with exactly one task of kind task that ships no code. It answers a question, researches, investigates, writes docs or a spec, or only sends a notification; for example a research question answered by an ntfy notification, or a docs-only change. A task that only writes a spec is one of these: do not add plan or execute tasks for its spec, because once the user approves the spec's review the server queues a job that attaches it. The same goes for a task that only writes plans for the user to review: do not add tasks that implement them. Emit only that one task and no deploy task; its prompt says how to report the result (for example an ntfy notification) and to call complete_task. Anything that changes Go or iOS code, or anything that needs a deploy, still gets the deploy task, and a spec's project (plan and execute pairs) and a project that implements an approved plan always end with one. When in doubt, keep the deploy task.
@@ -89,6 +100,19 @@ const orchestratorJSONSchema = `{
       }
     },
     "replace_task_id": { "type": "integer" },
+    "move_tasks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["task_id", "app", "reason"],
+        "properties": {
+          "task_id": { "type": "integer" },
+          "app": { "type": "string" },
+          "reason": { "type": "string" }
+        }
+      }
+    },
+    "keep_app_task_ids": { "type": "array", "items": { "type": "integer" } },
     "new_tasks": {
       "type": "array",
       "items": {
@@ -169,6 +193,8 @@ type Orchestrator struct {
 	Now       func() time.Time // the date the orchestrator puts in plan paths; time.Now when nil
 	// Review reads the review of an approved document, for its text. The Runner sets it.
 	Review func(ctx context.Context, id int64) (model.Review, error)
+	// Apps lists the apps a misfiled draft can move to. The Runner sets it.
+	Apps func() ([]string, error)
 }
 
 func (o *Orchestrator) Run(ctx context.Context, repoDir string, graph model.AppGraph, job model.OrchestrateJob) (model.SuggestionsRequest, error) {
@@ -187,7 +213,14 @@ func (o *Orchestrator) Run(ctx context.Context, repoDir string, graph model.AppG
 	if err != nil {
 		return model.SuggestionsRequest{}, err
 	}
-	prompt, err := buildOrchestratorPrompt(graph, job, doc, now().Format("2006-01-02"))
+	var apps []string
+	if o.Apps != nil {
+		if apps, err = o.Apps(); err != nil { // the pass can do everything but move a draft
+			log.Printf("orchestrate %s: list the apps: %v", job.App, err)
+			apps = nil
+		}
+	}
+	prompt, err := buildOrchestratorPrompt(graph, job, doc, now().Format("2006-01-02"), apps)
 	if err != nil {
 		return model.SuggestionsRequest{}, err
 	}
@@ -204,8 +237,15 @@ func (o *Orchestrator) Run(ctx context.Context, repoDir string, graph model.AppG
 	if err != nil {
 		return model.SuggestionsRequest{}, err
 	}
-	if err := CheckSuggestions(req, graph); err != nil {
+	if err := CheckSuggestions(req, graph, apps); err != nil {
 		return model.SuggestionsRequest{}, fmt.Errorf("orchestrator output breaks the rules: %w", err)
+	}
+	for i, m := range req.MoveTasks {
+		for _, n := range graph.Nodes {
+			if n.Task != nil && n.Task.ID == m.TaskID {
+				req.MoveTasks[i].Revision = n.Task.Revision
+			}
+		}
 	}
 	switch documentKind(job) {
 	case model.DocumentKindPlan:
@@ -342,13 +382,19 @@ func checkPlanPass(req model.SuggestionsRequest, job model.OrchestrateJob) error
 	return nil
 }
 
-func buildOrchestratorPrompt(graph model.AppGraph, job model.OrchestrateJob, doc, today string) (string, error) {
+func buildOrchestratorPrompt(graph model.AppGraph, job model.OrchestrateJob, doc, today string, apps []string) (string, error) {
 	var b strings.Builder
 	b.WriteString(orchestratorSystemPrompt)
 	b.WriteString("\n\n## Job\nApp: ")
 	b.WriteString(job.App)
 	b.WriteString("\nToday: ")
 	b.WriteString(today)
+	b.WriteString("\nOther apps: ")
+	if others := slices.DeleteFunc(slices.Clone(apps), func(a string) bool { return a == job.App || apppicker.IsNewApp(a) }); len(others) > 0 {
+		b.WriteString(strings.Join(others, ", "))
+	} else {
+		b.WriteString("none listed, so move no draft in this pass")
+	}
 	if job.Summary != "" {
 		b.WriteString("\nTrigger summary: ")
 		b.WriteString(job.Summary)
@@ -392,6 +438,8 @@ type orchestratorPayload struct {
 	NewTasks      []model.SuggestedTask   `json:"new_tasks"`
 	Edges         []model.SuggestedEdge   `json:"edges"`
 	Titles        map[string]string       `json:"titles,omitempty"`
+	MoveTasks     []model.SuggestedMove   `json:"move_tasks,omitempty"`
+	KeepApp       []int64                 `json:"keep_app_task_ids,omitempty"`
 }
 
 type claudeEnvelope struct {
@@ -429,6 +477,9 @@ func ParseOrchestratorOutput(stdout string, jobID int64) (model.SuggestionsReque
 		ReplaceTaskID: p.ReplaceTaskID,
 		NewTasks:      p.NewTasks,
 		Edges:         p.Edges,
+
+		MoveTasks:      p.MoveTasks,
+		KeepAppTaskIDs: p.KeepApp,
 	}
 	if len(p.Titles) > 0 {
 		req.Titles = make(map[int64]string, len(p.Titles))
@@ -451,8 +502,9 @@ func isVerySimpleProject(work []model.SuggestedTask) bool {
 // CheckSuggestions rejects orchestrator output that breaks the prompt's hard rules, so a bad pass
 // fails where the user can see it instead of wiring a broken graph. It checks what the runner
 // can see: the output itself and the app graph the pass was given. It returns every problem at once.
+// apps are the apps a draft may move to; without them every move is rejected.
 // A rule added here must also be stated in orchestratorSystemPrompt, or the model walks into it.
-func CheckSuggestions(req model.SuggestionsRequest, graph model.AppGraph) error {
+func CheckSuggestions(req model.SuggestionsRequest, graph model.AppGraph, apps []string) error {
 	var errs []error
 	fail := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
 
@@ -488,6 +540,8 @@ func CheckSuggestions(req model.SuggestionsRequest, graph model.AppGraph) error 
 			fail("replace_task_id %d is %s: only a draft task can be replaced", *id, rt.Status)
 		}
 	}
+
+	errs = append(errs, checkMoves(req, graph.App, tasks, apps)...)
 
 	byClientID := map[string]model.SuggestedTask{}
 	for _, t := range req.NewTasks {
@@ -563,6 +617,29 @@ func CheckSuggestions(req model.SuggestionsRequest, graph model.AppGraph) error 
 		errs = append(errs, checkEdge(e, byClientID, tasks, questions, req.ReplaceTaskID)...)
 	}
 	return errors.Join(errs...)
+}
+
+// checkMoves checks the drafts the pass moves to another app and the ones it keeps. The rules that
+// need only the output and the app names are model.SuggestionsRequest.CheckMoves, which the server
+// repeats.
+func checkMoves(req model.SuggestionsRequest, app string, tasks map[int64]model.Task, apps []string) []error {
+	errs := req.CheckMoves(app, apps)
+	for _, m := range req.MoveTasks {
+		switch t, ok := tasks[m.TaskID]; {
+		case !ok:
+			errs = append(errs, fmt.Errorf("move_tasks: task %d is not a task in this app's graph", m.TaskID))
+		case !t.Unplaced(): // a held one passes: the server leaves it alone without failing the pass
+			errs = append(errs, fmt.Errorf("move_tasks: task %d is not an unplaced draft", m.TaskID))
+		case t.AppConfirmed:
+			errs = append(errs, fmt.Errorf("move_tasks: task %d stays in %s: its app is settled", m.TaskID, app))
+		}
+	}
+	for _, id := range req.KeepAppTaskIDs {
+		if _, ok := tasks[id]; !ok {
+			errs = append(errs, fmt.Errorf("keep_app_task_ids %d is not a task in this app's graph", id))
+		}
+	}
+	return errs
 }
 
 // checkEdge checks one edge: each end names exactly one thing, a new task by client id or an

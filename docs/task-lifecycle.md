@@ -105,6 +105,7 @@ draft is not retitled or replaced either. When the draft to replace was held or 
 
 - A job with a document (an approved spec, plan or other document) applies nothing and goes back to `queued`, to
   run again.
+  Its moves to another app (below) are kept.
 - Any other job drops the replacement tasks and applies the rest; a later pass places the draft.
 
 The same happens, in the old app, when the draft was moved to another app meanwhile. In both cases
@@ -136,6 +137,26 @@ placed yet" in the apps): `orchestrator_needed`, no `project_id`, and `draft`, o
   answer, since an older server ignores the field and answers 200.
 - It publishes `task.updated` for the task and for each task that waited for it, and
   `dependency.deleted` for each edge removed.
+
+#### Moves by the orchestrator
+
+A pass that finds a misfiled unplaced draft asks the user (`ask_question`) and returns the answer in
+its result; there is no tool for it:
+
+```json
+{"move_tasks": [{"task_id": 40, "app": "mema", "reason": "..."}], "keep_app_task_ids": [41]}
+```
+
+- The server applies a move as the `PATCH` above does (`store.applyMoves`): the draft stays unplaced,
+  the new app's pass is queued, and the old app's other unplaced drafts wait for their own pass.
+- Either answer, and a move by the user, sets the task's `app_confirmed`. No pass asks about such a
+  draft or moves it again; the user still can.
+- The runner sends the `revision` the pass read. A draft that was held, edited, moved, started or
+  deleted since is left alone, and the rest of the pass is applied.
+- The pass fails (422, checked in the runner first) when a move names an app that is not a folder of
+  the apps directory, the same app or New App, a task that is not an unplaced draft or has
+  `app_confirmed`, or a task the result also keeps, replaces or names in an edge.
+- The answer lists `moved_tasks` and `removed_dependencies`, published like those of a `PATCH`.
 
 `POST /api/tasks/{id}/app` is something else: the runner's, for a New App task whose folder it has
 just created.
