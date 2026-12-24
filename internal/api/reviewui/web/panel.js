@@ -25,6 +25,7 @@
   RV.renderHeader = function () {
     const r = RV.state.review;
     const p = pill(r);
+    const summaryOpen = !!$('#head details[open]'); // a redraw (web/main.js polls) keeps it open
     document.title = r.title;
     const links = [];
     if (r.previous_review_id) links.push(el('a', { href: '/r/' + r.previous_review_id + RV.search(), text: '← v' + (r.version - 1) }));
@@ -45,7 +46,7 @@
       el('h1', { text: r.title }),
       el('div', { class: 'meta' }, [r.app + (r.machine ? ' · ' + r.machine : ''), r.path].filter(Boolean).join(' · '),
         r.path ? RV.copyButton(() => r.path, { what: 'path', cls: 'copy-link' }) : null, links),
-      r.summary ? el('details', { class: 'summary' }, el('summary', { text: 'What to review' }), el('p', { text: r.summary }), copyOf(r.summary, 'what to review')) : null,
+      r.summary ? el('details', { class: 'summary', open: summaryOpen }, el('summary', { text: 'What to review' }), el('p', { text: r.summary }), copyOf(r.summary, 'what to review')) : null,
     );
   };
 
