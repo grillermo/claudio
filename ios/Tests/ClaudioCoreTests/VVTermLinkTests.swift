@@ -57,4 +57,10 @@ struct VVTermLinkTests {
         let queued = ClaudioTask(id: 10, app: "claudio", prompt: "p", status: "queued")
         #expect(VVTermLink.url(for: queued) == nil)
     }
+
+    @Test
+    func attachCommandQuotesTheSession() {
+        #expect(VVTermLink.attachCommand(session: "claudio-task-241") == "tmux attach -t 'claudio-task-241'")
+        #expect(VVTermLink.attachCommand(session: "it's") == #"tmux attach -t 'it'\''s'"#)
+    }
 }

@@ -571,11 +571,7 @@ struct VoiceTaskSheet: View {
     }
 
     private func clipboardText() -> String? {
-        #if os(iOS)
-        UIPasteboard.general.string
-        #else
-        NSPasteboard.general.string(forType: .string)
-        #endif
+        Pasteboard.string()
     }
 
     /// Sends the field's text after recording stopped. The phase moves on at once, so a second

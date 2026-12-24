@@ -1,14 +1,9 @@
 import SwiftUI
 import ClaudioCore
-#if os(iOS)
-import UIKit
-#endif
 
 /// Copies a task's tmux session name to the clipboard.
-func copySessionName(_ session: String) {
-    #if os(iOS)
-    UIPasteboard.general.string = session
-    #endif
+@MainActor func copySessionName(_ session: String) {
+    Pasteboard.copy(session)
 }
 
 /// An unfinished task's tmux session name, as small secondary monospaced text, so the

@@ -1,4 +1,5 @@
 import AVFoundation
+import ClaudioCore
 import Foundation
 import Observation
 
@@ -8,7 +9,12 @@ enum VoiceError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .microphoneDenied: "Claudio can't use the microphone. Allow it in iOS Settings → Claudio."
+        case .microphoneDenied:
+            #if os(macOS)
+            MicrophoneAccess.deniedMessage(onMac: true)
+            #else
+            MicrophoneAccess.deniedMessage(onMac: false)
+            #endif
         case .captureFailed: "The microphone could not start recording."
         }
     }
@@ -45,6 +51,8 @@ final class VoiceRecorder {
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
         try session.setActive(true)
+        #elseif os(macOS)
+        guard await MacMicrophonePermission.request() else { throw VoiceError.microphoneDenied }
         #endif
         let engine = AVAudioEngine()
         let input = engine.inputNode

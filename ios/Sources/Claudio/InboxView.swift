@@ -231,9 +231,7 @@ struct InboxRootView: View {
                     )
                 case .question(let q): QuestionDetailView(question: q)
                 case .review(let id):
-                    #if canImport(UIKit)
                     ReviewScreen(reviewID: id) { onReviewClosed(id) }
-                    #endif
                 }
             }
     }
@@ -444,9 +442,7 @@ struct CompletedTasksView: View {
                 )
             case .question(let q): QuestionDetailView(question: q)
             case .review(let id):
-                #if canImport(UIKit)
                 ReviewScreen(reviewID: id) { onReviewClosed(id) }
-                #endif
             }
         }
     }
