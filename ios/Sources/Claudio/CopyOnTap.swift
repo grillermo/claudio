@@ -12,6 +12,57 @@ extension View {
     func copyOnTap(_ text: String?, linkAware: Bool = false) -> some View {
         modifier(CopyOnTapModifier(text: text, linkAware: linkAware))
     }
+
+    /// The feedback of every copy: a haptic and a short "Copied" badge each time `copies` grows.
+    func copiedBadge(copies: Int) -> some View {
+        modifier(CopiedBadgeModifier(copies: copies))
+    }
+}
+
+/// How long "Copied" stays after a copy.
+let copiedBadgeDuration: Duration = .seconds(1.5)
+
+private struct InnerTapHandledKey: EnvironmentKey {
+    static let defaultValue: @MainActor @Sendable () -> Void = {}
+}
+
+extension EnvironmentValues {
+    /// A control inside link-aware `.copyOnTap` text calls this when tapped, so that the same
+    /// tap does not also copy the whole text over what the control copied.
+    var innerTapHandled: @MainActor @Sendable () -> Void {
+        get { self[InnerTapHandledKey.self] }
+        set { self[InnerTapHandledKey.self] = newValue }
+    }
+}
+
+private struct CopiedBadgeModifier: ViewModifier {
+    var copies: Int
+    @State private var showsBadge = false
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .topTrailing) {
+                if showsBadge {
+                    Label("Copied", systemImage: "checkmark")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Color.primary)
+                        .fixedSize()
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(.thinMaterial, in: Capsule())
+                        .transition(.opacity)
+                        .allowsHitTesting(false)
+                }
+            }
+            .sensoryFeedback(.success, trigger: copies)
+            .task(id: copies) {
+                guard copies > 0 else { return }
+                withAnimation(.easeOut(duration: 0.15)) { showsBadge = true }
+                try? await Task.sleep(for: copiedBadgeDuration)
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeIn(duration: 0.25)) { showsBadge = false }
+            }
+    }
 }
 
 private struct CopyOnTapModifier: ViewModifier {
@@ -19,34 +70,16 @@ private struct CopyOnTapModifier: ViewModifier {
     var linkAware = false
 
     @Environment(\.openURL) private var openURL
-    /// When a link inside this view was last opened (linkAware only).
+    /// When a link or a button inside this view last took a tap (linkAware only).
     @State private var lastLinkOpenedAt: Date?
 
-    /// Counts copies, to fire the haptic and restart the badge timer on each tap.
+    /// Counts copies, for the badge.
     @State private var copies = 0
-    @State private var showsBadge = false
 
     func body(content: Content) -> some View {
         if let text {
             tappable(content, copying: text)
-                .overlay(alignment: .topTrailing) {
-                    if showsBadge {
-                        Label("Copied", systemImage: "checkmark")
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(.thinMaterial, in: Capsule())
-                            .transition(.opacity)
-                            .allowsHitTesting(false)
-                    }
-                }
-                .sensoryFeedback(.success, trigger: copies)
-                .task(id: copies) {
-                    guard copies > 0 else { return }
-                    try? await Task.sleep(for: .seconds(1.5))
-                    guard !Task.isCancelled else { return }
-                    withAnimation(.easeIn(duration: 0.25)) { showsBadge = false }
-                }
+                .copiedBadge(copies: copies)
                 .accessibilityAddTraits(.isButton)
                 .accessibilityHint("Copies to the clipboard")
         } else {
@@ -63,6 +96,7 @@ private struct CopyOnTapModifier: ViewModifier {
                     openURL(url)
                     return .handled
                 })
+                .environment(\.innerTapHandled, { lastLinkOpenedAt = .now })
                 .contentShape(Rectangle())
                 // Simultaneous, so the Text's link tap is not swallowed by this one.
                 .simultaneousGesture(TapGesture().onEnded {
@@ -83,6 +117,5 @@ private struct CopyOnTapModifier: ViewModifier {
     private func copy(_ text: String) {
         Pasteboard.copy(text)
         copies += 1
-        withAnimation(.easeOut(duration: 0.15)) { showsBadge = true }
     }
 }

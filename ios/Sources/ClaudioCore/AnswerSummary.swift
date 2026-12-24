@@ -10,4 +10,12 @@ public enum AnswerSummary {
         parts.append("via \(a.source)")
         return parts.joined(separator: " · ")
     }
+
+    /// The answer itself, to copy: the choices, the free text and the note, a line each,
+    /// without the labels of `text(_:)`. Empty when there is none.
+    public static func copyText(_ a: Answer) -> String {
+        [(a.selected ?? []).joined(separator: ", "), a.text ?? "", a.note ?? ""]
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
+    }
 }

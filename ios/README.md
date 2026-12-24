@@ -35,6 +35,9 @@ token, number, model name, filter box, the New Task voice field) goes in
 `dictation-allowlist.txt` with the reason instead. `scripts/check-dictation`, run by
 `.claudio/check`, fails on any field that is in neither. See `docs/dictation-audit.md`.
 
+Text written by an agent must be copyable: show it with `CopyableMarkdownView`, or put `CopyChips`
+under it. Never put a copy button inside another button. See `docs/copy-audit.md`.
+
 ## Markdown text
 
 - `SelectableMarkdownView`: a question's context. One text view (UITextView / NSTextView), so a

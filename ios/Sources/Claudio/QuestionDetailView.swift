@@ -27,18 +27,25 @@ struct QuestionDetailView: View {
     var body: some View {
         Form {
             Section {
-                Text(current.question).font(.headline)
+                CopyableMarkdownView(source: current.question, prominent: true)
                 Text(current.label).font(.caption).foregroundStyle(.secondary)
+                    .copyOnTap(CopyOnTap.text(for: current.label))
                 if current.stale {
                     Label("The asking session stopped sending heartbeats. You can still answer; it gets the answer if resumed.", systemImage: "exclamationmark.triangle")
                         .font(.caption).foregroundStyle(.orange)
                 }
             }
             if !current.summary.isEmpty {
-                Section("Context") { SelectableMarkdownView(source: current.summary) }
+                Section("Context") { CopyableMarkdownView(source: current.summary) }
             }
             if let a = current.answer {
-                Section("Answer") { Text(AnswerSummary.text(a)) }
+                Section("Answer") {
+                    let answer = AnswerSummary.copyText(a)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(AnswerSummary.text(a)).textSelection(.enabled)
+                        CopyChips(source: answer, includesCode: true, all: answer)
+                    }
+                }
                 if QuestionDeletion.canDelete(current) {
                     Section {
                         Button(role: .destructive) {
@@ -53,27 +60,7 @@ struct QuestionDetailView: View {
                 if !current.options.isEmpty {
                     Section(current.multiSelect ? "Choose any" : "Choose one") {
                         ForEach(current.options, id: \.label) { option in
-                            Button {
-                                tap(option)
-                            } label: {
-                                HStack {
-                                    VStack(alignment: .leading) {
-                                        Text(option.label)
-                                        if let d = option.description {
-                                            Text(d).font(.caption).foregroundStyle(.secondary)
-                                        }
-                                    }
-                                    Spacer()
-                                    if sending, !current.multiSelect, draft.selected.contains(option.label) {
-                                        ProgressView().controlSize(.small)
-                                    } else if draft.selected.contains(option.label) {
-                                        Image(systemName: "checkmark").foregroundStyle(.tint)
-                                    }
-                                }
-                            }
-                            .foregroundStyle(.primary)
-                            // A single-choice tap sends, so it waits for the mic's last words.
-                            .disabled(sending || (!current.multiSelect && dictating))
+                            optionRow(option)
                         }
                     }
                     Section("Note (optional)") {
@@ -137,6 +124,44 @@ struct QuestionDetailView: View {
             Button("OK") {
                 if dismissOnAlert { dismiss() }
             }
+        }
+    }
+
+    /// An option's button, with its copy buttons beside and below it, never inside: a tap on a
+    /// single-choice option sends the answer. Every button here needs an explicit style, since
+    /// a list row with an automatic one gives it all the row's taps.
+    private func optionRow(_ option: Option) -> some View {
+        let text = CopyableText.text(for: option)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 4) {
+                Button {
+                    tap(option)
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(MarkdownTextView.inline(option.label))
+                                .allowsHitTesting(false)
+                            if let d = option.description, !d.isEmpty {
+                                MarkdownTextView(source: d, font: .caption, isStatic: true)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                        if sending, !current.multiSelect, draft.selected.contains(option.label) {
+                            ProgressView().controlSize(.small)
+                        } else if draft.selected.contains(option.label) {
+                            Image(systemName: "checkmark").foregroundStyle(.tint)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                // A single-choice tap sends, so it waits for the mic's last words.
+                .disabled(sending || (!current.multiSelect && dictating))
+                CopyButton(text: text, name: "option \(option.label)")
+            }
+            CopyChips(source: text, includesCode: true)
         }
     }
 
