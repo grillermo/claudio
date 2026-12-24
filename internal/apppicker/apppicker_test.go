@@ -60,7 +60,7 @@ func TestPickSendsFoldersAndReturnsConfidentChoice(t *testing.T) {
 	if err != nil || got.App != "yosubee" || got.Confidence == nil || *got.Confidence != 0.9 || got.Reason != "" {
 		t.Fatalf("Pick() = %+v, %v", got, err)
 	}
-	if seen.State != "fix the yosubee login" || len(seen.Questions["app"].Criteria) != 2 || seen.Questions["app"].Type != "choice" {
+	if seen.State != "fix the yosubee login" || len(seen.Questions["app"].Criteria) != 3 || seen.Questions["app"].Criteria[NewAppName] != NewAppDescription || seen.Questions["app"].Type != "choice" {
 		t.Fatalf("request = %+v", seen)
 	}
 }

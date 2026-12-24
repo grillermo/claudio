@@ -49,7 +49,7 @@ type Server struct {
 	// OrchestrateLease is how long a claimed orchestrate job stays claimed. 0 means DefaultOrchestrateLease.
 	OrchestrateLease time.Duration
 	// Picker names the app a spoken task is about (POST /api/pick-app) and lists the app
-	// folders (GET /api/app-folders). nil means no picker: no pick, and no folders.
+	// folders (GET /api/app-folders). nil means no picker: no pick, and only the New App entry.
 	Picker *apppicker.Picker
 }
 
@@ -93,6 +93,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/tasks/{id}/merged", s.markMerged)
 	mux.HandleFunc("POST /api/tasks/{id}/hold", s.holdTask)
 	mux.HandleFunc("POST /api/tasks/{id}/release", s.releaseTask)
+	mux.HandleFunc("POST /api/tasks/{id}/app", s.renameTaskApp)
 	mux.HandleFunc("GET /api/runner/next", s.runnerNext)
 	mux.HandleFunc("GET /api/orchestrate/jobs", s.listOrchestrateJobs)
 	mux.HandleFunc("POST /api/orchestrate/jobs/{id}/retry", s.retryOrchestrateJob)

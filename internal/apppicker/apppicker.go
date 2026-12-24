@@ -3,6 +3,7 @@
 // server's POST /pick-app and GET /apps?all=true, moved into claudio-server so the phone needs
 // no second login: a jev classifier ("choice" question over the folder names) answers, and an
 // answer below MinConfidence, or any failure, is no pick, with the reason in Result.Reason.
+// Besides the folders it offers the hard-coded New App entry (newapp.go).
 package apppicker
 
 import (
@@ -56,11 +57,13 @@ type Picker struct {
 	Client        *http.Client
 }
 
-// Result is POST /api/pick-app's answer. App is empty when there is no pick.
+// Result is POST /api/pick-app's answer. App is empty when there is no pick. When App is
+// NewAppName, Name is the kebab-case folder name the text gives the new app, if it gives one.
 type Result struct {
 	App        string   `json:"app,omitempty"`
 	Confidence *float64 `json:"confidence,omitempty"`
 	Reason     string   `json:"reason,omitempty"`
+	Name       string   `json:"name,omitempty"`
 }
 
 // FromEnv builds a Picker from CLAUDIO_APPS_DIR (default ~/c), JEV_API_KEY, JEV_URL and
@@ -99,12 +102,25 @@ func (p *Picker) Folders() ([]string, error) {
 	return out, nil
 }
 
+// Choices is the app list GET /api/app-folders returns: the folders under Root, then the
+// hard-coded NewAppName entry, which is there even when Root can't be read (err is then
+// the read error).
+func (p *Picker) Choices() ([]string, error) {
+	folders, err := p.Folders()
+	return append(folders, NewAppName), err
+}
+
 // Pick names the app text is about. Only bad text is an error; every other failure is a
 // Result with no App and a Reason, so the caller never blocks on the picker.
 func (p *Picker) Pick(ctx context.Context, text string) (Result, error) {
 	text = strings.TrimSpace(text)
 	if text == "" || utf8.RuneCountInString(text) > MaxTextRunes {
 		return Result{}, ErrBadText
+	}
+	// A request for a brand new app needs no classifier: it is never an existing folder.
+	if MentionsNewApp(text) {
+		conf := 1.0
+		return Result{App: NewAppName, Confidence: &conf, Name: ExtractNewAppName(text)}, nil
 	}
 	if p.APIKey == "" {
 		return Result{Reason: ReasonNotSetUp}, nil
@@ -125,7 +141,7 @@ func (p *Picker) Pick(ctx context.Context, text string) (Result, error) {
 		}
 		return Result{Reason: ReasonFailed}, nil
 	}
-	if !slices.Contains(folders, ans.Choice) {
+	if ans.Choice != NewAppName && !slices.Contains(folders, ans.Choice) {
 		log.Printf("pick-app: classifier chose %q, not a folder", ans.Choice)
 		return Result{Reason: ReasonNotFolder}, nil
 	}
@@ -138,7 +154,11 @@ func (p *Picker) Pick(ctx context.Context, text string) (Result, error) {
 		log.Printf("pick-app: %q below threshold (%.2f < %.2f)", ans.Choice, conf, minConf)
 		return Result{Confidence: &conf, Reason: ReasonNoMatch}, nil
 	}
-	return Result{App: ans.Choice, Confidence: &conf}, nil
+	res := Result{App: ans.Choice, Confidence: &conf}
+	if res.App == NewAppName {
+		res.Name = ExtractNewAppName(text)
+	}
+	return res, nil
 }
 
 type jevQuestion struct {
@@ -163,10 +183,11 @@ type jevResponse struct {
 }
 
 func (p *Picker) classify(ctx context.Context, text string, folders []string) (jevAnswer, error) {
-	criteria := make(map[string]string, len(folders))
+	criteria := make(map[string]string, len(folders)+1)
 	for _, f := range folders {
 		criteria[f] = f
 	}
+	criteria[NewAppName] = NewAppDescription
 	body, err := json.Marshal(jevRequest{
 		Model: jevModel,
 		State: text,

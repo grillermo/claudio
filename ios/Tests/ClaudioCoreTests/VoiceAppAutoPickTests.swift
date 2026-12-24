@@ -104,6 +104,15 @@ import ClaudioCore
     #expect(VoiceAppAutoPick.initialApp(remembered: "   \n", folders: folders, followUpApp: nil) == nil)
 }
 
+@Test func initialAppNeverDefaultsToNewApp() {
+    let folders = ["claudio", "yosubee", VoiceAppAutoPick.newAppName]
+    #expect(VoiceAppAutoPick.newAppName == "New App")
+    #expect(VoiceAppAutoPick.initialApp(remembered: "New App", folders: folders, followUpApp: nil) == nil)
+    // The dropdown still lists it.
+    #expect(VoiceAppAutoPick.menuApps(folders: folders, selected: nil).contains("New App"))
+    #expect(VoiceAppAutoPick.filteredApps(folders, query: "new") == ["New App"])
+}
+
 @Test func initialAppGivesFollowUpPrecedenceOverRememberedAndFolders() {
     let folders = ["claudio", "yosubee"]
     #expect(VoiceAppAutoPick.initialApp(remembered: "claudio", folders: folders, followUpApp: "yosubee") == "yosubee")

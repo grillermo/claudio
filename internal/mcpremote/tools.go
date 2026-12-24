@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"claudio/internal/apppicker"
 	"claudio/internal/model"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -198,7 +199,7 @@ type SearchTasksInput struct {
 
 // AddTaskInput is the add_task argument.
 type AddTaskInput struct {
-	App     string `json:"app" jsonschema:"the app the task belongs to: its folder name (list_apps shows them)"`
+	App     string `json:"app" jsonschema:"the app the task belongs to: its folder name (list_apps shows them), or \"New App\" to create a new app folder and private GitHub repo (name it in the prompt: \"App name: <kebab-case>\")"`
 	Prompt  string `json:"prompt" jsonschema:"what to do, self-contained: an unattended session reads it with no other context"`
 	Title   string `json:"title,omitempty" jsonschema:"short title; derived from the prompt when omitted"`
 	Project string `json:"project,omitempty" jsonschema:"put it in this project of the app: its id or its title; omit to let the orchestrator place it"`
@@ -482,6 +483,9 @@ func searchTasks(ctx context.Context, c *Client, in SearchTasksInput) (TasksOutp
 // resolveApp returns the app's canonical name among the apps with tasks and the app folders.
 // With neither list available it takes the name as given.
 func resolveApp(ctx context.Context, c *Client, app string) (string, error) {
+	if apppicker.IsNewApp(app) {
+		return apppicker.NewAppName, nil // the runner creates its folder and repo at launch
+	}
 	apps, err := c.ListApps(ctx)
 	if err != nil {
 		return "", err
