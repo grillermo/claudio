@@ -14,7 +14,7 @@ A fake spec, [examples/sample-spec-for-review.md](examples/sample-spec-for-revie
 published for review on 2026-12-22 so you can try every feature:
 
 - **Review id:** 2 (version 1), linked to task #261
-- **URL:** http://192.168.1.1:4610/r/2 (LAN, or over WARP/Tailscale)
+- **URL:** http://192.168.1.3:4610/r/2 (LAN, or over Tailscale)
 
 Open it from the push notification ("Review: Sample spec: try the review features") or from
 **Inbox → Next → Reviews**. Then:
@@ -72,7 +72,7 @@ claudio review <file> [--title T] [--summary S] [--review-id N] [--change-summar
 - `--summary` is required unless `--review-id` is given.
 - `--task-id` defaults to `CLAUDIO_TASK_ID` when that is set.
 - It prints `review #N vV (status)` and the URL, or the review as one JSON line with `--json`.
-- The server is `CLAUDIO_URL`, default `http://192.168.1.1:4610`. `CLAUDIO_MACHINE` (else the
+- The server is `CLAUDIO_URL`, default `http://192.168.1.3:4610` (the PC). `CLAUDIO_MACHINE` (else the
   host name) is recorded as the machine.
 
 Publishing the same file again unchanged returns the same review, not a new version. Publishing

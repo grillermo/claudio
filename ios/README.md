@@ -71,7 +71,9 @@ Required gitignored config on the Mac running `./deploy`:
 
 Set `CLAUDIO_UNSIGNED=1` to build an unsigned `Payload/` zip without signing.
 
-The server URL is set on the app's Settings tab (default `http://192.168.1.1:4610`).
+The server URL is set on the app's Settings tab (default `http://192.168.1.3:4610`, the PC).
+The first launch of a build with that default replaces a saved Mac Mini address once and leaves
+any other address alone (`ServerAddress` in ClaudioCore).
 
 ## macOS app (`ClaudioMac`)
 

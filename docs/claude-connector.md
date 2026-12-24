@@ -11,7 +11,7 @@ and approve drafts. The same content, styled for a phone, is in
 
 ## What you need
 
-- `claudio-mcp` running next to `claudio-server`. `./serve` starts it in the `claudio` tmux
+- `claudio-mcp` running next to `claudio-server`, on the PC. `./serve` starts it in the `claudio` tmux
   session (pane `mcp`, `127.0.0.1:4620`), but only when `CLAUDIO_MCP_TOKEN` is set in the
   server checkout's `.env`.
 - A tunnel route from an HTTPS hostname (port 443) to `localhost:4620`. Never route it to
@@ -72,7 +72,7 @@ the server answers `401`. It serves only `/mcp`; any other path gets `404`.
   characters`: set a longer token in `.env`. If the token is not set at all, `./serve` prints
   `CLAUDIO_MCP_TOKEN unset: not starting claudio-mcp`.
 - **Tools answer `claudio-server unreachable`.** `claudio-mcp` runs but cannot reach the API at
-  `CLAUDIO_URL`. Check `claudio-server` on the LAN: `GET /health` on port 4610 answers
+  `CLAUDIO_URL`. Check `claudio-server`: `GET http://192.168.1.3:4610/health` answers
   `{"ok":true}`.
 - **Health check.** `claudio-mcp` has no health route. Without the token, a `401` means the
   tunnel and the server are up:

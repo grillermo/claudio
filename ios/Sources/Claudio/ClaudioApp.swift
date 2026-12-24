@@ -2,10 +2,9 @@ import SwiftUI
 import ClaudioCore
 
 public struct ClaudioRootView: View {
-    private static let defaultServerURLString = "http://192.168.1.1:4610"
-    private static let defaultServerURL = URL(string: defaultServerURLString)!
+    private static let defaultServerURL = URL(string: ServerAddress.defaultURLString)!
 
-    @AppStorage("serverURL") private var serverURL = defaultServerURLString
+    @AppStorage(ServerAddress.settingKey) private var serverURL = ServerAddress.defaultURLString
     @State private var store: InboxStore
 
     public init() {
@@ -20,9 +19,11 @@ public struct ClaudioRootView: View {
     }
     #endif
 
-    /// A store for the saved server URL, or the default one.
+    /// A store for the saved server URL, or the default one. Every launch comes through here
+    /// before anything reads the URL, so this is where a saved Mac Mini address is replaced.
     static func makeStore() -> InboxStore {
-        let saved = UserDefaults.standard.string(forKey: "serverURL") ?? defaultServerURLString
+        ServerAddress.migrate(.standard)
+        let saved = UserDefaults.standard.string(forKey: ServerAddress.settingKey) ?? ServerAddress.defaultURLString
         return InboxStore(serverURL: validatedURL(saved) ?? defaultServerURL)
     }
 
