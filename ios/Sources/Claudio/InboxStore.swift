@@ -61,11 +61,13 @@ final class InboxStore {
             forgetTasks()
         }
     }
-    /// Task ids mean something else on another server, so no screen may show the old one's tasks
-    /// while the new one's are on their way. Fetches still in flight are dropped, also after
+    /// Task and question ids mean something else on another server, so no screen may show the old
+    /// one's while the new one's are on their way. Fetches still in flight are dropped, also after
     /// switching back.
     private func forgetTasks() {
         tasks = []
+        open = []
+        answered = []
         graphs = [:]
         loadedTasks = [:]
         deletedQuestions = []
@@ -478,6 +480,8 @@ final class InboxStore {
             questionsLoaded = true
             open = openList
             answered = answeredList
+            // Listed, so not deleted after all (one 404 is not proof).
+            deletedQuestions.subtract((openList + answeredList).map(\.id))
         }
         var showReviews = false
         if let reviewList {
@@ -1074,6 +1078,7 @@ final class InboxStore {
     }
 
     private func show(_ q: Question) {
+        deletedQuestions.remove(q.id)
         open.removeAll { $0.id == q.id }
         answered.removeAll { $0.id == q.id }
         if q.isOpen {

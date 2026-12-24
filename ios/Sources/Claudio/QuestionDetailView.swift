@@ -268,7 +268,8 @@ private struct QuestionScreen: View {
         do {
             switch try await store.send(sent, for: current) {
             case .saved:
-                box[question.id] = nil
+                // Only what was sent: another screen of this question may have kept newer text.
+                box.update(from: sent, to: nil, for: question.id)
                 guard sentTo == store.serverURL else { return }
                 draft = AnswerDraft()
                 dismiss()
