@@ -328,7 +328,9 @@ struct OpenInboxList: View {
 /// superseded) documents. A filter menu beside the search field (remembered under
 /// CompletedFilter.storageKey) picks All, one mixed list newest first with each row tagged by
 /// its kind, or only one kind. Done tasks load a page at a time as the last row scrolls into
-/// view; the list's rows and order come from CompletedList.items.
+/// view; the list's rows and order come from CompletedList.items. "Group by project" in the
+/// same menu (on by default) shows the done tasks in one section per project, ordered by each
+/// project's newest task (CompletedGrouping.sections); a search always shows the flat list.
 ///
 /// Search: the field sits in the navigation bar drawer with `.automatic` display mode, so it
 /// is tucked under the large title and a short pull-down reveals it; pulling further, past the
@@ -343,6 +345,8 @@ struct CompletedTasksView: View {
     var onReviewClosed: (Int64) -> Void = { _ in }
     @Environment(InboxStore.self) private var store
     @AppStorage(CompletedFilter.storageKey) private var storedFilter = CompletedFilter.all.rawValue
+    /// "Group by project" in the filter menu; on until switched off (CompletedGrouping).
+    @AppStorage(CompletedGrouping.storageKey) private var groupByProject = CompletedGrouping.isOn(stored: nil)
     @State private var searchText = ""
     /// Normal-list task rows on screen, and the top one when a search started (to scroll back to).
     @State private var visibleFeedIDs: Set<Int64> = []
@@ -361,10 +365,27 @@ struct CompletedTasksView: View {
             reviews: store.answeredReviews,
             query: searching ? store.completedSearch.query : ""
         )
+        let sections: [CompletedSection]? =
+            CompletedGrouping.applies(isOn: groupByProject, filter: filter, searching: searching)
+            ? CompletedGrouping.sections(items) { store.projectTitle(for: $0) }
+            : nil
+        let lastTaskRow = sections.flatMap(CompletedGrouping.lastTaskID(in:))
         ScrollViewReader { proxy in
             List {
-                ForEach(items) { item in
-                    itemRow(item, searching: searching)
+                if let sections {
+                    ForEach(sections) { section in
+                        Section {
+                            ForEach(section.items) { item in
+                                itemRow(item, searching: searching, lastTaskRow: lastTaskRow)
+                            }
+                        } header: {
+                            if let title = section.title { Text(title) }
+                        }
+                    }
+                } else {
+                    ForEach(items) { item in
+                        itemRow(item, searching: searching)
+                    }
                 }
                 if filter.showsTasks {
                     footer(feed) {
@@ -426,6 +447,9 @@ struct CompletedTasksView: View {
                     Label(f.title, systemImage: f.systemImage).tag(f.rawValue)
                 }
             }
+            Toggle(isOn: $groupByProject) {
+                Label("Group by project", systemImage: "folder")
+            }
         } label: {
             Image(systemName: filter == .all
                 ? "line.3.horizontal.decrease.circle"
@@ -436,9 +460,10 @@ struct CompletedTasksView: View {
     }
 
     /// One row; in All each row is tagged with its kind. Row ids match CompletedItem.id, so
-    /// scrollTo takes "task-<id>".
+    /// scrollTo takes "task-<id>". `lastTaskRow` is the grouped list's last task row (it loads
+    /// the next page); nil in the flat list, where that is the oldest task.
     @ViewBuilder
-    private func itemRow(_ item: CompletedItem, searching: Bool) -> some View {
+    private func itemRow(_ item: CompletedItem, searching: Bool, lastTaskRow: Int64? = nil) -> some View {
         let tagged = filter == .all
         switch item {
         case .task(let task):
@@ -456,7 +481,7 @@ struct CompletedTasksView: View {
                     store.completedSearchRowAppeared(task.id)
                 } else {
                     visibleFeedIDs.insert(task.id)
-                    store.completedRowAppeared(task.id)
+                    store.completedRowAppeared(task.id, lastRow: lastTaskRow)
                 }
             }
             .onDisappear { if !searching { visibleFeedIDs.remove(task.id) } }

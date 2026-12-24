@@ -145,8 +145,8 @@ final class InboxStore {
     }
 
     /// A Completed row appeared: the last one loads the next page.
-    func completedRowAppeared(_ id: Int64) {
-        guard CompletedPaging.shouldLoadMore(appeared: id, feed: completed) else { return }
+    func completedRowAppeared(_ id: Int64, lastRow: Int64? = nil) {
+        guard CompletedPaging.shouldLoadMore(appeared: id, lastRow: lastRow, feed: completed) else { return }
         Task { await loadMoreCompleted() }
     }
 
