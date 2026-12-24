@@ -43,10 +43,10 @@ public enum TaskDisplay {
         task.orchestratorNeeded && task.projectId == nil && task.displayStatus == "draft"
     }
 
-    /// The trigger the Inbox's swipe-right action fires.
+    /// The trigger the Inbox's swipe-right approval of one task fires.
     public static let approveTrigger = "approve"
 
-    /// True when an Inbox row may offer the swipe-right "Approve" action: the server lists
+    /// True when an Inbox row may offer the swipe-right approvals (ApproveSwipe): the server lists
     /// `approve` among the task's actions, and the task is not still waiting for the
     /// orchestrator to place it (approving an unplaced draft races the orchestrator).
     public static func canSwipeApprove(_ task: ClaudioTask) -> Bool {
