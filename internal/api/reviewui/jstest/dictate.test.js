@@ -1,5 +1,5 @@
 'use strict';
-// web/dictate.js: the footer mic's gesture rules and how the app's writes land on the field.
+// web/dictate.js: the mic's gesture rules and how the app's writes land on the field.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const D = require('../web/dictate.js');

@@ -1,5 +1,5 @@
 'use strict';
-// Runs web/mic.js (the footer mic's controller) against a stub page and a stub app: presses go
+// Runs web/mic.js (the review page's mic controller) against a stub page and a stub app: presses go
 // in as pointer events, the app's calls come back through window.RVMic, and these tests check
 // the messages posted and the text of the field.
 const test = require('node:test');
@@ -36,7 +36,7 @@ function textarea(doc, id, value = '') {
   return t;
 }
 
-function page({ ios = true, app = true, note = '' } = {}) {
+function page({ ios = true, app = true, native = false, note = '' } = {}) {
   let clock = 1000;
   const timers = [];
   const posted = [];
@@ -71,6 +71,7 @@ function page({ ios = true, app = true, note = '' } = {}) {
   };
   const window = { RV, addEventListener() {}, RVDictate: null };
   if (app) window.webkit = { messageHandlers: { claudio: { postMessage: (m) => posted.push(plain(m)) } } };
+  if (native) window.claudioNativeMic = true;
   const ctx = {
     window, document: doc,
     Event: class { constructor(type) { this.type = type; } },
@@ -96,6 +97,129 @@ function page({ ios = true, app = true, note = '' } = {}) {
   };
   return { RV, window, doc, button, posted, toasts, note: noteTa, press, openComposer, panelOpened: () => panelOpened, tick: (ms) => { clock += ms; } };
 }
+
+// The mic in the app's navigation bar: presses come in as RVMic calls, states go out as messages.
+function nativePage(opts) {
+  const p = page({ native: true, ...opts });
+  p.RV.mic.show(true);
+  const M = p.window.RVMic;
+  p.states = () => p.posted.filter((m) => m.type === 'mic.state').map((m) => m.state);
+  p.sent = () => p.posted.filter((m) => m.type !== 'mic.state');
+  p.nativePress = (ms, { inside = true } = {}) => {
+    M.press();
+    p.tick(ms);
+    if (!inside) M.move(false);
+    M.release(ms, inside);
+  };
+  return p;
+}
+
+test('an app with its own mic gets no footer button, and is told when to show it', () => {
+  const p = page({ native: true });
+  assert.equal(p.button, null);
+  assert.deepEqual(p.posted, [], 'hidden until the review is known to be open');
+  p.RV.mic.show(true);
+  p.RV.mic.show(true); // every refresh says so again
+  p.RV.mic.show(false);
+  assert.deepEqual(p.posted, [{ type: 'mic.state', state: 'idle' }, { type: 'mic.state', state: 'hidden' }]);
+});
+
+test('an older app is never sent mic.state', () => {
+  const p = page();
+  p.RV.mic.show(true);
+  p.press(80);
+  assert.deepEqual(p.posted.map((m) => m.type), ['mic.start']);
+});
+
+test('native mic: tap, tap, with every state sent', () => {
+  const p = nativePage({ note: 'Draft' });
+  p.nativePress(80);
+  assert.equal(p.panelOpened(), 1);
+  assert.deepEqual(p.sent(), [{ type: 'mic.start', session: 1, text: 'Draft' }]);
+  p.window.RVMic.started(1);
+  p.nativePress(80);
+  p.window.RVMic.apply(1, 'Draft', 'Draft it');
+  p.window.RVMic.finished(1);
+  assert.equal(p.note.value, 'Draft it');
+  assert.deepEqual(p.states(), ['idle', 'starting', 'recording', 'finishing', 'idle']);
+});
+
+test('native mic: a hold arms, then discards; sliding off keeps recording', () => {
+  const p = nativePage({ note: 'Draft' });
+  const M = p.window.RVMic;
+  p.nativePress(80);
+  M.started(1);
+  M.apply(1, 'Draft', 'Draft words');
+  M.press();
+  p.tick(600);
+  M.move(true);
+  assert.equal(p.states().at(-1), 'arming');
+  M.move(false);
+  assert.equal(p.states().at(-1), 'recording');
+  M.release(700, false);
+  assert.equal(p.sent().length, 1);
+  p.nativePress(700);
+  assert.deepEqual(p.sent()[1], { type: 'mic.cancel', session: 1 });
+  assert.equal(p.note.value, 'Draft');
+  assert.equal(p.states().at(-1), 'idle');
+});
+
+test('native mic: a press the system took away does nothing', () => {
+  const p = nativePage();
+  p.window.RVMic.press();
+  p.window.RVMic.abort();
+  p.window.RVMic.release(80, true); // no press going on
+  assert.equal(p.sent().length, 0);
+});
+
+test('native mic: a VoiceOver tap starts and stops', () => {
+  const p = nativePage();
+  p.window.RVMic.tap();
+  p.window.RVMic.started(1);
+  p.window.RVMic.tap();
+  assert.deepEqual(p.sent().map((m) => m.type), ['mic.start', 'mic.stop']);
+});
+
+test('native mic: the comment box focused when the press began is the target, focus lost or not', () => {
+  const p = nativePage({ note: 'n' });
+  const ta = p.openComposer('Nice');
+  ta.focus();
+  p.window.RVMic.press();
+  p.doc.activeElement = null; // the press took the keyboard away
+  p.window.RVMic.release(80, true);
+  assert.deepEqual(p.sent(), [{ type: 'mic.start', session: 1, text: 'Nice' }]);
+  assert.equal(p.doc.activeElement, ta);
+  assert.equal(p.panelOpened(), 0);
+});
+
+test('native mic: a field blurred just before the press is still the target', () => {
+  const p = nativePage({ note: 'Draft' });
+  p.openComposer('open');
+  p.note.focus();
+  p.doc.activeElement = null;
+  p.doc.fire('focusout', { target: p.note });
+  p.tick(100);
+  p.nativePress(80);
+  assert.equal(p.sent()[0].text, 'Draft');
+  assert.equal(p.panelOpened(), 1, 'the panel holding the note is on screen');
+});
+
+test('native mic: a field left a while ago is not', () => {
+  const p = nativePage({ note: 'Draft' });
+  p.openComposer('open');
+  p.doc.fire('focusout', { target: p.note });
+  p.tick(5000);
+  p.nativePress(80);
+  assert.equal(p.sent()[0].text, 'open');
+});
+
+test('native mic: nothing starts while the review is not open', () => {
+  const p = nativePage();
+  p.RV.mic.show(false);
+  p.nativePress(80);
+  p.window.RVMic.tap();
+  assert.equal(p.sent().length, 0);
+});
 
 test('no button outside the app', () => {
   assert.equal(page({ ios: false }).button, null);

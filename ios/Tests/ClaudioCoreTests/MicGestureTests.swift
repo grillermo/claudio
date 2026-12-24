@@ -50,6 +50,14 @@ import ClaudioCore
         #expect(ReviewBridgeMessage(body: ["type": "mic.cancel", "session": 4] as [String: Any]) == .mic(.cancel(session: 4)))
     }
 
+    /// WebKit hands numbers over as NSNumber, and on Apple platforms NSNumber 0 and 1 also pass
+    /// for a Bool: the page's first recording is session 1.
+    @Test func theFirstSessionIsANumberNotABool() {
+        #expect(ReviewBridgeMessage(body: ["type": "mic.stop", "session": NSNumber(value: 1)] as [String: Any]) == .mic(.stop(session: 1)))
+        #expect(ReviewBridgeMessage(body: ["type": "mic.stop", "session": NSNumber(value: 1.0)] as [String: Any]) == .mic(.stop(session: 1)))
+        #expect(ReviewBridgeMessage(body: ["type": "mic.stop", "session": NSNumber(value: true)] as [String: Any]) == nil)
+    }
+
     @Test func malformedMicMessagesAreIgnored() {
         #expect(ReviewBridgeMessage(body: ["type": "mic.start"] as [String: Any]) == nil)
         #expect(ReviewBridgeMessage(body: ["type": "mic.stop", "session": "3"] as [String: Any]) == nil)
@@ -57,6 +65,37 @@ import ClaudioCore
         #expect(ReviewBridgeMessage(body: ["type": "mic.stop", "session": true] as [String: Any]) == nil)
         #expect(ReviewBridgeMessage(body: ["type": "mic.text", "session": 1] as [String: Any]) == nil)
         #expect(ReviewBridgeMessage(body: ["type": "mic.record", "session": 1] as [String: Any]) == nil)
+    }
+
+    @Test func micStatesParse() {
+        for state in ReviewMicState.allCases {
+            #expect(ReviewBridgeMessage(body: ["type": "mic.state", "state": state.rawValue]) == .micState(state))
+        }
+        #expect(ReviewBridgeMessage(body: ["type": "mic.state"]) == nil)
+        #expect(ReviewBridgeMessage(body: ["type": "mic.state", "state": "loud"]) == nil)
+        var gate = ReviewCloseGate()
+        let closes = gate.shouldClose(for: .micState(.idle))
+        #expect(!closes)
+    }
+
+    /// The same labels as web/mic.js's LABELS.
+    @Test func micStatesHaveTheFooterMicsLabels() throws {
+        let page = URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../../internal/api/reviewui/web/mic.js").standardized
+        let js = try String(contentsOf: page, encoding: .utf8)
+        for state in ReviewMicState.allCases where state != .hidden {
+            #expect(js.contains("\(state.rawValue): '\(state.accessibilityLabel)',"))
+        }
+    }
+
+    @Test func nativePressesReachThePage() {
+        #expect(ReviewMicScript.announce == "window.claudioNativeMic = true;")
+        #expect(ReviewMicScript.press == "window.RVMic && window.RVMic.press()")
+        #expect(ReviewMicScript.move(inside: false) == "window.RVMic && window.RVMic.move(false)")
+        #expect(ReviewMicScript.release(heldFor: 0.5, inside: true) == "window.RVMic && window.RVMic.release(500, true)")
+        #expect(ReviewMicScript.release(heldFor: -1, inside: false) == "window.RVMic && window.RVMic.release(0, false)")
+        #expect(ReviewMicScript.abort == "window.RVMic && window.RVMic.abort()")
+        #expect(ReviewMicScript.tap == "window.RVMic && window.RVMic.tap()")
     }
 
     @Test func micMessagesNeverCloseTheReview() {
