@@ -1,36 +1,41 @@
-#if canImport(UIKit)
 import ClaudioCore
 import SwiftUI
-import UIKit
 import WebKit
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 
 /// The review page (/r/{id}?client=ios) in a WKWebView. All review UI lives in that page;
-/// this view only hosts it, forwards its "claudio" messages and sends other links to Safari.
-struct ReviewWebView: UIViewRepresentable {
+/// this view only hosts it, forwards its "claudio" messages and sends other links to the
+/// browser. It is a UIViewRepresentable on iOS (below) and an NSViewRepresentable on macOS
+/// (Mac/ReviewWebView+Mac.swift); both call makeWebView, update and dismantle.
+struct ReviewWebView {
     var reviewID: Int64
     var serverURL: URL
     /// The page posted a message ReviewBridgeMessage understands, e.g. {type: "decided"}.
     var onMessage: (ReviewBridgeMessage) -> Void = { _ in }
 
-    func makeCoordinator() -> Coordinator { Coordinator(serverURL: serverURL, onMessage: onMessage) }
+    @MainActor func makeCoordinator() -> Coordinator { Coordinator(serverURL: serverURL, onMessage: onMessage) }
 
-    func makeUIView(context: Context) -> WKWebView {
+    @MainActor func makeWebView(_ coordinator: Coordinator) -> WKWebView {
         let config = WKWebViewConfiguration()
-        config.userContentController.add(context.coordinator, name: Coordinator.handlerName)
+        config.userContentController.add(coordinator, name: Coordinator.handlerName)
         let view = WKWebView(frame: .zero, configuration: config)
-        view.navigationDelegate = context.coordinator
-        view.uiDelegate = context.coordinator
+        view.navigationDelegate = coordinator
+        view.uiDelegate = coordinator
         view.allowsBackForwardNavigationGestures = false
         view.load(URLRequest(url: APIRoutes.reviewPage(serverURL, id: reviewID)))
         return view
     }
 
-    func updateUIView(_ view: WKWebView, context: Context) {
-        context.coordinator.serverURL = serverURL
-        context.coordinator.onMessage = onMessage
+    @MainActor func update(_ coordinator: Coordinator) {
+        coordinator.serverURL = serverURL
+        coordinator.onMessage = onMessage
     }
 
-    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
+    @MainActor static func dismantle(_ view: WKWebView) {
         view.configuration.userContentController.removeScriptMessageHandler(forName: Coordinator.handlerName)
     }
 
@@ -62,22 +67,39 @@ struct ReviewWebView: UIViewRepresentable {
             if url.host() == serverURL.host(), url.port == serverURL.port {
                 decisionHandler(.allow)
             } else {
-                UIApplication.shared.open(url)
+                openExternally(url)
                 decisionHandler(.cancel)
             }
         }
 
-        /// target="_blank" and window.open: never a second web view, always Safari.
+        /// target="_blank" and window.open: never a second web view, always the browser.
         func webView(
             _ webView: WKWebView,
             createWebViewWith configuration: WKWebViewConfiguration,
             for action: WKNavigationAction,
             windowFeatures: WKWindowFeatures
         ) -> WKWebView? {
-            if let url = action.request.url { UIApplication.shared.open(url) }
+            if let url = action.request.url { openExternally(url) }
             return nil
         }
     }
+}
+
+#if canImport(UIKit)
+extension ReviewWebView: UIViewRepresentable {
+    func makeUIView(context: Context) -> WKWebView { makeWebView(context.coordinator) }
+    func updateUIView(_ view: WKWebView, context: Context) { update(context.coordinator) }
+    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) { dismantle(view) }
+}
+#endif
+
+/// Opens a link outside the app: Safari (or its app) on iOS, the default browser on macOS.
+@MainActor private func openExternally(_ url: URL) {
+    #if canImport(UIKit)
+    UIApplication.shared.open(url)
+    #elseif canImport(AppKit)
+    NSWorkspace.shared.open(url)
+    #endif
 }
 
 /// A pushed review screen: the web view under a title taken from the store when known.
@@ -100,7 +122,8 @@ struct ReviewScreen: View {
         }
         .ignoresSafeArea(edges: .bottom)
         .navigationTitle(store.review(id: reviewID)?.title ?? "Review")
+        #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        #endif
     }
 }
-#endif
