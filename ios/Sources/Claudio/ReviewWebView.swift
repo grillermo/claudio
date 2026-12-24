@@ -8,22 +8,29 @@ import AppKit
 #endif
 
 /// The review page (/r/{id}?client=ios) in a WKWebView. All review UI lives in that page;
-/// this view only hosts it, forwards its "claudio" messages, records for its footer mic
-/// (`mic.*` messages, ReviewPageDictation) and sends other links to the browser. It is a UIViewRepresentable on iOS (below) and an NSViewRepresentable on macOS
-/// (Mac/ReviewWebView+Mac.swift); both call makeWebView, update and dismantle.
+/// this view only hosts it, forwards its "claudio" messages, records its dictation (`mic.*`
+/// messages, ReviewPageDictation), connects the navigation bar's mic to it (ReviewMic) and sends
+/// other links to the browser. It is a UIViewRepresentable on iOS (below) and an
+/// NSViewRepresentable on macOS (Mac/ReviewWebView+Mac.swift); both call makeWebView, update and
+/// dismantle.
 struct ReviewWebView {
     var reviewID: Int64
     var serverURL: URL
     /// The page posted a message ReviewBridgeMessage understands, e.g. {type: "decided"}.
     var onMessage: (ReviewBridgeMessage) -> Void = { _ in }
-    /// App names for the footer mic's dictation, so mema expects them.
+    /// The mic in the screen's navigation bar.
+    var mic: ReviewMic
+    /// App names for the dictation, so mema expects them.
     var vocabulary: @MainActor () async -> [String] = { [] }
 
-    @MainActor func makeCoordinator() -> Coordinator { Coordinator(serverURL: serverURL, onMessage: onMessage) }
+    @MainActor func makeCoordinator() -> Coordinator { Coordinator(serverURL: serverURL, mic: mic, onMessage: onMessage) }
 
     @MainActor func makeWebView(_ coordinator: Coordinator) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.userContentController.add(coordinator, name: Coordinator.handlerName)
+        config.userContentController.addUserScript(
+            WKUserScript(source: ReviewMicScript.announce, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        )
         #if os(iOS)
         config.userContentController.addUserScript(ReviewPageActivity.countWritesScript)
         #endif
@@ -32,6 +39,7 @@ struct ReviewWebView {
         view.uiDelegate = coordinator
         view.allowsBackForwardNavigationGestures = false
         coordinator.dictation.webView = view
+        mic.webView = view
         coordinator.dictation.vocabulary = vocabulary
         #if os(iOS)
         AppActivity.shared.add(reviewPage: view)
@@ -59,20 +67,31 @@ struct ReviewWebView {
         static let handlerName = "claudio"
         var serverURL: URL
         var onMessage: (ReviewBridgeMessage) -> Void
+        let mic: ReviewMic
         let dictation = ReviewPageDictation()
 
-        init(serverURL: URL, onMessage: @escaping (ReviewBridgeMessage) -> Void) {
+        init(serverURL: URL, mic: ReviewMic, onMessage: @escaping (ReviewBridgeMessage) -> Void) {
             self.serverURL = serverURL
+            self.mic = mic
             self.onMessage = onMessage
         }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             guard let parsed = ReviewBridgeMessage(body: message.body) else { return }
-            if case .mic(let mic) = parsed {
-                dictation.handle(mic)
-            } else {
-                onMessage(parsed)
+            switch parsed {
+            case .mic(let message): dictation.handle(message)
+            case .micState(let state): mic.state = state
+            case .decided: onMessage(parsed)
             }
+        }
+
+        /// Another page (a link to another version, a reload): no mic until it asks for one.
+        func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            mic.state = .hidden
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            mic.state = .hidden
         }
 
         func webView(
@@ -131,6 +150,7 @@ struct ReviewScreen: View {
     var reviewID: Int64
     var onClose: (() -> Void)? = nil
     @State private var closeGate = ReviewCloseGate()
+    @State private var mic = ReviewMic()
 
     var body: some View {
         ReviewWebView(reviewID: reviewID, serverURL: store.serverURL, onMessage: { message in
@@ -139,12 +159,22 @@ struct ReviewScreen: View {
                 try? await store.refresh()
                 if let onClose { onClose() } else { dismiss() }
             }
-        }, vocabulary: { await store.appFolders() })
+        }, mic: mic, vocabulary: { await store.appFolders() })
         .ignoresSafeArea(edges: .bottom)
         .navigationTitle(store.review(id: reviewID)?.title ?? "Review")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .statusToolbar()
+        .statusToolbar { micButton }
+        #if os(macOS)
+        // statusToolbar adds nothing on the Mac; the window's toolbar takes the mic.
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) { micButton }
+        }
+        #endif
+    }
+
+    @ViewBuilder private var micButton: some View {
+        if mic.state != .hidden { ReviewMicButton(mic: mic) }
     }
 }

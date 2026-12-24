@@ -3,7 +3,7 @@ import Foundation
 import SwiftUI
 import WebKit
 
-/// The review page's footer mic (internal/api/reviewui/web/mic.js), recorded here: the page can't
+/// The review page's dictation (internal/api/reviewui/web/mic.js), recorded here: the page can't
 /// record speech, so it posts `mic.*` messages (ReviewMicMessage) and this runs the same
 /// LiveDictation as every other mic in the app, then writes the words back into the page
 /// (ReviewMicScript, window.RVMic). The page decides the gestures (tap, tap, hold to discard).

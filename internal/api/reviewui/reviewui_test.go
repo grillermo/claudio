@@ -376,10 +376,12 @@ func TestCopyButtons(t *testing.T) {
 	}
 }
 
-// The footer mic (web/mic.js) is in the iOS app only and talks to it over the "claudio" message
-// handler: the app records and writes the words back through window.RVMic. It is a 48px square
-// at the start of the bar, so the bar still fits a phone, and a hold stays a hold.
-func TestFooterMic(t *testing.T) {
+// The mic (web/mic.js) is in the app only and talks to it over the "claudio" message handler:
+// the app records and writes the words back through window.RVMic. An app that announces a native
+// mic (window.claudioNativeMic) shows it in its navigation bar and is told its state; an older one
+// gets a 48px square at the start of the footer, so the bar still fits a phone, and a hold stays
+// a hold.
+func TestReviewMic(t *testing.T) {
 	read := func(name string) string {
 		b, err := webFS.ReadFile(name)
 		if err != nil {
@@ -401,6 +403,7 @@ func TestFooterMic(t *testing.T) {
 	for _, want := range []string{
 		"RV.state.ios", "messageHandlers.claudio", "window.RVMic = {",
 		"'mic.start'", "'mic.text'", "'mic.stop'", "'mic.cancel'",
+		"window.claudioNativeMic", "'mic.state'", "press()", "move(isInside)", "release(heldMs, isInside)", "abort()", "tap()",
 		"started(s)", "apply(s, base, next)", "finished(s)", "failed(s, message)",
 		"D.decide(", "D.splice(", "new Event('input', { bubbles: true })", "'aria-label'", "visibilitychange", "pagehide",
 	} {
@@ -417,12 +420,15 @@ func TestFooterMic(t *testing.T) {
 		t.Error("dictate.js's hold threshold must stay 500 ms, like ClaudioCore's MicGesture.holdThreshold")
 	}
 	panel := read("web/panel.js")
-	for _, want := range []string{"RV.micButton ? RV.micButton() : null", "await RV.mic.settle()", "RV.mic.halt()"} {
+	for _, want := range []string{"RV.micButton ? RV.micButton() : null", "await RV.mic.settle()", "RV.mic.halt()", "RV.mic.show(!box.hidden)"} {
 		if !strings.Contains(panel, want) {
 			t.Errorf("panel.js lacks %q", want)
 		}
 	}
 	css := read("web/review.css")
+	if !strings.Contains(css, "body:has(#composer:not([hidden])) #toast {") {
+		t.Error("review.css must keep toasts above the comment box and the keyboard")
+	}
 	m := regexp.MustCompile(`(?m)^#decide \.mic-btn \{([^}]*)\}`).FindStringSubmatch(css)
 	if m == nil {
 		t.Fatal("review.css has no #decide .mic-btn rule")

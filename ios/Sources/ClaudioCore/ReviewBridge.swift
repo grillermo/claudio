@@ -2,17 +2,22 @@ import Foundation
 
 /// A message the review page (/r/{id}?client=ios) posts to webkit.messageHandlers.claudio.
 /// The page posts {type: "decided", ...} only after the server accepted a decision
-/// (Approve, Approve with note, Send feedback, Reject). Its footer mic posts the `mic.*`
+/// (Approve, Approve with note, Send feedback, Reject). Its dictation posts the `mic.*`
 /// messages (web/mic.js); anything else is ignored.
 public enum ReviewBridgeMessage: Equatable, Sendable {
     case decided
     case mic(ReviewMicMessage)
+    /// What the mic in the navigation bar shows now: `mic.state {state}`.
+    case micState(ReviewMicState)
 
     /// Parses a WKScriptMessage body. Returns nil for any other type or a malformed body.
     public init?(body: Any) {
         guard let dict = body as? [String: Any], let type = dict["type"] as? String else { return nil }
         if type == "decided" {
             self = .decided
+        } else if type == "mic.state" {
+            guard let state = (dict["state"] as? String).flatMap(ReviewMicState.init(rawValue:)) else { return nil }
+            self = .micState(state)
         } else if let mic = ReviewMicMessage(type: type, body: dict) {
             self = .mic(mic)
         } else {
@@ -64,9 +69,51 @@ public enum ReviewMicMessage: Equatable, Sendable {
     }
 }
 
+/// What the navigation bar's mic shows. The page decides it (web/mic.js, `shown`) and says so with
+/// `mic.state`: it is hidden unless the review is open for a decision.
+public enum ReviewMicState: String, CaseIterable, Equatable, Sendable {
+    case hidden, idle, starting, recording
+    /// Held long enough that letting go discards the recording.
+    case arming
+    case finishing
+
+    /// The same words as the footer button older apps get (web/mic.js, LABELS).
+    public var accessibilityLabel: String {
+        switch self {
+        case .hidden, .idle: "Dictate"
+        case .starting: "Starting dictation"
+        case .recording: "Stop dictation. Hold to discard it"
+        case .arming: "Release to discard dictation, slide off to keep recording"
+        case .finishing: "Finishing dictation"
+        }
+    }
+}
+
 /// The scripts the app runs in the review page (evaluateJavaScript) to drive its mic: calls
 /// into window.RVMic (web/mic.js). Every string goes in as a JSON string literal.
 public enum ReviewMicScript {
+    /// Runs before the page's own scripts: this app has a mic in its navigation bar, so the page
+    /// leaves its footer mic out. Older apps don't say it and keep the footer mic; an older
+    /// server ignores it and never sends `mic.state`, so there the footer mic is the only one.
+    public static let announce = "window.claudioNativeMic = true;"
+
+    /// A finger went down on the native mic. The page notes which field has the focus.
+    public static let press = call("press")
+
+    /// The finger slid off the button, or back onto it.
+    public static func move(inside: Bool) -> String { call("move", "\(inside)") }
+
+    /// The finger went up after `heldFor` seconds, on the button or off it.
+    public static func release(heldFor: TimeInterval, inside: Bool) -> String {
+        call("release", "\(Int((max(0, heldFor) * 1000).rounded()))", "\(inside)")
+    }
+
+    /// The system took the touch away: the press means nothing.
+    public static let abort = call("abort")
+
+    /// Activated without a finger on it (VoiceOver).
+    public static let tap = call("tap")
+
     /// Dictation changed the field from `base` (what the app last knew it held) to `next`.
     /// The page splices that change onto the field's current text, so typing the app has not
     /// heard about yet is kept (web/dictate.js, `splice`).

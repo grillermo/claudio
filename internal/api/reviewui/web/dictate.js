@@ -1,5 +1,5 @@
 'use strict';
-// Pure helpers for the footer mic (web/mic.js): what a press means, and how a dictation write
+// Pure helpers for the review page's mic (web/mic.js): what a press means, and how a dictation write
 // from the app lands on a field the user may be typing in. No DOM, so `node --test` runs them
 // (see jstest/dictate.test.js).
 (function () {

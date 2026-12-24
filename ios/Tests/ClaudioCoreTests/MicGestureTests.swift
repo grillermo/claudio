@@ -59,6 +59,37 @@ import ClaudioCore
         #expect(ReviewBridgeMessage(body: ["type": "mic.record", "session": 1] as [String: Any]) == nil)
     }
 
+    @Test func micStatesParse() {
+        for state in ReviewMicState.allCases {
+            #expect(ReviewBridgeMessage(body: ["type": "mic.state", "state": state.rawValue]) == .micState(state))
+        }
+        #expect(ReviewBridgeMessage(body: ["type": "mic.state"]) == nil)
+        #expect(ReviewBridgeMessage(body: ["type": "mic.state", "state": "loud"]) == nil)
+        var gate = ReviewCloseGate()
+        let closes = gate.shouldClose(for: .micState(.idle))
+        #expect(!closes)
+    }
+
+    /// The same labels as web/mic.js's LABELS.
+    @Test func micStatesHaveTheFooterMicsLabels() throws {
+        let page = URL(filePath: #filePath).deletingLastPathComponent()
+            .appending(path: "../../../internal/api/reviewui/web/mic.js").standardized
+        let js = try String(contentsOf: page, encoding: .utf8)
+        for state in ReviewMicState.allCases where state != .hidden {
+            #expect(js.contains("\(state.rawValue): '\(state.accessibilityLabel)',"))
+        }
+    }
+
+    @Test func nativePressesReachThePage() {
+        #expect(ReviewMicScript.announce == "window.claudioNativeMic = true;")
+        #expect(ReviewMicScript.press == "window.RVMic && window.RVMic.press()")
+        #expect(ReviewMicScript.move(inside: false) == "window.RVMic && window.RVMic.move(false)")
+        #expect(ReviewMicScript.release(heldFor: 0.5, inside: true) == "window.RVMic && window.RVMic.release(500, true)")
+        #expect(ReviewMicScript.release(heldFor: -1, inside: false) == "window.RVMic && window.RVMic.release(0, false)")
+        #expect(ReviewMicScript.abort == "window.RVMic && window.RVMic.abort()")
+        #expect(ReviewMicScript.tap == "window.RVMic && window.RVMic.tap()")
+    }
+
     @Test func micMessagesNeverCloseTheReview() {
         var gate = ReviewCloseGate()
         let mic = gate.shouldClose(for: .mic(.stop(session: 1)))
