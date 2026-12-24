@@ -1,0 +1,2 @@
+{"type":"custom-title","customTitle":"claude-task-3-sub","sessionId":"x"}
+{"type":"assistant","isSidechain":false,"timestamp":"2026-12-22T11:00:00.000Z","message":{"model":"claude-opus-5-5","id":"msg_M","usage":{"input_tokens":1,"output_tokens":100,"cache_read_input_tokens":1000,"cache_creation_input_tokens":0}}}

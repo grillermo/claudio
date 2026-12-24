@@ -1,0 +1,57 @@
+package usage
+
+import (
+	"math"
+	"testing"
+)
+
+func near(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
+
+func TestContextWindow(t *testing.T) {
+	cases := map[string]int64{
+		"claude-opus-5-5":             1_000_000,
+		"claude-sonnet-5-5":           1_000_000,
+		"claude-haiku-5-5":            1_000_000,
+		"claude-fable-5-2":            1_000_000,
+		"claude-opus-5-5-20261201":    1_000_000, // dated snapshot
+		"claude-opus-5-5[1m]":         1_000_000, // Claude Code's suffix
+		"gpt-5":                       0,
+		"":                            0,
+		"claude-opus-5-50-not-a-real": 0, // a longer id is not a prefix match
+	}
+	for model, want := range cases {
+		if got := ContextWindow(model); got != want {
+			t.Errorf("ContextWindow(%q) = %d, want %d", model, got, want)
+		}
+	}
+}
+
+// Task 521 (spec 3.2): the table must reproduce Claude Code's own totalCostUSD 1.2312022.
+func TestCostReproducesTask521(t *testing.T) {
+	got, ok := Cost("claude-opus-5-5", Tokens{Input: 56, Output: 15598, CacheRead: 1686771, CacheWrite1h: 72708})
+	if !ok || !near(got, 1.2312022) {
+		t.Fatalf("Cost = %v, %v; want 1.2312022, true", got, ok)
+	}
+}
+
+func TestCostCacheWriteMultipliers(t *testing.T) {
+	// Sonnet input $2/M: 5m write is 1.25x = $2.50/M, 1h write is 2x = $4/M.
+	got, ok := Cost("claude-sonnet-5-5", Tokens{CacheWrite5m: 1_000_000, CacheWrite1h: 1_000_000})
+	if !ok || !near(got, 6.5) {
+		t.Fatalf("Cost = %v, %v; want 6.5, true", got, ok)
+	}
+}
+
+func TestCostUnknownWhenUnpriced(t *testing.T) {
+	if _, ok := Cost("mystery-model", Tokens{Input: 1}); ok {
+		t.Error("an unknown model must not be priced")
+	}
+	// Haiku has no known cache-read price (spec 3.5), so any cache token makes the cost unknown.
+	if _, ok := Cost("claude-haiku-5-5", Tokens{Input: 10, CacheRead: 1}); ok {
+		t.Error("haiku with cache tokens must be unknown")
+	}
+	got, ok := Cost("claude-haiku-5-5", Tokens{Input: 1000, Output: 1000})
+	if !ok || !near(got, 0.0006) {
+		t.Errorf("haiku without cache = %v, %v; want 0.0006, true", got, ok)
+	}
+}

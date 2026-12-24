@@ -17,6 +17,7 @@ import (
 
 	"claudio/internal/devlog"
 	"claudio/internal/runner"
+	"claudio/internal/usage"
 )
 
 func main() {
@@ -48,6 +49,9 @@ func main() {
 	executeModel := flag.String("execute-model", envDefault("CLAUDIO_EXECUTE_MODEL", runner.DefaultExecuteModel), "Claude --model for execute tasks (empty disables override); env CLAUDIO_EXECUTE_MODEL")
 	executeEffort := flag.String("execute-effort", envDefault("CLAUDIO_EXECUTE_EFFORT", ""), "Claude --effort for execute tasks (low|medium|high|xhigh|max; empty omits --effort); env CLAUDIO_EXECUTE_EFFORT")
 	agyBin := flag.String("agy", "agy", "path to the agy binary (the real one, not the zsh wrapper)")
+	claudeConfigDirs := flag.String("claude-config-dirs",
+		envDefault("CLAUDIO_CLAUDE_CONFIG_DIRS", "~/.claude,~/.local/share/claude-swap/sessions/*"),
+		"comma separated Claude Code config dirs (globs allowed, ~ expanded) searched for a merged task's transcript, to record its token usage; empty disables; env CLAUDIO_CLAUDE_CONFIG_DIRS")
 	agyTaskModel := flag.String("agy-task-model", envDefault("CLAUDIO_AGY_TASK_MODEL", ""), "agy --model for tasks (empty = agy's own default); env CLAUDIO_AGY_TASK_MODEL")
 	agyPlanModel := flag.String("agy-plan-model", envDefault("CLAUDIO_AGY_PLAN_MODEL", ""), "agy --model for plan tasks (empty falls back to -agy-task-model); env CLAUDIO_AGY_PLAN_MODEL")
 	agyPlanEffort := flag.String("agy-plan-effort", envDefault("CLAUDIO_AGY_PLAN_EFFORT", ""), "agy --effort for plan tasks (none|low|medium|high|xhigh|max; empty omits --effort); env CLAUDIO_AGY_PLAN_EFFORT")
@@ -127,10 +131,11 @@ func main() {
 			Execute:       *executeModel,
 			ExecuteEffort: *executeEffort,
 		},
-		Models:       models,
-		CheckTimeout: *checkTimeout,
-		ReapInterval: *reapInterval,
-		IdleTimeout:  *idleTimeout,
+		Models:           models,
+		CheckTimeout:     *checkTimeout,
+		ReapInterval:     *reapInterval,
+		IdleTimeout:      *idleTimeout,
+		ClaudeConfigDirs: usage.ParseDirList(*claudeConfigDirs, home),
 	}
 	// Re-exec a rebuilt binary on its own (./activate replaces it), so a deploy of the
 	// orchestrator prompt or its checks takes effect even when the runner was busy then.
@@ -142,8 +147,8 @@ func main() {
 			log.Printf("not watching %s for upgrades: %v", exe, err)
 		}
 	}
-	log.Printf("claudio-runner starting: machine=%s agent=%s slots=%d apps=%s server=%s check-timeout=%s reap-interval=%s idle-timeout=%s",
-		*machine, agent, *slots, *appsDir, *serverURL, *checkTimeout, *reapInterval, *idleTimeout)
+	log.Printf("claudio-runner starting: machine=%s agent=%s slots=%d apps=%s server=%s check-timeout=%s reap-interval=%s idle-timeout=%s claude-config-dirs=%v",
+		*machine, agent, *slots, *appsDir, *serverURL, *checkTimeout, *reapInterval, *idleTimeout, r.ClaudeConfigDirs)
 	err = r.Run(ctx)
 	if errors.Is(err, runner.ErrBinaryReplaced) {
 		stop()
