@@ -140,6 +140,24 @@ type AnnotationInput struct {
 	LineEnd     int    `json:"line_end"`
 	Body        string `json:"body,omitempty"`
 	Source      string `json:"source"`
+	// ClientKey is an id the page makes for this annotation and sends again when it retries, so a
+	// lost reply does not save it twice. Optional.
+	ClientKey string `json:"client_key,omitempty"`
+}
+
+// AnnotationUpdate is the body of PATCH /api/reviews/{id}/annotations/{aid}. With
+// ExpectedUpdatedAt (the updated_at the edit started from), a body someone else changed since is
+// not overwritten. Older pages send none: last write wins.
+type AnnotationUpdate struct {
+	Body              string     `json:"body"`
+	ExpectedUpdatedAt *time.Time `json:"expected_updated_at,omitempty"`
+}
+
+// AnnotationConflict is the 409 body of a stale AnnotationUpdate: the annotation as it is now.
+type AnnotationConflict struct {
+	Error      string           `json:"error"`
+	Code       string           `json:"code"` // ConflictStale
+	Annotation ReviewAnnotation `json:"annotation"`
 }
 
 // ReviewDecision is the body of POST /api/reviews/{id}/decision.

@@ -297,12 +297,21 @@ func (s *Server) addAnnotation(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	a, err := s.Store.AddAnnotation(id, in)
+	a, created, err := s.Store.AddAnnotationOnce(id, in)
+	if errors.Is(err, store.ErrKeyReused) {
+		// The first try was saved but its reply was lost, and the text was changed before this
+		// one: the new text is an edit of that annotation.
+		if a, err = s.Store.UpdateAnnotation(a.ID, in.Body); err == nil {
+			s.Hub.Publish(model.Event{Type: "review.annotation.updated", ReviewAnnotation: &a})
+		}
+	}
 	if err != nil {
 		reviewErr(w, err)
 		return
 	}
-	s.Hub.Publish(model.Event{Type: "review.annotation.created", ReviewAnnotation: &a})
+	if created {
+		s.Hub.Publish(model.Event{Type: "review.annotation.created", ReviewAnnotation: &a})
+	}
 	writeJSON(w, 201, a)
 }
 
@@ -336,13 +345,16 @@ func (s *Server) patchAnnotation(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var body struct {
-		Body string `json:"body"`
-	}
+	var body model.AnnotationUpdate
 	if !readJSON(w, r, &body) {
 		return
 	}
-	a, err := s.Store.UpdateAnnotation(found.ID, body.Body)
+	a, err := s.Store.UpdateAnnotationFrom(found.ID, body)
+	if errors.Is(err, store.ErrStale) {
+		writeJSON(w, 409, model.AnnotationConflict{Error: "this comment was changed on another device",
+			Code: model.ConflictStale, Annotation: a})
+		return
+	}
 	if err != nil {
 		reviewErr(w, err)
 		return
