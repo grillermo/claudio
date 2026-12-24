@@ -84,8 +84,8 @@ var assetRef = regexp.MustCompile(`/r/assets/([A-Za-z0-9._-]+)`)
 func TestAssetsAreHashedTypedAndImmutable(t *testing.T) {
 	_, page := get(t, "/r/1")
 	refs := assetRef.FindAllStringSubmatch(page, -1)
-	if len(refs) != 12 { // app.css, review.css + anchor, drafts, find, doc, select, comments, app, panel, findbar, main
-		t.Fatalf("review shell references %d assets, want 12: %v", len(refs), refs)
+	if len(refs) != 14 { // app.css, review.css + anchor, drafts, find, doc, select, comments, app, panel, dictate, mic, findbar, main
+		t.Fatalf("review shell references %d assets, want 14: %v", len(refs), refs)
 	}
 	hashed := regexp.MustCompile(`^[a-z]+\.[0-9a-f]{10}\.(js|css)$`)
 	for _, m := range refs {
@@ -190,14 +190,15 @@ func TestReactBundleIsEmbeddedAndServed(t *testing.T) {
 // Runs the page logic that needs no browser under node when it is installed; skipped otherwise:
 // jstest/anchor.test.js (anchors), jstest/drafts.test.js (what is kept in localStorage between
 // visits), jstest/decide.test.js (the decision menu's actions and the comments summary button),
-// jstest/find.test.js (the find bar's matching) and jstest/comments.test.js (the summary's text
-// and the panel's order).
+// jstest/find.test.js (the find bar's matching), jstest/comments.test.js (the summary's text
+// and the panel's order), jstest/dictate.test.js (the mic's gestures and how dictation lands on
+// a field) and jstest/mic.test.js (the mic's controller and its bridge to the app).
 func TestPageJS(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")
 	}
-	out, err := exec.Command(node, "--test", "jstest/anchor.test.js", "jstest/drafts.test.js", "jstest/decide.test.js", "jstest/find.test.js", "jstest/comments.test.js").CombinedOutput()
+	out, err := exec.Command(node, "--test", "jstest/anchor.test.js", "jstest/drafts.test.js", "jstest/decide.test.js", "jstest/find.test.js", "jstest/comments.test.js", "jstest/dictate.test.js", "jstest/mic.test.js").CombinedOutput()
 	if err != nil {
 		t.Fatalf("node --test failed: %v\n%s", err, out)
 	}
@@ -337,5 +338,68 @@ func TestFindBar(t *testing.T) {
 	}
 	if !strings.Contains(read("web/doc.js"), "RV.find.refresh()") {
 		t.Error("RV.refresh does not re-run the search after a re-render")
+	}
+}
+
+// The footer mic (web/mic.js) is in the iOS app only and talks to it over the "claudio" message
+// handler: the app records and writes the words back through window.RVMic. It is a 48px square
+// at the start of the bar, so the bar still fits a phone, and a hold stays a hold.
+func TestFooterMic(t *testing.T) {
+	read := func(name string) string {
+		b, err := webFS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	shell := read("web/review.html")
+	order := []string{"/r/assets/panel.js\"", "/r/assets/dictate.js\"", "/r/assets/mic.js\"", "/r/assets/main.js\""}
+	last := -1
+	for _, ref := range order {
+		i := strings.Index(shell, ref)
+		if i < 0 || i < last {
+			t.Errorf("review.html must load %v in that order", order)
+		}
+		last = i
+	}
+	mic := read("web/mic.js")
+	for _, want := range []string{
+		"RV.state.ios", "messageHandlers.claudio", "window.RVMic = {",
+		"'mic.start'", "'mic.text'", "'mic.stop'", "'mic.cancel'",
+		"started(s)", "apply(s, base, next)", "finished(s)", "failed(s, message)",
+		"D.decide(", "D.splice(", "new Event('input', { bubbles: true })", "'aria-label'", "visibilitychange", "pagehide",
+	} {
+		if !strings.Contains(mic, want) {
+			t.Errorf("mic.js lacks %q", want)
+		}
+	}
+	for _, bad := range []string{"innerHTML", ".style.", "eval(", "getUserMedia"} {
+		if strings.Contains(mic, bad) {
+			t.Errorf("mic.js must not use %q", bad)
+		}
+	}
+	if !strings.Contains(read("web/dictate.js"), "const HOLD_MS = 500;") {
+		t.Error("dictate.js's hold threshold must stay 500 ms, like ClaudioCore's MicGesture.holdThreshold")
+	}
+	panel := read("web/panel.js")
+	for _, want := range []string{"RV.micButton ? RV.micButton() : null", "await RV.mic.settle()", "RV.mic.halt()"} {
+		if !strings.Contains(panel, want) {
+			t.Errorf("panel.js lacks %q", want)
+		}
+	}
+	css := read("web/review.css")
+	m := regexp.MustCompile(`(?m)^#decide \.mic-btn \{([^}]*)\}`).FindStringSubmatch(css)
+	if m == nil {
+		t.Fatal("review.css has no #decide .mic-btn rule")
+	}
+	for _, want := range []string{"flex: 0 0 48px", "touch-action: none", "-webkit-touch-callout: none"} {
+		if !strings.Contains(m[1], want) {
+			t.Errorf("#decide .mic-btn lacks %q", want)
+		}
+	}
+	for _, want := range []string{`.mic-btn[data-state="recording"]`, `.mic-btn[data-state="arming"]`, "@keyframes mic-pulse", "prefers-reduced-motion"} {
+		if !strings.Contains(css, want) {
+			t.Errorf("review.css lacks %q", want)
+		}
 	}
 }
