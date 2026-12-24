@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Installs or updates Claudio for Mac from the release ./deploy-mac published: reads
+# claudio-mac-manifest.json, downloads the zip it names, checks its SHA-256 and replaces
+# /Applications/Claudio.app. Run it once on each Mac other than the one that deploys; after
+# that the app's update banner installs new releases itself.
+#
+#   scripts/install-mac             # from https://files.chiq.me (or CLAUDIO_UPLOAD_BASE)
+#   scripts/install-mac --no-open   # install without launching it
+#
+# curl doesn't set the quarantine flag, so Gatekeeper opens the Development-signed,
+# un-notarized app without a prompt. A zip downloaded in a browser would be refused.
+set -euo pipefail
+
+if [ "$(uname -s)" != "Darwin" ]; then
+  echo "install-mac: Claudio for Mac installs on macOS only" >&2
+  exit 1
+fi
+
+open_after=1
+if [ "${1:-}" = "--no-open" ]; then open_after=0; fi
+
+base="${CLAUDIO_UPLOAD_BASE:-https://files.chiq.me}"
+base="${base%/}"
+dest="/Applications/Claudio.app"
+
+# A one-off query string so Cloudflare's edge asks the origin for the newest manifest.
+manifest="$(curl -fsSL --max-time 30 "$base/files/claudio-mac-manifest.json?t=$(date +%s)")"
+field() { printf '%s' "$manifest" | /usr/bin/plutil -extract "$1" raw -o - -; }
+url="$(field url)"
+want="$(field sha256 | tr '[:upper:]' '[:lower:]')"
+version="$(field version)"
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+echo "Downloading Claudio for Mac $version"
+curl -fSL --progress-bar --max-time 600 "$url" -o "$work/Claudio.zip"
+got="$(shasum -a 256 "$work/Claudio.zip" | cut -d' ' -f1)"
+if [ "$got" != "$want" ]; then
+  echo "install-mac: checksum mismatch: got $got, the manifest says $want" >&2
+  exit 1
+fi
+/usr/bin/ditto -x -k "$work/Claudio.zip" "$work/unpacked"
+if [ ! -d "$work/unpacked/Claudio.app" ]; then
+  echo "install-mac: the zip has no Claudio.app" >&2
+  exit 1
+fi
+
+# Quit a running copy, and wait for it, before swapping the bundle under it.
+osascript -e 'quit app "Claudio"' 2>/dev/null || true
+for _ in $(seq 1 20); do
+  pgrep -xq Claudio || break
+  sleep 0.25
+done
+pkill -x Claudio 2>/dev/null || true
+
+staged="$dest.installing-$$"
+rm -rf "$staged"
+/usr/bin/ditto "$work/unpacked/Claudio.app" "$staged"
+rm -rf "$dest"
+mv "$staged" "$dest"
+
+if [ "$open_after" = 1 ]; then open "$dest"; fi
+echo "Installed Claudio for Mac $version in $dest"
