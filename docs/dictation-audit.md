@@ -15,7 +15,7 @@ Date: 2026-12-22. Scope: every `TextField`, `TextEditor`, `SecureField` and `.se
 | Question detail (`QuestionDetailView.swift:74`) | Free text answer | yes | yes | yes |
 | **Fix this problem** (`FixProblemSheet.swift:40`) | Instructions | **no** | **yes (fixed)** | yes: free text, same as Prompt |
 | New Task (`VoiceTaskSheet.swift:147`) | Task text | own voice flow | unchanged | exempt: the sheet records itself |
-| New Task, app dropdown (`VoiceTaskSheet.swift:237`) | Filter apps | no | no | no: a few letters to narrow a list |
+| New Task and Task details, app dropdown (`AppDropdown.swift`) | Filter apps | no | no | no: a few letters to narrow a list |
 | New Task, "Which app?" (`VoiceTaskSheet.swift:463`) | Filter apps | no | no | no: same |
 | Completed tab (`InboxView.swift:310`) | `.searchable` "Search completed tasks" | no | no | no: system search bar, keyboard dictation is there; a mic in the nav drawer would need a custom bar |
 | Settings, Server (`SettingsView.swift:15`) | Server URL | no | no | no: URL |

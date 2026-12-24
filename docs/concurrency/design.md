@@ -68,6 +68,9 @@ without the work it needed. The dialog says so.
 - The app holds a task while a field has focus, a mic is recording, or there is **unsaved text**,
   until 10 minutes after the last input. A forgotten cursor cannot block a task, and hiding the
   window does not expose half-typed text.
+- A draft the orchestrator has not placed yet ("Not placed yet") is held from the moment its
+  details open, with no focus or edit needed and no idle limit. Leaving the screen, or going to the
+  background with no unsaved text, releases it; coming back holds it again.
 - The runner claims the **revision it was handed**. If the task was edited, held or deleted in
   between, the claim is refused and the runner kills the session it just started. The task is
   handed out again with the new text. A claim lost to the network is retried, then checked.

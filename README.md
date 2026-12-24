@@ -84,7 +84,8 @@ flowchart LR
   timestamps, summary, runner machine and tmux session, plus editing, dependencies, Mark Done,
   Delete and floating *Show in Graph* (only that task's project or linked tasks) and
   *Add follow-up* buttons. A task you are editing is put **on hold**, so the runner
-  doesn't start it under you.
+  doesn't start it under you. A draft the orchestrator has not placed yet is on hold for as long
+  as its details are open, and its app can be changed there.
 - **Add follow-up** on any task but a cancelled one (the new task waits for the original
   to complete), and **Fix this problem** on a task that needs review or failed, each opening a New Task with the context filled in.
 - **Open in VVTerm** jumps into the agent's tmux session from the phone (through a Shortcut).

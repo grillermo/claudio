@@ -725,6 +725,28 @@ final class InboxStore {
         try await change(app) { try await self.client.updateTask(id, update) }
     }
 
+    /// Moves `task`, as it is on screen, to another app. Throws when the server refuses, and when it
+    /// is too old to know how and left the task where it was.
+    func moveTask(_ task: ClaudioTask, to app: String) async throws {
+        guard let request = TaskAppChange.request(moving: task, to: app) else { return }
+        let server = serverURL
+        let reply = try await change(task.app, app) {
+            let moved = try await self.client.updateTask(task.id, request)
+            if server == self.serverURL, moved.app != task.app { self.dropFromGraph(moved, of: task.app) }
+            return moved
+        }
+        if TaskAppChange.wasIgnored(moving: task, reply: reply) {
+            throw APIError(message: TaskAppChange.unsupportedText)
+        }
+    }
+
+    /// Takes a moved task out of its old app's graph at once: that graph may not be on screen, or
+    /// its refetch may fail. A screen that had the task only from there keeps this copy.
+    private func dropFromGraph(_ moved: ClaudioTask, of app: String) {
+        if !tasks.contains(where: { $0.id == moved.id }) { loadedTasks[moved.id] = moved }
+        graphs[app] = graphs[app]?.removingTask(moved.id)
+    }
+
     /// Fires a trigger on `task` as it is on screen: the server refuses when it changed since.
     @discardableResult
     func fire(_ trigger: String, on task: ClaudioTask, holder: String? = nil) async throws -> ClaudioTask {
@@ -739,18 +761,19 @@ final class InboxStore {
 
     /// Runs a request that changes a task and swaps in the server's copy. A refusal (409) also
     /// swaps in the task the server sent, then rethrows so the screen shows the server's message.
+    /// `apps` are the ones it may have changed.
     @discardableResult
-    private func change(_ app: String, _ request: () async throws -> ClaudioTask) async throws -> ClaudioTask {
+    private func change(_ apps: String..., request: () async throws -> ClaudioTask) async throws -> ClaudioTask {
         let server = serverURL
         do {
             let task = try await request()
             if server == serverURL { replaceLocal(task) }
-            await refreshApp(app)
+            await refreshApps(apps)
             return task
         } catch let error as APIError {
             if let task = error.task, server == serverURL {
                 replaceLocal(task)
-                await refreshApp(app)
+                await refreshApps(apps)
             }
             throw error
         }
@@ -1004,16 +1027,18 @@ final class InboxStore {
         }
     }
 
-    /// The app counts, tasks, its graph and those on screen right after this app changed
-    /// something. The change is saved whatever happens here, so a failure is retried in the
+    /// The app counts, tasks, its graph and those on screen right after this device changed
+    /// something in the app. The change is saved whatever happens here, so a failure is retried in the
     /// background.
-    private func refreshApp(_ app: String) async {
+    private func refreshApp(_ app: String) async { await refreshApps([app]) }
+
+    private func refreshApps(_ changed: [String]) async {
         appSyncTask?.cancel()
         let c = client
         let listGen = nextAppsGen()
         let tGen = nextTasksGen()
         // The cancelled sync may have been about another graph on screen, so fetch them all.
-        let shown = Set(watchedApps.keys).union([app]).sorted()
+        let shown = Set(watchedApps.keys).union(changed).sorted()
         async let fetchedApps: [AppSummary]? = try? c.apps()
         async let graphsFetched = fetchGraphs(shown)
         async let fetchedTasks: [ClaudioTask]? = try? c.tasks()
