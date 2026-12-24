@@ -226,7 +226,10 @@ func (s *Store) CreateTask(req model.CreateTaskRequest) (model.Task, error) {
 		}
 		// Edges that would close a cycle are dropped silently: edges added by hand are not
 		// guarded (a known limit).
-		_, _, err = tx.wireFinalTask(*task.ProjectID, nil)
+		if _, _, err = tx.wireFinalTask(*task.ProjectID, nil); err != nil {
+			return err
+		}
+		task, err = tx.GetTask(task.ID) // an edge into it raised its revision
 		return err
 	})
 	if err != nil {
@@ -1090,6 +1093,9 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 	// Skipping a held draft placed nothing, so the app's other unplaced drafts wait too.
 	keepWaiting := job.DocumentPath != "" || placedOne || heldSkipped
 	if err := s.settleDrafts(app, job, "", keepWaiting); err != nil {
+		return p.res, err
+	}
+	if err := p.reloadTasks(); err != nil {
 		return p.res, err
 	}
 	return p.res, s.finishPass(req.JobID, "")

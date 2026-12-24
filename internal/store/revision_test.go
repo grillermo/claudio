@@ -1,7 +1,10 @@
 package store
 
 import (
+	"database/sql"
 	"errors"
+	"fmt"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -95,5 +98,103 @@ func TestEditTaskRefusesAStartedTask(t *testing.T) {
 	}
 	if _, err := s.EditTask(task.ID, model.UpdateTaskRequest{Prompt: &task.Prompt}); err != nil {
 		t.Fatalf("an unchanged text is not an edit: %v", err)
+	}
+}
+
+// wantStoredRevisions fails when a returned task carries another revision than the stored one:
+// a client that sends it back would be refused as stale.
+func wantStoredRevisions(t *testing.T, s *Store, tasks ...model.Task) {
+	t.Helper()
+	for _, task := range tasks {
+		if stored := revisionOf(t, s, task.ID); task.Revision != stored {
+			t.Errorf("task %d (%s): returned revision %d, stored %d", task.ID, task.Title, task.Revision, stored)
+		}
+	}
+}
+
+func TestCreateTaskReturnsTheRevisionAfterItsEdges(t *testing.T) {
+	s, _ := newStore(t)
+	p, err := s.CreateProject(model.CreateProjectRequest{App: "claudio", Title: "M8"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID})
+	addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID})
+	deploy := addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID, Kind: model.TaskKindDeploy})
+	if len(waitsOn(t, s, deploy.ID)) != 2 {
+		t.Fatal("the deploy task should wait on both tasks")
+	}
+	wantStoredRevisions(t, s, deploy)
+}
+
+func TestAPassReturnsTheRevisionsAfterItsEdges(t *testing.T) {
+	s, _ := newStore(t)
+	res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
+		Project: &model.SuggestedProject{Title: "M8", SpecPath: "docs/m8.md"},
+		NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Title: "A", Prompt: "a"},
+			{ClientID: "b", Title: "B", Prompt: "b"},
+		},
+		Edges: []model.SuggestedEdge{{FromKind: "task", FromClientID: "a", ToClientID: "b", Reason: "b needs a"}},
+	})
+	if err != nil || len(res.Tasks) != 3 {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	if res.Tasks[0].Title != "A" || res.Tasks[1].Title != "B" || res.Tasks[2].Kind != model.TaskKindDeploy {
+		t.Fatalf("order changed: %+v", res.Tasks)
+	}
+	wantStoredRevisions(t, s, res.Tasks...)
+}
+
+// Approving a project changes what a held draft will be on release, so it counts.
+func TestApproveProjectBumpsAHeldDraft(t *testing.T) {
+	s, _ := newStore(t)
+	p, err := s.CreateProject(model.CreateProjectRequest{App: "claudio", Title: "M8"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := addTask(t, s, model.CreateTaskRequest{ProjectID: &p.ID})
+	if _, err := s.HoldTask(task.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	before := revisionOf(t, s, task.ID)
+	if _, err := s.ApproveProject(p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if after := revisionOf(t, s, task.ID); after <= before {
+		t.Errorf("revision %d -> %d, want bumped", before, after)
+	}
+}
+
+func TestOpenCountsRevisionsInAnExistingDatabase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	raw, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(preRenameSchema); err != nil {
+		t.Fatal(err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Twice: the columns and triggers are added once and kept at every restart.
+	for i := int64(1); i <= 2; i++ {
+		s, err := Open(path)
+		if err != nil {
+			t.Fatalf("open %d: %v", i, err)
+		}
+		if got := revisionOf(t, s, 5); got != i {
+			t.Fatalf("open %d: revision %d, want %d", i, got, i)
+		}
+		if _, err := s.UpdateTask(5, model.UpdateTaskRequest{Title: ptr(fmt.Sprint("title ", i))}); err != nil {
+			t.Fatal(err)
+		}
+		if got := revisionOf(t, s, 5); got != i+1 {
+			t.Fatalf("open %d: revision after an edit %d, want %d", i, got, i+1)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

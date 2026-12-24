@@ -841,6 +841,24 @@ func (p *pass) wireFinalTasks() error {
 	return nil
 }
 
+// reloadTasks reads the pass's tasks again, in the same order: edges added and approvals made
+// after a task was read changed it, its revision included. A task that is gone is left out.
+func (p *pass) reloadTasks() error {
+	tasks := []model.Task{}
+	for _, old := range p.res.Tasks {
+		t, err := p.s.GetTask(old.ID)
+		if errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		tasks = append(tasks, t)
+	}
+	p.res.Tasks = tasks
+	return nil
+}
+
 // addSuggestedEdge resolves the edge's client_ids and adds it, or records why it can't.
 func (p *pass) addSuggestedEdge(e model.SuggestedEdge) error {
 	if e.FromKind == "" {

@@ -16,7 +16,9 @@ import (
 // with an edit of the other. See docs/concurrency/design.md.
 //
 // Triggers bump it for texts and edges, so every writer is covered, the orchestrator's passes
-// included. SetStatus (fire.go) bumps it for the status.
+// included. SetStatus (fire.go) bumps it for the status. The one exception is ApproveProject
+// (projects.go), which bumps it for a held draft itself: the status stays on_hold, but the
+// release will now queue the task instead of returning it to draft.
 const revisionTriggers = `
 CREATE TRIGGER IF NOT EXISTS tasks_rev_title AFTER UPDATE OF title ON tasks WHEN NEW.title IS NOT OLD.title
 BEGIN UPDATE tasks SET revision=revision+1, title_rev=revision+1 WHERE id=NEW.id; END;
