@@ -260,6 +260,12 @@ func (s *Server) deleteQuestion(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "bad id")
 		return
 	}
+	// Read first: deleting removes the edges, which changes the tasks that had them.
+	waiting, err := s.Store.Waiting(model.DepKindQuestion, id)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
 	q, err := s.Store.DeleteQuestion(id)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
@@ -270,6 +276,7 @@ func (s *Server) deleteQuestion(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 	default:
 		s.Hub.Publish(model.Event{Type: "question.deleted", Question: &q})
+		s.publishUpdated(waiting)
 		w.WriteHeader(204)
 	}
 }

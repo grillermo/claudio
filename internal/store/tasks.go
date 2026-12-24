@@ -844,6 +844,24 @@ func (s *Store) UnfinishedTasks(app string) ([]model.Task, error) {
 	return s.queryTasks(`WHERE t.app=? AND t.status NOT IN ('done','cancelled') ORDER BY t.id ASC`, app)
 }
 
+// Waiting returns the ids of the tasks, of any app, with an edge to the task or question depID.
+func (s *Store) Waiting(depKind string, depID int64) ([]int64, error) {
+	rows, err := s.db.Query(`SELECT task_id FROM task_dependencies WHERE dep_kind=? AND dep_id=? ORDER BY task_id`, depKind, depID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 // NextReadyTask returns the oldest queued task whose incoming task dependencies are all done
 // and whose incoming question dependencies are all answered.
 func (s *Store) NextReadyTask() (*model.Task, error) {

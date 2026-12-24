@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"claudio/internal/apppicker"
 	"claudio/internal/model"
 )
 
@@ -68,6 +69,12 @@ func TestCreatingAReviewAnnouncesItsTask(t *testing.T) {
 	}
 	if got := updatedTasks(events)[task.ID]; got.ApprovalStatus != "pending" {
 		t.Fatalf("task: %+v", got)
+	}
+	if code := e.call(t, "POST", "/api/reviews", newReviewBody("# Plan, again"), nil); code != 201 {
+		t.Fatalf("second version: %d", code)
+	}
+	if got := updateCounts(events); len(got) != 0 {
+		t.Fatalf("an unchanged task was announced: %v", got)
 	}
 }
 
@@ -148,8 +155,76 @@ func TestProjectTaskChangesAnnounceTheDeployTask(t *testing.T) {
 	}
 	task = create()
 	updateCounts(events)
+	post(t, srv.URL+"/api/tasks/"+itoa(task.ID)+"/transitions/cancel", nil).Body.Close()
+	if got := updateCounts(events); got[task.ID] != 1 || got[deploy.ID] != 1 || len(got) != 2 {
+		t.Fatalf("after the cancel transition: %v", got)
+	}
+	task = create()
+	updateCounts(events)
 	doReq(t, http.MethodDelete, srv.URL+"/api/tasks/"+itoa(task.ID), nil).Body.Close()
 	if got := updateCounts(events); got[deploy.ID] != 1 || len(got) != 1 {
+		t.Fatalf("after deleting: %v", got)
+	}
+}
+
+// Deleting an answered question removes the edges to it, which changes the waiting tasks.
+func TestDeletingAQuestionAnnouncesTheTasksThatWaitedForIt(t *testing.T) {
+	srv, st, h := newCappedServer(t, 4)
+	task := readyTask(t, st, "other")
+	_, asked, err := st.Ask(askBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := asked[0]
+	if _, err := st.Answer(q.ID, model.Answer{Text: "yes", Source: "app"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AddDependency(task.ID, model.AddDependencyRequest{DepKind: model.DepKindQuestion, DepID: q.ID}); err != nil {
+		t.Fatal(err)
+	}
+	events, stop := h.Subscribe()
+	defer stop()
+	doReq(t, http.MethodDelete, srv.URL+"/api/questions/"+itoa(q.ID), nil).Body.Close()
+	if got := updateCounts(events); got[task.ID] != 1 || len(got) != 1 {
+		t.Fatalf("after deleting: %v", got)
+	}
+}
+
+// "new-app" is stored as "New App": the deploy task of its project is announced all the same.
+func TestCreatingInANewAppProjectAnnouncesTheDeployTask(t *testing.T) {
+	srv, st, h := newCappedServer(t, 4)
+	p, err := st.CreateProject(model.CreateProjectRequest{App: apppicker.NewAppName, Title: "p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deploy, err := st.CreateTask(model.CreateTaskRequest{App: apppicker.NewAppName, Prompt: "ship",
+		Kind: model.TaskKindDeploy, ProjectID: &p.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, stop := h.Subscribe()
+	defer stop()
+	post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{App: apppicker.NewAppFolder, Prompt: "go", ProjectID: &p.ID}).Body.Close()
+	if got := updateCounts(events); got[deploy.ID] != 1 || len(got) != 1 {
+		t.Fatalf("after creating: %v", got)
+	}
+}
+
+// An edge may cross apps, so deleting a task changes tasks of other apps too.
+func TestDeletingATaskAnnouncesTheTaskOfAnotherAppThatWaited(t *testing.T) {
+	srv, st, h := newCappedServer(t, 4)
+	first := readyTask(t, st, "claudio")
+	waiting, err := st.CreateTask(model.CreateTaskRequest{App: "other", Prompt: "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AddDependency(waiting.ID, model.AddDependencyRequest{DepKind: model.DepKindTask, DepID: first.ID}); err != nil {
+		t.Fatal(err)
+	}
+	events, stop := h.Subscribe()
+	defer stop()
+	doReq(t, http.MethodDelete, srv.URL+"/api/tasks/"+itoa(first.ID), nil).Body.Close()
+	if got := updateCounts(events); got[waiting.ID] != 1 || len(got) != 1 {
 		t.Fatalf("after deleting: %v", got)
 	}
 }

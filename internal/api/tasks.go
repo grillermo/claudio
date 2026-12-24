@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -168,8 +169,15 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		task, created, err = s.Store.CreateTaskOnce(req)
 		return nil
 	}
-	if req.ProjectID != nil { // the project's deploy task is made to wait for the new one
-		s.publishingChanges(strings.TrimSpace(req.App), create)
+	// In a project, its deploy task is made to wait for the new one. The project's app is the
+	// stored spelling; the request's may be another ("new-app" for "New App").
+	var project model.Project
+	perr := store.ErrNotFound
+	if req.ProjectID != nil {
+		project, perr = s.Store.GetProject(*req.ProjectID)
+	}
+	if perr == nil {
+		s.publishingChanges(project.App, create)
 	} else {
 		create()
 	}
@@ -277,18 +285,13 @@ func (s *Server) deleteTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	var task model.Task
-	var demoted []model.Task
-	remove := func() []model.Task {
-		task, demoted, err = s.Store.DeleteTaskAt(id, expected)
-		return demoted // published below
+	// Read first: deleting removes the edges of the tasks that waited for this one, in any app.
+	waiting, err := s.Store.Waiting(model.DepKindTask, id)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
 	}
-	// The tasks that waited for this one lose their edges to it.
-	if cur, gerr := s.Store.GetTask(id); gerr == nil {
-		s.publishingChanges(cur.App, remove)
-	} else {
-		remove()
-	}
+	task, demoted, err := s.Store.DeleteTaskAt(id, expected)
 	switch {
 	case errors.Is(err, store.ErrStale):
 		s.writeStale(w, id, err)
@@ -301,6 +304,9 @@ func (s *Server) deleteTask(w http.ResponseWriter, r *http.Request) {
 		for i := range demoted {
 			s.Hub.Publish(model.Event{Type: "task.updated", Task: &demoted[i]})
 		}
+		s.publishUpdated(slices.DeleteFunc(waiting, func(id int64) bool {
+			return slices.ContainsFunc(demoted, func(t model.Task) bool { return t.ID == id })
+		}))
 		w.WriteHeader(204)
 	}
 }

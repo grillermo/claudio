@@ -33,3 +33,12 @@ func (s *Server) publishingChanges(app string, work func() (own []model.Task)) {
 		s.Hub.Publish(model.Event{Type: "task.updated", Task: &now})
 	}
 }
+
+// publishUpdated publishes task.updated for each of these tasks, as it is now.
+func (s *Server) publishUpdated(ids []int64) {
+	for _, id := range ids {
+		if t, err := s.Store.GetTask(id); err == nil {
+			s.Hub.Publish(model.Event{Type: "task.updated", Task: &t})
+		}
+	}
+}
