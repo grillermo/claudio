@@ -10,7 +10,8 @@ struct MacRootView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.openSettings) private var openSettings
     @State private var window = MacWindowModel()
-    @State private var updateChecker = UpdateChecker()
+    @Environment(UpdateChecker.self) private var updateChecker
+    @State private var installingUpdate = false
 
     var body: some View {
         splitView
@@ -29,6 +30,25 @@ struct MacRootView: View {
                 Task { await updateChecker.checkIfNeeded() }
                 Task { try? await store.refresh() }
             }
+    }
+
+    /// Downloads, verifies and installs the release, then relaunches (MacUpdateInstaller).
+    private func installUpdate(fallback url: URL) {
+        guard let manifest = updateChecker.macManifest else {
+            openURL(url)
+            return
+        }
+        guard !installingUpdate else { return }
+        installingUpdate = true
+        store.notice = "Downloading Claudio \(manifest.version)…"
+        Task {
+            do {
+                try await MacUpdateInstaller.install(manifest)
+            } catch {
+                installingUpdate = false
+                store.notice = "Couldn't install the update: \(error.localizedDescription)"
+            }
+        }
     }
 
     /// A clicked notification: the same destination an iOS push tap resolves to.
@@ -103,7 +123,7 @@ struct MacRootView: View {
     @ViewBuilder private var banners: some View {
         VStack(spacing: 0) {
             if let version = updateChecker.availableVersion, let url = updateChecker.installURL {
-                UpdateBannerView(version: version, onInstall: { openURL(url) }, onDismiss: { updateChecker.dismiss() })
+                UpdateBannerView(version: version, onInstall: { installUpdate(fallback: url) }, onDismiss: { updateChecker.dismiss() })
             }
             if let notice = store.notice {
                 NoticeBannerView(message: notice) { if store.notice == notice { store.notice = nil } }

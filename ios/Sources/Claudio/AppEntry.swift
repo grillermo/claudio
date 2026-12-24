@@ -62,14 +62,17 @@ struct ClaudioApp: App {
     #if os(macOS)
     /// One store for every scene: the window and the Settings window show the same server.
     @State private var store = ClaudioRootView.makeStore()
+    /// Shared by the window's update banner and Claudio › Check for Updates….
+    @State private var updateChecker = UpdateChecker()
     #endif
 
     var body: some Scene {
         #if os(macOS)
         // ClaudioRootView draws MacRootView (the split view) here. Settings, the menu bar item
         // and the hotkey panel are added as their own scenes.
-        WindowGroup("Claudio", id: "main") { ClaudioRootView(store: store) }
+        WindowGroup("Claudio", id: "main") { ClaudioRootView(store: store).environment(updateChecker) }
             .defaultSize(width: 1180, height: 760)
+            .commands { MacUpdateCommands(updateChecker: updateChecker, store: store) }
         Settings { MacSettingsView().environment(store) }
         #else
         WindowGroup { ClaudioRootView() }
