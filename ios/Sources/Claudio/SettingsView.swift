@@ -147,10 +147,11 @@ struct ModelsSection: View {
     @State private var load = Load.loading
     @State private var original = ModelSettings()
     @State private var edited = ModelSettings()
-    @State private var available: AvailableModels?
     @State private var saving = false
     @State private var message: String?
     @State private var saveError: String?
+
+    private var available: AvailableModels? { store.savedAvailableModels.value }
 
     var body: some View {
         Section {
@@ -172,6 +173,9 @@ struct ModelsSection: View {
             Text("Leave a field empty to use the runner's default. Changes apply to the next launched task.")
         }
         .task(id: store.serverURL) { await reload() }
+        // Saved on another device while this is open, or while the connection was down.
+        .onChange(of: store.savedModelSettings.value) { followStore() }
+        .task(id: store.connected) { await reconnected() }
     }
 
     @ViewBuilder private var fields: some View {
@@ -242,17 +246,63 @@ struct ModelsSection: View {
         load = .loading
         message = nil
         saveError = nil
+        let events = store.savedModelSettings.events
         do {
             guard let settings = try await store.modelSettings() else {
                 load = .unsupported
                 return
             }
-            available = try? await store.availableModels()
+            _ = try? await store.availableModels()
             original = settings
             edited = settings
             load = .loaded
+            await followMissedEvents(since: events)
         } catch {
             load = .failed("Couldn't load model settings: \(error.localizedDescription)")
+        }
+    }
+
+    /// Saved on another device while this is open. The server may have dropped its model warning.
+    private func followStore() {
+        guard case .loaded = load, !saving, let saved = store.savedModelSettings.value, saved != original
+        else { return }
+        edited = ModelSettingsEdit.following(edited, from: original, to: saved)
+        original = saved
+        message = "Changed on another device."
+        Task { try? await store.availableModels() }
+    }
+
+    /// An event during a load or save was not followed, and it may be older or newer than the
+    /// answer: fetch once more.
+    private func followMissedEvents(since events: Int) async {
+        guard store.savedModelSettings.events != events, store.savedModelSettings.value != original
+        else { return }
+        _ = try? await store.modelSettings()
+        followStore()
+    }
+
+    /// Fetches what may have changed while the connection was down, until it works.
+    private func reconnected() async {
+        guard store.connected else { return }
+        switch load {
+        case .loading, .unsupported:
+            return
+        case .failed:
+            // Not cancelled with this task, which would leave "cancelled" as the load error.
+            Task { await reload() }
+        case .loaded:
+            var failures = 0
+            while !Task.isCancelled {
+                do {
+                    try await store.availableModels()
+                    try await store.modelSettings()
+                    followStore()
+                    return
+                } catch {
+                    failures += 1
+                    try? await Task.sleep(for: RetryDelay.after(failures: failures))
+                }
+            }
         }
     }
 
@@ -272,18 +322,18 @@ struct ModelsSection: View {
             return
         }
         saving = true
-        defer { saving = false }
+        let events = store.savedModelSettings.events
         do {
             let saved = try await store.updateModelSettings(update)
             original = saved
             edited = saved
-            if let refreshed = try? await store.availableModels() {
-                available = refreshed
-            }
+            _ = try? await store.availableModels()
             message = "Saved. The next launched task uses these."
         } catch {
             saveError = "Couldn't save: \(error.localizedDescription)"
         }
+        saving = false
+        await followMissedEvents(since: events)
     }
 }
 
@@ -320,6 +370,9 @@ struct AgentsSection: View {
             Text("The server enforces this limit. Running agents keep running; a change applies to the next launch.")
         }
         .task(id: store.serverURL) { await reload() }
+        // Saved on another device while this is open, or while the connection was down.
+        .onChange(of: store.savedAgentSettings.value) { followStore() }
+        .task(id: store.connected) { await reconnected() }
     }
 
     @ViewBuilder private var fields: some View {
@@ -347,6 +400,7 @@ struct AgentsSection: View {
         load = .loading
         message = nil
         saveError = nil
+        let events = store.savedAgentSettings.events
         do {
             guard let loaded = try await store.agentSettings() else {
                 load = .unsupported
@@ -354,8 +408,51 @@ struct AgentsSection: View {
             }
             apply(loaded)
             load = .loaded
+            await followMissedEvents(since: events)
         } catch {
             load = .failed("Couldn't load the agent limit: \(error.localizedDescription)")
+        }
+    }
+
+    /// Saved on another device while this is open.
+    private func followStore() {
+        guard case .loaded = load, !saving, let saved = store.savedAgentSettings.value, saved != settings
+        else { return }
+        value = AgentSettingsEdit.following(value, from: settings, to: saved)
+        settings = saved
+        message = "Changed on another device."
+    }
+
+    /// An event during a load or save was not followed, and it may be older or newer than the
+    /// answer: fetch once more.
+    private func followMissedEvents(since events: Int) async {
+        guard store.savedAgentSettings.events != events, store.savedAgentSettings.value != settings
+        else { return }
+        _ = try? await store.agentSettings()
+        followStore()
+    }
+
+    /// Fetches what may have changed while the connection was down, until it works.
+    private func reconnected() async {
+        guard store.connected else { return }
+        switch load {
+        case .loading, .unsupported:
+            return
+        case .failed:
+            // Not cancelled with this task, which would leave "cancelled" as the load error.
+            Task { await reload() }
+        case .loaded:
+            var failures = 0
+            while !Task.isCancelled {
+                do {
+                    try await store.agentSettings()
+                    followStore()
+                    return
+                } catch {
+                    failures += 1
+                    try? await Task.sleep(for: RetryDelay.after(failures: failures))
+                }
+            }
         }
     }
 
@@ -376,7 +473,7 @@ struct AgentsSection: View {
             update = u
         }
         saving = true
-        defer { saving = false }
+        let events = store.savedAgentSettings.events
         do {
             let saved = try await store.updateAgentSettings(update)
             apply(saved)
@@ -384,6 +481,8 @@ struct AgentsSection: View {
         } catch {
             saveError = "Couldn't save: \(error.localizedDescription)"
         }
+        saving = false
+        await followMissedEvents(since: events)
     }
 }
 

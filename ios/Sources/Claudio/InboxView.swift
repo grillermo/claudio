@@ -21,6 +21,10 @@ struct InboxView: View {
     @State private var showingStatistics = false
     /// The tab bar's New Task item opens the voice New Task sheet.
     @State private var showingNewTask = false
+    #if canImport(UIKit)
+    /// The pending push and when it was first tried, until it is opened or dropped.
+    @State private var pushAttempt: (route: PushRoute, since: ContinuousClock.Instant)?
+    #endif
 
     var body: some View {
         VStack(spacing: 0) {
@@ -146,7 +150,8 @@ struct InboxView: View {
             }
         }
         #if canImport(UIKit)
-        .task(id: PushManager.shared.pendingRoute) {
+        // Again on reconnecting: a push tapped while offline opens once the server answers.
+        .task(id: PendingPushKey(route: PushManager.shared.pendingRoute, connected: store.connected)) {
             await openPendingPush()
         }
         #endif
@@ -229,7 +234,7 @@ struct InboxView: View {
             "target": DevLog.describe(target), "tab": DevLog.describe(selectedTab),
             "appsPath": DevLog.describe(appsPath), "focus": DevLog.describe(store.graphFocus),
             "apps": String(store.apps.count), "appListed": String(store.apps.contains { $0.app == target.app }),
-            "graph": DevLog.graphState(store, app: target.app), "activeApp": store.activeApp ?? "nil",
+            "graph": DevLog.graphState(store, app: target.app), "watched": store.watchedApps.keys.joined(separator: ","),
         ])
         store.graphFocus = target
         selectedTab = .apps
@@ -241,40 +246,78 @@ struct InboxView: View {
     }
 
     #if canImport(UIKit)
+    private struct PendingPushKey: Equatable {
+        var route: PushRoute?
+        var connected: Bool
+    }
+
+    /// Opens the tapped push. When its item is not here and the server cannot be reached, the
+    /// route stays pending and the fetch is retried. One that had to wait does not replace what
+    /// is being typed or recorded (PushDestination.heldNotice).
     private func openPendingPush() async {
-        guard let route = PushManager.shared.pendingRoute else { return }
+        guard let route = PushManager.shared.pendingRoute else {
+            pushAttempt = nil
+            return
+        }
+        // Also started again when the connection comes or goes, so the first try is kept.
+        let since = pushAttempt.flatMap { $0.route == route ? $0.since : nil } ?? .now
+        pushAttempt = (route, since)
+        var failures = 0
+        while !hasItem(of: route) {
+            do {
+                try await store.refresh()
+                break
+            } catch {
+                guard !Task.isCancelled, PushManager.shared.pendingRoute == route else { return }
+                failures += 1
+                try? await Task.sleep(for: RetryDelay.after(failures: failures))
+                guard !Task.isCancelled, PushManager.shared.pendingRoute == route else { return }
+            }
+        }
+        guard !Task.isCancelled, PushManager.shared.pendingRoute == route else { return }
+        let waited = PushDestination.hadToWait(since.duration(to: .now))
+        var blockers: UpdateBlockers = []
+        if waited {
+            blockers = await AppActivity.shared.blockers()
+            guard !Task.isCancelled, PushManager.shared.pendingRoute == route else { return }
+        }
         var question: Question?
         var review: Review?
         switch route {
         case .question(let id):
-            if !store.open.contains(where: { $0.id == id }) && !store.answered.contains(where: { $0.id == id }) {
-                try? await store.refresh()
-            }
             question = store.open.first(where: { $0.id == id }) ?? store.answered.first(where: { $0.id == id })
         case .review(let id):
-            if store.review(id: id) == nil {
-                try? await store.refresh()
-            }
             review = store.review(id: id)
-        case .taskDetail(let id):
-            if !store.tasks.contains(where: { $0.id == id }) {
-                try? await store.refresh()
-            }
+        case .taskDetail:
+            break
         }
-        guard !Task.isCancelled else { return }
         // Open questions and reviews open in the Inbox; answered questions, decided reviews
         // and tasks in Completed.
         let destination = PushDestination.resolve(route, question: question, review: review)
-        selectedTab = destination.tab
-        switch destination {
-        case .inbox(let path):
-            // An unknown question leaves the Inbox where it was.
-            if !path.isEmpty { openPath = path }
-        case .completed(let path):
-            completedPath = path
+        if let held = destination.heldNotice(for: route, waited: waited, blockers: blockers) {
+            store.notice = held
+        } else {
+            selectedTab = destination.tab
+            switch destination {
+            case .inbox(let path):
+                // An unknown question leaves the Inbox where it was.
+                if !path.isEmpty { openPath = path }
+            case .completed(let path):
+                completedPath = path
+            }
         }
-        if PushManager.shared.pendingRoute == route {
-            PushManager.shared.pendingRoute = nil
+        pushAttempt = nil
+        PushManager.shared.pendingRoute = nil
+    }
+
+    private func hasItem(of route: PushRoute) -> Bool {
+        switch route {
+        case .question(let id):
+            store.open.contains { $0.id == id } || store.answered.contains { $0.id == id }
+        case .review(let id):
+            store.review(id: id) != nil
+        case .taskDetail(let id):
+            store.tasks.contains { $0.id == id }
         }
     }
     #endif

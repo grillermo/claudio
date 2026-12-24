@@ -293,8 +293,16 @@ struct APIClient: Sendable {
         return try JSON.decoder.decode(Resp.self, from: data)
     }
 
-    /// Streams server events until the socket closes or fails.
-    func events() -> AsyncThrowingStream<ServerEvent, Error> {
+    /// One step of the live connection.
+    enum LiveUpdate: Sendable {
+        /// The server answered a ping, so it is sending this socket every event from now on.
+        /// Fetch the lists after this: a change made earlier is in them, a later one arrives here.
+        case connected
+        case event(ServerEvent)
+    }
+
+    /// Streams server events until the socket closes, fails or stops answering pings.
+    func events() -> AsyncThrowingStream<LiveUpdate, Error> {
         guard var comps = URLComponents(url: baseURL.appending(path: "ws"), resolvingAgainstBaseURL: false) else {
             return AsyncThrowingStream { $0.finish(throwing: APIError(message: "invalid server URL")) }
         }
@@ -315,7 +323,19 @@ struct APIClient: Sendable {
                         case .data(let d): data = d
                         @unknown default: continue
                         }
-                        continuation.yield(try JSON.decoder.decode(ServerEvent.self, from: data))
+                        continuation.yield(.event(try JSON.decoder.decode(ServerEvent.self, from: data)))
+                    }
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            let pinger = Task {
+                do {
+                    try await Ping.once { task.sendPing(pongReceiveHandler: $0) }
+                    continuation.yield(.connected)
+                    while true {
+                        try await Task.sleep(for: Ping.interval)
+                        try await Ping.once { task.sendPing(pongReceiveHandler: $0) }
                     }
                 } catch {
                     continuation.finish(throwing: error)
@@ -323,6 +343,7 @@ struct APIClient: Sendable {
             }
             continuation.onTermination = { _ in
                 reader.cancel()
+                pinger.cancel()
                 task.cancel(with: .goingAway, reason: nil)
             }
         }

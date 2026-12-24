@@ -66,12 +66,9 @@ struct OrchestratorQueueView: View {
             await store.loadOrchestrateQueue()
         }
         .task {
-            store.queueVisible = true
             await store.loadOrchestrateQueue()
         }
-        .onDisappear {
-            store.queueVisible = false
-        }
+        .watchesQueue(in: store)
         .alert(
             "Retry failed",
             isPresented: Binding(

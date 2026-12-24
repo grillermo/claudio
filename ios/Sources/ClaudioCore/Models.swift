@@ -69,6 +69,10 @@ public struct ServerEvent: Codable, Sendable {
     public var review: Review?
     /// Set on review.annotation.*. The app ignores these: the web page owns annotations.
     public var reviewAnnotation: ReviewAnnotation?
+    /// settings.updated sets one of these three: what was saved, possibly on another device.
+    public var settings: ModelSettings?
+    public var availableModels: AvailableModels?
+    public var agentSettings: AgentSettings?
     /// Set on app.version: the latest published iOS version. Repeated on every heartbeat.
     public var iosVersion: String?
 
@@ -80,7 +84,10 @@ public struct ServerEvent: Codable, Sendable {
         orchestrateJob: OrchestrateJob? = nil,
         review: Review? = nil,
         reviewAnnotation: ReviewAnnotation? = nil,
-        iosVersion: String? = nil
+        iosVersion: String? = nil,
+        settings: ModelSettings? = nil,
+        availableModels: AvailableModels? = nil,
+        agentSettings: AgentSettings? = nil
     ) {
         self.type = type
         self.question = question
@@ -90,6 +97,9 @@ public struct ServerEvent: Codable, Sendable {
         self.review = review
         self.reviewAnnotation = reviewAnnotation
         self.iosVersion = iosVersion
+        self.settings = settings
+        self.availableModels = availableModels
+        self.agentSettings = agentSettings
     }
 }
 

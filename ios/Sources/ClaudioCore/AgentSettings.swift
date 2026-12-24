@@ -109,6 +109,12 @@ public enum AgentSettingsEdit {
         clamp(settings.isSet ? settings.maxAgents : settings.effective)
     }
 
+    /// The stepper's value after the saved setting changed elsewhere from `old` to `new`: it
+    /// follows the server until the user moves it.
+    public static func following(_ value: Int, from old: AgentSettings, to new: AgentSettings) -> Int {
+        value == initialValue(old) ? initialValue(new) : value
+    }
+
     /// Save is enabled for a valid value that isn't already the saved setting. With no
     /// setting saved, any valid value can be saved (pinning it even if env gives the same).
     public static func canSave(_ settings: AgentSettings, value: Int, saving: Bool) -> Bool {

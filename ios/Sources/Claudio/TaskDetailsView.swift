@@ -67,8 +67,10 @@ struct TaskDetailsView: View {
         )
     }
 
+    private var graphApp: String? { task?.app ?? app }
+
     private var graph: AppGraph? {
-        (task?.app ?? app).flatMap { store.graphs[$0] }
+        graphApp.flatMap { store.graphs[$0] }
     }
 
     private var questions: [Question] {
@@ -108,11 +110,12 @@ struct TaskDetailsView: View {
         #if os(macOS)
         .focusedSceneValue(\.focusedTask, menuActions)
         #endif
-        .task(id: task?.app) {
+        .task(id: graphApp) {
             // Outside the graph its app's graph may not be loaded yet; dependencies come from it.
-            guard context == .list, let app = task?.app else { return }
+            guard context == .list, let app = graphApp else { return }
             await store.loadGraphInBackground(app: app)
         }
+        .watchesGraph(of: context == .list ? graphApp : nil, in: store)
     }
 
     @ViewBuilder
