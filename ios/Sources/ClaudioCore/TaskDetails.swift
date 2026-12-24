@@ -132,6 +132,20 @@ public enum TaskDetails {
         edge.fromKind == "task" && edge.fromId > 0 ? edge.fromId : nil
     }
 
+    /// The edges from the task to the tasks that wait directly on it (not the questions it asked).
+    /// The app graph only has edges into its own app's tasks, so a dependent in another app is
+    /// not among them.
+    public static func dependents(ofTask id: Int64, in graph: AppGraph?) -> [GraphEdge] {
+        (graph?.edges ?? []).filter {
+            $0.fromKind == "task" && $0.fromId == id && $0.toKind == "task" && !$0.isAskedBy
+        }
+    }
+
+    /// The task a dependent row opens: the edge's target when it is a task with a known id.
+    public static func dependentTaskID(for edge: GraphEdge) -> Int64? {
+        edge.toKind == "task" && edge.toId > 0 ? edge.toId : nil
+    }
+
     /// Deleting a task whose agent is live also stops it: the runner kills its tmux session.
     public static func deleteStopsAgent(_ task: ClaudioTask) -> Bool {
         !(task.tmuxSession ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && task.status != "done"

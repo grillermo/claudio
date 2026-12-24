@@ -139,6 +139,49 @@ private func question(id: Int64, taskId: Int64?, status: String = "open") -> Que
     #expect(TaskDetails.dependencies(ofTask: 1, in: nil).isEmpty)
 }
 
+private let bothSides = AppGraph(app: "claudio", edges: [
+    GraphEdge(id: 1, fromKind: "task", fromId: 2, toKind: "task", toId: 1, source: "user"),
+    GraphEdge(id: 2, fromKind: "task", fromId: 1, toKind: "task", toId: 3, source: "orchestrator"),
+    GraphEdge(id: 3, fromKind: "task", fromId: 1, toKind: "task", toId: 4, source: "user"),
+    // Not direct: 5 waits on 3, which waits on 1.
+    GraphEdge(id: 4, fromKind: "task", fromId: 3, toKind: "task", toId: 5, source: "user"),
+])
+
+@Test func dependentsAreTheTasksWaitingDirectlyOnThisOne() {
+    let edges = TaskDetails.dependents(ofTask: 1, in: bothSides)
+    #expect(edges.compactMap(\.id) == [2, 3])
+    #expect(edges.map(TaskDetails.dependentTaskID(for:)) == [3, 4])
+}
+
+@Test func dependentsAndDependenciesDoNotMix() {
+    #expect(TaskDetails.dependencies(ofTask: 1, in: bothSides).compactMap(\.id) == [1])
+    #expect(TaskDetails.dependents(ofTask: 2, in: bothSides).compactMap(\.id) == [1])
+    #expect(TaskDetails.dependents(ofTask: 5, in: bothSides).isEmpty)
+}
+
+@Test func dependentsLeaveOutQuestionAndAskedByEdges() {
+    let graph = AppGraph(app: "claudio", edges: [
+        GraphEdge(fromKind: "task", fromId: 1, toKind: "question", toId: 9, source: "asked_by"),
+        GraphEdge(id: 2, fromKind: "task", fromId: 1, toKind: "question", toId: 8, source: "user"),
+        // Question 1 shares the task's number but is not the task.
+        GraphEdge(id: 3, fromKind: "question", fromId: 1, toKind: "task", toId: 6, source: "user"),
+        GraphEdge(id: 4, fromKind: "task", fromId: 1, toKind: "task", toId: 7, source: "asked_by"),
+    ])
+    #expect(TaskDetails.dependents(ofTask: 1, in: graph).isEmpty)
+}
+
+@Test func dependentsAreEmptyWithoutAGraphOrForAnUnknownTask() {
+    #expect(TaskDetails.dependents(ofTask: 1, in: nil).isEmpty)
+    #expect(TaskDetails.dependents(ofTask: 99, in: bothSides).isEmpty)
+}
+
+@Test func onlyTaskDependentsWithAKnownIDOpenATask() {
+    let onQuestion = GraphEdge(id: 1, fromKind: "task", fromId: 1, toKind: "question", toId: 9, source: "user")
+    let unknownID = GraphEdge(fromKind: "task", fromId: 1, toKind: "task", toId: 0, source: "orchestrator")
+    #expect(TaskDetails.dependentTaskID(for: onQuestion) == nil)
+    #expect(TaskDetails.dependentTaskID(for: unknownID) == nil)
+}
+
 @Test func deleteStopsTheAgentOnlyForALiveSession() {
     #expect(TaskDetails.deleteStopsAgent(task(status: "running", tmux: "claudio-1")))
     #expect(!TaskDetails.deleteStopsAgent(task(status: "done", tmux: "claudio-1")))

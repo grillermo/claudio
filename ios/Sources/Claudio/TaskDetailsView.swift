@@ -132,6 +132,7 @@ struct TaskDetailsView: View {
             FixProblemButton(task: task, onCreated: onFollowUpCreated)
             actionsSection(for: task, actions: layout.actions)
             dependenciesSection(for: task, showsDependsOn: layout.showsDependsOn)
+            dependentsSection(for: task)
             if layout.showsShowInGraph, let target = GraphFocusTarget(task: task) {
                 Section {
                     Button {
@@ -325,39 +326,10 @@ struct TaskDetailsView: View {
     }
     #endif
 
+    /// The tasks and questions this task waits on, and "Depends on…" to add one.
     private func dependenciesSection(for task: ClaudioTask, showsDependsOn: Bool) -> some View {
-        let edges = TaskDetails.dependencies(ofTask: task.id, in: graph)
-        let nodesByKey = Dictionary(
-            (graph?.nodes ?? []).map { ($0.nodeKey, $0) },
-            uniquingKeysWith: { _, latest in latest }
-        )
-        return Section("Dependencies") {
-            if edges.isEmpty {
-                Text(graph == nil ? "Loading…" : "No dependencies")
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(edges, id: \.edgeKey) { edge in
-                    if let dependencyID = TaskDetails.dependencyTaskID(for: edge) {
-                        // The same screen pushed on whichever stack shows this one (Inbox,
-                        // Completed or the graph sheet), so Back returns to this task.
-                        NavigationLink {
-                            TaskDetailsView(
-                                taskID: dependencyID,
-                                context: context,
-                                app: task.app,
-                                onShowInGraph: onShowInGraph,
-                                onFollowUpCreated: onFollowUpCreated,
-                                onDelete: onDelete,
-                                onStartConnect: onStartConnect
-                            )
-                        } label: {
-                            dependencyRow(edge, nodesByKey: nodesByKey, app: task.app)
-                        }
-                    } else {
-                        dependencyRow(edge, nodesByKey: nodesByKey, app: task.app)
-                    }
-                }
-            }
+        Section("Depends on") {
+            edgeRows(TaskDetails.dependencies(ofTask: task.id, in: graph), side: .dependency, of: task)
             if showsDependsOn {
                 Button {
                     let id = task.id
@@ -372,12 +344,77 @@ struct TaskDetailsView: View {
         }
     }
 
-    /// A dependency's label, source and reason, with Remove as its own borderless button so a
-    /// tap on it never opens the row's task.
-    private func dependencyRow(_ edge: GraphEdge, nodesByKey: [String: GraphNode], app: String) -> some View {
+    /// The tasks that wait directly on this one.
+    private func dependentsSection(for task: ClaudioTask) -> some View {
+        Section("Required by") {
+            edgeRows(TaskDetails.dependents(ofTask: task.id, in: graph), side: .dependent, of: task)
+        }
+    }
+
+    /// Which end of an edge a row shows: the one that is not this screen's task.
+    private enum EdgeSide {
+        case dependency, dependent
+
+        var emptyText: String {
+            switch self {
+            case .dependency: "No dependencies"
+            case .dependent: "No tasks depend on this one"
+            }
+        }
+
+        func taskID(for edge: GraphEdge) -> Int64? {
+            switch self {
+            case .dependency: TaskDetails.dependencyTaskID(for: edge)
+            case .dependent: TaskDetails.dependentTaskID(for: edge)
+            }
+        }
+
+        func label(for edge: GraphEdge, in graph: AppGraph?) -> String {
+            let (key, kind, id) = switch self {
+            case .dependency: (edge.fromKey, edge.fromKind, edge.fromId)
+            case .dependent: (edge.toKey, edge.toKind, edge.toId)
+            }
+            return graphNodeLabel(for: graph?.nodes.first { $0.nodeKey == key }, kind: kind, id: id)
+        }
+    }
+
+    @ViewBuilder
+    private func edgeRows(_ edges: [GraphEdge], side: EdgeSide, of task: ClaudioTask) -> some View {
+        if edges.isEmpty {
+            Text(graph == nil ? "Loading…" : side.emptyText)
+                .foregroundStyle(.secondary)
+        } else {
+            ForEach(edges, id: \.edgeKey) { edge in
+                let label = side.label(for: edge, in: graph)
+                if let otherID = side.taskID(for: edge) {
+                    // The same screen pushed on whichever stack shows this one (Inbox,
+                    // Completed or the graph sheet), so Back returns to this task.
+                    NavigationLink {
+                        TaskDetailsView(
+                            taskID: otherID,
+                            context: context,
+                            app: task.app,
+                            onShowInGraph: onShowInGraph,
+                            onFollowUpCreated: onFollowUpCreated,
+                            onDelete: onDelete,
+                            onStartConnect: onStartConnect
+                        )
+                    } label: {
+                        edgeRow(edge, label: label, app: task.app)
+                    }
+                } else {
+                    edgeRow(edge, label: label, app: task.app)
+                }
+            }
+        }
+    }
+
+    /// The other task's label, the edge's source and reason, with Remove as its own borderless
+    /// button so a tap on it never opens the row's task.
+    private func edgeRow(_ edge: GraphEdge, label: String, app: String) -> some View {
         HStack(alignment: .top, spacing: 8) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(graphNodeLabel(for: nodesByKey[edge.fromKey], kind: edge.fromKind, id: edge.fromId))
+                Text(label)
                     .font(.subheadline.weight(.medium))
                 HStack(spacing: 6) {
                     StatusPill(text: edge.source, color: edge.isOrchestrator ? .purple : .blue)
