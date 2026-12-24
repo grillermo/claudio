@@ -14,14 +14,15 @@ import (
 // The merge-conflict solver: when the runner's merge of a task fails on a conflict
 // (merge_failed into needs_review), the store queues a fix task in the same transaction, like
 // the app's "Fix this problem" button does by hand. task_fixes links each fix task to the task
-// it fixes, so the dedupe, the depth limit and the attempt cap below can be enforced.
+// it fixes, so the dedupe, the depth limit and the attempt cap below can be enforced. Fix tasks a
+// client made with fixes_task_id are linked too, as FixKindManual.
 const fixSchema = `
 CREATE TABLE IF NOT EXISTS task_fixes (
 	id          INTEGER PRIMARY KEY,
-	task_id     INTEGER NOT NULL,        -- the task whose merge failed
+	task_id     INTEGER NOT NULL,        -- the task to fix; for FixKindManual not always a failed merge
 	fix_task_id INTEGER NOT NULL UNIQUE, -- the task created to fix it
-	kind        TEXT NOT NULL,           -- FixKindMergeConflict
-	depth       INTEGER NOT NULL,        -- 1 fixes an ordinary task, 2 fixes a fix task
+	kind        TEXT NOT NULL,           -- FixKindMergeConflict or FixKindManual
+	depth       INTEGER NOT NULL,        -- 1 fixes an ordinary task, 2 a fix task; always 1 for FixKindManual
 	created_at  INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS task_fixes_task ON task_fixes(task_id);
@@ -30,6 +31,9 @@ CREATE INDEX IF NOT EXISTS task_fixes_task ON task_fixes(task_id);
 const (
 	// FixKindMergeConflict is the kind of a fix task created for a merge conflict.
 	FixKindMergeConflict = "merge_conflict"
+	// FixKindManual is the kind of a fix task a client asked for (fixes_task_id). It blocks a
+	// second open fix, but does not count towards MaxFixAttempts.
+	FixKindManual = "manual"
 	// MaxFixAttempts caps the fix tasks created for one task.
 	MaxFixAttempts = 3
 	// MaxFixDepth is how deep fixes of fixes go: a fix task of a fix task is depth 2, and no
@@ -145,11 +149,12 @@ const activeFixStatuses = `('draft','queued','on_hold','running','completing')`
 // merge_failed with a merge-conflict error. It must run inside inTx. It returns nil and the
 // reason when a safety rule skips it: a fix for orig is still active (linked, or one made by
 // hand with the app's marker), orig is a fix task MaxFixDepth deep, or orig already had
-// MaxFixAttempts fix tasks. strict also skips when orig ever had a fix (the startup backfill).
+// MaxFixAttempts automatic fix tasks. strict also skips when orig ever had a fix (the startup backfill).
 func (s *Store) createConflictFix(orig model.Task, strict bool) (*model.Task, string, error) {
 	var linked, active int
 	if err := s.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(t.status IN `+activeFixStatuses+`), 0)
-		FROM task_fixes f JOIN tasks t ON t.id=f.fix_task_id WHERE f.task_id=?`, orig.ID).Scan(&linked, &active); err != nil {
+		FROM task_fixes f JOIN tasks t ON t.id=f.fix_task_id WHERE f.task_id=? AND f.kind<>?`,
+		orig.ID, FixKindManual).Scan(&linked, &active); err != nil {
 		return nil, "", err
 	}
 	if active > 0 {
@@ -163,11 +168,16 @@ func (s *Store) createConflictFix(orig model.Task, strict bool) (*model.Task, st
 	}
 	var manual int
 	marker := fixPromptMarker(orig.ID)
-	q := `SELECT COUNT(*) FROM tasks WHERE id<>? AND instr(prompt, ?) > 0 AND status IN ` + activeFixStatuses
+	// Made by hand: linked by fixes_task_id, or carrying the app's marker line (older tasks and
+	// clients).
+	q := `SELECT COUNT(*) FROM tasks WHERE id<>?
+		AND (instr(prompt, ?) > 0 OR id IN (SELECT fix_task_id FROM task_fixes WHERE task_id=? AND kind=?)) AND `
 	if strict {
-		q = `SELECT COUNT(*) FROM tasks WHERE id<>? AND instr(prompt, ?) > 0 AND status<>'cancelled'`
+		q += `status<>'cancelled'`
+	} else {
+		q += `status IN ` + activeFixStatuses
 	}
-	if err := s.db.QueryRow(q, orig.ID, "\n"+marker).Scan(&manual); err != nil {
+	if err := s.db.QueryRow(q, orig.ID, "\n"+marker, orig.ID, FixKindManual).Scan(&manual); err != nil {
 		return nil, "", err
 	}
 	if manual > 0 {

@@ -101,6 +101,14 @@ func (s *Store) migrateTasks() error {
 			return fmt.Errorf("add questions.task_id: %w", err)
 		}
 	}
+	if !cols["deleted_at"] { // hidden by DeleteQuestion, still readable by the agent that asked
+		if _, err := s.db.Exec(`ALTER TABLE questions ADD COLUMN deleted_at INTEGER`); err != nil {
+			return fmt.Errorf("add questions.deleted_at: %w", err)
+		}
+	}
+	if _, err := s.db.Exec(requestKeySchema); err != nil {
+		return fmt.Errorf("request key schema: %w", err)
+	}
 	if _, err := s.db.Exec(holdSchema); err != nil {
 		return fmt.Errorf("hold schema: %w", err)
 	}
@@ -831,6 +839,29 @@ func (s *Store) ReportTaskModel(id int64, tmuxSession, mdl string) (task model.T
 	return task, changed, err
 }
 
+// UnfinishedTasks returns the app's tasks that may still change by themselves.
+func (s *Store) UnfinishedTasks(app string) ([]model.Task, error) {
+	return s.queryTasks(`WHERE t.app=? AND t.status NOT IN ('done','cancelled') ORDER BY t.id ASC`, app)
+}
+
+// Waiting returns the ids of the tasks, of any app, with an edge to the task or question depID.
+func (s *Store) Waiting(depKind string, depID int64) ([]int64, error) {
+	rows, err := s.db.Query(`SELECT task_id FROM task_dependencies WHERE dep_kind=? AND dep_id=? ORDER BY task_id`, depKind, depID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
 // NextReadyTask returns the oldest queued task whose incoming task dependencies are all done
 // and whose incoming question dependencies are all answered.
 func (s *Store) NextReadyTask() (*model.Task, error) {
@@ -1276,7 +1307,7 @@ func (s *Store) AppGraph(app string) (model.AppGraph, error) {
 	if err != nil {
 		return model.AppGraph{}, err
 	}
-	allQs, err := s.query(`WHERE q.status='open' OR q.answered_at >= ? ORDER BY q.id ASC`,
+	allQs, err := s.query(`WHERE (q.status='open' OR q.answered_at >= ?) AND q.deleted_at IS NULL ORDER BY q.id ASC`,
 		s.Now().Add(-model.ReattachWindow).UnixMilli())
 	if err != nil {
 		return model.AppGraph{}, err

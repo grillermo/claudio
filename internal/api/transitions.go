@@ -94,7 +94,19 @@ func (s *Server) transition(w http.ResponseWriter, r *http.Request) {
 // every trigger, the hold lease refresh included; task.created for a task the firing created,
 // the fix task of a merge conflict) and sends the push it calls for.
 func (s *Server) fireTask(id int64, t lifecycle.Trigger, o store.FireOpts) (model.Task, error) {
-	task, created, err := s.Store.FireCreated(id, t, o)
+	var task model.Task
+	var created []model.Task
+	var err error
+	fire := func() []model.Task {
+		task, created, err = s.Store.FireCreated(id, t, o)
+		return []model.Task{task} // published below
+	}
+	// A cancel takes the task's edge off its project's deploy task.
+	if cur, gerr := s.Store.GetTask(id); t == lifecycle.Cancel && gerr == nil {
+		s.publishingChanges(cur.App, fire)
+	} else {
+		fire()
+	}
 	if err != nil {
 		return task, err
 	}

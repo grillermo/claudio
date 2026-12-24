@@ -403,6 +403,14 @@ type TransitionConflict struct {
 // ConflictStale is TransitionConflict.Code when the task changed after the client read it.
 const ConflictStale = "stale"
 
+// The other values of TransitionConflict.Code, from POST /api/tasks. Task is then the one that
+// explains the refusal: the task already created, the open fix, or the task with no problem left.
+const (
+	ConflictKeyReused    = "key_reused"
+	ConflictFixExists    = "fix_exists"
+	ConflictNothingToFix = "nothing_to_fix"
+)
+
 // HoldRequest is the optional body of POST /api/tasks/{id}/hold.
 type HoldRequest struct {
 	// LeaseSeconds is how long the hold lasts; 0 means DefaultHoldLease. Capped at MaxHoldLease.
@@ -578,6 +586,12 @@ type CreateTaskRequest struct {
 	ProjectID     *int64 `json:"project_id,omitempty"`
 	Kind          string `json:"kind,omitempty"` // TaskKind*; empty means task
 	PlanPath      string `json:"plan_path,omitempty"`
+	// ClientKey is an id the client makes for this request and sends again when it retries, so a
+	// lost reply does not create a second task. Optional.
+	ClientKey string `json:"client_key,omitempty"`
+	// FixesTaskID marks a "Fix this problem" task: refused (409) when that task has nothing left
+	// to fix or a fix for it is still open. Optional.
+	FixesTaskID int64 `json:"fixes_task_id,omitempty"`
 }
 
 // CreateProjectRequest is what the store needs to start a project.

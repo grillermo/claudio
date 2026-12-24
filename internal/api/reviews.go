@@ -6,6 +6,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 
@@ -250,6 +251,15 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 	if prev != nil {
 		req.DiffSummary = review.Summarize(prev.Content, body.Content).String()
 	}
+	// The linked task before the review is stored: a new version inherits the previous one's.
+	taskID := req.TaskID
+	if taskID == nil && prev != nil {
+		taskID = prev.TaskID
+	}
+	var task model.Task
+	if taskID != nil {
+		task, _ = s.Store.GetTask(*taskID) // a missing task stays zero and is not announced
+	}
 	rev, created, err := s.Store.CreateReview(req)
 	if err != nil {
 		reviewErr(w, err)
@@ -265,6 +275,11 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.publishReview("review.created", rev)
+	if task.ID != 0 { // a first review makes its approval_status pending
+		if now, err := s.Store.GetTask(task.ID); err == nil && !reflect.DeepEqual(task, now) {
+			s.Hub.Publish(model.Event{Type: "task.updated", Task: &now})
+		}
+	}
 	event := model.ReviewEventCreated
 	if rev.Version > 1 {
 		event = model.ReviewEventRevised

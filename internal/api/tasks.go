@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -161,14 +162,47 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	task, err := s.Store.CreateTask(req)
+	var task model.Task
+	var created bool
+	var err error
+	create := func() []model.Task {
+		task, created, err = s.Store.CreateTaskOnce(req)
+		return nil
+	}
+	// In a project, its deploy task is made to wait for the new one. The project's app is the
+	// stored spelling; the request's may be another ("new-app" for "New App").
+	var project model.Project
+	perr := store.ErrNotFound
+	if req.ProjectID != nil {
+		project, perr = s.Store.GetProject(*req.ProjectID)
+	}
+	if perr == nil {
+		s.publishingChanges(project.App, create)
+	} else {
+		create()
+	}
+	conflict := func(code, msg string) {
+		body := conflictBody(msg, task)
+		body.Code = code
+		writeJSON(w, 409, body)
+	}
 	switch {
+	case errors.Is(err, store.ErrKeyReused):
+		conflict(model.ConflictKeyReused, fmt.Sprintf("this was already created as task #%d in %s", task.ID, task.App))
+	case errors.Is(err, store.ErrFixExists):
+		conflict(model.ConflictFixExists, fmt.Sprintf("task #%d is already fixing this problem", task.ID))
+	case errors.Is(err, store.ErrNothingToFix):
+		conflict(model.ConflictNothingToFix, fmt.Sprintf("task #%d no longer needs a fix: it is %s", task.ID, words(task.Status)))
+	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrCreatedThenDeleted):
+		writeErr(w, 404, err.Error())
 	case errors.Is(err, store.ErrInvalidTask):
 		writeErr(w, 422, err.Error())
 	case err != nil:
 		writeErr(w, 500, err.Error())
 	default:
-		s.Hub.Publish(model.Event{Type: "task.created", Task: &task})
+		if created {
+			s.Hub.Publish(model.Event{Type: "task.created", Task: &task})
+		}
 		writeJSON(w, 200, task)
 	}
 }
@@ -199,7 +233,18 @@ func (s *Server) updateTask(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	task, err := s.Store.EditTask(id, req)
+	var task model.Task
+	var err error
+	edit := func() []model.Task {
+		task, err = s.Store.EditTask(id, req)
+		return []model.Task{task} // published below
+	}
+	// A legacy status change can rewire the project's deploy task.
+	if cur, gerr := s.Store.GetTask(id); req.Status != nil && gerr == nil {
+		s.publishingChanges(cur.App, edit)
+	} else {
+		edit()
+	}
 	switch {
 	case errors.Is(err, store.ErrStale):
 		s.writeStale(w, id, err)
@@ -240,6 +285,12 @@ func (s *Server) deleteTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
+	// Read first: deleting removes the edges of the tasks that waited for this one, in any app.
+	waiting, err := s.Store.Waiting(model.DepKindTask, id)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
 	task, demoted, err := s.Store.DeleteTaskAt(id, expected)
 	switch {
 	case errors.Is(err, store.ErrStale):
@@ -253,6 +304,9 @@ func (s *Server) deleteTask(w http.ResponseWriter, r *http.Request) {
 		for i := range demoted {
 			s.Hub.Publish(model.Event{Type: "task.updated", Task: &demoted[i]})
 		}
+		s.publishUpdated(slices.DeleteFunc(waiting, func(id int64) bool {
+			return slices.ContainsFunc(demoted, func(t model.Task) bool { return t.ID == id })
+		}))
 		w.WriteHeader(204)
 	}
 }
@@ -267,7 +321,18 @@ func (s *Server) addDependency(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	dep, joined, err := s.Store.AddUserDependency(id, req)
+	var dep model.Dependency
+	var joined []model.Task
+	add := func() []model.Task {
+		dep, joined, err = s.Store.AddUserDependency(id, req)
+		return joined // published below
+	}
+	// The edge changes the waiting task, and may rewire a project's deploy task.
+	if cur, gerr := s.Store.GetTask(id); gerr == nil {
+		s.publishingChanges(cur.App, add)
+	} else {
+		add()
+	}
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, 404, err.Error())
@@ -300,6 +365,9 @@ func (s *Server) deleteDependency(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 	default:
 		s.Hub.Publish(model.Event{Type: "dependency.deleted", Dependency: &dep})
+		if t, err := s.Store.GetTask(dep.TaskID); err == nil { // the edge raised its revision
+			s.Hub.Publish(model.Event{Type: "task.updated", Task: &t})
+		}
 		w.WriteHeader(204)
 	}
 }
@@ -325,7 +393,12 @@ func (s *Server) applySuggestions(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	res, err := s.Store.ApplySuggestions(r.PathValue("app"), req)
+	var res model.SuggestionsResult
+	var err error
+	s.publishingChanges(r.PathValue("app"), func() []model.Task {
+		res, err = s.Store.ApplySuggestions(r.PathValue("app"), req)
+		return nil
+	})
 	for i := range res.Tasks {
 		s.Hub.Publish(model.Event{Type: "task.created", Task: &res.Tasks[i]})
 	}

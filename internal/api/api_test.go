@@ -287,3 +287,78 @@ func TestDeleteQuestion(t *testing.T) {
 		t.Fatalf("deleted question: want 404, got %d", code)
 	}
 }
+
+// Q1: the user answers one of two questions and deletes it, then answers the other. The agent
+// must get both answers instead of waiting forever.
+func TestWaitReturnsAnAnswerDeletedFromTheInbox(t *testing.T) {
+	srv, st, _ := newCappedServer(t, 4)
+	input := func(q string) model.QuestionInput {
+		return model.QuestionInput{Question: q, Header: "H", Options: []model.Option{{Label: "Red"}, {Label: "Blue"}}}
+	}
+	qs, _, err := st.Ask(model.AskRequest{Session: model.Session{ID: "s", Machine: "pc", Cwd: "/c/claudio"},
+		Questions: []model.QuestionInput{input("One?"), input("Two?")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	red := model.Answer{Selected: []string{"Red"}, Source: "app"}
+	if _, err := st.Answer(qs[0].ID, red); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DeleteQuestion(qs[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Answer(qs[1].ID, red); err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Done      bool
+		Questions []model.Question
+	}
+	getJSON(t, fmt.Sprintf("%s/api/wait?ids=%d,%d&timeout=1", srv.URL, qs[0].ID, qs[1].ID), &out)
+	if !out.Done || len(out.Questions) != 2 || out.Questions[0].Answer == nil {
+		t.Fatalf("got %+v", out)
+	}
+	var listed []model.Question
+	getJSON(t, srv.URL+"/api/questions?status=answered", &listed)
+	if len(listed) != 1 || listed[0].ID != qs[1].ID {
+		t.Fatalf("a deleted question is still listed: %+v", listed)
+	}
+	var mine []model.Question
+	getJSON(t, srv.URL+"/api/questions?machine=pc&cwd=/c/claudio", &mine)
+	if len(mine) != 1 || mine[0].ID != qs[1].ID {
+		t.Fatalf("a deleted question is still in the session's cards: %+v", mine)
+	}
+	var graph model.AppGraph
+	getJSON(t, srv.URL+"/api/apps/claudio/graph", &graph)
+	if len(graph.Nodes) != 1 || graph.Nodes[0].ID != qs[1].ID {
+		t.Fatalf("a deleted question is still in the graph: %+v", graph.Nodes)
+	}
+}
+
+// Asking again after the user answered and deleted the card gets the same card and its answer,
+// and announces nothing new.
+func TestAskAgainReusesADeletedCard(t *testing.T) {
+	_, st, _ := newCappedServer(t, 4)
+	req := model.AskRequest{Session: model.Session{ID: "s", Machine: "pc", Cwd: "/c/claudio"},
+		Questions: []model.QuestionInput{{Question: "One?", Header: "H", Options: []model.Option{{Label: "Red"}}}}}
+	first, _, err := st.Ask(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Answer(first[0].ID, model.Answer{Selected: []string{"Red"}, Source: "app"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DeleteQuestion(first[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	all, created, err := st.Ask(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 1 || all[0].ID != first[0].ID || all[0].Answer == nil || len(created) != 0 {
+		t.Fatalf("all %+v, created %+v", all, created)
+	}
+	if listed, err := st.List(model.StatusAnswered, 10); err != nil || len(listed) != 0 {
+		t.Fatalf("the card is listed again: %+v %v", listed, err)
+	}
+}

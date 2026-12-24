@@ -72,7 +72,8 @@ func (s *Store) addOrchestrateColumns() error {
 }
 
 // QueueOrchestrate queues an orchestrator pass for app. A request with a document or a
-// summary (an approved spec, a plan) gets a job of its own. An empty one joins the app's
+// summary (an approved spec, a plan) gets a job of its own, unless a queued one says exactly the
+// same. An empty one joins the app's
 // queued job when there is one, since every pass sees the app's whole graph. A document the
 // server already handed on returns that job instead of a second one: a queued or running job
 // for the same app and path, or the job its review's approval queued (unless it failed),
@@ -84,6 +85,22 @@ func (s *Store) QueueOrchestrate(app string, req model.OrchestrateRequest) (mode
 	}
 	req.DocumentPath = strings.TrimSpace(req.DocumentPath)
 	req.Summary = strings.TrimSpace(req.Summary)
+	// One transaction, so that of two identical requests arriving together the second finds the
+	// first one's job.
+	var job model.OrchestrateJob
+	err := s.inTx(func(tx *Store) error {
+		var err error
+		job, err = tx.findOrAddJob(app, req)
+		return err
+	})
+	if err != nil {
+		return model.OrchestrateJob{}, err
+	}
+	return job, nil
+}
+
+// findOrAddJob is QueueOrchestrate's lookups and insert. It must run inside inTx.
+func (s *Store) findOrAddJob(app string, req model.OrchestrateRequest) (model.OrchestrateJob, error) {
 	if req.DocumentPath != "" {
 		jobs, err := s.queryJobs(`WHERE j.app=? AND j.document_path=? AND (j.status IN ('queued','running')
 			OR (j.review_id IS NOT NULL AND j.status != 'failed')) ORDER BY j.id ASC LIMIT 1`, app, req.DocumentPath)
@@ -94,8 +111,10 @@ func (s *Store) QueueOrchestrate(app string, req model.OrchestrateRequest) (mode
 			return jobs[0], nil
 		}
 	}
-	if req.DocumentPath == "" && req.Summary == "" {
-		jobs, err := s.queryJobs(`WHERE j.app=? AND j.status='queued' ORDER BY j.id ASC LIMIT 1`, app)
+	if req.DocumentPath == "" {
+		// A summary joins only a queued job with the same words: a double tap, or a retry.
+		jobs, err := s.queryJobs(`WHERE j.app=? AND j.status='queued' AND (?='' OR (j.summary=? AND j.document_path=''))
+			ORDER BY j.id ASC LIMIT 1`, app, req.Summary, req.Summary)
 		if err != nil {
 			return model.OrchestrateJob{}, err
 		}

@@ -31,7 +31,13 @@ func (s *Server) retryOrchestrateJob(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "bad id")
 		return
 	}
-	job, err := s.Store.RetryOrchestrateJob(id)
+	job, err := s.Store.GetOrchestrateJob(id)
+	if err == nil {
+		s.publishingChanges(job.App, func() []model.Task {
+			job, err = s.Store.RetryOrchestrateJob(id)
+			return nil
+		})
+	}
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, 404, err.Error())
