@@ -19,7 +19,8 @@ final class NewTaskPanel: NSObject, NSWindowDelegate {
             return
         }
         let p = KeyablePanel(
-            contentRect: NSRect(x: 0, y: 0, width: 560, height: 440),
+            contentRect: NSRect(x: 0, y: 0, width: NewTaskLayout.panelSize.width,
+                               height: NewTaskLayout.panelSize.height),
             styleMask: [.titled, .closable, .resizable, .fullSizeContentView, .nonactivatingPanel],
             backing: .buffered,
             defer: false
