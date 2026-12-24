@@ -84,8 +84,8 @@ var assetRef = regexp.MustCompile(`/r/assets/([A-Za-z0-9._-]+)`)
 func TestAssetsAreHashedTypedAndImmutable(t *testing.T) {
 	_, page := get(t, "/r/1")
 	refs := assetRef.FindAllStringSubmatch(page, -1)
-	if len(refs) != 16 { // app.css, review.css + anchor, drafts, find, doc, copy, copybtn, select, comments, app, panel, dictate, mic, findbar, main
-		t.Fatalf("review shell references %d assets, want 16: %v", len(refs), refs)
+	if len(refs) != 17 { // app.css, review.css + anchor, drafts, find, doc, unsent, copy, copybtn, select, comments, app, panel, dictate, mic, findbar, main
+		t.Fatalf("review shell references %d assets, want 17: %v", len(refs), refs)
 	}
 	hashed := regexp.MustCompile(`^[a-z]+\.[0-9a-f]{10}\.(js|css)$`)
 	for _, m := range refs {

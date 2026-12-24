@@ -7,8 +7,9 @@
 // Keys (values are JSON with t = last write, ms since epoch):
 //   rv:<id>:v<version>:scroll  {block, frac} or {y}   where the viewport's top was
 //   rv:<id>:note               {text, open}           the note textarea
-//   rv:<id>:editor             {kind, anchor, text, edit, caret}  the open composer
-// All of a review's keys go once it is decided or superseded (clear), and prune() drops
+//   rv:<id>:editor             {kind, anchor, text, edit, caret, base, key}  the open composer
+// All of a review's keys go once this page decides it (clear). When it was decided or replaced
+// elsewhere, the texts stay and web/unsent.js offers them back. prune() drops
 // reviews untouched for 90 days or beyond the 50 most recently touched.
 (function () {
   const PREFIX = 'rv:';
@@ -82,6 +83,8 @@
           kind: v.kind, anchor: v.anchor, text: typeof v.text === 'string' ? v.text : '',
           edit: v.edit == null ? null : v.edit,
           caret: Number.isFinite(v.caret) ? v.caret : null,
+          base: v.base || null, // edit: the annotation's updated_at when the edit began
+          key: v.key || null, // new comment: its client_key, the same on every retry
         };
       },
 

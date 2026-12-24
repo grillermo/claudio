@@ -98,7 +98,7 @@ test('tapping Approve sends it at once and tells the iOS app', async () => {
   tap('approved');
   await flush();
   assert.equal(calls.api.length, 1);
-  assert.deepEqual(plain(calls.api[0]), { method: 'POST', url: '/api/reviews/9/decision', body: { decision: 'approved', note: '', source: 'ios' } });
+  assert.deepEqual(plain(calls.api[0]), { method: 'POST', url: '/api/reviews/9/decision', body: { decision: 'approved', note: '', source: 'ios', seen: [] } });
   assert.equal(calls.posted.length, 1);
   assert.equal(calls.posted[0].type, 'decided');
   assert.equal(calls.posted[0].decision, 'approved');
@@ -182,13 +182,18 @@ test('an already decided review is reported, not posted to the app', async () =>
   const { calls, tap } = page({ response: { ok: false, status: 409, data: { id: 9, status: 'decided', decision: 'approved' } } });
   tap('approved');
   await flush();
-  assert.deepEqual(calls.toasts, ['This review was already decided.']);
+  assert.deepEqual(calls.toasts, ['This review was already decided. Your decision was not sent.']);
   assert.equal(calls.posted.length, 0);
 });
 
-// Deciding ends the review: its note, scroll and composer draft are not needed again.
-for (const response of [undefined, { ok: false, status: 409, data: { id: 9, status: 'decided', decision: 'approved' } }]) {
-  test(`a decision clears what was kept for the review (${response ? '409' : '200'})`, async () => {
+// Deciding ends the review: its note, scroll and composer draft are not needed again. When
+// someone else decided first, what was typed here was never sent, so it must survive (R1).
+for (const [name, response, left] of [
+  ['this decision', undefined, ['rv:10:note']],
+  ['a decision made elsewhere', { ok: false, status: 409, data: { id: 9, status: 'decided', decision: 'approved' } },
+    ['rv:9:note', 'rv:9:v1:scroll', 'rv:9:editor', 'rv:10:note']],
+]) {
+  test(`what is kept for the review after ${name}`, async () => {
     const storage = memory();
     const kept = Drafts.create(storage);
     kept.saveNote(9, { text: 'ship it', open: true });
@@ -198,9 +203,31 @@ for (const response of [undefined, { ok: false, status: 409, data: { id: 9, stat
     const { tap } = page({ storage, response });
     tap('approved');
     await flush();
-    assert.deepEqual([...storage.map.keys()], ['rv:10:note']);
+    assert.deepEqual([...storage.map.keys()], left);
   });
 }
+
+test('the decision names the comments on screen', async () => { // R4
+  const { calls, tap } = page({ annotations: [{ id: 4, updated_at: 't4', body: 'x' }] });
+  tap('approved');
+  await flush();
+  assert.deepEqual(plain(calls.api[0].body.seen), [{ id: 4, updated_at: 't4' }]);
+});
+
+test('a decision that missed a comment shows it instead', async () => { // R4
+  const storage = memory();
+  Drafts.create(storage).saveNote(9, { text: 'my note', open: true });
+  const review = { id: 9, status: 'open', annotations: [{ id: 4 }, { id: 5 }] };
+  const { calls, tap, RV } = page({ storage, response: { ok: false, status: 409, data: { code: 'stale', review } } });
+  RV.adopt = (r) => { RV.state.review = r; RV.state.annotations = r.annotations; };
+  tap('approved');
+  await flush();
+  assert.equal(RV.state.annotations.length, 2);
+  assert.equal(RV.isOpen(), true);
+  assert.equal(calls.posted.length, 0);
+  assert.match(calls.toasts[0], /changed on another device/);
+  assert.ok(storage.getItem('rv:9:note'));
+});
 
 test('a failed decision keeps the note', async () => {
   const storage = memory();

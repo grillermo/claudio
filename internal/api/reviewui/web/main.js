@@ -25,15 +25,20 @@
     return res.data;
   }
 
-  // Decided or superseded: nothing kept for this review is needed again.
   const finished = (r) => r.status === 'decided' || r.status === 'superseded';
 
+  // Shows r. When it was decided or replaced elsewhere, what was typed here stays in the drafts
+  // and web/unsent.js offers it back.
   function adopt(r) {
     RV.state.review = r;
     RV.state.blocks = r.blocks || [];
     RV.state.annotations = r.annotations || [];
-    if (finished(r)) RV.state.drafts.clear(r.id);
+    if (r.status !== 'open') { // hidden, not cancelled: its text is still in the drafts
+      $('#composer').hidden = true;
+      $('#composer').replaceChildren();
+    }
   }
+  RV.adopt = adopt;
 
   // --- scroll: kept as a block id plus a fraction of its height (web/drafts.js) ---
   const D = window.RVDrafts;

@@ -111,14 +111,16 @@
 
   // The composer: a bottom sheet with the quote and a text box. onSave(body) overrides create
   // (used by edit, which passes the annotation's id as `edit`).
-  RV.compose = function ({ kind, anchor, initial, onSave, edit = null, caret = null }) {
+  // `key` names a new comment for the server, so saving again after a lost reply is the same one.
+  RV.compose = function ({ kind, anchor, initial, onSave, edit = null, caret = null, base = null, key = null }) {
+    if (edit == null && !key) key = newKey();
     const box = $('#composer');
     const ta = el('textarea', {
       rows: '3', maxlength: '16000',
       placeholder: kind === 'deletion' ? 'Reason (optional)' : 'Your comment',
     });
     ta.value = initial || '';
-    const keep = () => keepEditor({ kind, anchor, text: ta.value, edit, caret: ta.selectionEnd });
+    const keep = () => keepEditor({ kind, anchor, text: ta.value, edit, caret: ta.selectionEnd, base, key });
     ta.addEventListener('input', keep);
     const close = () => { box.hidden = true; box.replaceChildren(); keepEditor(null); };
     const save = el('button', { type: 'button', class: 'primary', text: kind === 'deletion' ? 'Mark for deletion' : 'Save' });
@@ -128,8 +130,10 @@
       save.disabled = true;
       const ok = onSave
         ? await onSave(body)
-        : await RV.createAnnotation({ ...anchor, kind, body, source: RV.state.source });
-      if (ok) close(); else save.disabled = false;
+        : await RV.createAnnotation({ ...anchor, kind, body, source: RV.state.source, client_key: key });
+      if (ok) { close(); return; }
+      save.disabled = false;
+      if (ok === null) { key = newKey(); keep(); } // that key's comment is gone: the next Save adds it anew
     });
     box.replaceChildren(
       el('div', { class: 'cmp-title', text: kind === 'deletion' ? 'Delete this text' : 'Comment on' }),
@@ -144,28 +148,38 @@
     keep();
   };
 
-  RV.editAnnotation = function (a, text, caret = null) {
-    RV.compose({ kind: a.kind, anchor: a, initial: text, edit: a.id, caret, onSave: (body) => RV.updateAnnotation(a.id, body) });
+  RV.editAnnotation = function (a, text, caret = null, base = a.updated_at) {
+    RV.compose({ kind: a.kind, anchor: a, initial: text, edit: a.id, caret, base, onSave: (body) => RV.updateAnnotation(a.id, body, base) });
   };
+
+  function newKey() {
+    // crypto.randomUUID needs https; getRandomValues does not.
+    return [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  }
 
   // Reopens the composer left open on this review, if its text or annotation still exists.
   RV.restoreEditor = function () {
     const id = RV.state.review.id;
     const d = RV.state.drafts.loadEditor(id);
     if (!d) return;
-    if (!RV.isOpen()) { RV.state.drafts.saveEditor(id, null); return; }
+    if (!RV.isOpen()) return; // web/unsent.js offers the text back
     if (d.edit != null) {
       const a = RV.state.annotations.find((x) => x.id === d.edit);
-      if (a) RV.editAnnotation(a, d.text, d.caret); else RV.state.drafts.saveEditor(id, null);
+      if (a) RV.editAnnotation(a, d.text, d.caret, d.base || a.updated_at); else orphan();
       return;
     }
     const ids = new Set(RV.state.blocks.map((b) => b.id));
     if (ids.has(d.anchor.start_block) && ids.has(d.anchor.end_block)) {
-      RV.compose({ kind: d.kind, anchor: d.anchor, initial: d.text, caret: d.caret });
+      RV.compose({ kind: d.kind, anchor: d.anchor, initial: d.text, caret: d.caret, key: d.key });
     } else {
-      RV.state.drafts.saveEditor(id, null);
+      orphan();
     }
   };
+
+  function orphan() {
+    RV.state.orphanEditor = true;
+    RV.renderUnsent();
+  }
 
   RV.closeTransient = function () {
     const box = $('#composer');
@@ -182,12 +196,29 @@
       RV.refresh();
       return true;
     }
+    // Saved under this client_key by an earlier try whose reply was lost, and deleted since.
+    if (res.status === 404 && payload.client_key) {
+      RV.toast('The earlier copy of this comment was deleted. Save again to add it.');
+      return null;
+    }
     RV.apiError(res, 'Could not save the annotation.');
     return false;
   };
 
-  RV.updateAnnotation = async function (id, body) {
-    const res = await RV.api('PATCH', `/api/reviews/${RV.state.review.id}/annotations/${id}`, { body });
+  // base is the updated_at the edit started from. When someone else changed the comment since,
+  // the composer stays open with this text and theirs is shown in the page; saving again from
+  // there replaces it on purpose.
+  RV.updateAnnotation = async function (id, body, base) {
+    const res = await RV.api('PATCH', `/api/reviews/${RV.state.review.id}/annotations/${id}`,
+      base ? { body, expected_updated_at: base } : { body });
+    if (res.status === 409 && res.data && res.data.code === 'stale') {
+      const theirs = res.data.annotation;
+      RV.state.annotations = RV.state.annotations.map((a) => (a.id === id ? theirs : a));
+      RV.refresh();
+      RV.editAnnotation(theirs, body);
+      RV.toast('Changed on another device to: \u201c' + RV.anchor.clip(theirs.body || '', 120) + '\u201d. Save again to replace it.');
+      return false;
+    }
     if (res.ok) {
       RV.state.annotations = RV.state.annotations.map((a) => (a.id === id ? res.data : a));
       RV.refresh();

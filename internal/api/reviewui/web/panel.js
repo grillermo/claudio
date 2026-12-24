@@ -331,16 +331,25 @@
     if (decision === 'rejected' && !rejectArmed) { armReject(); return; }
     disarmReject();
     setBusy(true);
-    const res = await RV.api('POST', `/api/reviews/${r.id}/decision`, { decision, note, source: RV.state.source });
+    const res = await RV.api('POST', `/api/reviews/${r.id}/decision`, {
+      decision, note, source: RV.state.source,
+      seen: RV.state.annotations.map((a) => ({ id: a.id, updated_at: a.updated_at })),
+    });
     setBusy(false);
+    if (res.status === 409 && res.data && res.data.code === 'stale') {
+      RV.adopt(res.data.review); // comments this page had not shown: read them, then decide
+      RV.refresh();
+      RV.toast('The comments changed on another device. Check them, then decide again.');
+      return;
+    }
     if ((res.ok || res.status === 409) && res.data && res.data.id) {
       const { blocks, annotations, content, ...rest } = res.data; // keep what the page already holds
       RV.state.review = { ...RV.state.review, ...rest };
-      RV.state.drafts.clear(r.id); // decided: the note, scroll and composer draft are done with
       if (res.ok) {
+        RV.state.drafts.clear(r.id); // sent: the note, scroll and composer draft are done with
         tellNative(RV.state.review);
       } else {
-        RV.toast('This review was already decided.');
+        RV.toast('This review was already decided. Your decision was not sent.');
       }
       RV.refresh();
       return;
