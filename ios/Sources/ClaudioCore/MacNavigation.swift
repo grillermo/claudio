@@ -35,3 +35,56 @@ public enum SidebarItem: Hashable, Sendable, Identifiable {
         }
     }
 }
+
+/// What the Mac window shows: the sidebar row and, for Inbox and Completed, the selected row
+/// whose screen fills the detail column. Every way of opening something (a row click, a
+/// notification, the palette, Show in app graph, a created task) goes through here.
+public struct MacWindowState: Hashable, Sendable {
+    public var sidebar: SidebarItem = .inbox
+    public var inboxSelection: InboxRoute?
+    public var completedSelection: CompletedRoute?
+
+    public init() {}
+
+    /// An open question lands in the Inbox (on its task's screen when it has one); an answered
+    /// one in Completed.
+    public mutating func open(question: Question) {
+        if question.isOpen {
+            sidebar = .inbox
+            inboxSelection = question.taskId.map(InboxRoute.task) ?? .question(question)
+        } else {
+            sidebar = .completed
+            completedSelection = .question(question)
+        }
+    }
+
+    public mutating func open(taskID: Int64, isDone: Bool) {
+        if isDone {
+            sidebar = .completed
+            completedSelection = .taskDetail(taskID)
+        } else {
+            sidebar = .inbox
+            inboxSelection = .taskDetail(taskID)
+        }
+    }
+
+    public mutating func open(reviewID: Int64, isDecided: Bool) {
+        if isDecided {
+            sidebar = .completed
+            completedSelection = .review(reviewID)
+        } else {
+            sidebar = .inbox
+            inboxSelection = .review(reviewID)
+        }
+    }
+
+    public mutating func showGraph(app: String) {
+        sidebar = .app(app)
+    }
+
+    /// The review page reported a decision: leave its screen if it is the one shown.
+    public mutating func reviewClosed(_ id: Int64) {
+        if inboxSelection == .review(id) { inboxSelection = nil }
+        if completedSelection == .review(id) { completedSelection = nil }
+    }
+}

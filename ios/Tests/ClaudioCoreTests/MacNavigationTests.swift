@@ -26,3 +26,77 @@ import ClaudioCore
     #expect(SidebarItem.app("x").id == "app:x")
     #expect(SidebarItem.inbox.id == "inbox")
 }
+
+private func q(_ id: Int64, task: Int64? = nil, status: String = "open") -> Question {
+    Question(id: id, sessionId: "s\(id)", taskId: task, machine: "pc", cwd: "/c/claudio", app: "claudio",
+             question: "Q\(id)?", header: "H", options: [], multiSelect: false, summary: "",
+             attention: "silent", status: status, stale: false, answer: nil,
+             createdAt: Date(timeIntervalSince1970: Double(id)), answeredAt: nil)
+}
+
+@Test func theWindowStartsOnTheInboxWithNothingSelected() {
+    let w = MacWindowState()
+    #expect(w.sidebar == .inbox)
+    #expect(w.inboxSelection == nil && w.completedSelection == nil)
+}
+
+@Test func anOpenQuestionWithATaskOpensTheTaskInTheInbox() {
+    var w = MacWindowState()
+    w.open(question: q(7, task: 3))
+    #expect(w.sidebar == .inbox)
+    #expect(w.inboxSelection == .task(3))
+}
+
+@Test func anOpenQuestionWithoutATaskOpensItself() {
+    var w = MacWindowState()
+    w.open(question: q(7))
+    #expect(w.sidebar == .inbox)
+    #expect(w.inboxSelection == .question(q(7)))
+}
+
+@Test func anAnsweredQuestionOpensInCompleted() {
+    var w = MacWindowState()
+    w.open(question: q(7, status: "answered"))
+    #expect(w.sidebar == .completed)
+    #expect(w.completedSelection == .question(q(7, status: "answered")))
+}
+
+@Test func aDoneTaskOpensInCompletedAndAnOpenOneInTheInbox() {
+    var w = MacWindowState()
+    w.open(taskID: 5, isDone: true)
+    #expect(w.sidebar == .completed && w.completedSelection == .taskDetail(5))
+    w.open(taskID: 6, isDone: false)
+    #expect(w.sidebar == .inbox && w.inboxSelection == .taskDetail(6))
+    #expect(w.completedSelection == .taskDetail(5))
+}
+
+@Test func reviewsFollowTheirStatus() {
+    var w = MacWindowState()
+    w.open(reviewID: 9, isDecided: false)
+    #expect(w.sidebar == .inbox && w.inboxSelection == .review(9))
+    w.open(reviewID: 9, isDecided: true)
+    #expect(w.sidebar == .completed && w.completedSelection == .review(9))
+}
+
+@Test func showInGraphSelectsTheAppRow() {
+    var w = MacWindowState()
+    w.showGraph(app: "lumen-notes")
+    #expect(w.sidebar == .app("lumen-notes"))
+}
+
+@Test func closingAReviewClearsItsSelectionOnly() {
+    var w = MacWindowState()
+    w.open(reviewID: 9, isDecided: false)
+    w.reviewClosed(9)
+    #expect(w.inboxSelection == nil)
+    w.open(taskID: 1, isDone: false)
+    w.reviewClosed(9)
+    #expect(w.inboxSelection == .taskDetail(1))
+}
+
+@Test func closingAReviewAlsoClearsItInCompleted() {
+    var w = MacWindowState()
+    w.open(reviewID: 4, isDecided: true)
+    w.reviewClosed(4)
+    #expect(w.completedSelection == nil)
+}
