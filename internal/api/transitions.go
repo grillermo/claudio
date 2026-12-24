@@ -21,6 +21,15 @@ func words(s string) string { return strings.ReplaceAll(s, "_", " ") }
 // errMissingArgs is a transition request that lacks what its trigger needs (422).
 var errMissingArgs = errors.New("missing arguments")
 
+// validClaimAgent checks the agent a claim names: "" (a runner that predates run statistics),
+// claude or agy. Both claim entry points use it, so both answer 422 for anything else.
+func validClaimAgent(agent string) error {
+	if agent != "" && agent != model.AgentClaude && agent != model.AgentAgy {
+		return fmt.Errorf("%w: agent must be %s or %s", errMissingArgs, model.AgentClaude, model.AgentAgy)
+	}
+	return nil
+}
+
 // transitionArgs builds the arguments a trigger takes from the request body.
 func transitionArgs(t lifecycle.Trigger, req model.TransitionRequest) (lifecycle.Args, error) {
 	if req.LeaseSeconds < 0 {
@@ -35,8 +44,11 @@ func transitionArgs(t lifecycle.Trigger, req model.TransitionRequest) (lifecycle
 		if req.RunnerMachine == "" || req.TmuxSession == "" {
 			return a, fmt.Errorf("%w: claim needs runner_machine and tmux_session", errMissingArgs)
 		}
+		if err := validClaimAgent(req.Agent); err != nil {
+			return a, err
+		}
 		a.Claim = lifecycle.ClaimArgs{RunnerMachine: req.RunnerMachine, WorktreePath: req.WorktreePath,
-			Branch: req.Branch, TmuxSession: req.TmuxSession}
+			Branch: req.Branch, TmuxSession: req.TmuxSession, Agent: req.Agent, Model: req.Model, Effort: req.Effort}
 	}
 	return a, nil
 }

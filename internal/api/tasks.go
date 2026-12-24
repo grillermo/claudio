@@ -358,6 +358,10 @@ func (s *Server) claimTask(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
+	if err := validClaimAgent(req.Agent); err != nil {
+		writeErr(w, 422, err.Error())
+		return
+	}
 	task, err := s.fireTask(id, lifecycle.Claim, store.FireOpts{Actor: lifecycle.ActorRunner,
 		Args: lifecycle.Args{Claim: lifecycle.ClaimArgs(req)}})
 	if errors.Is(err, store.ErrTransitionRefused) || errors.Is(err, store.ErrConflict) {

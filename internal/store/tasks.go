@@ -89,6 +89,9 @@ func (s *Store) migrateTasks() error {
 	if _, err := s.db.Exec(fixSchema); err != nil {
 		return fmt.Errorf("fix schema: %w", err)
 	}
+	if _, err := s.db.Exec(runSchema); err != nil {
+		return fmt.Errorf("run schema: %w", err)
+	}
 	cols, err := s.columns("questions")
 	if err != nil {
 		return err
@@ -129,6 +132,9 @@ func (s *Store) addTaskColumns() error {
 		{"approval_status", "TEXT NOT NULL DEFAULT ''"}, // '' | pending | approved | rejected (a review's verdict)
 		{"approval_note", "TEXT NOT NULL DEFAULT ''"},
 		{"approved_at", "INTEGER"},
+		{"agent", "TEXT NOT NULL DEFAULT ''"},  // claim: claude | agy
+		{"model", "TEXT NOT NULL DEFAULT ''"},  // claim: the --model the runner passed
+		{"effort", "TEXT NOT NULL DEFAULT ''"}, // claim: the effort the runner passed
 	} {
 		if cols[c.name] {
 			continue
@@ -608,6 +614,12 @@ func (s *Store) DeleteTask(id int64) (model.Task, error) {
 		return model.Task{}, err
 	}
 	if _, err := tx.Exec(`UPDATE questions SET task_id=NULL WHERE task_id=?`, id); err != nil {
+		return model.Task{}, err
+	}
+	if _, err := tx.Exec(`DELETE FROM task_run_usage WHERE run_id IN (SELECT id FROM task_runs WHERE task_id=?)`, id); err != nil {
+		return model.Task{}, err
+	}
+	if _, err := tx.Exec(`DELETE FROM task_runs WHERE task_id=?`, id); err != nil {
 		return model.Task{}, err
 	}
 	if _, err := tx.Exec(`DELETE FROM task_transitions WHERE task_id=?`, id); err != nil {

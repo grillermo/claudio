@@ -1,0 +1,332 @@
+package store
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"claudio/internal/model"
+)
+
+// ErrInvalidFilter is returned by the stats methods for a group_by or metric they do not know.
+var ErrInvalidFilter = errors.New("invalid stats filter")
+
+// runConds are the WHERE conditions of f on task_runs (alias r) and tasks (alias t), without
+// the model filter, which depends on whether the query reads run rows or usage rows. Real
+// runs only: the "none" mark is never counted.
+func runConds(f model.StatsFilter) (conds []string, args []any) {
+	conds = []string{"r.source!='none'"}
+	if !f.From.IsZero() {
+		conds, args = append(conds, "r.started_at>=?"), append(args, f.From.UnixMilli())
+	}
+	if !f.To.IsZero() {
+		conds, args = append(conds, "r.started_at<?"), append(args, f.To.UnixMilli())
+	}
+	if f.App != "" {
+		conds, args = append(conds, "t.app=?"), append(args, f.App)
+	}
+	if f.ProjectID != nil {
+		conds, args = append(conds, "t.project_id=?"), append(args, *f.ProjectID)
+	}
+	if f.Agent != "" {
+		conds, args = append(conds, "r.agent=?"), append(args, f.Agent)
+	}
+	return conds, args
+}
+
+// statRow is one run (or one usage row of a run) that passed the filter.
+type statRow struct {
+	taskID                                     int64
+	app, agent, model                          string
+	started                                    time.Time
+	input, output, cacheRead, cacheWrite, peak int64
+	cost                                       sql.NullFloat64
+}
+
+// loadStatRows reads the rows Stats aggregates: usage rows when the filter or the grouping is
+// by model (a run mixes models), run rows otherwise.
+func (s *Store) loadStatRows(f model.StatsFilter) ([]statRow, error) {
+	conds, args := runConds(f)
+	var q string
+	if f.Model != "" || f.GroupBy == model.GroupByModel {
+		if f.Model != "" {
+			conds, args = append(conds, "u.model=?"), append(args, f.Model)
+		}
+		q = `SELECT r.task_id, t.app, r.agent, u.model, r.started_at, u.input_tokens, u.output_tokens,
+			u.cache_read_tokens, u.cache_write_tokens, u.peak_context_tokens, u.cost_usd
+			FROM task_run_usage u JOIN task_runs r ON r.id=u.run_id JOIN tasks t ON t.id=r.task_id`
+	} else {
+		q = `SELECT r.task_id, t.app, r.agent, r.model, r.started_at, r.input_tokens, r.output_tokens,
+			r.cache_read_tokens, r.cache_write_tokens, r.peak_context_tokens, r.cost_usd
+			FROM task_runs r JOIN tasks t ON t.id=r.task_id`
+	}
+	rows, err := s.db.Query(q+` WHERE `+strings.Join(conds, " AND "), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []statRow
+	for rows.Next() {
+		var r statRow
+		var started int64
+		if err := rows.Scan(&r.taskID, &r.app, &r.agent, &r.model, &started, &r.input, &r.output,
+			&r.cacheRead, &r.cacheWrite, &r.peak, &r.cost); err != nil {
+			return nil, err
+		}
+		r.started = time.UnixMilli(started).UTC()
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (r statRow) tokens() int64 { return r.input + r.output + r.cacheRead + r.cacheWrite }
+
+// statKey is the group a row belongs to.
+func statKey(groupBy string, r statRow) string {
+	switch groupBy {
+	case model.GroupByDay:
+		return r.started.Format("2006-01-02")
+	case model.GroupByWeek:
+		monday := r.started.AddDate(0, 0, -((int(r.started.Weekday()) + 6) % 7))
+		return monday.Format("2006-01-02")
+	case model.GroupByModel:
+		return r.model
+	case model.GroupByAgent:
+		return r.agent
+	case model.GroupByApp:
+		return r.app
+	}
+	return ""
+}
+
+// aggregate sums rows into one group. Cost is nil when no row knows its cost.
+func aggregate(key string, rows []statRow) model.StatsGroup {
+	g := model.StatsGroup{Key: key}
+	tasks := map[int64]bool{}
+	var peaks []int64
+	var cost float64
+	known := false
+	for _, r := range rows {
+		tasks[r.taskID] = true
+		g.InputTokens += r.input
+		g.OutputTokens += r.output
+		g.CacheReadTokens += r.cacheRead
+		g.CacheWriteTokens += r.cacheWrite
+		peaks = append(peaks, r.peak)
+		if r.cost.Valid {
+			cost += r.cost.Float64
+			known = true
+		}
+	}
+	g.Tasks = len(tasks)
+	if known {
+		g.CostUSD = &cost
+	}
+	if len(peaks) > 0 {
+		slices.Sort(peaks)
+		g.MaxPeakContext = peaks[len(peaks)-1]
+		mid := len(peaks) / 2
+		if len(peaks)%2 == 1 {
+			g.MedianPeakContext = peaks[mid]
+		} else {
+			g.MedianPeakContext = (peaks[mid-1] + peaks[mid]) / 2
+		}
+	}
+	return g
+}
+
+// Stats aggregates the runs that pass f: totals, and one group per f.GroupBy value (none when
+// GroupBy is ""). Day and week groups come oldest first (UTC; a week is its Monday); the others
+// most tokens first, then by key. ErrInvalidFilter for an unknown GroupBy.
+func (s *Store) Stats(f model.StatsFilter) (model.StatsResponse, error) {
+	if f.GroupBy != "" && !slices.Contains(model.GroupBys, f.GroupBy) {
+		return model.StatsResponse{}, fmt.Errorf("%w: group_by must be one of %v", ErrInvalidFilter, model.GroupBys)
+	}
+	rows, err := s.loadStatRows(f)
+	if err != nil {
+		return model.StatsResponse{}, err
+	}
+	resp := model.StatsResponse{Totals: aggregate("", rows), Groups: []model.StatsGroup{}}
+	if f.GroupBy == "" {
+		return resp, nil
+	}
+	byKey := map[string][]statRow{}
+	for _, r := range rows {
+		k := statKey(f.GroupBy, r)
+		byKey[k] = append(byKey[k], r)
+	}
+	for k, rs := range byKey {
+		resp.Groups = append(resp.Groups, aggregate(k, rs))
+	}
+	timeline := f.GroupBy == model.GroupByDay || f.GroupBy == model.GroupByWeek
+	slices.SortFunc(resp.Groups, func(a, b model.StatsGroup) int {
+		if !timeline {
+			ta := a.InputTokens + a.OutputTokens + a.CacheReadTokens + a.CacheWriteTokens
+			tb := b.InputTokens + b.OutputTokens + b.CacheReadTokens + b.CacheWriteTokens
+			if ta != tb {
+				if ta > tb {
+					return -1 // most tokens first
+				}
+				return 1
+			}
+		}
+		return strings.Compare(a.Key, b.Key)
+	})
+	return resp, nil
+}
+
+// taskRefs reads the TaskRef of each id.
+func (s *Store) taskRefs(ids []int64) (map[int64]model.TaskRef, error) {
+	out := map[int64]model.TaskRef{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	rows, err := s.db.Query(`SELECT t.id, t.title, t.app, COALESCE(tp.title, '') FROM tasks t
+		LEFT JOIN projects tp ON tp.id=t.project_id
+		WHERE t.id IN (`+strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var r model.TaskRef
+		if err := rows.Scan(&r.ID, &r.Title, &r.App, &r.ProjectTitle); err != nil {
+			return nil, err
+		}
+		out[r.ID] = r
+	}
+	return out, rows.Err()
+}
+
+// metricValue is what TopTasks sorts by. A task whose cost is unknown sorts after every known cost.
+func metricValue(rs model.RunStats, metric string) float64 {
+	switch metric {
+	case model.MetricCost:
+		if rs.CostUSD == nil {
+			return -1
+		}
+		return *rs.CostUSD
+	case model.MetricTokens:
+		return float64(rs.TotalTokens)
+	case model.MetricOutput:
+		return float64(rs.OutputTokens)
+	case model.MetricPeakContext:
+		return float64(rs.PeakContextTokens)
+	}
+	return float64(rs.DurationMS)
+}
+
+// TopTasks returns up to limit tasks that have runs passing f, highest metric first (task id
+// breaks ties). Each task's RunStats covers all its runs. f.GroupBy is ignored. ErrInvalidFilter
+// for an unknown metric.
+func (s *Store) TopTasks(f model.StatsFilter, metric string, limit int) ([]model.TopTask, error) {
+	if !slices.Contains(model.TopMetrics, metric) {
+		return nil, fmt.Errorf("%w: metric must be one of %v", ErrInvalidFilter, model.TopMetrics)
+	}
+	f.GroupBy = ""
+	rows, err := s.loadStatRows(f)
+	if err != nil {
+		return nil, err
+	}
+	var ids []int64
+	seen := map[int64]bool{}
+	for _, r := range rows {
+		if !seen[r.taskID] {
+			seen[r.taskID] = true
+			ids = append(ids, r.taskID)
+		}
+	}
+	stats, err := s.runStatsByTask(ids)
+	if err != nil {
+		return nil, err
+	}
+	refs, err := s.taskRefs(ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]model.TopTask, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, model.TopTask{Task: refs[id], RunStats: stats[id]})
+	}
+	slices.SortFunc(out, func(a, b model.TopTask) int {
+		va, vb := metricValue(a.RunStats, metric), metricValue(b.RunStats, metric)
+		switch {
+		case va > vb:
+			return -1
+		case va < vb:
+			return 1
+		}
+		return int(a.Task.ID - b.Task.ID)
+	})
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+// likePattern turns a search word into a LIKE pattern that matches it literally anywhere
+// (use with ESCAPE '\').
+func likePattern(q string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return "%" + r.Replace(q) + "%"
+}
+
+// StatsTasks lists done tasks that have at least one run passing f, newest completed first,
+// with their RunStats, for the Statistics screen's task search. q matches the title or app
+// (case-insensitive, literal). Total counts every match, not only the page.
+func (s *Store) StatsTasks(f model.StatsFilter, q string, limit, offset int) (model.StatsTasksPage, error) {
+	conds, args := runConds(f)
+	if f.Model != "" {
+		conds, args = append(conds, `EXISTS (SELECT 1 FROM task_run_usage u WHERE u.run_id=r.id AND u.model=?)`), append(args, f.Model)
+	}
+	where := `t.status='done' AND EXISTS (SELECT 1 FROM task_runs r WHERE r.task_id=t.id AND ` + strings.Join(conds, " AND ") + `)`
+	if q = strings.TrimSpace(q); q != "" {
+		where += ` AND (t.title LIKE ? ESCAPE '\' OR t.app LIKE ? ESCAPE '\')`
+		args = append(args, likePattern(q), likePattern(q))
+	}
+	page := model.StatsTasksPage{Tasks: []model.StatsTask{}}
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM tasks t WHERE `+where, args...).Scan(&page.Total); err != nil {
+		return page, err
+	}
+	rows, err := s.db.Query(`SELECT t.id, t.completed_at FROM tasks t WHERE `+where+`
+		ORDER BY COALESCE(t.completed_at, 0) DESC, t.id DESC LIMIT ? OFFSET ?`, append(args, limit, offset)...)
+	if err != nil {
+		return page, err
+	}
+	var ids []int64
+	completed := map[int64]*time.Time{}
+	for rows.Next() {
+		var id int64
+		var at sql.NullInt64
+		if err := rows.Scan(&id, &at); err != nil {
+			rows.Close()
+			return page, err
+		}
+		ids = append(ids, id)
+		completed[id] = millis(at)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return page, err
+	}
+	rows.Close()
+	stats, err := s.runStatsByTask(ids)
+	if err != nil {
+		return page, err
+	}
+	refs, err := s.taskRefs(ids)
+	if err != nil {
+		return page, err
+	}
+	for _, id := range ids {
+		page.Tasks = append(page.Tasks, model.StatsTask{Task: refs[id], RunStats: stats[id], CompletedAt: completed[id]})
+	}
+	return page, nil
+}
