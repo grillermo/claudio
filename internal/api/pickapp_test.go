@@ -7,11 +7,14 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"claudio/internal/apppicker"
 	"claudio/internal/hub"
+	"claudio/internal/model"
 	"claudio/internal/store"
 )
 
@@ -47,7 +50,7 @@ func TestAppFoldersAndPickApp(t *testing.T) {
 	var folders struct{ Apps []string }
 	_ = json.NewDecoder(resp.Body).Decode(&folders)
 	resp.Body.Close()
-	if !slices.Equal(folders.Apps, []string{"claudio", "yosubee"}) {
+	if !slices.Equal(folders.Apps, []string{"claudio", "yosubee", apppicker.NewAppName}) {
 		t.Fatalf("app-folders = %v", folders.Apps)
 	}
 
@@ -82,7 +85,59 @@ func TestPickAppWithoutPicker(t *testing.T) {
 	var folders struct{ Apps []string }
 	_ = json.NewDecoder(r.Body).Decode(&folders)
 	r.Body.Close()
-	if folders.Apps == nil || len(folders.Apps) != 0 {
+	if !slices.Equal(folders.Apps, []string{apppicker.NewAppName}) {
 		t.Fatalf("app-folders = %#v", folders.Apps)
+	}
+}
+
+func TestPickAppSelectsNewApp(t *testing.T) {
+	srv := newPickerServer(t, &apppicker.Picker{Root: t.TempDir()})
+	resp := post(t, srv.URL+"/api/pick-app", map[string]string{"text": "create an app called Meal Planner"})
+	var res apppicker.Result
+	_ = json.NewDecoder(resp.Body).Decode(&res)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || res.App != apppicker.NewAppName || res.Name != "meal-planner" {
+		t.Fatalf("pick-app = %d %+v", resp.StatusCode, res)
+	}
+}
+
+func TestRenameTaskAppRoute(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "api.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	srv := httptest.NewServer((&Server{Store: st, Hub: hub.New(), MaxWait: 5 * time.Second}).Handler())
+	t.Cleanup(srv.Close)
+	task, err := st.CreateTask(model.CreateTaskRequest{App: "new-app", Prompt: "a new app called recipes"})
+	if err != nil || task.App != apppicker.NewAppName {
+		t.Fatalf("CreateTask = %+v, %v", task, err)
+	}
+	for body, want := range map[string]int{`{"app":"../etc"}`: 422, `{"app":"Recipes App"}`: 422} {
+		resp, err := http.Post(srv.URL+"/api/tasks/"+strconv.FormatInt(task.ID, 10)+"/app", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("%s: status %d, want %d", body, resp.StatusCode, want)
+		}
+	}
+	resp := post(t, srv.URL+"/api/tasks/"+strconv.FormatInt(task.ID, 10)+"/app", map[string]string{"app": "recipes"})
+	var got model.Task
+	_ = json.NewDecoder(resp.Body).Decode(&got)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || got.App != "recipes" || got.Status != task.Status {
+		t.Fatalf("rename = %d %+v", resp.StatusCode, got)
+	}
+	resp = post(t, srv.URL+"/api/tasks/"+strconv.FormatInt(task.ID, 10)+"/app", map[string]string{"app": "other"})
+	resp.Body.Close()
+	if resp.StatusCode != 409 {
+		t.Fatalf("rename a real app's task: status %d", resp.StatusCode)
+	}
+	resp = post(t, srv.URL+"/api/tasks/999/app", map[string]string{"app": "recipes"})
+	resp.Body.Close()
+	if resp.StatusCode != 404 {
+		t.Fatalf("missing task: status %d", resp.StatusCode)
 	}
 }

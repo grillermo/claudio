@@ -116,6 +116,9 @@ any Mac (`--download` installs the published release instead). See the
   group of related tasks inside it. Every task is placed as *independent*, *dependency* or
   *follow-up*, with a reason.
 - **App picker** that names the app a spoken request is about (optional; needs a jev API key).
+- **New App**: a hard-coded entry that is always in the app list. Pick it, or say "a new app",
+  "a new project from scratch" or "create an app called X" (the picker selects it without
+  asking jev), and the runner creates the app before the task runs (see below).
 - **Orchestrator queue with leases**: one pass per app at a time. A lease that runs out makes
   the job available again, and you can retry failed jobs from the phone.
 - **Agent cap**: running tasks plus the orchestrator are capped by the `max_agents` setting,
@@ -137,6 +140,15 @@ any Mac (`--download` installs the published release instead). See the
   discovered from the installed CLIs, and a model Claude refuses falls back with a warning.
 - **Test gate**: an executable `.claudio/check` in the app must pass before a branch merges.
   Without one, tasks merge untested.
+- **New App tasks**: before the first launch of a task in *New App*, the runner names the app
+  from the task (an `App name: <name>` line in the prompt, else "called X" / "named X", else
+  the title), as a kebab-case folder name. It creates `~/c/<name>` (`git init -b main`, a
+  README in a first commit), then a **private** GitHub repo with
+  `gh repo create <name> --private --source <dir> --remote origin --push`, and moves the task
+  (and its project) to the new app with `POST /api/tasks/{id}/app`. The task then runs in a
+  worktree like any other. Each step is skipped when already done, so a retry reuses the
+  folder and the repo. Without `gh`, or with `gh` logged out, the launch fails to *needs
+  review* with the reason.
 - **Auto-merge** into `main`, and cleanup of the worktree, branch and tmux session. A merge
   conflict keeps everything in place for you to look at.
 - **Reaper** for stuck sessions: a task whose tmux session is gone, or idle for 45 minutes
@@ -166,7 +178,8 @@ server's API like any other client. See [Connect the Claude apps](#7-optional-co
 ### Prerequisites
 
 - **Go 1.27** or newer (see `go.mod`).
-- **git** and **tmux** on the runner machine.
+- **git** and **tmux** on the runner machine, and the GitHub CLI (**gh**, logged in) for
+  New App tasks.
 - **Claude Code** (`claude`) and/or **agy** on the runner machine. The runner starts Claude
   through two wrapper commands it expects on `PATH`, `clauto` and `clauton` (point at others
   with `-clauto` and `-clauton`):
@@ -344,7 +357,7 @@ the tools with their arguments, example prompts and troubleshooting are in
 | `CLAUDIO_URL` | runner, proxy, `claudio` CLI, `claudio-mcp` | Server base URL (`claudio-mcp` defaults to the LAN door `http://192.168.1.1:4610`) |
 | `CLAUDIO_PUBLIC_URL` | server | Base URL used in document review links (`/r/{id}`) |
 | `CLAUDIO_MAX_AGENTS` | server | Agent cap when the `max_agents` setting is unset (default 4) |
-| `CLAUDIO_APPS_DIR` | server, runner | Folder holding one repo per app (default `~/c`) |
+| `CLAUDIO_APPS_DIR` | server, runner | Folder holding one repo per app (default `~/c`); New App tasks create their folder here |
 | `JEV_API_KEY`, `JEV_URL`, `PICK_MIN_CONFIDENCE` | server | App picker for spoken requests (off without a key) |
 | `APNS_KEY_PATH`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_TOPIC` | server | Push notifications (off without the first three; set the topic to your bundle id) |
 | `CLAUDIO_SLOTS` | runner | Per-runner cap on running tasks (0 leaves it to the server) |
