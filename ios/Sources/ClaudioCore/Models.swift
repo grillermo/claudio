@@ -73,6 +73,8 @@ public struct ServerEvent: Codable, Sendable {
     public var settings: ModelSettings?
     public var availableModels: AvailableModels?
     public var agentSettings: AgentSettings?
+    /// Set on task_views.updated: done tasks just seen on some device.
+    public var taskViews: TaskViews?
     /// Set on app.version: the latest published iOS version. Repeated on every heartbeat.
     public var iosVersion: String?
 
@@ -87,7 +89,8 @@ public struct ServerEvent: Codable, Sendable {
         iosVersion: String? = nil,
         settings: ModelSettings? = nil,
         availableModels: AvailableModels? = nil,
-        agentSettings: AgentSettings? = nil
+        agentSettings: AgentSettings? = nil,
+        taskViews: TaskViews? = nil
     ) {
         self.type = type
         self.question = question
@@ -100,6 +103,7 @@ public struct ServerEvent: Codable, Sendable {
         self.settings = settings
         self.availableModels = availableModels
         self.agentSettings = agentSettings
+        self.taskViews = taskViews
     }
 }
 

@@ -72,7 +72,7 @@ type AskRequest struct {
 
 // Event is pushed to app clients over the WebSocket.
 type Event struct {
-	Type       string      `json:"type"` // question.{created,updated,deleted}, task.{created,updated}, dependency.{created,deleted}, orchestrate.{queued,updated}, settings.updated, review.{created,updated,deleted}, review.annotation.{created,updated,deleted}, app.version
+	Type       string      `json:"type"` // question.{created,updated,deleted}, task.{created,updated}, dependency.{created,deleted}, orchestrate.{queued,updated}, settings.updated, review.{created,updated,deleted}, review.annotation.{created,updated,deleted}, task_views.updated, app.version
 	Question   *Question   `json:"question,omitempty"`
 	Task       *Task       `json:"task,omitempty"`
 	Dependency *Dependency `json:"dependency,omitempty"`
@@ -90,8 +90,18 @@ type Event struct {
 	Review *Review `json:"review,omitempty"`
 	// ReviewAnnotation is set on review.annotation.created, .updated and .deleted.
 	ReviewAnnotation *ReviewAnnotation `json:"review_annotation,omitempty"`
+	// TaskViews is set on task_views.updated: the marks one device just added.
+	TaskViews *TaskViews `json:"task_views,omitempty"`
 	// IOSVersion is set on app.version: the latest published iOS version, e.g. "0.47.0".
 	IOSVersion string `json:"ios_version,omitempty"`
+}
+
+// TaskViews are the done tasks the user has seen, on any device (GET and POST /api/task-views).
+type TaskViews struct {
+	Viewed []int64 `json:"viewed"` // the row was on screen
+	Opened []int64 `json:"opened"` // the details were opened
+	// Baseline is when the user began using these marks (unix seconds): older tasks count as viewed.
+	Baseline int64 `json:"baseline,omitempty"`
 }
 
 // Agent names used in AvailableModels and ModelWarning.
