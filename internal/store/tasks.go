@@ -654,7 +654,7 @@ func (s *Store) queuedDependents(task model.Task) ([]model.Task, error) {
 	}
 	return s.queryTasks(`WHERE t.id IN (SELECT task_id FROM task_dependencies WHERE dep_kind='task' AND dep_id=?)
 		AND (t.status='queued' OR (t.status='on_hold' AND t.prev_status='queued'))
-		AND NOT (t.kind='deploy' AND t.project_id IS ?)
+		AND NOT (t.kind='deploy' AND COALESCE(t.project_id = ?, 0))
 		ORDER BY t.id ASC`, task.ID, task.ProjectID)
 }
 

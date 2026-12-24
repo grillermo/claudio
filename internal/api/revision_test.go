@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"testing"
+	"time"
 
 	"claudio/internal/model"
 	"claudio/internal/store"
@@ -167,8 +168,22 @@ func TestDeleteAnnouncesTheDependentsItDrafted(t *testing.T) {
 	}
 	events, stop := h.Subscribe()
 	defer stop()
-	doReq(t, http.MethodDelete, fmt.Sprintf("%s/api/tasks/%d", srv.URL, x.ID), nil).Body.Close()
-	first, second := <-events, <-events
+	resp := doReq(t, http.MethodDelete, fmt.Sprintf("%s/api/tasks/%d", srv.URL, x.ID), nil)
+	resp.Body.Close()
+	if resp.StatusCode != 204 {
+		t.Fatalf("delete: %d", resp.StatusCode)
+	}
+	next := func() model.Event {
+		t.Helper()
+		select {
+		case e := <-events:
+			return e
+		case <-time.After(time.Second):
+			t.Fatal("no event after the delete")
+			return model.Event{}
+		}
+	}
+	first, second := next(), next()
 	if first.Type != "task.deleted" || second.Type != "task.updated" || second.Task.ID != y.ID || second.Task.Status != model.TaskStatusDraft {
 		t.Fatalf("events: %+v, %+v", first, second)
 	}
