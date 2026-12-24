@@ -6,11 +6,11 @@ public enum CopyOnTap {
     /// A value shown on the task details screen.
     public enum Field: Hashable, Sendable, CaseIterable {
         case title, prompt, summary, status, app, kind, time, orchestratorError, error
-        case runner, branch, worktree, plan, tmux
+        case runner, model, branch, worktree, plan, tmux
     }
 
     /// Values that stand for "nothing here" and are not worth copying.
-    public static let placeholders: Set<String> = ["-", "–", "—", "…", "...", "n/a", "N/A"]
+    public static let placeholders: Set<String> = ["-", "–", "—", "…", "...", "n/a", "N/A", TaskDetails.unknownModel]
 
     /// The text to copy for a value: trimmed, or nil when it is empty or a placeholder.
     public static func text(for value: String?) -> String? {
@@ -45,6 +45,7 @@ public enum CopyOnTap {
     public static func field(for row: TaskDetailsRow.Field) -> Field {
         switch row {
         case .runner: .runner
+        case .model: .model
         case .branch: .branch
         case .worktree: .worktree
         case .plan: .plan

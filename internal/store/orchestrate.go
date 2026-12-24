@@ -25,7 +25,7 @@ const hasWork = `NOT (j.document_path='' AND j.summary=? AND NOT EXISTS (
 	SELECT 1 FROM tasks t WHERE t.app=j.app AND t.status='draft' AND t.orchestrator_needed=1))`
 
 const jobColumns = `j.id, j.app, j.document_path, j.summary, j.status, j.claimed_by, j.claimed_at,
-	j.lease_until, j.error, j.finished_at, j.skipped_edges, j.created_at`
+	j.lease_until, j.error, j.finished_at, j.skipped_edges, j.review_id, j.created_at`
 
 // addOrchestrateColumns gives orchestrate_jobs its status and lease. It runs at every Open and
 // changes nothing the second time.
@@ -42,7 +42,7 @@ func (s *Store) addOrchestrateColumns() error {
 		{"error", "TEXT NOT NULL DEFAULT ''"},
 		{"finished_at", "INTEGER"},
 		{"skipped_edges", "TEXT NOT NULL DEFAULT ''"}, // JSON []model.SkippedEdge
-		{"review_id", "INTEGER"},                      // the approved spec review that queued it
+		{"review_id", "INTEGER"},                      // the approved spec or plan review that queued it
 	} {
 		if cols[c.name] {
 			continue
@@ -54,7 +54,7 @@ func (s *Store) addOrchestrateColumns() error {
 	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS orchestrate_jobs_status ON orchestrate_jobs(status, app)`); err != nil {
 		return fmt.Errorf("index orchestrate_jobs.status: %w", err)
 	}
-	// One job per approved spec review, however often the approval is replayed.
+	// One job per approved spec or plan review, however often the approval is replayed.
 	if _, err := s.db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS orchestrate_jobs_review ON orchestrate_jobs(review_id) WHERE review_id IS NOT NULL`); err != nil {
 		return fmt.Errorf("index orchestrate_jobs.review_id: %w", err)
 	}
@@ -75,7 +75,7 @@ func (s *Store) addOrchestrateColumns() error {
 // summary (an approved spec, a plan) gets a job of its own. An empty one joins the app's
 // queued job when there is one, since every pass sees the app's whole graph. A document the
 // server already handed on returns that job instead of a second one: a queued or running job
-// for the same app and path, or the job its spec review's approval queued (unless it failed),
+// for the same app and path, or the job its review's approval queued (unless it failed),
 // so a session that calls orchestrate_app after approving does not get the plans twice.
 func (s *Store) QueueOrchestrate(app string, req model.OrchestrateRequest) (model.OrchestrateJob, error) {
 	app = strings.TrimSpace(app)
@@ -131,13 +131,18 @@ func (s *Store) queueSpecReview(r model.Review, docPath, note string) error {
 	if note = strings.TrimSpace(note); note != "" {
 		summary += ". The user's approval note, guidance for the plans:\n" + note
 	}
+	return s.queueReviewJob(r, docPath, summary)
+}
+
+// queueReviewJob queues the job of an approved review; a second one for the same review is a no-op.
+func (s *Store) queueReviewJob(r model.Review, docPath, summary string) error {
 	_, err := s.db.Exec(`INSERT OR IGNORE INTO orchestrate_jobs(app, document_path, summary, status, created_at, review_id)
 		VALUES(?,?,?,'queued',?,?)`,
 		r.App, docPath, summary, s.Now().UnixMilli(), r.ID)
 	return err
 }
 
-// OrchestrateJobForReview returns the job an approved spec review queued, or ErrNotFound.
+// OrchestrateJobForReview returns the job an approved spec or plan review queued, or ErrNotFound.
 func (s *Store) OrchestrateJobForReview(reviewID int64) (model.OrchestrateJob, error) {
 	jobs, err := s.queryJobs(`WHERE j.review_id=?`, reviewID)
 	if err != nil {
@@ -324,11 +329,11 @@ func (s *Store) queryJobs(where string, args ...any) ([]model.OrchestrateJob, er
 	var out []model.OrchestrateJob
 	for rows.Next() {
 		var j model.OrchestrateJob
-		var claimed, lease, finished sql.NullInt64
+		var claimed, lease, finished, review sql.NullInt64
 		var skipped string
 		var created int64
 		if err := rows.Scan(&j.ID, &j.App, &j.DocumentPath, &j.Summary, &j.Status, &j.ClaimedBy, &claimed,
-			&lease, &j.Error, &finished, &skipped, &created); err != nil {
+			&lease, &j.Error, &finished, &skipped, &review, &created); err != nil {
 			return nil, err
 		}
 		if skipped != "" {
@@ -337,6 +342,9 @@ func (s *Store) queryJobs(where string, args ...any) ([]model.OrchestrateJob, er
 			}
 		}
 		j.ClaimedAt, j.LeaseUntil, j.FinishedAt = millis(claimed), millis(lease), millis(finished)
+		if review.Valid {
+			j.ReviewID = &review.Int64
+		}
 		j.CreatedAt = time.UnixMilli(created)
 		out = append(out, j)
 	}

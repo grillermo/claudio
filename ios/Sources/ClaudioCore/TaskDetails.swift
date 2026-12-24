@@ -3,7 +3,7 @@ import Foundation
 /// Where the shared task details screen (TaskDetailsView) is shown. The screen is the same
 /// everywhere; the context only hides what makes no sense there.
 public enum TaskDetailsContext: Hashable, Sendable {
-    /// A sheet over the task's own app graph, opened by tapping its node. "Show in app graph"
+    /// A sheet over the task's own app graph, opened by tapping its node. "Show in Graph"
     /// is hidden (the graph is already behind the sheet) and "Depends on…" is offered, since
     /// picking the other node happens on that graph.
     case appGraph
@@ -15,7 +15,7 @@ public enum TaskDetailsContext: Hashable, Sendable {
 /// One label/value row of the Runtime (or Review Details) section.
 public struct TaskDetailsRow: Hashable, Sendable {
     public enum Field: Hashable, Sendable {
-        case runner, branch, worktree, plan, tmux
+        case runner, model, branch, worktree, plan, tmux
     }
 
     public var field: Field
@@ -51,6 +51,8 @@ public struct TaskDetailsLayout: Hashable, Sendable {
     public var showsSummary: Bool
     public var showsShowInGraph: Bool
     public var showsFollowUp: Bool
+    /// Whether the floating action bar above the tab bar (and the spacer row below the form) shows.
+    public var showsFloatingBar: Bool { showsShowInGraph || showsFollowUp }
     public var showsOpenInVVTerm: Bool
     /// The "Depends on…" button, which starts connect mode on the graph.
     public var showsDependsOn: Bool
@@ -73,10 +75,23 @@ public struct TaskDetailsLayout: Hashable, Sendable {
 
 /// Pure decisions behind TaskDetailsView.
 public enum TaskDetails {
-    /// The runner machine, branch, worktree, plan and tmux session rows, leaving out empty values.
+    /// The Model row's value until the runner has seen the session call a model.
+    public static let unknownModel = "Not known yet"
+
+    /// The model a running task is executing on: the one its session was last seen using, else
+    /// the one the runner asked for, else `unknownModel`. Nil when the task is not running.
+    public static func runningModel(for task: ClaudioTask) -> String? {
+        guard task.displayStatus == "running" else { return nil }
+        return [task.modelObserved, task.modelRequested]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty } ?? unknownModel
+    }
+
+    /// The runner machine, model (while running), branch, worktree, plan and tmux session rows, leaving out empty values.
     public static func runtimeRows(for task: ClaudioTask) -> [TaskDetailsRow] {
         let candidates: [(TaskDetailsRow.Field, String, String?)] = [
             (.runner, "Runner", task.runnerMachine),
+            (.model, "Model", runningModel(for: task)),
             (.branch, "Branch", task.branch),
             (.worktree, "Worktree", task.worktreePath),
             (.plan, "Plan", task.planPath),

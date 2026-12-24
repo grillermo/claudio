@@ -35,6 +35,9 @@ token, number, model name, filter box, the New Task voice field) goes in
 `dictation-allowlist.txt` with the reason instead. `scripts/check-dictation`, run by
 `.claudio/check`, fails on any field that is in neither. See `docs/dictation-audit.md`.
 
+Text written by an agent must be copyable: show it with `CopyableMarkdownView`, or put `CopyChips`
+under it. Never put a copy button inside another button. See `docs/copy-audit.md`.
+
 ## Markdown text
 
 - `SelectableMarkdownView`: a question's context. One text view (UITextView / NSTextView), so a
@@ -71,7 +74,9 @@ Required gitignored config on the Mac running `./deploy`:
 
 Set `CLAUDIO_UNSIGNED=1` to build an unsigned `Payload/` zip without signing.
 
-The server URL is set on the app's Settings tab (default `http://192.168.1.1:4610`).
+The server URL is set on the app's Settings tab (default `http://192.168.1.3:4610`, the PC).
+The first launch of a build with that default replaces a saved Mac Mini address once and leaves
+any other address alone (`ServerAddress` in ClaudioCore).
 
 ## macOS app (`ClaudioMac`)
 

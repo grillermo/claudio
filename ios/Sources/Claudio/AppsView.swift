@@ -108,8 +108,14 @@ struct AppSummaryRow: View {
     }
 }
 
-private struct PillFlowLayout: Layout {
+/// Lays small views out in lines, wrapping like text. One wider than a line shrinks to it.
+struct PillFlowLayout: Layout {
     var spacing: CGFloat = 6
+
+    private func size(of subview: Subviews.Element, maxWidth: CGFloat) -> CGSize {
+        let ideal = subview.sizeThatFits(.unspecified)
+        return ideal.width <= maxWidth ? ideal : subview.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+    }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let maxWidth = proposal.width ?? .infinity
@@ -119,7 +125,7 @@ private struct PillFlowLayout: Layout {
         var usedWidth: CGFloat = 0
 
         for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
+            let size = size(of: subview, maxWidth: maxWidth)
             if currentX > 0 && currentX + size.width > maxWidth {
                 currentX = 0
                 currentY += rowHeight + spacing
@@ -139,7 +145,7 @@ private struct PillFlowLayout: Layout {
         var rowHeight: CGFloat = 0
 
         for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
+            let size = size(of: subview, maxWidth: bounds.width)
             if currentX > bounds.minX && currentX + size.width > bounds.maxX {
                 currentX = bounds.minX
                 currentY += rowHeight + spacing

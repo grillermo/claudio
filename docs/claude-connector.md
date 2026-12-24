@@ -11,7 +11,7 @@ and approve drafts. The same content, styled for a phone, is in
 
 ## What you need
 
-- `claudio-mcp` running next to `claudio-server`. `./serve` starts it in the `claudio` tmux
+- `claudio-mcp` running next to `claudio-server`, on the PC. `./serve` starts it in the `claudio` tmux
   session (pane `mcp`, `127.0.0.1:4620`), but only when `CLAUDIO_MCP_TOKEN` is set in the
   server checkout's `.env`.
 - A tunnel route from an HTTPS hostname (port 443) to `localhost:4620`. Never route it to
@@ -42,7 +42,7 @@ the server answers `401`. It serves only `/mcp`; any other path gets `404`.
 | `get_task` | `id` (required), `include_prompt` | One task in full, and the way to read its results: the whole Markdown summary it wrote when it finished, plus status, project, error, runner, branch, timestamps. A summary over 60,000 characters is cut with a `[truncated, N more characters]` note. A task with no summary yet (draft, queued, running) says so in `message` with its status; an unknown id gives `no task with id N`. The prompt only with `include_prompt: true`. |
 | `search_tasks` | `query` (required), `scope`, `app`, `project`, `limit` | The Completed tab's fuzzy search (typos, partial words, accents) over title, project, app, branch, session, summary and prompt, best match first. `203` or `#203` finds that task id. `scope`: `all` (default), `done` or `active`. `limit` defaults to 10, max 100. |
 | `add_task` | `app`, `prompt` (required), `title`, `project` | Adds a draft task. The orchestrator places it and queues it or leaves it for approval. An unknown app is refused. `project` is an id or title of one of the app's projects. The prompt must stand alone, because an unattended session runs it. |
-| `add_follow_up_task` | `task_id`, `prompt` (required), `title` | Same as the app's **Add follow-up task** button. Adds a draft task to the original task's app. Its prompt is your text first, then a context block with the original's id, title, app, branch, status (when not done), summary (trimmed to about 3,000 characters, or "summary not available yet") and prompt (about 1,500 characters). The follow-up is always linked to the original by a dependency edge "Follow-up to task #N", so the graph connects them, whatever the original's status; it waits on an original that is not done yet, while an edge from a done task is already satisfied. If that edge cannot be added, the task is kept and `message` says so. Returns the new task's id, title, app, status, `linked_to_original` (the edge was added) and `waits_on_original` (linked, and the original is not done). Refuses unknown and cancelled tasks. |
+| `add_follow_up_task` | `task_id`, `prompt` (required), `title` | Same as the app's **Add follow-up** button. Adds a draft task to the original task's app. Its prompt is your text first, then a context block with the original's id, title, app, branch, status (when not done), summary (trimmed to about 3,000 characters, or "summary not available yet") and prompt (about 1,500 characters). The follow-up is always linked to the original by a dependency edge "Follow-up to task #N", so the graph connects them, whatever the original's status; it waits on an original that is not done yet, while an edge from a done task is already satisfied. If that edge cannot be added, the task is kept and `message` says so. Returns the new task's id, title, app, status, `linked_to_original` (the edge was added) and `waits_on_original` (linked, and the original is not done). Refuses unknown and cancelled tasks. |
 | `approve_task` | `id` (required) | Approves a draft (draft to queued), as the app's graph does. Refuses tasks that are not drafts, are `on_hold` (you are editing them), or that the orchestrator has not placed yet. |
 | `approve_project` | `id` (required) | Approves a project: its drafts are queued, and tasks placed in it later are queued at once. Same as the app's **Approve project** button. |
 
@@ -72,7 +72,7 @@ the server answers `401`. It serves only `/mcp`; any other path gets `404`.
   characters`: set a longer token in `.env`. If the token is not set at all, `./serve` prints
   `CLAUDIO_MCP_TOKEN unset: not starting claudio-mcp`.
 - **Tools answer `claudio-server unreachable`.** `claudio-mcp` runs but cannot reach the API at
-  `CLAUDIO_URL`. Check `claudio-server` on the LAN: `GET /health` on port 4610 answers
+  `CLAUDIO_URL`. Check `claudio-server`: `GET http://192.168.1.3:4610/health` answers
   `{"ok":true}`.
 - **Health check.** `claudio-mcp` has no health route. Without the token, a `401` means the
   tunnel and the server are up:

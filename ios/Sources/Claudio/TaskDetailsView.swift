@@ -18,7 +18,7 @@ struct TaskDetailsView: View {
     /// The task's app when the presenter knows it (the graph), so the task is found in that
     /// graph before the task list has it.
     var app: String? = nil
-    /// "Show in app graph": opens the app graph on this task's own graph, its node in view.
+    /// "Show in Graph": opens the app graph on this task's own graph, its node in view.
     var onShowInGraph: (GraphFocusTarget) -> Void = { _ in }
     /// Gets the follow-up or fix task created from this one, once its New Task sheet has closed.
     var onFollowUpCreated: (ClaudioTask) -> Void = { _ in }
@@ -42,8 +42,8 @@ struct TaskDetailsView: View {
     /// A field's mic is recording into it; the field gives up its focus meanwhile.
     @State private var dictatingTitle = false
     @State private var dictatingPrompt = false
-    /// The floating "Show in app graph" button's height with its padding, reserved below the last row.
-    @State private var showInGraphHeight: CGFloat = 66
+    /// The floating action bar's height with its padding, reserved below the last row.
+    @State private var floatingBarHeight: CGFloat = 66
     /// True from the first focus on the title or prompt until Save, Cancel, leaving the screen
     /// or the app going to the background. The task is held on the server meanwhile.
     @State private var editing = false
@@ -134,6 +134,7 @@ struct TaskDetailsView: View {
                     MarkdownTextView(source: summary)
                         .textSelection(.enabled)
                         .copyOnTap(CopyOnTap.text(for: summary, field: .summary, editable: false), linkAware: true)
+                    CopyChips(source: summary, all: summary)
                 }
             }
             if layout.showsRuntime {
@@ -143,17 +144,16 @@ struct TaskDetailsView: View {
             actionsSection(for: task, actions: layout.actions)
             dependenciesSection(for: task, showsDependsOn: layout.showsDependsOn)
             dependentsSection(for: task)
-            FollowUpButton(task: task, showingFollowUp: $showingFollowUp, onCreated: onFollowUpCreated)
             if layout.showsDelete {
                 deleteSection(for: task)
             }
-            if graphTarget != nil {
-                // Room to scroll the last row clear of the floating button. A row, because a
+            if layout.showsFloatingBar {
+                // Room to scroll the last row clear of the floating buttons. A row, because a
                 // safeAreaInset can leak into pushed screens and contentMargins into the
                 // Markdown views' own scroll views.
                 Section {
                     Color.clear
-                        .frame(height: showInGraphHeight)
+                        .frame(height: floatingBarHeight)
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
                         .accessibilityHidden(true)
@@ -162,13 +162,28 @@ struct TaskDetailsView: View {
         }
         .overlay(alignment: .bottom) {
             // Hidden while typing or dictating: it would ride up on the keyboard and cover the field.
-            if let graphTarget, focusedField == nil, !dictatingTitle, !dictatingPrompt {
-                showInGraphButton(for: task, target: graphTarget)
+            if layout.showsFloatingBar, focusedField == nil, !dictatingTitle, !dictatingPrompt {
+                floatingActionBar(for: task, layout: layout, graphTarget: graphTarget)
             }
         }
+        .followUpSheet(task: task, isPresented: $showingFollowUp, onCreated: onFollowUpCreated)
     }
 
-    /// "Show in app graph", floating above the tab bar however far the form is scrolled.
+    /// "Show in Graph" and "Add follow-up", floating above the tab bar however far the form is scrolled.
+    private func floatingActionBar(for task: ClaudioTask, layout: TaskDetailsLayout, graphTarget: GraphFocusTarget?) -> some View {
+        HStack(spacing: 8) {
+            if let graphTarget {
+                showInGraphButton(for: task, target: graphTarget)
+            }
+            if layout.showsFollowUp {
+                FollowUpButton(showingFollowUp: $showingFollowUp)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { floatingBarHeight = $0 }
+    }
+
     private func showInGraphButton(for task: ClaudioTask, target: GraphFocusTarget) -> some View {
         Button {
             DevLog.event("showInGraph.button", [
@@ -177,15 +192,9 @@ struct TaskDetailsView: View {
             ])
             onShowInGraph(target)
         } label: {
-            Label("Show in app graph", systemImage: "point.3.connected.trianglepath.dotted")
-                .font(.headline)
+            Label("Show in Graph", systemImage: "point.3.connected.trianglepath.dotted")
         }
-        .buttonStyle(.borderedProminent)
-        .buttonBorderShape(.capsule)
-        .controlSize(.large)
-        .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
-        .padding(.vertical, 8)
-        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { showInGraphHeight = $0 }
+        .floatingActionStyle()
     }
 
     // MARK: Sections
@@ -217,6 +226,7 @@ struct TaskDetailsView: View {
                     .font(.caption)
                     .foregroundStyle(.orange)
                     .copyOnTap(CopyOnTap.text(for: orchErr, field: .orchestratorError, editable: false))
+                CopyChips(source: orchErr, includesCode: true, all: orchErr)
             }
         }
     }
@@ -278,6 +288,7 @@ struct TaskDetailsView: View {
                     MarkdownTextView(source: task.prompt, font: .body)
                         .textSelection(.enabled)
                         .copyOnTap(CopyOnTap.text(for: task.prompt, field: .prompt, editable: editable), linkAware: true)
+                    CopyChips(source: task.prompt, all: task.prompt)
                 }
             }
         }
@@ -291,6 +302,7 @@ struct TaskDetailsView: View {
                     .foregroundStyle(.red)
                     .textSelection(.enabled)
                     .copyOnTap(CopyOnTap.text(for: err, field: .error, editable: false))
+                CopyChips(source: err, includesCode: true, all: err)
             }
             ForEach(TaskDetails.runtimeRows(for: task), id: \.field) { row in
                 if row.field == .tmux {

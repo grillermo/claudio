@@ -1,7 +1,9 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 
@@ -19,13 +21,20 @@ func (s *Server) listProjects(w http.ResponseWriter, r *http.Request) {
 }
 
 // approveProject queues every draft task of a project: approving the project approves its tasks.
+// With task_ids, only the drafts the client had on screen (model.ApproveProjectRequest).
 func (s *Server) approveProject(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		writeErr(w, 400, "bad id")
 		return
 	}
-	res, err := s.Store.ApproveProject(id)
+	var req model.ApproveProjectRequest
+	// Not ContentLength > 0: a chunked body has none, and ignoring its task_ids approves everything.
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		writeErr(w, 400, "bad json: "+err.Error())
+		return
+	}
+	res, err := s.Store.ApproveProjectTasks(id, req.TaskIDs)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, 404, err.Error())

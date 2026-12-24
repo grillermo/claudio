@@ -76,6 +76,7 @@
         a.target = '_blank';
         a.rel = 'noopener noreferrer';
       }
+      RV.addCopyButtons(body); // web/copybtn.js: adds no text, so the offsets below hold
       const blk = RV.el('div', { class: 'blk blk-' + b.kind, 'data-block': b.id, 'data-index': String(i) }, body);
       doc.append(blk);
       RV.state.texts[i] = body.textContent;

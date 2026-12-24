@@ -82,7 +82,7 @@ func (s *Server) transition(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	task, err := s.fireTask(id, trigger, store.FireOpts{Actor: req.Actor, Args: args})
+	task, err := s.fireTask(id, trigger, store.FireOpts{Actor: req.Actor, Args: args, ExpectedRevision: req.ExpectedRevision})
 	if err != nil {
 		s.writeFireError(w, id, trigger, err)
 		return
@@ -115,10 +115,11 @@ func (s *Server) writeFireError(w http.ResponseWriter, id int64, t lifecycle.Tri
 		writeErr(w, 400, "unknown trigger "+strconv.Quote(string(t)))
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, 404, err.Error())
+	case errors.Is(err, store.ErrStale):
+		s.writeStale(w, id, err)
 	case errors.Is(err, store.ErrTransitionRefused), errors.Is(err, store.ErrConflict):
-		cur, gerr := s.Store.GetTask(id)
-		if gerr != nil {
-			writeErr(w, 500, gerr.Error())
+		cur, ok := s.rereadTask(w, id)
+		if !ok {
 			return
 		}
 		writeJSON(w, 409, conflictBody(fmt.Sprintf("cannot %s a %s task", words(string(t)), words(cur.Status)), cur))
@@ -134,6 +135,50 @@ func conflictBody(msg string, cur model.Task) model.TransitionConflict {
 		permitted[i] = a.Trigger
 	}
 	return model.TransitionConflict{Error: msg, Status: cur.Status, Permitted: permitted, Task: &cur}
+}
+
+// rereadTask reads the task again for a 409 body. When it cannot, it answers the request
+// itself (404 if the task has been deleted meanwhile, else 500) and returns false.
+func (s *Server) rereadTask(w http.ResponseWriter, id int64) (model.Task, bool) {
+	cur, err := s.Store.GetTask(id)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeErr(w, 404, err.Error())
+	case err != nil:
+		writeErr(w, 500, err.Error())
+	default:
+		return cur, true
+	}
+	return model.Task{}, false
+}
+
+// writeStale answers a write made from an older revision: 409, code "stale", the changed texts
+// and the task, so the client can show both versions. Both come from the error, read by the
+// transaction that refused: a later read could pair the fields with a newer revision, and a
+// retry from it would overwrite a text nobody saw.
+func (s *Server) writeStale(w http.ResponseWriter, _ int64, err error) {
+	var stale *store.StaleError
+	if !errors.As(err, &stale) {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	body := conflictBody(err.Error(), stale.Task)
+	body.Code = model.ConflictStale
+	body.Fields = stale.Fields
+	writeJSON(w, 409, body)
+}
+
+// expectedRevision reads ?expected_revision=, for a request without a body; 0 when absent.
+func expectedRevision(r *http.Request) (int64, error) {
+	v := r.URL.Query().Get("expected_revision")
+	if v == "" {
+		return 0, nil
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || n < 0 {
+		return 0, errors.New("bad expected_revision")
+	}
+	return n, nil
 }
 
 // logLegacy notes a call to a legacy route so the cutover can see whether anything still

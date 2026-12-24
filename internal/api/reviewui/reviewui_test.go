@@ -84,8 +84,8 @@ var assetRef = regexp.MustCompile(`/r/assets/([A-Za-z0-9._-]+)`)
 func TestAssetsAreHashedTypedAndImmutable(t *testing.T) {
 	_, page := get(t, "/r/1")
 	refs := assetRef.FindAllStringSubmatch(page, -1)
-	if len(refs) != 14 { // app.css, review.css + anchor, drafts, find, doc, select, comments, app, panel, dictate, mic, findbar, main
-		t.Fatalf("review shell references %d assets, want 14: %v", len(refs), refs)
+	if len(refs) != 16 { // app.css, review.css + anchor, drafts, find, doc, copy, copybtn, select, comments, app, panel, dictate, mic, findbar, main
+		t.Fatalf("review shell references %d assets, want 16: %v", len(refs), refs)
 	}
 	hashed := regexp.MustCompile(`^[a-z]+\.[0-9a-f]{10}\.(js|css)$`)
 	for _, m := range refs {
@@ -192,13 +192,14 @@ func TestReactBundleIsEmbeddedAndServed(t *testing.T) {
 // visits), jstest/decide.test.js (the decision menu's actions and the comments summary button),
 // jstest/find.test.js (the find bar's matching), jstest/comments.test.js (the summary's text
 // and the panel's order), jstest/dictate.test.js (the mic's gestures and how dictation lands on
-// a field) and jstest/mic.test.js (the mic's controller and its bridge to the app).
+// a field), jstest/mic.test.js (the mic's controller and its bridge to the app) and
+// jstest/copy.test.js (what the copy buttons copy).
 func TestPageJS(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")
 	}
-	out, err := exec.Command(node, "--test", "jstest/anchor.test.js", "jstest/drafts.test.js", "jstest/decide.test.js", "jstest/find.test.js", "jstest/comments.test.js", "jstest/dictate.test.js", "jstest/mic.test.js").CombinedOutput()
+	out, err := exec.Command(node, "--test", "jstest/anchor.test.js", "jstest/drafts.test.js", "jstest/decide.test.js", "jstest/find.test.js", "jstest/comments.test.js", "jstest/dictate.test.js", "jstest/mic.test.js", "jstest/copy.test.js").CombinedOutput()
 	if err != nil {
 		t.Fatalf("node --test failed: %v\n%s", err, out)
 	}
@@ -338,6 +339,40 @@ func TestFindBar(t *testing.T) {
 	}
 	if !strings.Contains(read("web/doc.js"), "RV.find.refresh()") {
 		t.Error("RV.refresh does not re-run the search after a re-render")
+	}
+}
+
+// Every code block gets a copy button (web/copybtn.js). Those inside a block body must hold no
+// text: annotation and find offsets count the body's textContent.
+func TestCopyButtons(t *testing.T) {
+	read := func(name string) string {
+		b, err := webFS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	if !strings.Contains(read("web/doc.js"), "RV.addCopyButtons(body)") {
+		t.Error("RV.renderDoc does not add the copy buttons")
+	}
+	btn := read("web/copybtn.js")
+	_, inBody, ok := strings.Cut(btn, "RV.addCopyButtons = function (body) {")
+	if !ok || strings.Contains(strings.SplitN(inBody, "\n  };", 2)[0], "label:") {
+		t.Error("copybtn.js: buttons inside a block body must have no label")
+	}
+	for _, bad := range []string{"innerHTML", ".style."} {
+		if strings.Contains(btn, bad) {
+			t.Errorf("copybtn.js must not use %q", bad)
+		}
+	}
+	shell := read("web/review.html")
+	last := -1
+	for _, ref := range []string{"doc.js", "copy.js", "copybtn.js", "panel.js", "main.js"} {
+		i := strings.Index(shell, `/r/assets/`+ref+`"`)
+		if i < 0 || i < last {
+			t.Errorf("review.html must load copy.js and copybtn.js after doc.js and before panel.js")
+		}
+		last = i
 	}
 }
 
