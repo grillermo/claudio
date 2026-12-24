@@ -376,6 +376,14 @@ struct CompletedTasksView: View {
 
     private var filter: CompletedFilter { CompletedFilter(stored: storedFilter) }
 
+    #if os(macOS)
+    /// Puts the store's active query in the field unless the field already means it (a
+    /// trailing space while typing a second word is kept).
+    private func syncSearchText(to query: String) {
+        if (CompletedSearch.normalizedQuery(searchText) ?? "") != query { searchText = query }
+    }
+    #endif
+
     var body: some View {
         let searching = store.completedSearch.isActive
         let feed = searching ? store.completedSearch.results : store.completed
@@ -435,6 +443,11 @@ struct CompletedTasksView: View {
         .searchable(text: $searchText, placement: .toolbar, prompt: filter.searchPrompt)
         #endif
         .onChange(of: searchText) { store.setCompletedSearchText(searchText) }
+        #if os(macOS)
+        // The ⌘K palette drives the same search (store.completedSearch): show its query here.
+        .onAppear { syncSearchText(to: store.completedSearch.query) }
+        .onChange(of: store.completedSearch.query) { _, query in syncSearchText(to: query) }
+        #endif
         .toolbar {
             #if os(iOS)
             ToolbarItem(placement: .topBarLeading) { filterMenu }

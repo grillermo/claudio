@@ -9,6 +9,7 @@ struct MacRootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.openWindow) private var openWindow
     @State private var window = MacWindowModel()
     @Environment(UpdateChecker.self) private var updateChecker
     @State private var installingUpdate = false
@@ -17,14 +18,11 @@ struct MacRootView: View {
         splitView
             .safeAreaInset(edge: .top, spacing: 0) { banners }
             .toolbar { toolbar }
+            .overlay(alignment: .top) { palette }
             .newTaskSheet(isPresented: $window.showingNewTask) { window.showCreated($0, store: store) }
             .task { await updateChecker.checkIfNeeded() }
-            .task { MacNotifier.shared.start() }
-            .onChange(of: MacNotifier.shared.pendingRoute, initial: true) { _, route in
-                guard let route else { return }
-                MacNotifier.shared.pendingRoute = nil
-                openNotification(route)
-            }
+            .onAppear { MacRouter.shared.openWindow = openWindow }
+            .onChange(of: MacRouter.shared.pending, initial: true) { applyPendingRoute() }
             .onChange(of: scenePhase) {
                 guard scenePhase == .active else { return }
                 Task { await updateChecker.checkIfNeeded() }
@@ -131,7 +129,50 @@ struct MacRootView: View {
         }
     }
 
+    /// ⌘K. Clicking outside closes it; a query left in it stays the Completed list's search.
+    @ViewBuilder private var palette: some View {
+        if window.showingPalette {
+            ZStack(alignment: .top) {
+                Color.black.opacity(0.12)
+                    .ignoresSafeArea()
+                    .onTapGesture { window.showingPalette = false }
+                CommandPaletteView(window: window, run: runCommand)
+                    .padding(.top, 60)
+                    .shadow(radius: 20)
+            }
+        }
+    }
+
+    /// A question picked in the menu bar item, a task made in the hotkey panel, or a clicked
+    /// notification.
+    private func applyPendingRoute() {
+        guard let route = MacRouter.shared.pending else { return }
+        MacRouter.shared.pending = nil
+        window.showingPalette = false
+        switch route {
+        case .question(let q): window.state.open(question: q)
+        case .created(let task): window.showCreated(task, store: store)
+        case .notification(let route): openNotification(route)
+        }
+    }
+
+    private func runCommand(_ command: PaletteCommand) {
+        switch command {
+        case .newTask: window.showingNewTask = true
+        case .inbox: window.state.sidebar = .inbox
+        case .completed: window.state.sidebar = .completed
+        case .queue: window.state.sidebar = .queue
+        case .settings: openSettings()
+        case .refresh: Task { try? await store.refresh() }
+        }
+    }
+
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            Button("Search", systemImage: "magnifyingglass") { window.showingPalette.toggle() }
+                .keyboardShortcut("k", modifiers: .command)
+                .help("Search or run a command (⌘K)")
+        }
         ToolbarItem(placement: .primaryAction) {
             Button("New Task", systemImage: "plus") { window.showingNewTask = true }
         }

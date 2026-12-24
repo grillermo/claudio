@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -47,13 +48,24 @@ type FireOpts struct {
 
 // Fire fires trigger t on task id in its own transaction and returns the task as it is after.
 func (s *Store) Fire(id int64, t lifecycle.Trigger, o FireOpts) (model.Task, error) {
+	out, _, err := s.FireCreated(id, t, o)
+	return out, err
+}
+
+// FireCreated is Fire, and also returns the tasks the firing created as a side effect: the fix
+// task of a merge_failed on a merge conflict (see createConflictFix).
+func (s *Store) FireCreated(id int64, t lifecycle.Trigger, o FireOpts) (model.Task, []model.Task, error) {
 	var out model.Task
+	var created []model.Task
 	err := s.inTx(func(tx *Store) error {
 		var err error
-		out, err = tx.fire(id, t, o)
+		out, created, err = tx.fireCollect(id, t, o)
 		return err
 	})
-	return out, err
+	if err != nil {
+		return out, nil, err
+	}
+	return out, created, nil
 }
 
 // fire does the work of Fire. It must run inside inTx: the status compare-and-set, the side
@@ -64,12 +76,18 @@ func (s *Store) Fire(id int64, t lifecycle.Trigger, o FireOpts) (model.Task, err
 // and ErrTransitionRefused included: returning the error from the inTx function is what rolls
 // back the writes the hooks already made. Map it to another error if needed, but return one.
 func (s *Store) fire(id int64, t lifecycle.Trigger, o FireOpts) (model.Task, error) {
+	out, _, err := s.fireCollect(id, t, o)
+	return out, err
+}
+
+// fireCollect is fire, and also returns the tasks its hooks created.
+func (s *Store) fireCollect(id int64, t lifecycle.Trigger, o FireOpts) (model.Task, []model.Task, error) {
 	if !lifecycle.Known(t) {
-		return model.Task{}, fmt.Errorf("%w: %q", ErrUnknownTrigger, string(t))
+		return model.Task{}, nil, fmt.Errorf("%w: %q", ErrUnknownTrigger, string(t))
 	}
 	before, err := s.GetTask(id)
 	if err != nil {
-		return model.Task{}, err
+		return model.Task{}, nil, err
 	}
 	if o.Actor == "" {
 		o.Actor = lifecycle.ActorUser
@@ -90,10 +108,10 @@ func (s *Store) fire(id int64, t lifecycle.Trigger, o FireOpts) (model.Task, err
 	ctx := context.Background()
 	ok, err := sm.CanFireCtx(ctx, t, o.Args)
 	if err != nil {
-		return model.Task{}, err
+		return model.Task{}, nil, err
 	}
 	if !ok {
-		return model.Task{}, refused(false, before.Status, row)
+		return model.Task{}, nil, refused(false, before.Status, row)
 	}
 	if err := sm.FireCtx(ctx, t, o.Args); err != nil {
 		if h.conflict {
@@ -101,13 +119,17 @@ func (s *Store) fire(id int64, t lifecycle.Trigger, o FireOpts) (model.Task, err
 			// transaction back, so none of this firing's side effects stay.
 			cur, gerr := s.GetTask(id)
 			if gerr != nil {
-				return model.Task{}, gerr
+				return model.Task{}, nil, gerr
 			}
-			return model.Task{}, refused(true, cur.Status, lifecycle.Row{Status: lifecycle.Status(cur.Status), PrevStatus: lifecycle.Status(cur.PrevStatus)})
+			return model.Task{}, nil, refused(true, cur.Status, lifecycle.Row{Status: lifecycle.Status(cur.Status), PrevStatus: lifecycle.Status(cur.PrevStatus)})
 		}
-		return model.Task{}, err
+		return model.Task{}, nil, err
 	}
-	return s.GetTask(id)
+	after, err := s.GetTask(id)
+	if err != nil {
+		return model.Task{}, nil, err
+	}
+	return after, h.created, nil
 }
 
 // wrapFireHooks is a test seam, nil in production: a test sets it to wrap the hooks of every
@@ -121,7 +143,8 @@ type fireHooks struct {
 	before   model.Task // the task as fire read it, before any hook ran
 	trigger  lifecycle.Trigger
 	opts     FireOpts
-	conflict bool // set by SetStatus when the compare-and-set matched no row
+	conflict bool         // set by SetStatus when the compare-and-set matched no row
+	created  []model.Task // tasks the hooks created (a merge conflict's fix task)
 }
 
 // SetStatus is the mutator and the only SQL that writes tasks.status.
@@ -170,9 +193,31 @@ func (h *fireHooks) OnCompleting(_ context.Context, summary string) error {
 	return err
 }
 
+// OnNeedsReview records the error. A merge that failed on a merge conflict also queues a fix
+// task for it, in this transaction (createConflictFix has the safety rules); a failed check,
+// a lost session or a failed launch never does.
 func (h *fireHooks) OnNeedsReview(_ context.Context, errText string) error {
-	_, err := h.tx.db.Exec(`UPDATE tasks SET error=? WHERE id=?`, errText, h.before.ID)
-	return err
+	if _, err := h.tx.db.Exec(`UPDATE tasks SET error=? WHERE id=?`, errText, h.before.ID); err != nil {
+		return err
+	}
+	if h.trigger != lifecycle.MergeFailed || !mergeConflictError(errText) {
+		return nil
+	}
+	orig, err := h.tx.GetTask(h.before.ID)
+	if err != nil {
+		return err
+	}
+	orig.Status = model.TaskStatusNeedsReview
+	fix, why, err := h.tx.createConflictFix(orig, false)
+	if err != nil {
+		return fmt.Errorf("create fix task for task %d: %w", orig.ID, err)
+	}
+	if fix != nil {
+		h.created = append(h.created, *fix)
+	} else {
+		log.Printf("task %d: merge conflict, no fix task: %s", orig.ID, why)
+	}
+	return nil
 }
 
 func (h *fireHooks) ClearError(context.Context) error {

@@ -12,8 +12,6 @@ import UserNotifications
 final class MacNotifier: NSObject, UNUserNotificationCenterDelegate {
     static let shared = MacNotifier()
 
-    /// Set when a notification is clicked; MacRootView opens it and clears it.
-    var pendingRoute: PushRoute?
     var authorization: UNAuthorizationStatus = .notDetermined
 
     @ObservationIgnored private var started = false
@@ -63,9 +61,13 @@ final class MacNotifier: NSObject, UNUserNotificationCenterDelegate {
         didReceive response: UNNotificationResponse
     ) async {
         let route = PushPayload.route(from: response.notification.request.content.userInfo)
+        // MacRouter opens the main window when every window is closed (the app keeps running).
         await MainActor.run {
-            pendingRoute = route
-            NSApp.activate()
+            if let route {
+                MacRouter.shared.show(.notification(route))
+            } else {
+                MacRouter.shared.showMainWindow()
+            }
         }
     }
 }

@@ -10,8 +10,7 @@ struct MacSettingsView: View {
             tab("Models", "cpu") { ModelsSection() }
             tab("Voice", "mic") { VoiceInputSection() }
             tab("Notifications", "bell") { MacNotificationsSection() }
-            // Plan Task 18 replaces this with HotKeySection.
-            tab("General", "keyboard") { Text("Coming soon").foregroundStyle(.secondary) }
+            tab("General", "keyboard") { HotKeySection() }
             tab("Debug", "ladybug") { DevLogSection() }
         }
         .frame(width: 560)
