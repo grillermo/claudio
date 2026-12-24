@@ -15,17 +15,17 @@ struct StatisticsFilterBar: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    chip("App", value: model.filters.app, options: store.apps.map(\.app).sorted()) { model.selectApp($0) }
+                    chip("App", selected: model.filters.app, options: store.apps.map(\.app).sorted().map(Option.init)) { model.selectApp($0) }
                     if model.filters.app != nil, !model.projects.isEmpty {
-                        chip("Project", value: model.projects.first { $0.id == model.filters.projectID }?.title,
-                             options: model.projects.map(\.title)) { title in
-                            model.filters.projectID = model.projects.first { $0.title == title }?.id
+                        // Keyed by id: two projects can share a title.
+                        chip("Project", selected: model.filters.projectID.map(String.init),
+                             options: model.projects.map { Option(id: String($0.id), title: $0.title) }) { id in
+                            model.filters.projectID = id.flatMap { Int64($0) }
                         }
                     }
-                    chip("Agent", value: model.filters.agent.map(StatsFormat.agentName), options: StatsFilters.agents.map(StatsFormat.agentName)) { name in
-                        model.filters.agent = StatsFilters.agents.first { StatsFormat.agentName($0) == name }
-                    }
-                    chip("Model", value: model.filters.model, options: model.knownModels) { model.filters.model = $0 }
+                    chip("Agent", selected: model.filters.agent,
+                         options: StatsFilters.agents.map { Option(id: $0, title: StatsFormat.agentName($0)) }) { model.filters.agent = $0 }
+                    chip("Model", selected: model.filters.model, options: model.knownModels.map(Option.init)) { model.filters.model = $0 }
                     if model.filters.hasFilters {
                         Button("Clear") { model.filters = model.filters.cleared() }
                             .font(.footnote)
@@ -36,14 +36,22 @@ struct StatisticsFilterBar: View {
         .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
     }
 
-    private func chip(_ title: String, value: String?, options: [String], select: @escaping (String?) -> Void) -> some View {
-        Menu {
+    private struct Option: Identifiable {
+        let id: String
+        let title: String
+        init(id: String, title: String) { self.id = id; self.title = title }
+        init(_ value: String) { self.init(id: value, title: value) }
+    }
+
+    private func chip(_ title: String, selected: String?, options: [Option], select: @escaping (String?) -> Void) -> some View {
+        let value = options.first { $0.id == selected }?.title
+        return Menu {
             Button("All") { select(nil) }
-            ForEach(options, id: \.self) { option in
+            ForEach(options) { option in
                 Button {
-                    select(option)
+                    select(option.id)
                 } label: {
-                    if option == value { Label(option, systemImage: "checkmark") } else { Text(option) }
+                    if option.id == selected { Label(option.title, systemImage: "checkmark") } else { Text(option.title) }
                 }
             }
         } label: {
@@ -54,7 +62,7 @@ struct StatisticsFilterBar: View {
             .font(.footnote)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(value == nil ? Color.secondary.opacity(0.15) : Color.accentColor.opacity(0.25), in: Capsule())
+            .background(selected == nil ? Color.secondary.opacity(0.15) : Color.accentColor.opacity(0.25), in: Capsule())
         }
         .disabled(options.isEmpty)
     }

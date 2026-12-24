@@ -636,16 +636,16 @@ final class InboxStore {
     }
 
     /// The Statistics screen's calls. They return nil when the server has no statistics routes.
-    func stats(_ filters: StatsFilters, groupBy: StatsGroupBy?) async throws -> StatsResponse? {
-        try await client.stats(filters, groupBy: groupBy)
+    func stats(_ filters: StatsFilters, groupBy: StatsGroupBy?, now: Date = Date()) async throws -> StatsResponse? {
+        try await client.stats(filters, groupBy: groupBy, now: now)
     }
 
-    func statsTop(_ filters: StatsFilters, metric: StatsTopMetric, limit: Int) async throws -> [TopTask]? {
-        try await client.statsTop(filters, metric: metric, limit: limit)
+    func statsTop(_ filters: StatsFilters, metric: StatsTopMetric, limit: Int, now: Date = Date()) async throws -> [TopTask]? {
+        try await client.statsTop(filters, metric: metric, limit: limit, now: now)
     }
 
-    func statsTasks(_ filters: StatsFilters, search: String?, limit: Int, offset: Int) async throws -> StatsTasksPage? {
-        try await client.statsTasks(filters, search: search, limit: limit, offset: offset)
+    func statsTasks(_ filters: StatsFilters, search: String?, limit: Int, offset: Int, now: Date = Date()) async throws -> StatsTasksPage? {
+        try await client.statsTasks(filters, search: search, limit: limit, offset: offset, now: now)
     }
 
     /// The per-task run page.

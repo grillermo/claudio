@@ -44,6 +44,7 @@ final class StatisticsModel {
 
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var loadedSearch = ""
+    @ObservationIgnored private var loadingMore = false
     @ObservationIgnored private var projectsApp: String?
 
     var hasData: Bool { totals.tasks > 0 || !tasks.isEmpty }
@@ -61,25 +62,38 @@ final class StatisticsModel {
         let gen = generation
         let filters = filters
         let topMetric = topMetric
-        let search = searchText
+        let search = trimmedSearch
+        // One clock reading for every call, so the windows of the requests cannot straddle midnight.
+        let now = Date()
         do {
-            guard let byAgent = try await store.stats(filters, groupBy: .agent),
-                  let byModel = try await store.stats(filters, groupBy: .model) else {
+            guard let byAgent = try await store.stats(filters, groupBy: .agent, now: now),
+                  let byModel = try await store.stats(filters, groupBy: .model, now: now) else {
                 if gen == generation { phase = .unsupported }
                 return
             }
-            var perModel: [StatsSeries] = []
-            for row in byModel.groups {
-                guard let key = row.key else { continue }
-                var f = filters
-                f.model = key
-                if let days = try await store.stats(f, groupBy: filters.range.chartGroupBy) {
-                    perModel.append(StatsSeries(model: key, groups: days.groups))
+            let chartGroupBy = filters.range.chartGroupBy
+            let perModel = try await withThrowingTaskGroup(of: (Int, StatsSeries?).self) { group in
+                for (index, row) in byModel.groups.enumerated() {
+                    guard let key = row.key else { continue }
+                    var f = filters
+                    f.model = key
+                    group.addTask {
+                        let days = try await store.stats(f, groupBy: chartGroupBy, now: now)
+                        return (index, days.map { StatsSeries(model: key, groups: $0.groups) })
+                    }
                 }
+                var found: [(Int, StatsSeries)] = []
+                for try await (index, item) in group {
+                    if let item { found.append((index, item)) }
+                }
+                return found.sorted { $0.0 < $1.0 }.map(\.1)
             }
-            let topRows = try await store.statsTop(filters, metric: topMetric, limit: 20) ?? []
-            let sample = try await store.statsTasks(filters, search: nil, limit: Self.histogramSample, offset: 0)
-            let page = try await store.statsTasks(filters, search: search, limit: Self.pageSize, offset: 0)
+            async let topRows = store.statsTop(filters, metric: topMetric, limit: 20, now: now)
+            async let sample = store.statsTasks(filters, search: nil, limit: Self.histogramSample, offset: 0, now: now)
+            async let page = store.statsTasks(filters, search: search, limit: Self.pageSize, offset: 0, now: now)
+            let topResult = try await topRows ?? []
+            let sampleResult = try await sample
+            let pageResult = try await page
             var appProjects = self.projects
             if let app = filters.app, app != projectsApp {
                 appProjects = (try? await store.statsProjects(app: app)) ?? []
@@ -92,25 +106,37 @@ final class StatisticsModel {
             modelRows = StatsAggregation.modelRows(byModel.groups)
             knownModels = Array(Set(knownModels).union(byModel.groups.compactMap(\.key))).sorted()
             series = perModel
-            top = topRows
-            peaks = (sample?.tasks ?? []).map(\.runStats.peakContextTokens)
-            peaksTotal = sample?.total ?? 0
-            commonWindow = StatsAggregation.commonWindow((sample?.tasks ?? []).map(\.runStats.contextWindow))
-            tasks = page?.tasks ?? []
-            tasksTotal = page?.total ?? 0
-            loadedSearch = search
+            top = topResult
+            peaks = (sampleResult?.tasks ?? []).map(\.runStats.peakContextTokens)
+            peaksTotal = sampleResult?.total ?? 0
+            commonWindow = StatsAggregation.commonWindow((sampleResult?.tasks ?? []).map(\.runStats.contextWindow))
+            // A newer search may have loaded its own page while this reload ran; keep that one.
+            if search == trimmedSearch {
+                tasks = pageResult?.tasks ?? []
+                tasksTotal = pageResult?.total ?? 0
+                loadedSearch = search
+            }
             projects = appProjects
             projectsApp = filters.app
             phase = .loaded
             hasLoadedOnce = true
         } catch is CancellationError {
-            return
+            cancelled(gen)
         } catch let urlError as URLError where urlError.code == .cancelled {
-            return
+            cancelled(gen)
         } catch {
             if gen == generation { phase = .failed(error.localizedDescription) }
         }
     }
+
+    /// A cancelled reload is not an error. If it was the newest one and nothing ever loaded, the
+    /// screen is still on its spinner: that is the truthful state, and the view's `.task` runs
+    /// again when it reappears, so the spinner is not stuck. A newer reload owns the phase otherwise.
+    private func cancelled(_ gen: Int) {
+        if gen == generation, !hasLoadedOnce { phase = .loading }
+    }
+
+    private var trimmedSearch: String { searchText.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     /// Reloads only the leaderboard (the metric picker changed).
     func reloadTop(_ store: InboxStore) async {
@@ -122,12 +148,12 @@ final class StatisticsModel {
 
     /// Reloads only the task list for the search text, skipping a search it already shows.
     func reloadTasks(_ store: InboxStore) async {
-        let search = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let search = trimmedSearch
         guard search != loadedSearch else { return }
         let gen = generation
         do {
             guard let page = try await store.statsTasks(filters, search: search, limit: Self.pageSize, offset: 0),
-                  gen == generation, search == searchText.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+                  gen == generation, search == trimmedSearch else { return }
             tasks = page.tasks
             tasksTotal = page.total
             loadedSearch = search
@@ -138,6 +164,9 @@ final class StatisticsModel {
 
     /// Appends the next page of the task list.
     func loadMoreTasks(_ store: InboxStore) async {
+        guard !loadingMore else { return }
+        loadingMore = true
+        defer { loadingMore = false }
         let gen = generation
         let search = loadedSearch
         guard let page = try? await store.statsTasks(filters, search: search, limit: Self.pageSize, offset: tasks.count),
