@@ -87,6 +87,8 @@ func (s *Server) Handler() http.Handler {
 	// all have one more path segment (graph, orchestrate, suggestions).
 	mux.HandleFunc("GET /api/projects/{id}", s.getProject)
 	mux.HandleFunc("POST /api/projects/{id}/approve", s.approveProject)
+	mux.HandleFunc("GET /api/task-views", s.getTaskViews)
+	mux.HandleFunc("POST /api/task-views", s.addTaskViews)
 	mux.HandleFunc("GET /api/tasks", s.listTasks)
 	mux.HandleFunc("POST /api/tasks", s.createTask)
 	mux.HandleFunc("GET /api/tasks/{id}", s.getTask)
