@@ -1,0 +1,70 @@
+import Foundation
+
+/// The rules that keep the app's copy of the server's state current: when to retry, how to notice
+/// a dead socket, and how a slow list fetch and the events that arrive meanwhile fit together.
+
+/// How long to wait before trying the server again.
+public enum RetryDelay {
+    /// 1, 2, 4, 8, then 15 s. `failures` counts the attempts that failed in a row.
+    public static func after(failures: Int) -> Duration {
+        let steps = [1, 2, 4, 8, 15]
+        return .seconds(steps[min(max(failures, 1), steps.count) - 1])
+    }
+}
+
+/// A WebSocket whose network went away can look open for many minutes, so the app asks.
+public enum Ping {
+    public static let interval = Duration.seconds(20)
+    public static let deadline = Duration.seconds(10)
+
+    public struct NoPong: Error, LocalizedError {
+        public init() {}
+        public var errorDescription: String? { "The server stopped answering." }
+    }
+
+    /// Sends one ping and returns when its pong arrives; throws NoPong after `deadline`. `send`
+    /// may call back late, twice or never.
+    public static func once(
+        deadline: Duration = Ping.deadline,
+        send: (@escaping @Sendable (Error?) -> Void) -> Void
+    ) async throws {
+        let (answers, answer) = AsyncThrowingStream<Never, Error>.makeStream()
+        let timer = Task {
+            try await Task.sleep(for: deadline)
+            answer.finish(throwing: NoPong())
+        }
+        defer { timer.cancel() }
+        send { error in answer.finish(throwing: error) }
+        for try await _ in answers {}
+        try Task.checkCancellation()
+    }
+}
+
+/// Changes that arrive while a list is being fetched. The fetched list may have been read before
+/// them, so they are applied again on top of it.
+public struct ChangesDuringFetch<Change> {
+    private var changes: [Change] = []
+    /// Where each fetch in flight started in `changes`.
+    private var starts: [Int: Int] = [:]
+    private var lastFetch = 0
+
+    public init() {}
+
+    public mutating func begin() -> Int {
+        lastFetch += 1
+        starts[lastFetch] = changes.count
+        return lastFetch
+    }
+
+    public mutating func record(_ change: Change) {
+        if !starts.isEmpty { changes.append(change) }
+    }
+
+    /// Ends a fetch, successful or not, and returns the changes recorded since it began.
+    public mutating func end(_ fetch: Int) -> [Change] {
+        guard let start = starts.removeValue(forKey: fetch) else { return [] }
+        let missed = Array(changes[start...])
+        if starts.isEmpty { changes = [] }
+        return missed
+    }
+}

@@ -61,6 +61,9 @@ final class InboxStore {
 
     @ObservationIgnored private var appSyncTask: Task<Void, Never>?
     @ObservationIgnored private var appsGen: UInt64 = 0
+    /// Bumped by every refresh, so the questions and reviews of an older one are dropped.
+    @ObservationIgnored private var listsGen: UInt64 = 0
+    @ObservationIgnored private var changesDuringFetch = ChangesDuringFetch<CardChange>()
     @ObservationIgnored private var tasksGen: UInt64 = 0
     /// Bumped by a first-page reload, so a page that was in flight is dropped.
     @ObservationIgnored private var completedGen: UInt64 = 0
@@ -317,29 +320,63 @@ final class InboxStore {
         }
     }
 
-    /// Runs until the task is cancelled: fetch everything, follow events, reconnect after 2 s.
+    /// Runs until the task is cancelled: open the socket, fetch everything once the server is
+    /// sending events, follow them, and reconnect when the socket fails.
     func run() async {
+        var catchUp: Task<Void, Never>?
         defer {
+            catchUp?.cancel()
             appSyncTask?.cancel()
             queueSyncTask?.cancel()
         }
+        var failures = 0
         while !Task.isCancelled {
             do {
-                try await refresh()
-                connected = true
-                for try await event in client.events() {
-                    apply(event)
+                for try await update in client.events() {
+                    switch update {
+                    case .connected:
+                        failures = 0
+                        // Beside the loop, so events that arrive during the fetch are applied.
+                        catchUp = Task { [weak self] in await self?.catchUpWithServer() }
+                    case .event(let event):
+                        apply(event)
+                    }
                 }
             } catch {
                 lastError = error.localizedDescription
             }
+            catchUp?.cancel()
             connected = false
-            try? await Task.sleep(for: .seconds(2))
+            failures += 1
+            try? await Task.sleep(for: RetryDelay.after(failures: failures))
+        }
+    }
+
+    /// Fetches everything after a (re)connection, until it works. Only then is the app "Connected".
+    private func catchUpWithServer() async {
+        var failures = 0
+        while !Task.isCancelled {
+            do {
+                try await refresh()
+                guard !Task.isCancelled else { return }
+                connected = true
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                lastError = error.localizedDescription
+                failures += 1
+                try? await Task.sleep(for: RetryDelay.after(failures: failures))
+            }
         }
     }
 
     func refresh() async throws {
         appSyncTask?.cancel()
+        listsGen &+= 1
+        let cardsGen = listsGen
+        let fetch = changesDuringFetch.begin()
+        var ended = false
+        defer { if !ended { _ = changesDuringFetch.end(fetch) } }
         let listGen = nextAppsGen()
         async let o = client.questions(status: "open")
         async let a = client.questions(status: "answered")
@@ -350,14 +387,21 @@ final class InboxStore {
         // Optional too: an old server or a failed fetch never costs the questions.
         async let fetchedReviews: [Review]? = try? client.reviews()
         let (openList, answeredList, appList) = try await (o, a, fetchedApps)
-        open = openList
-        answered = answeredList
+        let (taskList, reviewList) = await (fetchedTasks, fetchedReviews)
+        try Task.checkCancellation()
         setApps(appList, generation: listGen)
-        if let taskList = await fetchedTasks {
+        if let taskList {
             setTasks(taskList, generation: tGen)
+        } else {
+            scheduleAppSync()
         }
-        if let reviewList = await fetchedReviews {
-            reviews = reviewList
+        ended = true
+        let missed = changesDuringFetch.end(fetch)
+        if cardsGen == listsGen { // else a newer refresh brings newer lists
+            open = openList
+            answered = answeredList
+            if let reviewList { reviews = reviewList }
+            for change in missed { apply(change) }
         }
         if let app = activeApp {
             let gGen = nextGraphGen(for: app)
@@ -402,7 +446,7 @@ final class InboxStore {
     func send(_ draft: AnswerDraft, for question: Question) async throws -> AnswerResult {
         let result = try await client.answer(question.id, draft.answer(for: question))
         switch result {
-        case .saved(let q), .alreadyAnswered(let q): apply(q)
+        case .saved(let q), .alreadyAnswered(let q): receive(.question(q))
         }
         return result
     }
@@ -411,14 +455,35 @@ final class InboxStore {
     func deleteReview(_ r: Review) async throws {
         guard ReviewGrouping.canDelete(r) else { return }
         try await client.deleteReview(r.id)
-        reviews = ReviewGrouping.apply(r, deleted: true, to: reviews)
+        receive(.review(r, deleted: true))
     }
 
     func deleteQuestion(_ q: Question) async throws {
         try await client.deleteQuestion(q.id)
-        remove(questionID: q.id)
+        receive(.questionDeleted(q.id))
         scheduleAppSync()
         try? await refresh()
+    }
+
+    /// A question or review that changed, by an event or by this app's own request.
+    private enum CardChange {
+        case question(Question)
+        case questionDeleted(Int64)
+        case review(Review, deleted: Bool)
+    }
+
+    /// Records the change for a list fetch in flight, then shows it.
+    private func receive(_ change: CardChange) {
+        changesDuringFetch.record(change)
+        apply(change)
+    }
+
+    private func apply(_ change: CardChange) {
+        switch change {
+        case .question(let q): show(q)
+        case .questionDeleted(let id): remove(questionID: id)
+        case .review(let r, let deleted): reviews = ReviewGrouping.apply(r, deleted: deleted, to: reviews)
+        }
     }
 
     func apply(_ event: ServerEvent) {
@@ -430,7 +495,7 @@ final class InboxStore {
             publishedIOSVersion = version
         }
         if let r = event.review {
-            reviews = ReviewGrouping.apply(r, deleted: ReviewGrouping.isDeletion(event), to: reviews)
+            receive(.review(r, deleted: ReviewGrouping.isDeletion(event)))
             #if canImport(UIKit)
             PushManager.shared.syncBadge(badgeCount)
             #elseif os(macOS)
@@ -438,9 +503,9 @@ final class InboxStore {
             #endif
         }
         if QuestionDeletion.isDeletion(event), let q = event.question {
-            remove(questionID: q.id)
+            receive(.questionDeleted(q.id))
         } else if let q = event.question {
-            apply(q)
+            receive(.question(q))
         }
         if let t = event.task {
             completed = CompletedPaging.apply(event: t, deleted: event.type == "task.deleted", to: completed)
@@ -487,7 +552,7 @@ final class InboxStore {
 
     func createTask(app: String, title: String?, prompt: String) async throws -> ClaudioTask {
         let t = try await client.createTask(CreateTaskRequest(app: app, title: title, prompt: prompt))
-        try? await refreshApp(app)
+        await refreshApp(app)
         return t
     }
 
@@ -538,7 +603,7 @@ final class InboxStore {
 
     func updateTask(_ id: Int64, app: String, title: String? = nil, prompt: String? = nil) async throws {
         _ = try await client.updateTask(id, UpdateTaskRequest(title: title, prompt: prompt))
-        try? await refreshApp(app)
+        await refreshApp(app)
     }
 
     /// Fires a trigger and swaps in the server's task. A refused trigger (409) still swaps in
@@ -548,12 +613,12 @@ final class InboxStore {
         do {
             let task = try await client.fire(id, trigger: trigger)
             replaceLocal(task)
-            try? await refreshApp(app)
+            await refreshApp(app)
             return task
         } catch let error as APIError {
             if let task = error.task {
                 replaceLocal(task)
-                try? await refreshApp(app)
+                await refreshApp(app)
             }
             throw error
         }
@@ -568,12 +633,12 @@ final class InboxStore {
 
     func deleteTask(_ id: Int64, app: String) async throws {
         try await client.deleteTask(id)
-        try? await refreshApp(app)
+        await refreshApp(app)
     }
 
     func addDependency(taskId: Int64, app: String, depKind: String, depId: Int64, reason: String? = nil) async throws {
         _ = try await client.addDependency(taskId: taskId, AddDependencyRequest(depKind: depKind, depId: depId, source: "user", reason: reason))
-        try? await refreshApp(app)
+        await refreshApp(app)
     }
 
     /// Adds the edge from `original` to the follow-up `created`, whatever the original's status,
@@ -591,12 +656,12 @@ final class InboxStore {
 
     func deleteDependency(_ id: Int64, app: String) async throws {
         try await client.deleteDependency(id)
-        try? await refreshApp(app)
+        await refreshApp(app)
     }
 
     func approveProject(_ id: Int64, app: String) async throws {
         try await client.approveProject(id)
-        try? await refreshApp(app)
+        await refreshApp(app)
     }
 
     /// Fetches the orchestrator queue. Errors go to queueError, not lastError: a server without
@@ -689,46 +754,58 @@ final class InboxStore {
         appSyncTask = Task { [weak self] in
             // Coalesce rapid event bursts into a single parallel refresh.
             try? await Task.sleep(for: .milliseconds(100))
-            guard let self, !Task.isCancelled else { return }
-            let c = self.client
-            let app = self.activeApp
-            let listGen = self.nextAppsGen()
-            let tGen = self.nextTasksGen()
-            let gGen = app.map { self.nextGraphGen(for: $0) }
-            async let refreshedApps: [AppSummary]? = try? c.apps()
-            async let refreshedTasks: [ClaudioTask]? = try? c.tasks()
-            async let refreshedGraph: AppGraph? = {
-                guard let app else { return nil }
-                return try? await c.appGraph(app: app)
-            }()
-            let (list, taskList, graph) = await (refreshedApps, refreshedTasks, refreshedGraph)
-            guard !Task.isCancelled else { return }
-            if let list {
-                self.setApps(list, generation: listGen)
-            }
-            if let taskList {
-                self.setTasks(taskList, generation: tGen)
-            }
-            if let app, let graph, let gGen {
-                self.setGraph(graph, for: app, generation: gGen)
+            var failures = 0
+            while let self, !Task.isCancelled {
+                if await self.syncApps() { return }
+                failures += 1
+                try? await Task.sleep(for: RetryDelay.after(failures: failures))
             }
         }
     }
 
-    private func refreshApp(_ app: String) async throws {
+    /// Fetches the app counts, the tasks and the open graph; false when one of them failed.
+    private func syncApps() async -> Bool {
+        let c = client
+        let app = activeApp
+        let listGen = nextAppsGen()
+        let tGen = nextTasksGen()
+        let gGen = app.map { nextGraphGen(for: $0) }
+        async let refreshedApps: [AppSummary]? = try? c.apps()
+        async let refreshedTasks: [ClaudioTask]? = try? c.tasks()
+        async let refreshedGraph: AppGraph? = {
+            guard let app else { return nil }
+            return try? await c.appGraph(app: app)
+        }()
+        let (list, taskList, graph) = await (refreshedApps, refreshedTasks, refreshedGraph)
+        guard !Task.isCancelled else { return true }
+        if let list {
+            setApps(list, generation: listGen)
+        }
+        if let taskList {
+            setTasks(taskList, generation: tGen)
+        }
+        if let app, let graph, let gGen {
+            setGraph(graph, for: app, generation: gGen)
+        }
+        return list != nil && taskList != nil && (app == nil || graph != nil)
+    }
+
+    /// The app's counts, graph and tasks right after this app changed something. The change is
+    /// saved whatever happens here, so a failure is retried in the background.
+    private func refreshApp(_ app: String) async {
         appSyncTask?.cancel()
+        let c = client
         let listGen = nextAppsGen()
         let gGen = nextGraphGen(for: app)
         let tGen = nextTasksGen()
-        async let fetchedApps = client.apps()
-        async let g = client.appGraph(app: app)
-        async let fetchedTasks: [ClaudioTask]? = try? client.tasks()
-        let (list, graph) = try await (fetchedApps, g)
-        setApps(list, generation: listGen)
-        setGraph(graph, for: app, generation: gGen)
-        if let taskList = await fetchedTasks {
-            setTasks(taskList, generation: tGen)
-        }
+        async let fetchedApps: [AppSummary]? = try? c.apps()
+        async let fetchedGraph: AppGraph? = try? c.appGraph(app: app)
+        async let fetchedTasks: [ClaudioTask]? = try? c.tasks()
+        let (list, graph, taskList) = await (fetchedApps, fetchedGraph, fetchedTasks)
+        if let list { setApps(list, generation: listGen) }
+        if let graph { setGraph(graph, for: app, generation: gGen) }
+        if let taskList { setTasks(taskList, generation: tGen) }
+        if list == nil || graph == nil || taskList == nil { scheduleAppSync() }
     }
 
     private func setApps(_ list: [AppSummary], generation: UInt64) {
@@ -782,7 +859,7 @@ final class InboxStore {
         #endif
     }
 
-    func apply(_ q: Question) {
+    private func show(_ q: Question) {
         open.removeAll { $0.id == q.id }
         answered.removeAll { $0.id == q.id }
         if q.isOpen {

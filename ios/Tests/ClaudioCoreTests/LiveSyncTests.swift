@@ -1,0 +1,42 @@
+import Foundation
+import Testing
+import ClaudioCore
+
+@Test func retriesSlowDownToFifteenSeconds() {
+    #expect((0...7).map { RetryDelay.after(failures: $0) } == [1, 1, 2, 4, 8, 15, 15, 15].map { .seconds($0) })
+}
+
+@Test func aPongEndsThePing() async throws {
+    try await Ping.once(deadline: .seconds(5)) { answer in
+        answer(nil)
+        answer(nil) // URLSession may call back twice
+    }
+}
+
+/// S4: the socket is gone, but nothing says so.
+@Test func aSilentSocketFailsAtTheDeadline() async {
+    await #expect(throws: Ping.NoPong.self) {
+        try await Ping.once(deadline: .milliseconds(20)) { _ in }
+    }
+}
+
+@Test func aFailedPingThrowsItsError() async {
+    await #expect(throws: URLError.self) {
+        try await Ping.once(deadline: .seconds(5)) { $0(URLError(.networkConnectionLost)) }
+    }
+}
+
+/// S5: the question is answered while the list that still shows it as open is on its way.
+@Test func changesDuringAFetchAreReturnedWhenItEnds() {
+    var log = ChangesDuringFetch<String>()
+    log.record("before any fetch")
+    let first = log.begin()
+    log.record("a")
+    let second = log.begin()
+    log.record("b")
+    #expect(log.end(first) == ["a", "b"])
+    #expect(log.end(second) == ["b"])
+    let third = log.begin()
+    #expect(log.end(third) == [])
+    #expect(log.end(third) == [])
+}
