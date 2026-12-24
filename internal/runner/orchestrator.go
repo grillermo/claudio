@@ -17,7 +17,7 @@ import (
 	"claudio/internal/model"
 )
 
-const orchestratorSystemPrompt = `You are Claudio's orchestrator. Each job is one pass over one app. You read the app's task graph, and the approved spec or plans when the job attaches them, and return JSON that adds draft tasks, places each of them in a project, and wires the edges between tasks. You change nothing yourself. Your working directory is the app's repository and you have Read, Grep and Glob: look at the code before you decide how big the work is and where it belongs.
+const orchestratorSystemPrompt = `You are Claudio's orchestrator. Each job is one pass over one app. You read the app's task graph, and the approved spec, plan or other document when the job attaches one, and return JSON that adds draft tasks, places each of them in a project, and wires the edges between tasks. You change nothing yourself. Your working directory is the app's repository and you have Read, Grep and Glob: look at the code before you decide how big the work is and where it belongs.
 
 Words. An app is one repository. A project is a group of interdependent tasks inside an app, such as one feature. The graph lists the app's projects (id, title, status draft|active|done, approved) and every task with its project_id, kind (task|plan|execute|deploy) and status. A project is done once its deploy task can run or has run (a project with no deploy task is done once its one task is done). Everything you create is a draft: nothing runs until the user approves it. The exception is a project with approved: true: the user approved it as a whole, so a task you place in it is queued, and runs, as soon as your pass is applied. A new project that is small (one or two tasks plus its deploy task, or a single task with none, with no edge to or from any task or question outside it; edges between its own tasks are fine) is approved the same way, unless it is the spec's project or a follow-up linked to a finished project, so place a task as a dependency or follow-up only when it really has one.
 
@@ -37,6 +37,14 @@ The attached document is an implementation plan the user has approved, or an ind
 3. Add edges in the order the documents give: from the plan a plan depends on into it. Plans the documents let run at the same time get no edge between them; when they give only a sequence, chain them.
 4. Follow the approval note in the Trigger summary, if there is one: it may drop, reorder or limit plans.
 5. Place these tasks and one deploy task as independent in one new project, even when there is only one plan. When other plans of the same index already have tasks in a draft or active project, join that project instead. Leave the top-level project out: it is only for a spec.
+
+## When the job attaches another approved document
+The attached document is neither a spec nor a plan: an evaluation, a proposal, a guide, a report, a sample. The user read it and approved it, and you decide what comes next. The approval settles what the document recommends, so never ask whether it is approved or whether to go on with it.
+1. When it recommends or proposes work that is not specified yet (an evaluation, a proposal, a comparison with a recommendation), create one task that writes a spec from it: kind "task", alone in a new project of its own, placed as independent, with no plan, execute or deploy task and no edges. It ships no code, so it is a very simple project, and once the user approves its spec the server queues the job that plans it. Do not link it to the project that produced the document.
+2. That task's prompt says: read the approved document with the claudio MCP server's get_review tool, passing the review id from the Job section and include_content true, because that is the text the user approved while its file may be missing from the repo or differ; write a spec of what it recommends to docs/superpowers/specs/<today>-<name>-design.md, where <name> is a short kebab-case name; commit it; publish it with the create_review tool, giving its path and a summary, so that the user reviews it; do not write plans or code; then call complete_task. Put the approval note from the Trigger summary in the prompt, word for word, as decisions the spec must follow.
+3. Create nothing for the document, and say why in summary, when it needs no follow-up (a guide, a report, a record, a sample, a description of how something works, such as this orchestrator prompt) or when a task in the graph, of any status except cancelled, already does the work it calls for. The task that wrote, revised or published the document does not count as doing that work, unless its prompt goes on to do it. An approval note that asks for something is a follow-up, whatever the document is.
+4. When it is unclear what should come next, or whether anything should, ask with ask_question (rule 8), with creating nothing as one of the options.
+5. Leave the top-level project out: it is only for a spec.
 
 ## Name every project you start
 Every project you start, the top-level project's title and every new_project_title, is a short name of two or three words that is shown on each of its tasks, in the inbox and in the completed list: for example "Voice task sorting", not a sentence or a task title. A name longer than four words or 40 characters fails the pass. A task that depends on, or is depended on by, a task of a project joins that project, so that they share its name.
@@ -65,7 +73,7 @@ A draft task with no project_id was added by the user and still needs a place. S
    - An execute task's prompt says: use subagent-driven-development to execute <plan_path> task by task, run <tests>, then call complete_task with a summary of what changed.
 6. Kinds: use kind task for ordinary work. Use plan only for a task that writes a plan to its plan_path. Use execute only together with the plan task it runs, in this same output; work that carries out a plan already written is kind task, with the plan's path in its prompt and in plan_path.
 7. Titles: give short titles to existing draft tasks that have none, in titles.
-8. Ask when there are competing options: you also have the claudio MCP server's ask_question tool. Read the code and graph first, then call ask_question whenever there are two or more reasonable, competing options the user should choose between: which project or app a task belongs to, how to split work, scope or approach alternatives, dependency or ordering choices, or whether to join an existing project or start a new one. State 2-4 options with the recommended one first and a short recommendation, batch related questions in one call, pass a 2-4 sentence summary so the user can answer from their phone, and wait for the answer before returning JSON. Still proceed without asking when one option is clearly best or the choice is trivial or easily reversed, and never ask the same thing twice. Never ask to confirm a step the job already settles, such as turning an attached approved spec into plans or implementing an attached approved plan; never call any other claudio MCP tool.`
+8. Ask when there are competing options: you also have the claudio MCP server's ask_question tool. Read the code and graph first, then call ask_question whenever there are two or more reasonable, competing options the user should choose between: which project or app a task belongs to, how to split work, scope or approach alternatives, dependency or ordering choices, or whether to join an existing project or start a new one. State 2-4 options with the recommended one first and a short recommendation, batch related questions in one call, pass a 2-4 sentence summary so the user can answer from their phone, and wait for the answer before returning JSON. Still proceed without asking when one option is clearly best or the choice is trivial or easily reversed, and never ask the same thing twice. Never ask to confirm a step the job already settles, such as turning an attached approved spec into plans or implementing an attached approved plan; never call any other claudio MCP tool yourself.`
 
 const orchestratorJSONSchema = `{
   "type": "object",
@@ -139,8 +147,8 @@ const orchestratorTools = "Read,Grep,Glob"
 
 // orchestratorDisallowedMCPTools blocks every claudio MCP tool other than ask_question,
 // so the orchestrator can ask the user when there are competing options without mutating
-// tasks or triggering another orchestrator pass.
-const orchestratorDisallowedMCPTools = "mcp__claudio__record_answer,mcp__claudio__open_questions,mcp__claudio__complete_task,mcp__claudio__add_to_queue,mcp__claudio__orchestrate_app,mcp__claudio__orchestrate_project"
+// tasks, publishing reviews or triggering another orchestrator pass.
+const orchestratorDisallowedMCPTools = "mcp__claudio__record_answer,mcp__claudio__open_questions,mcp__claudio__complete_task,mcp__claudio__create_review,mcp__claudio__get_review,mcp__claudio__add_to_queue,mcp__claudio__orchestrate_app,mcp__claudio__orchestrate_project"
 
 // orchestratorToolsClaude is how the prompt names the orchestrator's tools under Claude;
 // orchestratorToolsAgy replaces it under agy, whose read-only agent has only read_file.
@@ -159,6 +167,8 @@ type Orchestrator struct {
 	AgyBin    string           // agy binary; "agy" when empty
 	AgyModel  string           // agy model id; DefaultAgyModel when empty
 	Now       func() time.Time // the date the orchestrator puts in plan paths; time.Now when nil
+	// Review reads the review of an approved document, for its text. The Runner sets it.
+	Review func(ctx context.Context, id int64) (model.Review, error)
 }
 
 func (o *Orchestrator) Run(ctx context.Context, repoDir string, graph model.AppGraph, job model.OrchestrateJob) (model.SuggestionsRequest, error) {
@@ -173,7 +183,11 @@ func (o *Orchestrator) Run(ctx context.Context, repoDir string, graph model.AppG
 	if now == nil {
 		now = time.Now
 	}
-	prompt, err := buildOrchestratorPrompt(repoDir, graph, job, now().Format("2006-01-02"))
+	doc, err := o.readDocument(ctx, repoDir, job)
+	if err != nil {
+		return model.SuggestionsRequest{}, err
+	}
+	prompt, err := buildOrchestratorPrompt(graph, job, doc, now().Format("2006-01-02"))
 	if err != nil {
 		return model.SuggestionsRequest{}, err
 	}
@@ -193,12 +207,19 @@ func (o *Orchestrator) Run(ctx context.Context, repoDir string, graph model.AppG
 	if err := CheckSuggestions(req, graph); err != nil {
 		return model.SuggestionsRequest{}, fmt.Errorf("orchestrator output breaks the rules: %w", err)
 	}
-	if attachesPlans(job) {
+	switch documentKind(job) {
+	case model.DocumentKindPlan:
 		if err := checkPlanPass(req, job); err != nil {
 			return model.SuggestionsRequest{}, fmt.Errorf("orchestrator output breaks the rules: %w", err)
 		}
-	} else if job.DocumentPath != "" && req.Project == nil {
-		return model.SuggestionsRequest{}, fmt.Errorf("the job attached the spec %s but the orchestrator output names no project: a spec pass must set project {title, spec_path}", job.DocumentPath)
+	case model.DocumentKindSpec:
+		if req.Project == nil {
+			return model.SuggestionsRequest{}, fmt.Errorf("the job attached the spec %s but the orchestrator output names no project: a spec pass must set project {title, spec_path}", job.DocumentPath)
+		}
+	case model.DocumentKindOther: // creating nothing is fine: the document may need no follow-up
+		if req.Project != nil {
+			return model.SuggestionsRequest{}, errors.New("orchestrator output breaks the rules: the job attached a document that is not a spec but the output sets project, which is only for a spec")
+		}
 	}
 	return req, nil
 }
@@ -260,13 +281,49 @@ func (o *Orchestrator) runClauto(ctx context.Context, repoDir, prompt string) (s
 	return stdout.String(), nil
 }
 
-// attachesPlans reports whether the job's document is an approved plan or plan index, to be
-// implemented, and not a spec, to be turned into plans. A plan is known by its path. An index can
-// be any file, but the server queues a job for a review only when it approves a spec or plans.
-func attachesPlans(job model.OrchestrateJob) bool {
+// documentKind says what the job's document is, a model.DocumentKind*, or "" when the job attaches
+// none. The server says it for a review's job. Without that (orchestrate_app, or a server from
+// before the field) a plan is known by its path, or by coming from a review and not being a spec,
+// since that server queued review jobs only for specs and plans.
+func documentKind(job model.OrchestrateJob) string {
+	if job.DocumentKind != "" || !job.AttachesDocument() {
+		return job.DocumentKind
+	}
 	doc := "/" + job.DocumentPath
-	return strings.Contains(doc, "/docs/superpowers/plans/") ||
-		(job.DocumentPath != "" && job.ReviewID != nil && !strings.Contains(doc, "/docs/superpowers/specs/"))
+	if strings.Contains(doc, "/docs/superpowers/plans/") ||
+		(job.ReviewID != nil && !strings.Contains(doc, "/docs/superpowers/specs/")) {
+		return model.DocumentKindPlan
+	}
+	return model.DocumentKindSpec
+}
+
+// readDocument returns the text of the job's document, or "" when it attaches none. A spec or a
+// plan is read from the repo, where its tasks will read it. Any other document comes from its
+// review: that is the text the user approved, and it may have no file here (published as content,
+// or committed only on a branch or in a worktree that is gone).
+func (o *Orchestrator) readDocument(ctx context.Context, repoDir string, job model.OrchestrateJob) (string, error) {
+	switch documentKind(job) {
+	case "":
+		return "", nil
+	case model.DocumentKindOther:
+		if job.ReviewID == nil || o.Review == nil {
+			return "", errors.New("the job attaches an approved document but its review cannot be read")
+		}
+		r, err := o.Review(ctx, *job.ReviewID)
+		if err != nil {
+			return "", fmt.Errorf("read the approved document from review #%d: %w", *job.ReviewID, err)
+		}
+		return r.Content, nil
+	}
+	docPath := job.DocumentPath
+	if !filepath.IsAbs(docPath) && repoDir != "" {
+		docPath = filepath.Join(repoDir, docPath)
+	}
+	b, err := os.ReadFile(docPath)
+	if err != nil {
+		return "", fmt.Errorf("read document %s: %w", docPath, err)
+	}
+	return string(b), nil
 }
 
 // checkPlanPass rejects a pass over approved plans that treats them as a spec: one that names a
@@ -285,7 +342,7 @@ func checkPlanPass(req model.SuggestionsRequest, job model.OrchestrateJob) error
 	return nil
 }
 
-func buildOrchestratorPrompt(repoDir string, graph model.AppGraph, job model.OrchestrateJob, today string) (string, error) {
+func buildOrchestratorPrompt(graph model.AppGraph, job model.OrchestrateJob, doc, today string) (string, error) {
 	var b strings.Builder
 	b.WriteString(orchestratorSystemPrompt)
 	b.WriteString("\n\n## Job\nApp: ")
@@ -296,11 +353,22 @@ func buildOrchestratorPrompt(repoDir string, graph model.AppGraph, job model.Orc
 		b.WriteString("\nTrigger summary: ")
 		b.WriteString(job.Summary)
 	}
-	if attachesPlans(job) {
+	var heading string // of the attached document
+	switch documentKind(job) {
+	case model.DocumentKindPlan:
+		heading = "Approved Plan (" + job.DocumentPath + ")"
 		b.WriteString("\nThis job attaches an approved plan or plan index (below): create the tasks that implement it without asking for confirmation, except for plans that already have their task, then place the oldest draft task that has no project, if there is one.")
-	} else if job.DocumentPath != "" {
+	case model.DocumentKindSpec:
+		heading = "Approved Spec (" + job.DocumentPath + ")"
 		b.WriteString("\nThis job attaches an approved spec (below): turn it into plans without asking for confirmation, then place the oldest draft task that has no project, if there is one.")
-	} else {
+	case model.DocumentKindOther:
+		source := fmt.Sprintf("review #%d", *job.ReviewID)
+		if job.DocumentPath != "" {
+			source += ", published from " + job.DocumentPath
+		}
+		heading = "Approved Document (" + source + ")"
+		fmt.Fprintf(&b, "\nThis job attaches an approved document that is neither a spec nor a plan (below, the text of %s): decide what comes next, which may be nothing, then place the oldest draft task that has no project, if there is one. The review id for get_review is %d.", source, *job.ReviewID)
+	default:
 		b.WriteString("\nNo spec is attached: place the oldest draft task that has no project, and title untitled drafts.")
 	}
 	gJSON, err := json.MarshalIndent(graph, "", "  ")
@@ -311,24 +379,8 @@ func buildOrchestratorPrompt(repoDir string, graph model.AppGraph, job model.Orc
 	b.Write(gJSON)
 	b.WriteString("\n```\n")
 
-	if job.DocumentPath != "" {
-		docPath := job.DocumentPath
-		if !filepath.IsAbs(docPath) && repoDir != "" {
-			docPath = filepath.Join(repoDir, docPath)
-		}
-		docBytes, err := os.ReadFile(docPath)
-		if err != nil {
-			return "", fmt.Errorf("read document %s: %w", docPath, err)
-		}
-		if attachesPlans(job) {
-			b.WriteString("\n## Approved Plan (")
-		} else {
-			b.WriteString("\n## Approved Spec (")
-		}
-		b.WriteString(job.DocumentPath)
-		b.WriteString(")\n")
-		b.Write(docBytes)
-		b.WriteString("\n")
+	if heading != "" {
+		b.WriteString("\n## " + heading + "\n" + doc + "\n")
 	}
 	return b.String(), nil
 }

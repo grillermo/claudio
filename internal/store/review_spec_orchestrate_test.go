@@ -112,12 +112,8 @@ func TestApprovedSpecJobDoneStillDedupesButFailedDoesNot(t *testing.T) {
 	}
 }
 
-func TestNonSpecOrRejectedOrRevisedReviewQueuesNoJob(t *testing.T) {
+func TestRejectedOrRevisedSpecReviewQueuesNoJob(t *testing.T) {
 	s, _ := newStore(t)
-	plain := mustCreate(t, s, reviewReq("docs/notes.md", "# Notes"))
-	if _, err := s.DecideReview(plain.ID, decide(model.ReviewDecisionApproved, ""), nil); err != nil {
-		t.Fatal(err)
-	}
 	rejected := mustCreate(t, s, reviewReq("docs/superpowers/specs/r-design.md", "# R"))
 	if _, err := s.DecideReview(rejected.ID, decide(model.ReviewDecisionRejected, "no"), nil); err != nil {
 		t.Fatal(err)
@@ -132,7 +128,7 @@ func TestNonSpecOrRejectedOrRevisedReviewQueuesNoJob(t *testing.T) {
 	if jobs := docJobs(t, s); len(jobs) != 0 {
 		t.Fatalf("want no document jobs, got %+v", jobs)
 	}
-	if _, err := s.OrchestrateJobForReview(plain.ID); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("plain review job: %v", err)
+	if _, err := s.OrchestrateJobForReview(rejected.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("rejected review job: %v", err)
 	}
 }

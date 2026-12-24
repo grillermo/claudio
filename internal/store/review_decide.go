@@ -17,7 +17,8 @@ import (
 //     approval_note and approved_at; a draft task becomes queued.
 //     When the review's path is a spec (docs/superpowers/specs/*-design.md), an orchestrator job
 //     with that document_path is queued for the review's app, once per review. So is one for an
-//     approved plan or plan index (PlanDocuments), unless live tasks implement its plans.
+//     approved plan or plan index (PlanDocuments), unless live tasks implement its plans, and for
+//     any other approved document, whose pass decides what comes next.
 //   - rejected: status decided; the linked task gets approval_status='rejected' and the note.
 //   - changes_requested: needs a note or an annotation and a non-nil revision callback. Status
 //     becomes revising and a queued revision task is created in the same transaction from the
@@ -84,7 +85,7 @@ func (s *Store) DecideReview(id int64, d model.ReviewDecision, revision func(mod
 			taskNote = d.Note
 		}
 		if d.Decision == model.ReviewDecisionApproved || d.Decision == model.ReviewDecisionApprovedWithNote {
-			// An approved spec or plan goes straight to the orchestrator: nobody has to hand it on.
+			// An approved document goes straight to the orchestrator: nobody has to hand it on.
 			if doc, ok := SpecDocumentPath(r.Path); ok {
 				if err := tx.queueSpecReview(r, doc, taskNote); err != nil {
 					return err
@@ -93,6 +94,8 @@ func (s *Store) DecideReview(id int64, d model.ReviewDecision, revision func(mod
 				if err := tx.queuePlanReview(r, doc, plans, taskNote); err != nil {
 					return err
 				}
+			} else if err := tx.queueDocumentReview(r, taskNote); err != nil {
+				return err
 			}
 		}
 		if r.TaskID != nil {

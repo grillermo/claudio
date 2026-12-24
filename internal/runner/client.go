@@ -51,7 +51,8 @@ func (c *Client) NextWork(ctx context.Context, runner string, canRun bool, timeo
 	q := url.Values{}
 	if runner != "" {
 		q.Set("runner", runner)
-		q.Set("kills", "1") // this runner handles "kill" work
+		q.Set("kills", "1")     // this runner handles "kill" work
+		q.Set("documents", "1") // and jobs with a model.DocumentKindOther document
 	}
 	if !canRun {
 		q.Set("can_run", "0")
@@ -85,6 +86,13 @@ func (c *Client) Task(ctx context.Context, id int64) (model.Task, error) {
 func (c *Client) AppGraph(ctx context.Context, app string) (model.AppGraph, error) {
 	var out model.AppGraph
 	err := c.doJSON(ctx, http.MethodGet, "/api/apps/"+url.PathEscape(app)+"/graph", nil, &out)
+	return out, err
+}
+
+// Review returns one review with its content, the text the user decided on.
+func (c *Client) Review(ctx context.Context, id int64) (model.Review, error) {
+	var out model.Review
+	err := c.doJSON(ctx, http.MethodGet, fmt.Sprintf("/api/reviews/%d", id), nil, &out)
 	return out, err
 }
 

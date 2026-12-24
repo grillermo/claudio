@@ -339,6 +339,24 @@ func TestGetReviewOpenWithoutAnnotationsHasNoFeedback(t *testing.T) {
 	}
 }
 
+func TestGetReviewIncludesContentWhenAsked(t *testing.T) {
+	h := newReviewHarness(t)
+	h.getBody = model.Review{ID: 7, Version: 1, Status: model.ReviewStatusDecided, Content: "# Evaluation\n", Blocks: []model.ReviewBlock{{ID: "b0"}}}
+	var out GetReviewOutput
+	if failed, text := h.call(t, "get_review", map[string]any{"review_id": 7, "include_content": true}, &out); failed {
+		t.Fatal(text)
+	}
+	if out.Review.Content != "# Evaluation\n" || out.Review.Blocks != nil {
+		t.Fatalf("review: %+v", out.Review)
+	}
+}
+
+func TestCreateReviewDescriptionSaysEveryApprovalIsHandedOn(t *testing.T) {
+	if !strings.Contains(createReviewDescription, "every approved document also goes to the orchestrator") {
+		t.Error(createReviewDescription)
+	}
+}
+
 func TestGetReviewErrors(t *testing.T) {
 	h := newReviewHarness(t)
 	if failed, text := h.call(t, "get_review", map[string]any{"review_id": 0}, nil); !failed || !strings.Contains(text, "review_id") {

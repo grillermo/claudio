@@ -143,6 +143,9 @@ func (r *Runner) init() {
 	if r.Orchestrator == nil {
 		r.Orchestrator = &Orchestrator{}
 	}
+	if r.Orchestrator.Review == nil && r.Client != nil {
+		r.Orchestrator.Review = r.Client.Review
+	}
 }
 
 // ActiveSlots returns the current number of occupied execution slots.

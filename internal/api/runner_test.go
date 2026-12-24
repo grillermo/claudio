@@ -192,3 +192,22 @@ func TestRunnerNextHandsKillOfDeletedTaskOnlyToItsRunnerThatAsks(t *testing.T) {
 		t.Fatalf("want the kill handed out once, got %+v", w)
 	}
 }
+
+// Only a runner that says documents=1 gets the job of an approved document that is neither a
+// spec nor a plan: an older one would implement it as a plan.
+func TestRunnerNextHandsDocumentJobsToRunnersThatKnowThem(t *testing.T) {
+	e := newReviewEnv(t)
+	r := specReview(t, e, "docs/evaluation.md")
+	if c := e.call(t, "POST", decisionPath(r), map[string]string{"decision": "approved", "source": "ios"}, nil); c != 200 {
+		t.Fatalf("approve: %d", c)
+	}
+	var old, now model.RunnerWork
+	e.call(t, "GET", "/api/runner/next?runner=pc&kills=1&timeout=1", nil, &old)
+	if old.Kind != "none" {
+		t.Fatalf("old runner got %+v", old)
+	}
+	e.call(t, "GET", "/api/runner/next?runner=pc&kills=1&documents=1&timeout=1", nil, &now)
+	if j := now.OrchestrateJob; j == nil || j.DocumentKind != model.DocumentKindOther || j.ReviewID == nil || *j.ReviewID != r.ID {
+		t.Fatalf("new runner got %+v", now)
+	}
+}
