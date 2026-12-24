@@ -11,6 +11,10 @@ struct QuestionDetailView: View {
     @State private var dismissOnAlert = false
     @State private var confirmingDelete = false
     @State private var deleting = false
+    /// True while the note or the free text has the keyboard, so typed digits stay text.
+    @FocusState private var typing: TextInput?
+
+    private enum TextInput: Hashable { case note, text }
 
     /// The live copy, so an answer from the terminal shows up while this screen is open.
     private var current: Question {
@@ -68,11 +72,13 @@ struct QuestionDetailView: View {
                     Section("Note (optional)") {
                         TextField("Add a comment to your choice", text: $draft.note, axis: .vertical)
                             .dictation($draft.note)
+                            .focused($typing, equals: .note)
                     }
                 }
                 Section(current.options.isEmpty ? "Your answer" : "Or answer in your own words") {
                     TextField("Free text", text: $draft.text, axis: .vertical)
                         .dictation($draft.text)
+                        .focused($typing, equals: .text)
                 }
                 Section {
                     Button {
@@ -97,6 +103,19 @@ struct QuestionDetailView: View {
             }
         }
         .navigationTitle(current.header)
+        #if os(macOS)
+        // The form takes key focus itself (no ring), so the digits work before any field is clicked.
+        .focusable()
+        .focusEffectDisabled()
+        // 1–9 pick the matching option, as a click would (not while typing an answer).
+        .onKeyPress(characters: .decimalDigits) { press in
+            guard typing == nil, current.answer == nil, press.modifiers.isDisjoint(with: [.command, .control, .option]),
+                  let index = OptionShortcut.index(for: press.characters, optionCount: current.options.count)
+            else { return .ignored }
+            draft.toggle(current.options[index].label, multiSelect: current.multiSelect)
+            return .handled
+        }
+        #endif
         .confirmationDialog(QuestionDeletion.confirmTitle(current), isPresented: $confirmingDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
                 Task { await delete() }

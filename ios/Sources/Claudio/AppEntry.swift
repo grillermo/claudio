@@ -83,13 +83,14 @@ final class ClaudioMacAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Runs the store, restarting when Settings changes the server URL (what iOS gets from
-    /// `.task(id: store.serverURL)` in ClaudioRootView).
+    /// `.task(id: store.serverURL)` in ClaudioRootView) or on View › Reconnect to Server.
     private func runStore() {
         storeRun?.cancel()
         let store = store
         storeRun = Task { await store.run() }
         withObservationTracking {
             _ = store.serverURL
+            _ = store.reconnectToken
         } onChange: { [weak self] in
             Task { @MainActor in self?.runStore() }
         }
@@ -119,7 +120,10 @@ struct ClaudioApp: App {
             ClaudioRootView(store: macDelegate.store).environment(updateChecker)
         }
         .defaultSize(width: 1180, height: 760)
-        .commands { MacUpdateCommands(updateChecker: updateChecker, store: macDelegate.store) }
+        .commands {
+            MacUpdateCommands(updateChecker: updateChecker, store: macDelegate.store)
+            MacCommands(store: macDelegate.store)
+        }
         Settings { MacSettingsView().environment(macDelegate.store) }
         MenuBarExtra {
             MenuBarContent().environment(macDelegate.store)

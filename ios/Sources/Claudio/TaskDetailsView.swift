@@ -36,6 +36,7 @@ struct TaskDetailsView: View {
     @State private var saving = false
     @State private var errorMessage: String?
     @State private var confirmingDelete = false
+    @State private var showingFollowUp = false
     /// Which editable field has the keyboard; focusing one starts an edit session.
     @FocusState private var focusedField: EditField?
     /// True from the first focus on the title or prompt until Save, Cancel, leaving the screen
@@ -97,6 +98,9 @@ struct TaskDetailsView: View {
             if scenePhase == .background { endEditing(release: true) }
         }
         .onDisappear { endEditing(release: true) }
+        #if os(macOS)
+        .focusedSceneValue(\.focusedTask, menuActions)
+        #endif
         .task(id: task?.app) {
             // Outside the graph its app's graph may not be loaded yet; dependencies come from it.
             guard context == .list, let app = task?.app else { return }
@@ -140,7 +144,7 @@ struct TaskDetailsView: View {
                     }
                 }
             }
-            FollowUpButton(task: task, onCreated: onFollowUpCreated)
+            FollowUpButton(task: task, showingFollowUp: $showingFollowUp, onCreated: onFollowUpCreated)
             if layout.showsDelete {
                 deleteSection(for: task)
             }
@@ -285,19 +289,40 @@ struct TaskDetailsView: View {
             Section("Actions") {
                 ForEach(actions) { action in
                     Button(TaskStatusText.label(action.trigger), role: action.isDestructive ? .destructive : nil) {
-                        Task {
-                            await runAction {
-                                try await store.fire(task.id, trigger: action.trigger, app: task.app)
-                                // The transition ended any hold on the server; stop refreshing it.
-                                endEditing(release: false)
-                            }
-                        }
+                        fire(action.trigger, on: task)
                     }
                     .disabled(busy)
                 }
             }
         }
     }
+
+    private func fire(_ trigger: String, on task: ClaudioTask) {
+        Task {
+            await runAction {
+                try await store.fire(task.id, trigger: trigger, app: task.app)
+                // The transition ended any hold on the server; stop refreshing it.
+                endEditing(release: false)
+            }
+        }
+    }
+
+    #if os(macOS)
+    /// What the Mac Task menu can do to the task on screen: only what this screen offers.
+    private var menuActions: FocusedTaskActions? {
+        guard let task else { return nil }
+        let layout = TaskDetailsLayout(task: task, context: context)
+        let target = layout.showsShowInGraph ? GraphFocusTarget(task: task) : nil
+        let approvable = layout.actions.contains { $0.trigger == TaskDisplay.approveTrigger }
+        return FocusedTaskActions(
+            task: task,
+            showInGraph: target.map { t in { onShowInGraph(t) } },
+            addFollowUp: FollowUpContext.offersFollowUp(for: task) ? { showingFollowUp = true } : nil,
+            approve: approvable && !busy ? { fire(TaskDisplay.approveTrigger, on: task) } : nil,
+            delete: layout.showsDelete && !busy ? { confirmingDelete = true } : nil
+        )
+    }
+    #endif
 
     private func dependenciesSection(for task: ClaudioTask, showsDependsOn: Bool) -> some View {
         let edges = TaskDetails.dependencies(ofTask: task.id, in: graph)

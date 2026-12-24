@@ -46,6 +46,11 @@ final class InboxStore {
     /// A short, non-blocking message shown in a banner over the tabs until dismissed or it times out.
     var notice: String?
     var serverURL: URL
+    /// Bumped by View › Reconnect to Server (Mac); whoever runs `run()` restarts it on a change,
+    /// as for a new serverURL.
+    private(set) var reconnectToken = 0
+
+    func reconnect() { reconnectToken += 1 }
 
     @ObservationIgnored private var appSyncTask: Task<Void, Never>?
     @ObservationIgnored private var appsGen: UInt64 = 0
