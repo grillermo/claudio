@@ -7,6 +7,9 @@ struct QuestionDetailView: View {
     var question: Question
     @State private var draft = AnswerDraft()
     @State private var sending = false
+    /// True while a mic still writes into the note or the free text.
+    @State private var dictatingNote = false
+    @State private var dictatingText = false
     @State private var alert: String?
     @State private var dismissOnAlert = false
     @State private var confirmingDelete = false
@@ -51,7 +54,7 @@ struct QuestionDetailView: View {
                     Section(current.multiSelect ? "Choose any" : "Choose one") {
                         ForEach(current.options, id: \.label) { option in
                             Button {
-                                draft.toggle(option.label, multiSelect: current.multiSelect)
+                                tap(option)
                             } label: {
                                 HStack {
                                     VStack(alignment: .leading) {
@@ -61,23 +64,27 @@ struct QuestionDetailView: View {
                                         }
                                     }
                                     Spacer()
-                                    if draft.selected.contains(option.label) {
+                                    if sending, !current.multiSelect, draft.selected.contains(option.label) {
+                                        ProgressView().controlSize(.small)
+                                    } else if draft.selected.contains(option.label) {
                                         Image(systemName: "checkmark").foregroundStyle(.tint)
                                     }
                                 }
                             }
                             .foregroundStyle(.primary)
+                            // A single-choice tap sends, so it waits for the mic's last words.
+                            .disabled(sending || (!current.multiSelect && dictating))
                         }
                     }
                     Section("Note (optional)") {
                         TextField("Add a comment to your choice", text: $draft.note, axis: .vertical)
-                            .dictation($draft.note)
+                            .dictation($draft.note, isRecording: $dictatingNote)
                             .focused($typing, equals: .note)
                     }
                 }
                 Section(current.options.isEmpty ? "Your answer" : "Or answer in your own words") {
                     TextField("Free text", text: $draft.text, axis: .vertical)
-                        .dictation($draft.text)
+                        .dictation($draft.text, isRecording: $dictatingText)
                         .focused($typing, equals: .text)
                 }
                 Section {
@@ -85,7 +92,7 @@ struct QuestionDetailView: View {
                         // Re-check here too: the Cmd+Return shortcut must obey the
                         // same rules as a tap, even if the disabled state lags.
                         guard draft.canSend, !sending else { return }
-                        Task { await send() }
+                        startSending()
                     } label: {
                         Text(sending ? "Sending…" : "Send answer")
                             .font(.headline)
@@ -113,7 +120,7 @@ struct QuestionDetailView: View {
             guard typing == nil, current.answer == nil, press.modifiers.isDisjoint(with: [.command, .control, .option]),
                   let index = OptionShortcut.index(for: press.characters, optionCount: current.options.count)
             else { return .ignored }
-            draft.toggle(current.options[index].label, multiSelect: current.multiSelect)
+            tap(current.options[index])
             return .handled
         }
         #endif
@@ -132,6 +139,25 @@ struct QuestionDetailView: View {
         }
     }
 
+    private var dictating: Bool { dictatingNote || dictatingText }
+
+    /// A click, a tap or a digit key on an option; a single-choice question sends at once.
+    private func tap(_ option: Option) {
+        switch draft.tapping(option.label, multiSelect: current.multiSelect, sending: sending, dictating: dictating) {
+        case .ignore: break
+        case .select(let new): draft = new
+        case .send(let new):
+            draft = new
+            startSending()
+        }
+    }
+
+    /// Sets `sending` before the task runs, so a second tap in between cannot send twice.
+    private func startSending() {
+        sending = true
+        Task { await send() }
+    }
+
     private func delete() async {
         deleting = true
         defer { deleting = false }
@@ -145,7 +171,6 @@ struct QuestionDetailView: View {
     }
 
     private func send() async {
-        sending = true
         defer { sending = false }
         do {
             switch try await store.send(draft, for: current) {
