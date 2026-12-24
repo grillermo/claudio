@@ -85,6 +85,22 @@ func (s *Store) QueueOrchestrate(app string, req model.OrchestrateRequest) (mode
 	}
 	req.DocumentPath = strings.TrimSpace(req.DocumentPath)
 	req.Summary = strings.TrimSpace(req.Summary)
+	// One transaction, so that of two identical requests arriving together the second finds the
+	// first one's job.
+	var job model.OrchestrateJob
+	err := s.inTx(func(tx *Store) error {
+		var err error
+		job, err = tx.findOrAddJob(app, req)
+		return err
+	})
+	if err != nil {
+		return model.OrchestrateJob{}, err
+	}
+	return job, nil
+}
+
+// findOrAddJob is QueueOrchestrate's lookups and insert. It must run inside inTx.
+func (s *Store) findOrAddJob(app string, req model.OrchestrateRequest) (model.OrchestrateJob, error) {
 	if req.DocumentPath != "" {
 		jobs, err := s.queryJobs(`WHERE j.app=? AND j.document_path=? AND (j.status IN ('queued','running')
 			OR (j.review_id IS NOT NULL AND j.status != 'failed')) ORDER BY j.id ASC LIMIT 1`, app, req.DocumentPath)

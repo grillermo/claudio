@@ -174,7 +174,7 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		conflict(model.ConflictFixExists, fmt.Sprintf("task #%d is already fixing this problem", task.ID))
 	case errors.Is(err, store.ErrNothingToFix):
 		conflict(model.ConflictNothingToFix, fmt.Sprintf("task #%d no longer needs a fix: it is %s", task.ID, words(task.Status)))
-	case errors.Is(err, store.ErrNotFound):
+	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrCreatedThenDeleted):
 		writeErr(w, 404, err.Error())
 	case errors.Is(err, store.ErrInvalidTask):
 		writeErr(w, 422, err.Error())

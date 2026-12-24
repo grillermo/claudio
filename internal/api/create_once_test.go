@@ -41,3 +41,23 @@ func TestRetryingACreateDoesNotDuplicateIt(t *testing.T) {
 	default:
 	}
 }
+
+// The task is not made again, and the answer says why.
+func TestRetryingACreateOfADeletedTaskSaysSo(t *testing.T) {
+	srv, st, _ := newCappedServer(t, 4)
+	req := model.CreateTaskRequest{App: "alpha", Prompt: "go", ClientKey: "k"}
+	task, _, err := st.CreateTaskOnce(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.DeleteTaskAt(task.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	resp := post(t, srv.URL+"/api/tasks", req)
+	defer resp.Body.Close()
+	var body struct{ Error string }
+	_ = json.NewDecoder(resp.Body).Decode(&body)
+	if resp.StatusCode != 404 || body.Error != "this task was created and then deleted" {
+		t.Fatalf("%d %q", resp.StatusCode, body.Error)
+	}
+}

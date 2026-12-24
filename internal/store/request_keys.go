@@ -34,6 +34,9 @@ var (
 	ErrFixExists = errors.New("a fix task for this problem is already open")
 	// ErrNothingToFix is returned for a fix task of a task that no longer has a problem.
 	ErrNothingToFix = errors.New("this task no longer needs a fix")
+	// ErrCreatedThenDeleted is returned for a repeat of a create whose task is gone: it is not
+	// made again.
+	ErrCreatedThenDeleted = errors.New("this task was created and then deleted")
 )
 
 func requestHash(req any) string {
@@ -83,8 +86,10 @@ func (s *Store) CreateTaskOnce(req model.CreateTaskRequest) (task model.Task, cr
 			id, err := tx.createdBy(key, hash)
 			if id != 0 {
 				var gerr error
-				if task, gerr = tx.GetTask(id); gerr != nil {
-					return gerr // ErrNotFound: created, and deleted since
+				if task, gerr = tx.GetTask(id); errors.Is(gerr, ErrNotFound) {
+					return ErrCreatedThenDeleted
+				} else if gerr != nil {
+					return gerr
 				}
 				return err
 			}
@@ -101,6 +106,13 @@ func (s *Store) CreateTaskOnce(req model.CreateTaskRequest) (task model.Task, cr
 			return err
 		}
 		created = true
+		if req.FixesTaskID != 0 {
+			// Depth 1, as fixDepth counts any fix made by hand.
+			if _, err := tx.db.Exec(`INSERT INTO task_fixes(task_id, fix_task_id, kind, depth, created_at) VALUES(?,?,?,1,?)`,
+				req.FixesTaskID, task.ID, FixKindManual, tx.Now().UnixMilli()); err != nil {
+				return err
+			}
+		}
 		if key != "" {
 			return tx.rememberKey(key, hash, task.ID)
 		}
