@@ -78,6 +78,7 @@ final class InboxStore {
         searchGen &+= 1
         // The query stays; the reconnect loads its results again.
         completedSearch.results = CompletedFeed()
+        syncBadge()
     }
 
     /// The latest published iOS version, as the server announced it (app.version events).
