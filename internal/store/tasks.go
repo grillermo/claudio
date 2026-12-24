@@ -1092,6 +1092,14 @@ func (s *Store) settleDrafts(app string, job model.OrchestrateJob, errText strin
 	return nil
 }
 
+// awaitPass marks a draft, or a held one that will return to draft, as waiting for the
+// orchestrator again: an earlier pass may have given up on it.
+func (s *Store) awaitPass(id int64) error {
+	_, err := s.db.Exec(`UPDATE tasks SET orchestrator_needed=1, orchestrator_error=''
+		WHERE id=? AND (status='draft' OR (status='on_hold' AND prev_status='draft'))`, id)
+	return err
+}
+
 // applyPass does the work of ApplySuggestions. It must run inside inTx.
 func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.SuggestionsResult, error) {
 	p := newPass(s, app)
@@ -1099,14 +1107,8 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 	if err != nil {
 		return p.res, err
 	}
-	if req.Project != nil {
-		if err := p.startSpecProject(*req.Project); err != nil {
-			return p.res, err
-		}
-	}
 	// A held draft is being edited in the app, and one edited since the job was claimed was read
-	// with its old text: the replacement is dropped. The draft keeps orchestrator_needed and is
-	// placed by a later pass (ReleaseTask queues one, or settleDrafts below).
+	// with its old text: its replacement cannot be applied. The draft waits for another pass.
 	heldSkipped := false
 	if req.ReplaceTaskID != nil && len(req.NewTasks) > 0 {
 		if t, err := s.GetTask(*req.ReplaceTaskID); err == nil && t.App == app {
@@ -1115,8 +1117,23 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 				return p.res, err
 			}
 			if edited || t.Status == model.TaskStatusOnHold {
+				if err := s.awaitPass(t.ID); err != nil {
+					return p.res, err
+				}
+				// A document's new tasks mix its own with the draft's replacement and cannot be
+				// told apart, so none is applied and the same job runs again.
+				if job.DocumentPath != "" {
+					return p.res, s.requeueJob(job.ID)
+				}
+				// Otherwise they are all the replacement: they are dropped, and settleDrafts or
+				// the draft's release queues the next pass.
 				req.NewTasks, heldSkipped = nil, true
 			}
+		}
+	}
+	if req.Project != nil {
+		if err := p.startSpecProject(*req.Project); err != nil {
+			return p.res, err
 		}
 	}
 	if req.ReplaceTaskID != nil && len(req.NewTasks) > 0 { // with nothing to place there is nothing to replace
