@@ -295,27 +295,7 @@ struct OpenInboxList: View {
             if !sections.drafts.isEmpty {
                 Section("Drafts") {
                     ForEach(sections.drafts) { task in
-                        NavigationLink(value: InboxRoute.taskDetail(task.id)) { DraftTaskRow(task: task, projectTitle: store.projectTitle(for: task)) }
-                            .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                                // Offered only when the server lists approve and the task is
-                                // placed (TaskDisplay.canSwipeApprove).
-                                if TaskDisplay.canSwipeApprove(task) {
-                                    Button {
-                                        approve(task)
-                                    } label: {
-                                        Label("Approve", systemImage: "checkmark.circle")
-                                    }
-                                    .tint(.green)
-                                }
-                            }
-                            #if os(macOS)
-                            // The swipe's action on a right-click (the Mac has no swipe).
-                            .contextMenu {
-                                if TaskDisplay.canSwipeApprove(task) {
-                                    Button("Approve", systemImage: "checkmark.circle") { approve(task) }
-                                }
-                            }
-                            #endif
+                        draftRow(task)
                     }
                 }
             }
@@ -327,7 +307,69 @@ struct OpenInboxList: View {
         }
     }
 
-    /// Fires `approve` from the swipe action; a refusal shows the server's message in the
+    /// A draft's row. Its approvals are offered only when the server lists approve and the task
+    /// is placed (TaskDisplay.canSwipeApprove).
+    @ViewBuilder
+    private func draftRow(_ task: ClaudioTask) -> some View {
+        let projectTitle = store.projectTitle(for: task)
+        let canApprove = TaskDisplay.canSwipeApprove(task)
+        #if os(macOS)
+        NavigationLink(value: InboxRoute.taskDetail(task.id)) {
+            DraftTaskRow(task: task, projectTitle: projectTitle)
+        }
+        // The trackpad swipe approves the one task; the right-click offers both approvals.
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            if canApprove {
+                Button("Approve", systemImage: "checkmark.circle") { approve(task) }
+                    .tint(.green)
+            }
+        }
+        .contextMenu {
+            if canApprove { approvalButtons(task, projectTitle: projectTitle) }
+        }
+        #else
+        NavigationLink(value: InboxRoute.taskDetail(task.id)) {
+            DraftTaskRow(task: task, projectTitle: projectTitle)
+                .approveSwipe(
+                    isEnabled: canApprove,
+                    projectName: projectTitle,
+                    onApproveTask: { approve(task) },
+                    onApproveProject: task.projectId.map { id in { approveProject(id, app: task.app) } }
+                )
+        }
+        // The swipe's two approvals for VoiceOver.
+        .accessibilityActions {
+            if canApprove { approvalButtons(task, projectTitle: projectTitle) }
+        }
+        #endif
+    }
+
+    /// "Approve", and "Approve project" when the task has one: the Mac's right-click menu and
+    /// the iPhone's VoiceOver actions.
+    @ViewBuilder
+    private func approvalButtons(_ task: ClaudioTask, projectTitle: String?) -> some View {
+        Button("Approve", systemImage: "checkmark.circle") { approve(task) }
+        if let projectID = task.projectId {
+            Button(
+                projectTitle.map { "Approve project \($0)" } ?? "Approve project",
+                systemImage: "checkmark.rectangle.stack"
+            ) { approveProject(projectID, app: task.app) }
+        }
+    }
+
+    /// Approves every draft of the project; the store then refetches the tasks, so the whole
+    /// cluster leaves Drafts. A failure shows in the notice banner.
+    private func approveProject(_ projectID: Int64, app: String) {
+        Task {
+            do {
+                try await store.approveProject(projectID, app: app)
+            } catch {
+                store.notice = error.localizedDescription
+            }
+        }
+    }
+
+    /// Fires `approve` for one task; a refusal shows the server's message in the
     /// notice banner (the store has already rendered the task the server sent back).
     private func approve(_ task: ClaudioTask) {
         Task {
