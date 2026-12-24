@@ -65,6 +65,84 @@ struct DictationSegmentsTests {
         #expect(s.text == "fix the login. and\nthe logout. Thanks")
     }
 
+    @Test func heldSpeechNeverChangesTheTappedFieldAndLandsBelow() {
+        var s = DictationSegments()
+        s.startRecording()
+        s.apply(transcript([], partial: "fix the"))
+        let tapped = s.live!.id
+        s.hold(showing: "fix the")
+        s.apply(transcript([], partial: "fix the login"))
+        s.apply(transcript([], partial: "fix the login page"))
+        #expect(s.live?.id == tapped)
+        #expect(s.live?.text == "fix the")
+        s.freezeLive(force: true)
+        s.release()
+        #expect(s.frozen.map(\.text) == ["fix the"])
+        #expect(s.live?.text == "login page")
+    }
+
+    @Test func speechNotYetDrawnMovesBelowTheTappedField() {
+        var s = DictationSegments()
+        s.startRecording()
+        s.apply(transcript([], partial: "fix the"))
+        s.apply(transcript([], partial: "fix the login"))
+        s.apply(transcript([], partial: "fix the login page"))
+        s.hold(showing: "fix the")
+        #expect(s.live?.text == "fix the")
+        s.freezeLive(force: true)
+        s.release()
+        #expect(s.text == "fix the\nlogin page")
+    }
+
+    @Test func undrawnSpeechSurvivesAFinishWhileHeld() {
+        var s = DictationSegments()
+        s.startRecording()
+        s.apply(transcript([], partial: "one two"))
+        s.apply(transcript([], partial: "one two three"))
+        s.hold(showing: "one two")
+        do { let r = s.finish(merging: "one two three"); #expect(r == "one two three") }
+    }
+
+    @Test func holdingForAnotherFieldLeavesTheTailAsItIs() {
+        var s = DictationSegments(text: "typed")
+        s.startRecording()
+        s.apply(transcript([], partial: "fix"))
+        s.apply(transcript([], partial: "fix it"))
+        s.hold(showing: "typed")
+        #expect(s.live?.text == "fix it")
+        s.release()
+        s.hold(showing: "a field elsewhere")
+        #expect(s.live?.text == "fix it")
+    }
+
+    @Test func releaseWithoutAFreezeCatchesTheTailUp() {
+        var s = DictationSegments()
+        s.startRecording()
+        s.hold(showing: "")
+        s.apply(transcript([], partial: "fix it"))
+        #expect(s.live?.text == "")
+        s.release()
+        #expect(s.live?.text == "fix it")
+        #expect(!s.isHeld)
+    }
+
+    @Test func finishingWhileHeldKeepsEveryWordAndEndsTheHold() {
+        var s = DictationSegments()
+        s.startRecording()
+        s.apply(transcript([], partial: "one"))
+        s.hold(showing: "one")
+        s.apply(transcript([], partial: "one two"))
+        do { let r = s.finish(merging: "one two three"); #expect(r == "one two three") }
+        s.startRecording()
+        #expect(!s.isHeld)
+        s.apply(transcript([], partial: "four"))
+        #expect(s.live?.text == "four")
+        // Nothing to hold when not recording.
+        s.stopRecording()
+        s.hold(showing: "four")
+        #expect(!s.isHeld)
+    }
+
     @Test func freezingAnEmptyTailNeedsForce() {
         var s = DictationSegments(text: "draft")
         s.startRecording()

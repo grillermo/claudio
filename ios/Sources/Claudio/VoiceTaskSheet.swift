@@ -220,6 +220,11 @@ struct VoiceTaskSheet: View {
             }
         }
         .disabled(isBusy)
+        #if os(iOS)
+        .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidBeginEditingNotification)) { note in
+            if let field = note.object as? UITextView { holdDictation(showing: field.text) }
+        }
+        #endif
         .onChange(of: focusedSegment) { _, focused in focusChanged(to: focused) }
         .onChange(of: text) { scheduleAutoPick() }
     }
@@ -278,7 +283,24 @@ struct VoiceTaskSheet: View {
             segments.freezeLive(force: focused == segments.live?.id)
         }
         segments.pruneEmpty(keeping: focused)
+        segments.release()
     }
+
+    #if os(iOS)
+    /// A field has just become first responder. `focusedSegment` only says so a little later, and
+    /// until then the tapped field may still be the live tail. Speech written into it in that gap
+    /// can land while the keyboard computes an autocorrection, and UIKit then waits forever on its
+    /// own task queue: the app locks up until iOS kills it. So speech waits for `focusChanged`,
+    /// or for a moment when the focus turns out not to change.
+    private func holdDictation(showing shown: String) {
+        guard segments.isRecording, !segments.isHeld else { return }
+        segments.hold(showing: shown)
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(500))
+            segments.release()
+        }
+    }
+    #endif
 
     /// Puts the caret in segment `id` without counting it as a tap to edit.
     private func focus(_ id: Int?) {
