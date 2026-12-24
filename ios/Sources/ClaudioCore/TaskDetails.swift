@@ -119,16 +119,19 @@ public enum TaskDetails {
     }
 
     /// Finds the task among the store's lists: the live task list first, then the app's graph
-    /// (which also holds cancelled tasks), then the Completed tab's pages.
+    /// (which also holds cancelled tasks), then the Completed tab's pages, then the copy loaded
+    /// by itself because no list has it (a task cancelled elsewhere).
     public static func task(
         id: Int64,
         tasks: [ClaudioTask],
         graph: AppGraph?,
-        completed: [ClaudioTask]
+        completed: [ClaudioTask],
+        loaded: ClaudioTask? = nil
     ) -> ClaudioTask? {
         tasks.first { $0.id == id }
             ?? graph?.nodes.first { $0.kind == "task" && $0.id == id }?.task
             ?? completed.first { $0.id == id }
+            ?? loaded
     }
 
     /// The task's open questions, oldest first.

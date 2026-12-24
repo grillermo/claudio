@@ -46,3 +46,16 @@ private func task(id: Int64 = 1, status: String, prev: String? = nil, display: S
     #expect(t.prevStatus == "draft")
     #expect(t.holdUntil == ISO8601DateFormatter().date(from: "2026-12-22T12:10:00Z"))
 }
+
+/// T13 (only the mic), N3, T2 and E5 (unsaved text without focus), T12 (a forgotten cursor).
+@Test func theHoldFollowsTheUnsavedTextNotTheCursor() {
+    func needed(focused: Bool = false, dictating: Bool = false, unsaved: Bool = false, idle: TimeInterval = 0) -> Bool {
+        TaskHold.isNeeded(focused: focused, dictating: dictating, unsaved: unsaved, idle: idle)
+    }
+    #expect(needed(focused: true))
+    #expect(needed(dictating: true))
+    #expect(needed(unsaved: true, idle: 9 * 60))
+    #expect(!needed())
+    #expect(!needed(focused: true, idle: 10 * 60))
+    #expect(!needed(unsaved: true, idle: 10 * 60))
+}

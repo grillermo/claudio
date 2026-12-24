@@ -98,6 +98,13 @@ struct APIClient: Sendable {
         return try JSON.decoder.decode([ClaudioTask].self, from: data)
     }
 
+    /// One task in any status, also cancelled; an APIError with status 404 when it was deleted.
+    func task(_ id: Int64) async throws -> ClaudioTask {
+        let (data, response) = try await URLSession.shared.data(from: baseURL.appending(path: "api/tasks/\(id)"))
+        try check(response, data)
+        return try JSON.decoder.decode(ClaudioTask.self, from: data)
+    }
+
     /// A page of done tasks, newest first; a server without paging answers its plain list.
     /// One page of done tasks, or of ranked search hits when `query` is non-blank.
     func doneTasksPage(limit: Int, before: String?, query: String? = nil) async throws -> TaskPageResponse {

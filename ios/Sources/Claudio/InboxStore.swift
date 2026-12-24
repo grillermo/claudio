@@ -58,10 +58,14 @@ final class InboxStore {
             savedModelSettings = SavedSetting()
             savedAvailableModels = SavedSetting()
             savedAgentSettings = SavedSetting()
+            // Task ids mean something else there.
+            loadedTasks = [:]
         }
     }
     /// The latest published iOS version, as the server announced it (app.version events).
     private(set) var publishedIOSVersion: String?
+    /// Tasks fetched one by one because no list has them (cancelled ones), kept current by events.
+    private(set) var loadedTasks: [Int64: ClaudioTask] = [:]
     /// Bumped by View › Reconnect to Server (Mac); whoever runs `run()` restarts it on a change,
     /// as for a new serverURL.
     private(set) var reconnectToken = 0
@@ -154,6 +158,25 @@ final class InboxStore {
             baseline: completedStatesBaseline,
             completedAt: task.completedAt
         )
+    }
+
+    /// Task edits typed and not saved, kept until they are saved or discarded.
+    var keptEdits: DraftBox<TaskEdit> { DraftBox("unsavedTaskEdits", server: serverURL) }
+
+    /// Loads one task that no list has. False when it does not exist any more; throws when the
+    /// server could not tell (unreachable, or too old to give one task).
+    func loadTask(_ id: Int64) async throws -> Bool {
+        let server = serverURL
+        do {
+            let task = try await client.task(id)
+            guard server == serverURL else { throw CancellationError() }
+            loadedTasks[id] = task
+            return true
+        } catch let error as APIError where error.statusCode == 404 {
+            guard server == serverURL else { throw CancellationError() }
+            loadedTasks[id] = nil
+            return false
+        }
     }
 
     private var client: APIClient { APIClient(baseURL: serverURL) }
@@ -554,6 +577,7 @@ final class InboxStore {
             receive(.question(q))
         }
         if let t = event.task {
+            if loadedTasks[t.id] != nil { loadedTasks[t.id] = event.type == "task.deleted" ? nil : t }
             completed = CompletedPaging.apply(event: t, deleted: event.type == "task.deleted", to: completed)
             completedSearch = CompletedSearch.apply(event: t, deleted: event.type == "task.deleted", to: completedSearch)
         }
@@ -693,6 +717,7 @@ final class InboxStore {
     /// Swaps in the server's copy of a task already in the task list, so the screen shows the
     /// new status before the next sync.
     private func replaceLocal(_ task: ClaudioTask) {
+        if loadedTasks[task.id] != nil { loadedTasks[task.id] = task }
         guard let index = tasks.firstIndex(where: { $0.id == task.id }) else { return }
         tasks[index] = task
     }
