@@ -365,8 +365,10 @@ func (p *pass) startSpecProject(sp model.SuggestedProject) error {
 }
 
 // startProject starts a project, or returns the one this pass already started under that title.
-// Whichever project is shared by title, the tasks sharing it must agree on what it is linked to,
-// except that the spec's project may be linked by a task that follows up a finished project.
+// A project shared by title is linked to at most one finished project: a task that names no link
+// joins it as it is, and the first task that names one links it (a follow-up split into several
+// tasks often links only its first task, and a spec's project may follow up a finished one).
+// Only two different links conflict.
 func (p *pass) startProject(req model.CreateProjectRequest) (*int64, error) {
 	req.App = p.app
 	title := strings.TrimSpace(req.Title)
@@ -375,12 +377,8 @@ func (p *pass) startProject(req model.CreateProjectRequest) (*int64, error) {
 		if req.LinkedProjectID != nil {
 			link = *req.LinkedProjectID
 		}
-		isSpec := p.specProject != nil && *p.specProject == id
-		switch {
-		case isSpec && link == 0, p.links[id] == link:
-		case isSpec && p.links[id] == 0:
-		default:
-			return nil, fmt.Errorf("%w: project %q is shared by tasks with different linked projects", ErrInvalidTask, title)
+		if link != 0 && p.links[id] != 0 && p.links[id] != link {
+			return nil, fmt.Errorf("%w: project %q is linked to project %d by one task and to project %d by another", ErrInvalidTask, title, p.links[id], link)
 		}
 		if link != 0 && p.links[id] == 0 {
 			p.links[id] = link
