@@ -1,0 +1,93 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"claudio/internal/model"
+	"claudio/internal/store"
+)
+
+// maxStatsPending caps limit on GET /api/runner/stats-pending.
+const maxStatsPending = 100
+
+// putRuns serves PUT /api/tasks/{id}/runs for the runner: {"runs":[…]} upserts them, {"none":true}
+// marks a task whose agent files were gone. It answers the task's runs, and publishes no event:
+// no task view shows run data.
+func (s *Server) putRuns(w http.ResponseWriter, r *http.Request) {
+	id, ok := taskID(w, r)
+	if !ok {
+		return
+	}
+	var req model.PutRunsRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.None == (len(req.Runs) > 0) {
+		writeErr(w, 422, `send either "runs" or "none": true`)
+		return
+	}
+	var err error
+	if req.None {
+		err = s.Store.MarkRunsNone(id)
+	} else {
+		_, err = s.Store.UpsertTaskRuns(id, req.Runs)
+	}
+	s.writeRuns(w, id, err)
+}
+
+// getRuns serves GET /api/tasks/{id}/runs: the task's runs with usage, oldest first.
+func (s *Server) getRuns(w http.ResponseWriter, r *http.Request) {
+	id, ok := taskID(w, r)
+	if !ok {
+		return
+	}
+	s.writeRuns(w, id, nil)
+}
+
+// writeRuns answers err when it is one, else the task's runs.
+func (s *Server) writeRuns(w http.ResponseWriter, id int64, err error) {
+	if err == nil {
+		var runs []model.TaskRun
+		if runs, err = s.Store.ListTaskRuns(id); err == nil {
+			writeJSON(w, 200, runs)
+			return
+		}
+	}
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeErr(w, 404, err.Error())
+	case errors.Is(err, store.ErrInvalidRun):
+		writeErr(w, 422, err.Error())
+	default:
+		writeErr(w, 500, err.Error())
+	}
+}
+
+// statsPending serves GET /api/runner/stats-pending?machine=&limit=: the tasks a runner should
+// collect usage for (Store.PendingStatsTasks). limit defaults to 20.
+func (s *Server) statsPending(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	machine := strings.TrimSpace(q.Get("machine"))
+	if machine == "" {
+		writeErr(w, 400, "machine required")
+		return
+	}
+	limit := 20
+	if v := q.Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 {
+			writeErr(w, 400, "bad limit")
+			return
+		}
+		limit = min(n, maxStatsPending)
+	}
+	ts, err := s.Store.PendingStatsTasks(machine, limit)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, ts)
+}
