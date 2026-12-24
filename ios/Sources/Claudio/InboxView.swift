@@ -481,15 +481,16 @@ struct OpenInboxList: View {
         }
     }
 
-    /// Approves every draft of the project; the store then refetches the tasks, so the whole
-    /// cluster leaves Drafts. A failure shows in the notice banner. Does nothing while the
-    /// project's approval is already running.
+    /// Approves every draft of the project the Inbox holds, also one listed under its open
+    /// questions; the store then refetches the tasks, so the whole cluster leaves Drafts. A failure
+    /// shows in the notice banner. Does nothing while the project's approval is already running.
     private func approveProject(_ projectID: Int64, app: String) {
         guard approvingProjects.insert(projectID).inserted else { return }
+        let shown = store.tasks.draftTaskIDs(inProject: projectID)
         Task {
             defer { approvingProjects.remove(projectID) }
             do {
-                try await store.approveProject(projectID, app: app)
+                try await store.approveProject(projectID, app: app, taskIDs: shown)
             } catch {
                 store.notice = error.localizedDescription
             }
@@ -501,7 +502,7 @@ struct OpenInboxList: View {
     private func approve(_ task: ClaudioTask) {
         Task {
             do {
-                try await store.fire(task.id, trigger: TaskDisplay.approveTrigger, app: task.app)
+                try await store.fire(TaskDisplay.approveTrigger, on: task)
             } catch {
                 store.notice = error.localizedDescription
             }

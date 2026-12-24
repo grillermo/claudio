@@ -119,16 +119,19 @@ public enum TaskDetails {
     }
 
     /// Finds the task among the store's lists: the live task list first, then the app's graph
-    /// (which also holds cancelled tasks), then the Completed tab's pages.
+    /// (which also holds cancelled tasks), then the Completed tab's pages, then the copy loaded
+    /// by itself because no list has it (a task cancelled elsewhere).
     public static func task(
         id: Int64,
         tasks: [ClaudioTask],
         graph: AppGraph?,
-        completed: [ClaudioTask]
+        completed: [ClaudioTask],
+        loaded: ClaudioTask? = nil
     ) -> ClaudioTask? {
         tasks.first { $0.id == id }
             ?? graph?.nodes.first { $0.kind == "task" && $0.id == id }?.task
             ?? completed.first { $0.id == id }
+            ?? loaded
     }
 
     /// The task's open questions, oldest first.
@@ -159,6 +162,19 @@ public enum TaskDetails {
     /// The task a dependent row opens: the edge's target when it is a task with a known id.
     public static func dependentTaskID(for edge: GraphEdge) -> Int64? {
         edge.toKind == "task" && edge.toId > 0 ? edge.toId : nil
+    }
+
+    /// What the delete confirmation says. Tasks that wait on this one are named, because without
+    /// it they could start: the server moves the queued ones back to draft.
+    public static func deleteMessage(for task: ClaudioTask, in graph: AppGraph?) -> String {
+        let first = deleteStopsAgent(task)
+            ? "This stops the agent and kills its tmux session. Its worktree and branch are kept."
+            : "This removes the task and its dependency links."
+        let waiting = task.status == "done" ? 0 : dependents(ofTask: task.id, in: graph).count
+        guard waiting > 0 else { return first }
+        return first + (waiting == 1
+            ? " One task depends on it; if it is queued, it goes back to draft."
+            : " \(waiting) tasks depend on it; the queued ones go back to draft.")
     }
 
     /// Deleting a task whose agent is live also stops it: the runner kills its tmux session.

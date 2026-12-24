@@ -93,6 +93,13 @@ public enum APIRoutes {
         base.appending(path: "api/questions").appending(component: String(id))
     }
 
+    /// DELETE: the task, refused with 409 when it is no longer at `expectedRevision`.
+    public static func deleteTask(_ base: URL, id: Int64, expectedRevision: Int64?) -> URL {
+        let url = base.appending(path: "api/tasks").appending(component: String(id))
+        guard let expectedRevision else { return url }
+        return url.appending(queryItems: [URLQueryItem(name: "expected_revision", value: String(expectedRevision))])
+    }
+
     /// POST: approve every draft task of a project (draft -> queued).
     public static func approveProject(_ base: URL, id: Int64) -> URL {
         base.appending(path: "api/projects").appending(component: String(id)).appending(path: "approve")

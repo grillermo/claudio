@@ -8,18 +8,38 @@ import SwiftUI
 struct FixProblemSheet: View {
     var task: ClaudioTask
     var onCreated: (ClaudioTask) -> Void
+    /// `task` as the sheet opened, for the prompt: the presenter passes the live task, and a
+    /// Retry must compose the same request.
+    @State private var composeTask: ClaudioTask
+
+    init(task: ClaudioTask, onCreated: @escaping (ClaudioTask) -> Void) {
+        self.task = task
+        _composeTask = State(initialValue: task)
+        self.onCreated = onCreated
+    }
 
     @Environment(InboxStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var instructions = ""
     @State private var creating = false
     @State private var errorMessage: String?
+    @State private var createOnce = CreateOnce()
+    /// The fix task this problem already has.
+    @State private var openFix: ClaudioTask?
     @FocusState private var instructionsFocused: Bool
 
     var body: some View {
         NavigationStack {
             Form {
                 ErrorSection(message: errorMessage)
+                if let openFix {
+                    Section {
+                        Button("Show task #\(openFix.id)") {
+                            onCreated(openFix)
+                            dismiss()
+                        }
+                    }
+                }
                 Section("Task") {
                     LabeledContent("Title", value: FixProblemSheetModel.displayTitle(for: task))
                     LabeledContent("Status") {
@@ -92,17 +112,23 @@ struct FixProblemSheet: View {
     /// with the instructions as typed.
     private func submit() {
         guard !creating else { return }
-        guard let request = FixProblemSheetModel.request(instructions: instructions, for: task) else {
+        guard let request = FixProblemSheetModel.request(instructions: instructions, for: composeTask) else {
             errorMessage = "Task #\(task.id) has no app to create the fix task in."
             return
         }
         creating = true
         errorMessage = nil
+        openFix = nil
         Task {
             do {
-                let created = try await store.createTaskFromSheet(request)
+                let created = try await store.createTaskFromSheet(createOnce.stamp(request))
                 onCreated(created)
                 dismiss()
+            } catch let error as APIError where error.statusCode == 409 {
+                // Someone else dealt with it: the message says how, and the text stays.
+                errorMessage = error.message
+                openFix = error.code == TransitionRefusal.fixExists ? error.task : nil
+                creating = false
             } catch {
                 errorMessage = "Could not create the fix task in \(request.app): \(error.localizedDescription)"
                 creating = false

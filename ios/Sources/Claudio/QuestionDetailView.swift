@@ -2,6 +2,15 @@ import SwiftUI
 import ClaudioCore
 
 struct QuestionDetailView: View {
+    var question: Question
+
+    var body: some View {
+        // Another question gets a screen of its own: nothing typed is carried over to it.
+        QuestionScreen(question: question).id(question.id)
+    }
+}
+
+private struct QuestionScreen: View {
     @Environment(InboxStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     var question: Question
@@ -11,7 +20,8 @@ struct QuestionDetailView: View {
     @State private var dictatingNote = false
     @State private var dictatingText = false
     @State private var alert: String?
-    @State private var dismissOnAlert = false
+    /// The server the screen was opened on: the question's id means something else on another.
+    @State private var server: URL?
     @State private var confirmingDelete = false
     @State private var deleting = false
     /// True while the note or the free text has the keyboard, so typed digits stay text.
@@ -25,6 +35,43 @@ struct QuestionDetailView: View {
     }
 
     var body: some View {
+        Group {
+            if isOtherServer {
+                ContentUnavailableView("This question is from another server", systemImage: "server.rack")
+            } else {
+                form
+            }
+        }
+        .unsentInput(!isOtherServer && (sending || unsent != nil))
+        .onAppear(perform: load)
+        .onChange(of: draft) { old, new in
+            guard !isOtherServer else { return }
+            store.keptAnswers.update(from: old.kept, to: new.kept, for: question.id)
+        }
+        .onChange(of: current.answer) { forgetIfSent() }
+    }
+
+    private var isOtherServer: Bool { server.map { $0 != store.serverURL } ?? false }
+    private var isDeleted: Bool { store.deletedQuestions.contains(question.id) }
+    private var unsent: String? { draft.unsent(for: current) }
+
+    /// Shows what was chosen or typed here and not sent, if anything.
+    private func load() {
+        if server == nil { server = store.serverURL }
+        guard !isOtherServer else { return }
+        draft = store.keptAnswers[question.id] ?? draft
+        forgetIfSent()
+    }
+
+    /// The question's answer is this draft (the reply to our send was lost): nothing to keep.
+    private func forgetIfSent() {
+        guard !isOtherServer, current.answer != nil, draft.kept != nil, unsent == nil else { return }
+        // Directly too: a draft loaded and emptied in one update never shows as a change.
+        store.keptAnswers.update(from: draft, to: nil, for: question.id)
+        draft = AnswerDraft()
+    }
+
+    private var form: some View {
         Form {
             Section {
                 CopyableMarkdownView(source: current.question, prominent: true)
@@ -38,7 +85,27 @@ struct QuestionDetailView: View {
             if !current.summary.isEmpty {
                 Section("Context") { CopyableMarkdownView(source: current.summary) }
             }
-            if let a = current.answer {
+            // Not while sending: the answer may be ours, on its way back.
+            if let unsent, !sending, isDeleted || current.answer != nil {
+                Section("Your answer was not sent") {
+                    Label(isDeleted ? "This question was deleted." : "It was answered on another device first.",
+                          systemImage: "exclamationmark.triangle")
+                        .font(.callout)
+                        .foregroundStyle(.orange)
+                    Text(unsent).textSelection(.enabled)
+                    HStack {
+                        Button("Copy") { Pasteboard.copy(unsent) }
+                        Spacer()
+                        Button("Discard", role: .destructive) { draft = AnswerDraft() }
+                    }
+                    .buttonStyle(.borderless)
+                }
+            }
+            if isDeleted {
+                if unsent == nil {
+                    Label("This question was deleted.", systemImage: "trash").foregroundStyle(.secondary)
+                }
+            } else if let a = current.answer {
                 Section("Answer") {
                     let answer = AnswerSummary.copyText(a)
                     VStack(alignment: .leading, spacing: 10) {
@@ -96,7 +163,6 @@ struct QuestionDetailView: View {
                 }
             }
         }
-        .unsentInput(sending || (current.answer == nil && draft != AnswerDraft()))
         .navigationTitle(current.header)
         .statusToolbar()
         #if os(macOS)
@@ -105,7 +171,7 @@ struct QuestionDetailView: View {
         .focusEffectDisabled()
         // 1–9 pick the matching option, as a click would (not while typing an answer).
         .onKeyPress(characters: .decimalDigits) { press in
-            guard typing == nil, current.answer == nil, press.modifiers.isDisjoint(with: [.command, .control, .option]),
+            guard typing == nil, !isDeleted, current.answer == nil, press.modifiers.isDisjoint(with: [.command, .control, .option]),
                   let index = OptionShortcut.index(for: press.characters, optionCount: current.options.count)
             else { return .ignored }
             tap(current.options[index])
@@ -121,9 +187,7 @@ struct QuestionDetailView: View {
             Text("The question and its answer are removed from Claudio.")
         }
         .alert(alert ?? "", isPresented: Binding(get: { alert != nil }, set: { if !$0 { alert = nil } })) {
-            Button("OK") {
-                if dismissOnAlert { dismiss() }
-            }
+            Button("OK") {}
         }
     }
 
@@ -191,23 +255,34 @@ struct QuestionDetailView: View {
             try await store.deleteQuestion(current)
             dismiss()
         } catch {
-            dismissOnAlert = false
             alert = "Could not delete: \(error.localizedDescription)"
         }
     }
 
     private func send() async {
         defer { sending = false }
+        // Taken before the await: after a server switch the same id is another question.
+        let box = store.keptAnswers
+        let sentTo = store.serverURL
+        let sent = draft
         do {
-            switch try await store.send(draft, for: current) {
-            case .saved: dismiss()
+            switch try await store.send(sent, for: current) {
+            case .saved:
+                // Only what was sent: another screen of this question may have kept newer text.
+                box.update(from: sent, to: nil, for: question.id)
+                guard sentTo == store.serverURL else { return }
+                draft = AnswerDraft()
+                dismiss()
             case .alreadyAnswered(let q):
-                dismissOnAlert = true
-                alert = "Already answered (\(q.answer.map(AnswerSummary.text) ?? "")). Your answer was not sent."
+                // Mine, saved by a send whose reply was lost: done. Someone else's: the screen
+                // shows it above the text that was not sent.
+                guard sent.unsent(for: q) == nil else { return }
+                box.update(from: sent, to: nil, for: question.id)
+                if sentTo == store.serverURL { dismiss() }
             }
         } catch {
-            dismissOnAlert = false
-            alert = error.localizedDescription
+            // A deleted question says so on the screen.
+            if !isDeleted { alert = error.localizedDescription }
         }
     }
 }

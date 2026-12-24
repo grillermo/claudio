@@ -13,6 +13,8 @@ struct APIError: LocalizedError {
     var statusCode: Int? = nil
     /// The task as the server holds it, on a refused transition (409).
     var task: ClaudioTask? = nil
+    /// Why it was refused (TransitionRefusal.code).
+    var code = ""
     var errorDescription: String? { message }
 }
 
@@ -98,6 +100,13 @@ struct APIClient: Sendable {
         return try JSON.decoder.decode([ClaudioTask].self, from: data)
     }
 
+    /// One task in any status, also cancelled; an APIError with status 404 when it was deleted.
+    func task(_ id: Int64) async throws -> ClaudioTask {
+        let (data, response) = try await URLSession.shared.data(from: baseURL.appending(path: "api/tasks/\(id)"))
+        try check(response, data)
+        return try JSON.decoder.decode(ClaudioTask.self, from: data)
+    }
+
     /// A page of done tasks, newest first; a server without paging answers its plain list.
     /// One page of done tasks, or of ranked search hits when `query` is non-blank.
     func doneTasksPage(limit: Int, before: String?, query: String? = nil) async throws -> TaskPageResponse {
@@ -118,11 +127,11 @@ struct APIClient: Sendable {
     /// Fires a trigger on a task (POST api/tasks/{id}/transitions/{trigger}) and returns the task
     /// as the server holds it afterwards. Throws an APIError with the server's message and,
     /// for a 409, the task as it stands.
-    func fire(_ id: Int64, trigger: String) async throws -> ClaudioTask {
+    func fire(_ id: Int64, trigger: String, _ body: TransitionRequest) async throws -> ClaudioTask {
         var req = URLRequest(url: APIRoutes.transition(baseURL, id: id, trigger: trigger))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try JSON.encoder.encode(TransitionRequest())
+        req.httpBody = try JSON.encoder.encode(body)
         let (data, response) = try await send(req)
         try check(response, data)
         return try JSON.decoder.decode(ClaudioTask.self, from: data)
@@ -136,8 +145,8 @@ struct APIClient: Sendable {
         try check(response, data)
     }
 
-    func deleteTask(_ id: Int64) async throws {
-        var req = URLRequest(url: baseURL.appending(path: "api/tasks/\(id)"))
+    func deleteTask(_ id: Int64, expectedRevision: Int64?) async throws {
+        var req = URLRequest(url: APIRoutes.deleteTask(baseURL, id: id, expectedRevision: expectedRevision))
         req.httpMethod = "DELETE"
         let (data, response) = try await send(req)
         try check(response, data)
@@ -154,10 +163,12 @@ struct APIClient: Sendable {
         try check(response, data)
     }
 
-    /// Approves every draft task of a project.
-    func approveProject(_ id: Int64) async throws {
+    /// Queues the project's drafts in `taskIDs`; a server from before task_ids queues them all.
+    func approveProject(_ id: Int64, taskIDs: [Int64]) async throws {
         var req = URLRequest(url: APIRoutes.approveProject(baseURL, id: id))
         req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSON.encoder.encode(ApproveProjectRequest(taskIds: taskIDs))
         let (data, response) = try await send(req)
         try check(response, data)
     }
@@ -359,7 +370,7 @@ struct APIClient: Sendable {
         guard let http = response as? HTTPURLResponse else { throw APIError(message: "no HTTP response") }
         guard (200..<300).contains(http.statusCode) else {
             if http.statusCode == 409, let refusal = TransitionRefusal.decode(data) {
-                throw APIError(message: refusal.error, statusCode: 409, task: refusal.task)
+                throw APIError(message: refusal.error, statusCode: 409, task: refusal.task, code: refusal.code)
             }
             let body = String(data: data, encoding: .utf8) ?? ""
             throw APIError(message: "server \(http.statusCode): \(body)", statusCode: http.statusCode)

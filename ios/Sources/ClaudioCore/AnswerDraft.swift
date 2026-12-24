@@ -2,7 +2,7 @@ import Foundation
 
 /// What the user is composing on a card, and the rules for sending it.
 /// Matches the server's validation in internal/store/store.go.
-public struct AnswerDraft: Equatable {
+public struct AnswerDraft: Codable, Equatable, Sendable {
     public var selected: Set<String> = []
     public var note = ""
     public var text = ""
@@ -40,6 +40,23 @@ public struct AnswerDraft: Equatable {
 
     public var canSend: Bool {
         !selected.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// This draft as it is kept on the device: nil when nothing is chosen or typed.
+    public var kept: AnswerDraft? {
+        let blank = selected.isEmpty && (note + text).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return blank ? nil : self
+    }
+
+    /// What was chosen or typed here and is not in the answer the question has: nil when there is
+    /// nothing, or when that answer is this one (the reply to our own send was lost).
+    public func unsent(for question: Question) -> String? {
+        let mine = answer(for: question)
+        let parts = [mine.selected?.joined(separator: ", "), mine.text, mine.note].compactMap(\.self)
+        guard !parts.isEmpty else { return nil }
+        if let stored = question.answer, (stored.selected ?? []) == (mine.selected ?? []),
+           (stored.text ?? "") == (mine.text ?? ""), (stored.note ?? "") == (mine.note ?? "") { return nil }
+        return parts.joined(separator: "\n\n")
     }
 
     /// The answer to POST, with options in the card's order.

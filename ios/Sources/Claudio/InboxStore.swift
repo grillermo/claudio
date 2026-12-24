@@ -58,10 +58,35 @@ final class InboxStore {
             savedModelSettings = SavedSetting()
             savedAvailableModels = SavedSetting()
             savedAgentSettings = SavedSetting()
+            forgetTasks()
         }
     }
+    /// Task and question ids mean something else on another server, so no screen may show the old
+    /// one's while the new one's are on their way. Fetches still in flight are dropped, also after
+    /// switching back.
+    private func forgetTasks() {
+        tasks = []
+        open = []
+        answered = []
+        graphs = [:]
+        loadedTasks = [:]
+        deletedQuestions = []
+        tasksGen &+= 1
+        completedGen &+= 1
+        completed = CompletedFeed()
+        searchTask?.cancel()
+        searchGen &+= 1
+        // The query stays; the reconnect loads its results again.
+        completedSearch.results = CompletedFeed()
+        syncBadge()
+    }
+
     /// The latest published iOS version, as the server announced it (app.version events).
     private(set) var publishedIOSVersion: String?
+    /// Questions deleted while the app runs, so a screen still showing one can say so.
+    private(set) var deletedQuestions: Set<Int64> = []
+    /// Tasks fetched one by one because no list has them (cancelled ones), kept current by events.
+    private(set) var loadedTasks: [Int64: ClaudioTask] = [:]
     /// Bumped by View › Reconnect to Server (Mac); whoever runs `run()` restarts it on a change,
     /// as for a new serverURL.
     private(set) var reconnectToken = 0
@@ -154,6 +179,28 @@ final class InboxStore {
             baseline: completedStatesBaseline,
             completedAt: task.completedAt
         )
+    }
+
+    /// Task edits typed and not saved, kept until they are saved or discarded.
+    var keptEdits: DraftBox<TaskEdit> { DraftBox("unsavedTaskEdits", server: serverURL) }
+
+    /// Answers chosen or typed and not sent.
+    var keptAnswers: DraftBox<AnswerDraft> { DraftBox("unsentAnswers", server: serverURL) }
+
+    /// Loads one task that no list has. False when it does not exist any more; throws when the
+    /// server could not tell (unreachable, or too old to give one task).
+    func loadTask(_ id: Int64) async throws -> Bool {
+        let server = serverURL
+        do {
+            let task = try await client.task(id)
+            guard server == serverURL else { throw CancellationError() }
+            loadedTasks[id] = task
+            return true
+        } catch let error as APIError where error.statusCode == 404 {
+            guard server == serverURL else { throw CancellationError() }
+            loadedTasks[id] = nil
+            return false
+        }
     }
 
     private var client: APIClient { APIClient(baseURL: serverURL) }
@@ -434,6 +481,8 @@ final class InboxStore {
             questionsLoaded = true
             open = openList
             answered = answeredList
+            // Listed, so not deleted after all (one 404 is not proof).
+            deletedQuestions.subtract((openList + answeredList).map(\.id))
         }
         var showReviews = false
         if let reviewList {
@@ -487,11 +536,19 @@ final class InboxStore {
     }
 
     func send(_ draft: AnswerDraft, for question: Question) async throws -> AnswerResult {
-        let result = try await client.answer(question.id, draft.answer(for: question))
-        switch result {
-        case .saved(let q), .alreadyAnswered(let q): receive(.question(q))
+        let server = serverURL
+        do {
+            let result = try await client.answer(question.id, draft.answer(for: question))
+            switch result {
+            case .saved(let q), .alreadyAnswered(let q):
+                if server == serverURL { receive(.question(q)) }
+            }
+            return result
+        } catch let error as APIError where error.statusCode == 404 {
+            // Deleted while this app was not listening: the screen keeps the text to copy.
+            if server == serverURL { receive(.questionDeleted(question.id)) }
+            throw error
         }
-        return result
     }
 
     /// Deletes an answered question, drops its card, and refreshes the lists.
@@ -502,7 +559,14 @@ final class InboxStore {
     }
 
     func deleteQuestion(_ q: Question) async throws {
-        try await client.deleteQuestion(q.id)
+        let server = serverURL
+        do {
+            try await client.deleteQuestion(q.id)
+        } catch let error as APIError where error.statusCode == 404 {
+            // Already deleted on another device.
+        }
+        // The id means another question on another server.
+        guard server == serverURL else { return }
         receive(.questionDeleted(q.id))
         scheduleAppSync()
         try? await refresh()
@@ -528,7 +592,9 @@ final class InboxStore {
     private func apply(_ change: CardChange) {
         switch change {
         case .question(let q): show(q)
-        case .questionDeleted(let id): remove(questionID: id)
+        case .questionDeleted(let id):
+            deletedQuestions.insert(id)
+            remove(questionID: id)
         case .review(let r, let deleted): reviews = ReviewGrouping.apply(r, deleted: deleted, to: reviews)
         }
     }
@@ -554,6 +620,7 @@ final class InboxStore {
             receive(.question(q))
         }
         if let t = event.task {
+            if loadedTasks[t.id] != nil { loadedTasks[t.id] = event.type == "task.deleted" ? nil : t }
             completed = CompletedPaging.apply(event: t, deleted: event.type == "task.deleted", to: completed)
             completedSearch = CompletedSearch.apply(event: t, deleted: event.type == "task.deleted", to: completedSearch)
         }
@@ -570,6 +637,7 @@ final class InboxStore {
     func loadGraph(app: String) async throws {
         let fetch = beginGraphFetch(app)
         DevLog.event("loadGraph.start", ["app": app, "gen": String(fetch), "graph": DevLog.graphState(self, app: app)])
+        let server = serverURL
         let graph: AppGraph
         do {
             graph = try await client.appGraph(app: app)
@@ -581,7 +649,7 @@ final class InboxStore {
             retryUnlessCancelled(error)
             throw error
         }
-        let current = setGraph(graph, for: app, fetch: fetch)
+        let current = server == serverURL && setGraph(graph, for: app, fetch: fetch)
         DevLog.event("loadGraph.result", [
             "app": app, "gen": String(fetch), "nodes": String(graph.nodes.count),
             "current": String(current), "cancelled": String(Task.isCancelled),
@@ -592,8 +660,10 @@ final class InboxStore {
     /// Completed tab).
     func loadGraphInBackground(app: String) async {
         let fetch = beginGraphFetch(app)
+        let server = serverURL
         do {
-            setGraph(try await client.appGraph(app: app), for: app, fetch: fetch)
+            let graph = try await client.appGraph(app: app)
+            if server == serverURL { setGraph(graph, for: app, fetch: fetch) }
         } catch {
             retryUnlessCancelled(error)
         }
@@ -604,16 +674,11 @@ final class InboxStore {
         scheduleAppSync()
     }
 
-    func createTask(app: String, title: String?, prompt: String) async throws -> ClaudioTask {
-        let t = try await client.createTask(CreateTaskRequest(app: app, title: title, prompt: prompt))
-        await refreshApp(app)
-        return t
-    }
-
     /// Creates a task from a New Task, Follow-up or Fix problem sheet and remembers its app as
     /// the next New Task's default. The sheets share this so they create tasks the same way.
     func createTaskFromSheet(_ request: CreateTaskRequest) async throws -> ClaudioTask {
-        let task = try await createTask(app: request.app, title: request.title, prompt: request.prompt)
+        let task = try await client.createTask(request)
+        await refreshApp(request.app)
         rememberNewTaskApp(request.app)
         return task
     }
@@ -655,22 +720,35 @@ final class InboxStore {
         }
     }
 
-    func updateTask(_ id: Int64, app: String, title: String? = nil, prompt: String? = nil) async throws {
-        _ = try await client.updateTask(id, UpdateTaskRequest(title: title, prompt: prompt))
-        await refreshApp(app)
+    @discardableResult
+    func updateTask(_ id: Int64, app: String, _ update: UpdateTaskRequest) async throws -> ClaudioTask {
+        try await change(app) { try await self.client.updateTask(id, update) }
     }
 
-    /// Fires a trigger and swaps in the server's task. A refused trigger (409) still swaps in
-    /// the task the server sent, then rethrows so the screen shows the server's message.
+    /// Fires a trigger on `task` as it is on screen: the server refuses when it changed since.
     @discardableResult
-    func fire(_ id: Int64, trigger: String, app: String) async throws -> ClaudioTask {
+    func fire(_ trigger: String, on task: ClaudioTask, holder: String? = nil) async throws -> ClaudioTask {
+        let body = TransitionRequest(expectedRevision: task.revision, holder: holder)
+        return try await change(task.app) { try await self.client.fire(task.id, trigger: trigger, body) }
+    }
+
+    /// Holds or releases a task for one editor, whatever changed on it meanwhile.
+    func fireHold(_ trigger: String, _ id: Int64, app: String, holder: String) async throws {
+        try await change(app) { try await self.client.fire(id, trigger: trigger, TransitionRequest(holder: holder)) }
+    }
+
+    /// Runs a request that changes a task and swaps in the server's copy. A refusal (409) also
+    /// swaps in the task the server sent, then rethrows so the screen shows the server's message.
+    @discardableResult
+    private func change(_ app: String, _ request: () async throws -> ClaudioTask) async throws -> ClaudioTask {
+        let server = serverURL
         do {
-            let task = try await client.fire(id, trigger: trigger)
-            replaceLocal(task)
+            let task = try await request()
+            if server == serverURL { replaceLocal(task) }
             await refreshApp(app)
             return task
         } catch let error as APIError {
-            if let task = error.task {
+            if let task = error.task, server == serverURL {
                 replaceLocal(task)
                 await refreshApp(app)
             }
@@ -681,13 +759,21 @@ final class InboxStore {
     /// Swaps in the server's copy of a task already in the task list, so the screen shows the
     /// new status before the next sync.
     private func replaceLocal(_ task: ClaudioTask) {
+        if loadedTasks[task.id] != nil { loadedTasks[task.id] = task }
         guard let index = tasks.firstIndex(where: { $0.id == task.id }) else { return }
         tasks[index] = task
     }
 
-    func deleteTask(_ id: Int64, app: String) async throws {
-        try await client.deleteTask(id)
-        await refreshApp(app)
+    /// Deletes `task` as it is on screen; refused when it changed since (it started, say).
+    func deleteTask(_ task: ClaudioTask) async throws {
+        do {
+            try await client.deleteTask(task.id, expectedRevision: task.revision)
+        } catch let error as APIError {
+            if let current = error.task { replaceLocal(current) }
+            await refreshApp(task.app)
+            throw error
+        }
+        await refreshApp(task.app)
     }
 
     func addDependency(taskId: Int64, app: String, depKind: String, depId: Int64, reason: String? = nil) async throws {
@@ -713,8 +799,9 @@ final class InboxStore {
         await refreshApp(app)
     }
 
-    func approveProject(_ id: Int64, app: String) async throws {
-        try await client.approveProject(id)
+    /// Approves the project's drafts that were on screen.
+    func approveProject(_ id: Int64, app: String, taskIDs: [Int64]) async throws {
+        try await client.approveProject(id, taskIDs: taskIDs)
         await refreshApp(app)
     }
 
@@ -992,6 +1079,7 @@ final class InboxStore {
     }
 
     private func show(_ q: Question) {
+        deletedQuestions.remove(q.id)
         open.removeAll { $0.id == q.id }
         answered.removeAll { $0.id == q.id }
         if q.isOpen {
