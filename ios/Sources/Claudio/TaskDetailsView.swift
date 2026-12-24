@@ -30,6 +30,8 @@ struct TaskDetailsView: View {
     /// The title and prompt fields, and the server's version they started from.
     @State private var edit = TaskEdit()
     @State private var loadedTaskID: Int64?
+    /// The server `edit` was loaded from: its task ids mean something else on another one.
+    @State private var loadedServer: URL?
     @State private var busy = false
     @State private var saving = false
     @State private var errorMessage: String?
@@ -103,7 +105,9 @@ struct TaskDetailsView: View {
     }
 
     var body: some View {
-        Group {
+        // A container, not a Group: a Group gives its modifiers to each branch, so every switch
+        // between them would appear and disappear the screen again and drop its onChange history.
+        ZStack {
             if let task {
                 form(for: task)
             } else if !questions.isEmpty {
@@ -119,6 +123,7 @@ struct TaskDetailsView: View {
                 ProgressView()
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle(TaskDetails.navigationTitle(for: task, id: taskID, projectTitle: task.flatMap(store.projectTitle(for:))))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -136,7 +141,7 @@ struct TaskDetailsView: View {
             updateHold()
         }
         .onChange(of: edit) { old, new in
-            guard let id = loadedTaskID else { return }
+            guard let id = loadedTaskID, loadedServer == store.serverURL else { return }
             store.keptEdits.update(from: old.hasChanges ? old : nil, to: new.hasChanges ? new : nil, for: id)
         }
         // Only the text in changed fields: following the server is not the user's input, and
@@ -149,7 +154,9 @@ struct TaskDetailsView: View {
             loadedTaskID = nil
             lockedMessage = nil
             edit = TaskEdit()
+            forgetLookup()
         }
+        .onChange(of: taskID) { forgetLookup() }
         // Cancelled or deleted elsewhere: no list has the task any more.
         .task(id: MissingTaskKey(
             id: taskID,
@@ -674,11 +681,12 @@ struct TaskDetailsView: View {
     /// Shows the task's text: on opening, what was typed and not saved before, if anything.
     private func syncFields() {
         guard let task else { return }
-        if loadedTaskID != task.id {
+        if loadedTaskID != task.id || loadedServer != store.serverURL {
             if loadedTaskID != nil { endHold() }
             errorMessage = nil
             lockedMessage = nil
             loadedTaskID = task.id
+            loadedServer = store.serverURL
             if var kept = store.keptEdits[task.id] {
                 kept.follow(task)
                 // Saved from elsewhere meanwhile: nothing left to offer.
@@ -693,22 +701,31 @@ struct TaskDetailsView: View {
 
     /// Loads a task no list has. Kept text is shown also when the task cannot be had.
     private func loadMissingTask() async {
-        isGone = false
-        lookupRefused = false
-        lookupFailed = false
+        // The flags stay until there is an answer: clearing them first would swap the screen for
+        // the spinner and back on every reload.
         guard listedTask == nil else { return }
         do {
             isGone = try await !store.loadTask(taskID)
+            lookupRefused = false
+            lookupFailed = false
         } catch {
             guard !Task.isCancelled, !(error is CancellationError) else { return }
             lookupRefused = error is APIError
             lookupFailed = true
         }
-        if isGone || lookupFailed, loadedTaskID != taskID, task == nil {
+        if isGone || lookupFailed, loadedTaskID != taskID || loadedServer != store.serverURL, task == nil {
             endHold()
             loadedTaskID = taskID
+            loadedServer = store.serverURL
             edit = store.keptEdits[taskID] ?? TaskEdit()
         }
+    }
+
+    /// What was learnt about a missing task, for another task or server.
+    private func forgetLookup() {
+        isGone = false
+        lookupRefused = false
+        lookupFailed = false
     }
 
     private func saveEdits(for task: ClaudioTask) async {
