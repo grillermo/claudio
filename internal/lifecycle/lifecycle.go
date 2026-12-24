@@ -114,6 +114,9 @@ type ClaimArgs struct {
 	WorktreePath  string
 	Branch        string
 	TmuxSession   string
+	Agent         string
+	Model         string
+	Effort        string
 }
 
 // Args is the single argument every trigger is fired with. Fields a trigger does not use are

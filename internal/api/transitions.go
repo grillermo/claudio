@@ -35,8 +35,11 @@ func transitionArgs(t lifecycle.Trigger, req model.TransitionRequest) (lifecycle
 		if req.RunnerMachine == "" || req.TmuxSession == "" {
 			return a, fmt.Errorf("%w: claim needs runner_machine and tmux_session", errMissingArgs)
 		}
+		if req.Agent != "" && req.Agent != model.AgentClaude && req.Agent != model.AgentAgy {
+			return a, fmt.Errorf("%w: agent must be %s or %s", errMissingArgs, model.AgentClaude, model.AgentAgy)
+		}
 		a.Claim = lifecycle.ClaimArgs{RunnerMachine: req.RunnerMachine, WorktreePath: req.WorktreePath,
-			Branch: req.Branch, TmuxSession: req.TmuxSession}
+			Branch: req.Branch, TmuxSession: req.TmuxSession, Agent: req.Agent, Model: req.Model, Effort: req.Effort}
 	}
 	return a, nil
 }

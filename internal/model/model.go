@@ -352,6 +352,9 @@ type TransitionRequest struct {
 	WorktreePath  string `json:"worktree_path,omitempty"`
 	Branch        string `json:"branch,omitempty"`
 	TmuxSession   string `json:"tmux_session,omitempty"`
+	Agent         string `json:"agent,omitempty"`  // claim only; see ClaimRequest
+	Model         string `json:"model,omitempty"`  // claim only
+	Effort        string `json:"effort,omitempty"` // claim only
 }
 
 // TransitionActors are the values TransitionRequest.Actor may take.
@@ -712,6 +715,9 @@ type ClaimRequest struct {
 	WorktreePath  string `json:"worktree_path"`
 	Branch        string `json:"branch"`
 	TmuxSession   string `json:"tmux_session"`
+	Agent         string `json:"agent,omitempty"`  // AgentClaude | AgentAgy; "" from a runner that predates run statistics
+	Model         string `json:"model,omitempty"`  // what the runner passed as --model; "" = the agent's default
+	Effort        string `json:"effort,omitempty"` // what the runner passed as effort
 }
 
 // CompleteRequest is the body of POST /api/tasks/{id}/complete.

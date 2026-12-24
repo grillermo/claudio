@@ -128,6 +128,9 @@ func (s *Store) addTaskColumns() error {
 		{"approval_status", "TEXT NOT NULL DEFAULT ''"}, // '' | pending | approved | rejected (a review's verdict)
 		{"approval_note", "TEXT NOT NULL DEFAULT ''"},
 		{"approved_at", "INTEGER"},
+		{"agent", "TEXT NOT NULL DEFAULT ''"},  // claim: claude | agy
+		{"model", "TEXT NOT NULL DEFAULT ''"},  // claim: the --model the runner passed
+		{"effort", "TEXT NOT NULL DEFAULT ''"}, // claim: the effort the runner passed
 	} {
 		if cols[c.name] {
 			continue
