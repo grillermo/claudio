@@ -61,8 +61,8 @@ final class InboxStore {
 
     @ObservationIgnored private var appSyncTask: Task<Void, Never>?
     @ObservationIgnored private var appsGen: UInt64 = 0
-    /// Bumped by every refresh, so the questions and reviews of an older one are dropped.
-    @ObservationIgnored private var listsGen: UInt64 = 0
+    /// Drops the questions and reviews of a refresh that ends after a newer one was applied.
+    @ObservationIgnored private var cardsOrder = FetchOrder()
     @ObservationIgnored private var changesDuringFetch = ChangesDuringFetch<CardChange>()
     @ObservationIgnored private var tasksGen: UInt64 = 0
     /// Bumped by a first-page reload, so a page that was in flight is dropped.
@@ -372,11 +372,17 @@ final class InboxStore {
 
     func refresh() async throws {
         appSyncTask?.cancel()
-        listsGen &+= 1
-        let cardsGen = listsGen
+        let cardsFetch = cardsOrder.begin()
         let fetch = changesDuringFetch.begin()
         var ended = false
-        defer { if !ended { _ = changesDuringFetch.end(fetch) } }
+        // A refresh that threw or was cancelled brings nothing, so it gives back the background
+        // sync it cancelled above. The next refresh cancels that again.
+        defer {
+            if !ended {
+                _ = changesDuringFetch.end(fetch)
+                scheduleAppSync()
+            }
+        }
         let listGen = nextAppsGen()
         async let o = client.questions(status: "open")
         async let a = client.questions(status: "answered")
@@ -397,7 +403,7 @@ final class InboxStore {
         }
         ended = true
         let missed = changesDuringFetch.end(fetch)
-        if cardsGen == listsGen { // else a newer refresh brings newer lists
+        if cardsOrder.accept(cardsFetch) { // else newer lists are on screen
             open = openList
             answered = answeredList
             if let reviewList { reviews = reviewList }

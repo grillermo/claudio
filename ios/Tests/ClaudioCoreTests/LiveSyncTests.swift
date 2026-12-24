@@ -40,3 +40,26 @@ import ClaudioCore
     #expect(log.end(third) == [])
     #expect(log.end(third) == [])
 }
+
+@Test func anOlderFetchIsAppliedWhenTheNewerOneFailed() {
+    var order = FetchOrder()
+    let older = order.begin()
+    _ = order.begin() // fails, so it is never offered
+    #expect(order.accept(older) == true)
+}
+
+@Test func anOlderFetchIsDroppedAfterANewerOneWasApplied() {
+    var order = FetchOrder()
+    let older = order.begin()
+    let newer = order.begin()
+    #expect(order.accept(newer) == true)
+    #expect(order.accept(older) == false)
+}
+
+@Test func fetchesThatEndInOrderAreBothApplied() {
+    var order = FetchOrder()
+    let older = order.begin()
+    let newer = order.begin()
+    #expect(order.accept(older) == true)
+    #expect(order.accept(newer) == true)
+}

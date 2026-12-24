@@ -68,3 +68,24 @@ public struct ChangesDuringFetch<Change> {
         return missed
     }
 }
+
+/// Which result of overlapping fetches to show: any that is newer than the one on screen. A newer
+/// fetch that only started, and may still fail, does not make an older result useless.
+public struct FetchOrder {
+    private var lastFetch = 0
+    private var applied = 0
+
+    public init() {}
+
+    public mutating func begin() -> Int {
+        lastFetch += 1
+        return lastFetch
+    }
+
+    /// Whether to apply this fetch's result; false when a newer one has been applied already.
+    public mutating func accept(_ fetch: Int) -> Bool {
+        guard fetch > applied else { return false }
+        applied = fetch
+        return true
+    }
+}
