@@ -16,10 +16,11 @@ import (
 // with an edit of the other. See docs/concurrency/design.md.
 //
 // Triggers bump it for texts and edges, so every writer is covered, the orchestrator's passes
-// included. SetStatus (fire.go) bumps it for the status. The two exceptions bump it for a held
+// included. SetStatus (fire.go) bumps it for the status. Three places bump it for a held
 // task themselves, because its status stays on_hold while what the release will do changes:
-// ApproveProject (projects.go), where a held draft will now be queued, and demote (tasks.go),
-// where a held queued task will now return to draft.
+// ApproveProject (projects.go), where a held draft will now be queued, demote (tasks.go), where
+// a held queued task will now return to draft, and shareHold (holders.go), where an approve or
+// move to draft waits for the other editors.
 const revisionTriggers = `
 CREATE TRIGGER IF NOT EXISTS tasks_rev_title AFTER UPDATE OF title ON tasks WHEN NEW.title IS NOT OLD.title
 BEGIN UPDATE tasks SET revision=revision+1, title_rev=revision+1 WHERE id=NEW.id; END;
@@ -62,6 +63,17 @@ func checkRevision(t model.Task, expected int64) error {
 	return nil
 }
 
+// editedDuring reports whether a user edited the task's texts after job was claimed, so the
+// pass worked from the old ones. A pass without a job (an old runner) is never told so.
+func (s *Store) editedDuring(id int64, job model.OrchestrateJob) (bool, error) {
+	if job.ClaimedAt == nil {
+		return false, nil
+	}
+	var edited bool
+	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM tasks WHERE id=? AND edited_at>=?)`, id, job.ClaimedAt.UnixMilli()).Scan(&edited)
+	return edited, err
+}
+
 // EditTask is a user's PATCH: UpdateTask plus the checks that need the same transaction. A new
 // text on a task that has started is ErrNotEditable. With BaseRevision set, a text that someone
 // else changed after that revision is not overwritten (ErrStale), unless it already equals the
@@ -92,6 +104,11 @@ func (s *Store) EditTask(id int64, req model.UpdateTaskRequest) (model.Task, err
 			}
 			if len(fields) > 0 {
 				return &StaleError{Fields: fields, Task: cur}
+			}
+		}
+		if newTitle || newPrompt {
+			if _, err := tx.db.Exec(`UPDATE tasks SET edited_at=? WHERE id=?`, tx.Now().UnixMilli(), id); err != nil {
+				return err
 			}
 		}
 		out, err = tx.updateTask(id, req)

@@ -208,6 +208,13 @@ func (s *Store) ClaimOrchestrateJob(runner string, lease time.Duration) (*model.
 	return &job, err
 }
 
+// requeueJob puts a running job back in the queue, to be run again from the start.
+func (s *Store) requeueJob(id int64) error {
+	_, err := s.db.Exec(`UPDATE orchestrate_jobs SET status='queued', claimed_by='', claimed_at=NULL, lease_until=NULL
+		WHERE id=? AND status='running'`, id)
+	return err
+}
+
 // expireLeases puts every running job whose lease has run out back in the queue.
 func expireLeases(ex interface {
 	Exec(string, ...any) (sql.Result, error)

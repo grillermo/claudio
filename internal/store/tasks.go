@@ -101,6 +101,9 @@ func (s *Store) migrateTasks() error {
 			return fmt.Errorf("add questions.task_id: %w", err)
 		}
 	}
+	if _, err := s.db.Exec(holdSchema); err != nil {
+		return fmt.Errorf("hold schema: %w", err)
+	}
 	if err := s.addTaskColumns(); err != nil {
 		return err
 	}
@@ -127,6 +130,7 @@ func (s *Store) addTaskColumns() error {
 		{"revision", "INTEGER NOT NULL DEFAULT 1"}, // this and the next two: see revision.go
 		{"title_rev", "INTEGER NOT NULL DEFAULT 1"},
 		{"prompt_rev", "INTEGER NOT NULL DEFAULT 1"},
+		{"edited_at", "INTEGER NOT NULL DEFAULT 0"}, // Unix ms of the user's last title or prompt edit
 		{"project_id", "INTEGER"},
 		{"kind", "TEXT NOT NULL DEFAULT 'task'"},
 		{"plan_path", "TEXT NOT NULL DEFAULT ''"},
@@ -699,6 +703,9 @@ func (s *Store) deleteTask(task model.Task) error {
 	if _, err := s.db.Exec(`DELETE FROM task_transitions WHERE task_id=?`, id); err != nil {
 		return err
 	}
+	if _, err := s.db.Exec(`DELETE FROM task_holds WHERE task_id=?`, id); err != nil {
+		return err
+	}
 	if _, err := s.db.Exec(`DELETE FROM tasks WHERE id=?`, id); err != nil {
 		return err
 	}
@@ -1028,15 +1035,15 @@ func (s *Store) passJob(id int64) (model.OrchestrateJob, error) {
 }
 
 // settleDrafts marks the app's waiting drafts as seen by the orchestrator, with errText when
-// the pass failed. Drafts added after the job was claimed were not in the graph the pass
-// read, so they keep waiting. With keepUnplaced, so do drafts that have no project yet. A job
+// the pass failed. Drafts added or edited after the job was claimed were not in the graph the
+// pass read, so they keep waiting. With keepUnplaced, so do drafts that have no project yet. A job
 // is queued when any draft still waits.
 func (s *Store) settleDrafts(app string, job model.OrchestrateJob, errText string, keepUnplaced bool) error {
 	where := ` WHERE app=? AND status='draft' AND orchestrator_needed=1`
 	args := []any{app}
 	if job.ClaimedAt != nil {
-		where += ` AND created_at<=?`
-		args = append(args, job.ClaimedAt.UnixMilli())
+		where += ` AND created_at<=? AND edited_at<?`
+		args = append(args, job.ClaimedAt.UnixMilli(), job.ClaimedAt.UnixMilli())
 	}
 	if keepUnplaced {
 		where += ` AND project_id IS NOT NULL`
@@ -1085,6 +1092,14 @@ func (s *Store) settleDrafts(app string, job model.OrchestrateJob, errText strin
 	return nil
 }
 
+// awaitPass marks a draft, or a held one that will return to draft, as waiting for the
+// orchestrator again: an earlier pass may have given up on it.
+func (s *Store) awaitPass(id int64) error {
+	_, err := s.db.Exec(`UPDATE tasks SET orchestrator_needed=1, orchestrator_error=''
+		WHERE id=? AND (status='draft' OR (status='on_hold' AND prev_status='draft'))`, id)
+	return err
+}
+
 // applyPass does the work of ApplySuggestions. It must run inside inTx.
 func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.SuggestionsResult, error) {
 	p := newPass(s, app)
@@ -1092,18 +1107,33 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 	if err != nil {
 		return p.res, err
 	}
+	// A held draft is being edited in the app, and one edited since the job was claimed was read
+	// with its old text: its replacement cannot be applied. The draft waits for another pass.
+	heldSkipped := false
+	if req.ReplaceTaskID != nil && len(req.NewTasks) > 0 {
+		if t, err := s.GetTask(*req.ReplaceTaskID); err == nil && t.App == app {
+			edited, err := s.editedDuring(t.ID, job)
+			if err != nil {
+				return p.res, err
+			}
+			if edited || t.Status == model.TaskStatusOnHold {
+				if err := s.awaitPass(t.ID); err != nil {
+					return p.res, err
+				}
+				// A document's new tasks mix its own with the draft's replacement and cannot be
+				// told apart, so none is applied and the same job runs again.
+				if job.DocumentPath != "" {
+					return p.res, s.requeueJob(job.ID)
+				}
+				// Otherwise they are all the replacement: they are dropped, and settleDrafts or
+				// the draft's release queues the next pass.
+				req.NewTasks, heldSkipped = nil, true
+			}
+		}
+	}
 	if req.Project != nil {
 		if err := p.startSpecProject(*req.Project); err != nil {
 			return p.res, err
-		}
-	}
-	// A held draft is being edited in the app: the pass read it before the hold, so its
-	// replacement is dropped. The draft keeps orchestrator_needed and is placed by a pass after
-	// its release (ReleaseTask queues one).
-	heldSkipped := false
-	if req.ReplaceTaskID != nil && len(req.NewTasks) > 0 {
-		if t, err := s.GetTask(*req.ReplaceTaskID); err == nil && t.App == app && t.Status == model.TaskStatusOnHold {
-			req.NewTasks, heldSkipped = nil, true
 		}
 	}
 	if req.ReplaceTaskID != nil && len(req.NewTasks) > 0 { // with nothing to place there is nothing to replace
@@ -1138,6 +1168,12 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 			continue
 		} else if err != nil {
 			return p.res, err
+		}
+		// So is the title of one edited while the pass ran.
+		if edited, err := s.editedDuring(id, job); err != nil {
+			return p.res, err
+		} else if edited {
+			continue
 		}
 		if _, err := s.UpdateTask(id, model.UpdateTaskRequest{Title: &title}); err != nil && !errors.Is(err, ErrNotFound) {
 			return p.res, err

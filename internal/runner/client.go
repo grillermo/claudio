@@ -17,7 +17,20 @@ import (
 	"claudio/internal/model"
 )
 
-var ErrConflict = errors.New("conflict")
+var (
+	ErrConflict = errors.New("conflict")
+	ErrNotFound = errors.New("not found")
+)
+
+// ConflictError is a 409. It matches ErrConflict.
+type ConflictError struct {
+	Body string      // the server's reply
+	Task *model.Task // the task as the refusing server saw it; nil when the reply has none
+}
+
+func (e *ConflictError) Error() string { return ErrConflict.Error() + ": " + e.Body }
+
+func (e *ConflictError) Is(target error) bool { return target == ErrConflict }
 
 // Client calls claudio-server's HTTP API.
 type Client struct {
@@ -62,6 +75,13 @@ func (c *Client) ListRunningTasks(ctx context.Context, runnerMachine string) ([]
 	return out, err
 }
 
+// Task returns one task as it is now.
+func (c *Client) Task(ctx context.Context, id int64) (model.Task, error) {
+	var out model.Task
+	err := c.doJSON(ctx, http.MethodGet, fmt.Sprintf("/api/tasks/%d", id), nil, &out)
+	return out, err
+}
+
 func (c *Client) AppGraph(ctx context.Context, app string) (model.AppGraph, error) {
 	var out model.AppGraph
 	err := c.doJSON(ctx, http.MethodGet, "/api/apps/"+url.PathEscape(app)+"/graph", nil, &out)
@@ -101,7 +121,7 @@ func (c *Client) PostModelWarning(ctx context.Context, w model.ModelWarning) err
 
 // Fire fires one lifecycle trigger on a task (POST /api/tasks/{id}/transitions/{trigger}). A 409
 // (the trigger is not permitted from the task's current status, or another actor won the race)
-// comes back as ErrConflict wrapping the server's message.
+// comes back as a *ConflictError, which matches ErrConflict.
 func (c *Client) Fire(ctx context.Context, id int64, trigger string, req model.TransitionRequest) (model.Task, error) {
 	var out model.Task
 	path := fmt.Sprintf("/api/tasks/%d/transitions/%s", id, url.PathEscape(trigger))
@@ -140,7 +160,12 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body, out any)
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode == http.StatusConflict {
-		return fmt.Errorf("%w: %s", ErrConflict, strings.TrimSpace(string(data)))
+		var reply model.TransitionConflict
+		_ = json.Unmarshal(data, &reply) // a reply that is not JSON has no task
+		return &ConflictError{Body: strings.TrimSpace(string(data)), Task: reply.Task}
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		return fmt.Errorf("%w: HTTP 404 %s: %s", ErrNotFound, path, strings.TrimSpace(string(data)))
 	}
 	if resp.StatusCode/100 != 2 {
 		return fmt.Errorf("HTTP %d %s: %s", resp.StatusCode, path, strings.TrimSpace(string(data)))

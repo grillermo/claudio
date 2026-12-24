@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"claudio/internal/api"
 	"claudio/internal/hub"
 	"claudio/internal/apppicker"
+	"claudio/internal/lifecycle"
 	"claudio/internal/model"
 	"claudio/internal/store"
 
@@ -599,6 +601,32 @@ func TestApproveTask(t *testing.T) {
 	}
 	if msg := h.callErr(t, "approve_task", map[string]any{"id": 9999}); !strings.Contains(msg, "no task with id 9999") {
 		t.Fatalf("want a not found error, got %q", msg)
+	}
+}
+
+// An editor can open the draft between the tool's read and its approve: the server then keeps
+// it on hold and the answer must not claim it is queued.
+func TestApproveTaskOpenedInAnEditorMeanwhile(t *testing.T) {
+	var st *store.Store
+	h := newHarnessWith(t, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/transitions/approve") {
+				id, _ := strconv.ParseInt(strings.Split(r.URL.Path, "/")[3], 10, 64)
+				if _, err := st.Fire(id, lifecycle.Hold, store.FireOpts{Holder: "phone"}); err != nil {
+					t.Error(err)
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	st = h.store
+	p := h.project(t, "claudio", "Feature")
+	task := h.task(t, model.CreateTaskRequest{App: "claudio", Title: "Draft", ProjectID: &p.ID})
+
+	var out TaskOutput
+	h.call(t, "approve_task", map[string]any{"id": task.ID}, &out)
+	if out.Task.Status != model.TaskStatusOnHold || !strings.Contains(out.Message, "queued once the editor closes") {
+		t.Fatalf("got %q for %+v", out.Message, out.Task)
 	}
 }
 
