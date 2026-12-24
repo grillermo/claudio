@@ -38,7 +38,7 @@ func (s *Server) revisionProject(r model.Review) *int64 {
 //	rejected                      -> review decided, linked task approval_status=rejected
 //	changes_requested             -> review revising, a queued revision task is created atomically
 //
-// Events: review.updated, orchestrate.queued for an approved spec, then task.updated for the linked task (approve/reject) or task.created
+// Events: review.updated, orchestrate.queued for an approved spec, plan or plan index, then task.updated for the linked task (approve/reject) or task.created
 // for the revision task. The icon badge is refreshed because one open review is gone.
 func (s *Server) decideReview(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r, "id")
@@ -82,7 +82,7 @@ func (s *Server) decideReview(w http.ResponseWriter, r *http.Request) {
 	}
 	s.publishReview("review.updated", decided)
 	if decided.Status == model.ReviewStatusDecided && decided.Decision != model.ReviewDecisionRejected {
-		// An approved spec queued its orchestrator pass in the same transaction.
+		// An approved spec or plan queued its orchestrator pass in the same transaction.
 		if job, err := s.Store.OrchestrateJobForReview(decided.ID); err == nil {
 			s.Hub.Publish(model.Event{Type: "orchestrate.queued", OrchestrateJob: &job})
 		}
