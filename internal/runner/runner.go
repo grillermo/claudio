@@ -91,7 +91,10 @@ type Runner struct {
 	PollTimeoutS  int
 	CheckTimeout  time.Duration // limit for an app's .claudio/check; <= 0 means defaultCheckTimeout
 	ReapInterval  time.Duration // how often Run looks for stuck sessions; <= 0 never does
-	IdleTimeout   time.Duration // idle time after which a session is stuck; <= 0 only flags gone sessions
+	// ClaimRetry are the waits between attempts to claim a launched task while the server cannot
+	// be reached; nil means defaultClaimRetry.
+	ClaimRetry  []time.Duration
+	IdleTimeout time.Duration // idle time after which a session is stuck; <= 0 only flags gone sessions
 	// ClaudeConfigDirs are the Claude Code config dirs (glob patterns allowed) searched for a
 	// merged task's transcript; empty disables usage collection. UsageWait is how long a merge
 	// waits for the session's closing cost-state (0 = 10 s, negative = do not wait).
@@ -318,29 +321,65 @@ func (r *Runner) handleRun(ctx context.Context, task model.Task, upTasks []model
 	if err != nil {
 		return r.failLaunch(ctx, task.ID, err)
 	}
-	session := l.Session
-	_, err = r.Client.Fire(ctx, task.ID, triggerClaim, model.TransitionRequest{
-		Actor:         actorRunner,
-		RunnerMachine: r.Machine,
-		WorktreePath:  wtPath,
-		Branch:        branch,
-		TmuxSession:   session,
-		Agent:         l.Agent,
-		Model:         l.Model,
-		Effort:        l.Effort,
-	})
-	if errors.Is(err, ErrConflict) {
-		// Another runner claimed it, or the task was cancelled while the agent started.
-		r.tmuxKillSession(ctx, session)
-		return nil
+	return r.claimLaunched(ctx, task, l, wtPath, branch)
+}
+
+// defaultClaimRetry spaces the attempts to claim a task whose agent already runs.
+var defaultClaimRetry = []time.Duration{time.Second, 3 * time.Second, 10 * time.Second}
+
+// claimLaunched claims the task for the agent just started. The claim names the revision the
+// prompt came from, so a task edited, held, deleted or taken since is refused, and the session
+// is killed: an edited task is handed out again with its new prompt. When the server cannot be
+// reached the claim is repeated: its reply may be all that was lost, so a refusal then counts as
+// claimed if the task already runs in this session. An agent whose claim never
+// got through is killed too, so none works on a task the server may hand out again.
+func (r *Runner) claimLaunched(ctx context.Context, task model.Task, l launched, wtPath, branch string) error {
+	req := model.TransitionRequest{
+		Actor:            actorRunner,
+		RunnerMachine:    r.Machine,
+		WorktreePath:     wtPath,
+		Branch:           branch,
+		TmuxSession:      l.Session,
+		Agent:            l.Agent,
+		Model:            l.Model,
+		Effort:           l.Effort,
+		ExpectedRevision: task.Revision,
 	}
-	if err != nil {
-		return err
+	waits := r.ClaimRetry
+	if waits == nil {
+		waits = defaultClaimRetry
 	}
-	r.mu.Lock()
-	r.active[task.ID] = session
-	r.mu.Unlock()
-	return nil
+	for attempt := 0; ; attempt++ {
+		_, err := r.Client.Fire(ctx, task.ID, triggerClaim, req)
+		switch {
+		case err == nil, attempt > 0 && errors.Is(err, ErrConflict) && r.claimedBy(ctx, task.ID, l.Session):
+			r.mu.Lock()
+			r.active[task.ID] = l.Session
+			r.mu.Unlock()
+			return nil
+		case errors.Is(err, ErrConflict), errors.Is(err, ErrNotFound):
+			log.Printf("task #%d: claim refused, stopping its agent: %v", task.ID, err)
+			r.tmuxKillSession(ctx, l.Session)
+			return nil
+		case attempt >= len(waits):
+			// Not ctx: the runner may be shutting down, and the session must still go.
+			kctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			r.tmuxKillSession(kctx, l.Session)
+			return fmt.Errorf("claim task #%d: %w", task.ID, err)
+		}
+		select {
+		case <-time.After(waits[attempt]):
+		case <-ctx.Done():
+			waits = waits[:attempt+1] // one last try, then give up
+		}
+	}
+}
+
+// claimedBy reports whether the server has the task running in this runner's session.
+func (r *Runner) claimedBy(ctx context.Context, id int64, session string) bool {
+	t, err := r.Client.Task(ctx, id)
+	return err == nil && t.Status == model.TaskStatusRunning && t.RunnerMachine == r.Machine && t.TmuxSession == session
 }
 
 // failLaunch tells the server the task never started (queued -> needs_review) and returns cause.

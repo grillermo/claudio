@@ -17,7 +17,10 @@ import (
 	"claudio/internal/model"
 )
 
-var ErrConflict = errors.New("conflict")
+var (
+	ErrConflict = errors.New("conflict")
+	ErrNotFound = errors.New("not found")
+)
 
 // Client calls claudio-server's HTTP API.
 type Client struct {
@@ -59,6 +62,13 @@ func (c *Client) ListRunningTasks(ctx context.Context, runnerMachine string) ([]
 	}
 	var out []model.Task
 	err := c.doJSON(ctx, http.MethodGet, "/api/tasks?"+q.Encode(), nil, &out)
+	return out, err
+}
+
+// Task returns one task as it is now.
+func (c *Client) Task(ctx context.Context, id int64) (model.Task, error) {
+	var out model.Task
+	err := c.doJSON(ctx, http.MethodGet, fmt.Sprintf("/api/tasks/%d", id), nil, &out)
 	return out, err
 }
 
@@ -141,6 +151,9 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body, out any)
 	data, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode == http.StatusConflict {
 		return fmt.Errorf("%w: %s", ErrConflict, strings.TrimSpace(string(data)))
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		return fmt.Errorf("%w: HTTP 404 %s: %s", ErrNotFound, path, strings.TrimSpace(string(data)))
 	}
 	if resp.StatusCode/100 != 2 {
 		return fmt.Errorf("HTTP %d %s: %s", resp.StatusCode, path, strings.TrimSpace(string(data)))
