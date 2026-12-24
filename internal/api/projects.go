@@ -19,13 +19,18 @@ func (s *Server) listProjects(w http.ResponseWriter, r *http.Request) {
 }
 
 // approveProject queues every draft task of a project: approving the project approves its tasks.
+// With task_ids, only the drafts the client had on screen (model.ApproveProjectRequest).
 func (s *Server) approveProject(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		writeErr(w, 400, "bad id")
 		return
 	}
-	res, err := s.Store.ApproveProject(id)
+	var req model.ApproveProjectRequest
+	if r.ContentLength > 0 && !readJSON(w, r, &req) {
+		return
+	}
+	res, err := s.Store.ApproveProjectTasks(id, req.TaskIDs)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, 404, err.Error())

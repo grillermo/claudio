@@ -113,25 +113,48 @@ func (s *Store) UpdateProject(id int64, req model.UpdateProjectRequest) (model.P
 // the graph would (draft -> queued), and returns the tasks it queued. The project stays
 // approved: tasks placed in it later start queued (see insertTask and settleDrafts).
 func (s *Store) ApproveProject(id int64) (model.ApproveProjectResult, error) {
+	return s.ApproveProjectTasks(id, nil)
+}
+
+// ApproveProjectTasks is ApproveProject for a client that names the drafts it had on screen in
+// only (nil means every draft). A draft it does not name is left alone and counted in Left, and
+// the project is then not marked approved: that would queue the unseen drafts later.
+func (s *Store) ApproveProjectTasks(id int64, only []int64) (model.ApproveProjectResult, error) {
 	var out model.ApproveProjectResult
 	err := s.inTx(func(tx *Store) error {
 		if _, err := tx.GetProject(id); err != nil {
 			return err
 		}
-		drafts, err := tx.queryTasks(`WHERE t.project_id=? AND t.status='draft' ORDER BY t.id ASC`, id)
+		drafts, err := tx.queryTasks(`WHERE t.project_id=? AND (t.status='draft' OR (t.status='on_hold' AND t.prev_status='draft'))
+			ORDER BY t.id ASC`, id)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.db.Exec(`UPDATE projects SET approved=1 WHERE id=?`, id); err != nil {
-			return err
+		if only != nil {
+			seen := drafts[:0]
+			for _, d := range drafts {
+				if slices.Contains(only, d.ID) {
+					seen = append(seen, d)
+				} else {
+					out.Left++
+				}
+			}
+			drafts = seen
 		}
-		// A held draft is not queued while the user edits it; its release queues it.
-		if _, err := tx.db.Exec(`UPDATE tasks SET prev_status='queued', revision=revision+1
-			WHERE project_id=? AND status='on_hold' AND prev_status='draft'`, id); err != nil {
-			return err
+		if out.Left == 0 {
+			if _, err := tx.db.Exec(`UPDATE projects SET approved=1 WHERE id=?`, id); err != nil {
+				return err
+			}
 		}
 		out.Tasks = []model.Task{}
 		for _, d := range drafts {
+			// A held draft is not queued while the user edits it; its release queues it.
+			if d.Status == model.TaskStatusOnHold {
+				if _, err := tx.db.Exec(`UPDATE tasks SET prev_status='queued', revision=revision+1 WHERE id=?`, d.ID); err != nil {
+					return err
+				}
+				continue
+			}
 			t, err := tx.fire(d.ID, lifecycle.Approve, FireOpts{Actor: lifecycle.ActorUser})
 			if err != nil {
 				return err

@@ -188,3 +188,25 @@ func TestDeleteAnnouncesTheDependentsItDrafted(t *testing.T) {
 		t.Fatalf("events: %+v, %+v", first, second)
 	}
 }
+
+func TestApproveProjectTakesTheDraftsOnScreen(t *testing.T) {
+	srv, st, _ := newCappedServer(t, 4)
+	p, err := st.CreateProject(model.CreateProjectRequest{App: "claudio", Title: "P"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []int64
+	for range 2 {
+		task, err := st.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "go", ProjectID: &p.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, task.ID)
+	}
+	resp := post(t, fmt.Sprintf("%s/api/projects/%d/approve", srv.URL, p.ID), model.ApproveProjectRequest{TaskIDs: ids[:1]})
+	defer resp.Body.Close()
+	var res model.ApproveProjectResult
+	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil || len(res.Tasks) != 1 || res.Tasks[0].ID != ids[0] || res.Left != 1 {
+		t.Fatalf("%d %+v %v", resp.StatusCode, res, err)
+	}
+}

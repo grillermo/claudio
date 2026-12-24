@@ -707,6 +707,14 @@ type SuggestionsRequest struct {
 type ApproveProjectResult struct {
 	Project Project `json:"project"`
 	Tasks   []Task  `json:"tasks"`
+	// Left counts the drafts the request did not name: added since the client last looked.
+	Left int `json:"left"`
+}
+
+// ApproveProjectRequest is the optional body of POST /api/projects/{id}/approve. TaskIDs are the
+// drafts the client showed; only those are approved. Without it every draft is.
+type ApproveProjectRequest struct {
+	TaskIDs []int64 `json:"task_ids,omitempty"`
 }
 
 // SuggestionsResult is what one orchestrator pass added, and the response of
