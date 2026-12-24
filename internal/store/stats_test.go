@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -154,5 +155,88 @@ func TestStatsMedianOfOddCount(t *testing.T) {
 	got, _ := s.Stats(model.StatsFilter{})
 	if got.Totals.MedianPeakContext != 50000 { // 40000, 50000, 80000
 		t.Fatalf("median = %d, want 50000", got.Totals.MedianPeakContext)
+	}
+}
+
+func TestTopTasks(t *testing.T) {
+	s, a, b := statsFixture(t)
+	ids := func(metric string, f model.StatsFilter) []int64 {
+		t.Helper()
+		got, err := s.TopTasks(f, metric, 10)
+		if err != nil {
+			t.Fatalf("%s: %v", metric, err)
+		}
+		out := []int64{}
+		for _, tt := range got {
+			out = append(out, tt.Task.ID)
+		}
+		return out
+	}
+	eq := func(got []int64, want ...int64) bool { return slices.Equal(got, want) }
+	if got := ids(model.MetricCost, model.StatsFilter{}); !eq(got, a.ID, b.ID) { // B's cost is unknown: last
+		t.Errorf("cost: %v, want %d then %d", got, a.ID, b.ID)
+	}
+	if got := ids(model.MetricTokens, model.StatsFilter{}); !eq(got, b.ID, a.ID) {
+		t.Errorf("tokens: %v", got)
+	}
+	if got := ids(model.MetricOutput, model.StatsFilter{}); !eq(got, b.ID, a.ID) {
+		t.Errorf("output: %v", got)
+	}
+	if got := ids(model.MetricPeakContext, model.StatsFilter{}); !eq(got, a.ID, b.ID) {
+		t.Errorf("peak_context: %v", got)
+	}
+	if got := ids(model.MetricDuration, model.StatsFilter{}); !eq(got, a.ID, b.ID) { // 10 min vs 5 min
+		t.Errorf("duration: %v", got)
+	}
+	if got := ids(model.MetricTokens, model.StatsFilter{App: "claudio"}); !eq(got, b.ID) {
+		t.Errorf("app filter: %v", got)
+	}
+	top, _ := s.TopTasks(model.StatsFilter{}, model.MetricCost, 1)
+	if len(top) != 1 || top[0].Task.App != "daisolar" || top[0].RunStats.Model != "claude-opus-5-5" || top[0].RunStats.Runs != 1 {
+		t.Fatalf("limit 1: %+v", top)
+	}
+	if _, err := s.TopTasks(model.StatsFilter{}, "karma", 10); !errors.Is(err, ErrInvalidFilter) {
+		t.Fatalf("unknown metric: %v", err)
+	}
+}
+
+func TestStatsTasks(t *testing.T) {
+	s, a, b := statsFixture(t)
+	page, err := s.StatsTasks(model.StatsFilter{}, "", 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Total != 2 || len(page.Tasks) != 2 || page.Tasks[0].Task.ID != b.ID || page.Tasks[1].Task.ID != a.ID {
+		t.Fatalf("newest first: %+v", page)
+	}
+	if page.Tasks[0].CompletedAt == nil || page.Tasks[1].RunStats.TotalTokens != 15+150+1500+50 {
+		t.Fatalf("row contents: %+v", page.Tasks)
+	}
+	second, _ := s.StatsTasks(model.StatsFilter{}, "", 1, 1)
+	if second.Total != 2 || len(second.Tasks) != 1 || second.Tasks[0].Task.ID != a.ID {
+		t.Fatalf("limit 1 offset 1: %+v", second)
+	}
+	// Search by app and by title; a literal % is not a wildcard.
+	if got, _ := s.StatsTasks(model.StatsFilter{}, "daisol", 10, 0); got.Total != 1 || got.Tasks[0].Task.ID != a.ID {
+		t.Errorf("search app: %+v", got)
+	}
+	if got, _ := s.StatsTasks(model.StatsFilter{}, "%", 10, 0); got.Total != 0 {
+		t.Errorf("search %%: %+v", got)
+	}
+	if got, _ := s.StatsTasks(model.StatsFilter{Agent: model.AgentAgy}, "", 10, 0); got.Total != 1 || got.Tasks[0].Task.ID != b.ID {
+		t.Errorf("agent filter: %+v", got)
+	}
+	if got, _ := s.StatsTasks(model.StatsFilter{Model: "claude-sonnet-5-5"}, "", 10, 0); got.Total != 1 || got.Tasks[0].Task.ID != a.ID {
+		t.Errorf("model filter: %+v", got)
+	}
+	// A done task with no runs, and a running one with runs, are not listed.
+	c := queuedTask(t, s, "claudio")
+	setStatusAt(t, s, c.ID, model.TaskStatusDone, t0)
+	d := queuedTask(t, s, "claudio")
+	if _, err := s.UpsertTaskRuns(d.ID, []model.TaskRun{claudeRun("d", t0, opusUsage())}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.StatsTasks(model.StatsFilter{}, "", 10, 0); got.Total != 2 {
+		t.Errorf("only done tasks with runs: %+v", got)
 	}
 }
