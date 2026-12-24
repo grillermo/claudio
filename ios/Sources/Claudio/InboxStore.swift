@@ -58,10 +58,25 @@ final class InboxStore {
             savedModelSettings = SavedSetting()
             savedAvailableModels = SavedSetting()
             savedAgentSettings = SavedSetting()
-            // Task ids mean something else there.
-            loadedTasks = [:]
+            forgetTasks()
         }
     }
+    /// Task ids mean something else on another server, so no screen may show the old one's tasks
+    /// while the new one's are on their way. Fetches still in flight are dropped, also after
+    /// switching back.
+    private func forgetTasks() {
+        tasks = []
+        graphs = [:]
+        loadedTasks = [:]
+        tasksGen &+= 1
+        completedGen &+= 1
+        completed = CompletedFeed()
+        searchTask?.cancel()
+        searchGen &+= 1
+        // The query stays; the reconnect loads its results again.
+        completedSearch.results = CompletedFeed()
+    }
+
     /// The latest published iOS version, as the server announced it (app.version events).
     private(set) var publishedIOSVersion: String?
     /// Tasks fetched one by one because no list has them (cancelled ones), kept current by events.
@@ -594,6 +609,7 @@ final class InboxStore {
     func loadGraph(app: String) async throws {
         let fetch = beginGraphFetch(app)
         DevLog.event("loadGraph.start", ["app": app, "gen": String(fetch), "graph": DevLog.graphState(self, app: app)])
+        let server = serverURL
         let graph: AppGraph
         do {
             graph = try await client.appGraph(app: app)
@@ -605,7 +621,7 @@ final class InboxStore {
             retryUnlessCancelled(error)
             throw error
         }
-        let current = setGraph(graph, for: app, fetch: fetch)
+        let current = server == serverURL && setGraph(graph, for: app, fetch: fetch)
         DevLog.event("loadGraph.result", [
             "app": app, "gen": String(fetch), "nodes": String(graph.nodes.count),
             "current": String(current), "cancelled": String(Task.isCancelled),
@@ -616,8 +632,10 @@ final class InboxStore {
     /// Completed tab).
     func loadGraphInBackground(app: String) async {
         let fetch = beginGraphFetch(app)
+        let server = serverURL
         do {
-            setGraph(try await client.appGraph(app: app), for: app, fetch: fetch)
+            let graph = try await client.appGraph(app: app)
+            if server == serverURL { setGraph(graph, for: app, fetch: fetch) }
         } catch {
             retryUnlessCancelled(error)
         }
@@ -700,13 +718,14 @@ final class InboxStore {
     /// swaps in the task the server sent, then rethrows so the screen shows the server's message.
     @discardableResult
     private func change(_ app: String, _ request: () async throws -> ClaudioTask) async throws -> ClaudioTask {
+        let server = serverURL
         do {
             let task = try await request()
-            replaceLocal(task)
+            if server == serverURL { replaceLocal(task) }
             await refreshApp(app)
             return task
         } catch let error as APIError {
-            if let task = error.task {
+            if let task = error.task, server == serverURL {
                 replaceLocal(task)
                 await refreshApp(app)
             }

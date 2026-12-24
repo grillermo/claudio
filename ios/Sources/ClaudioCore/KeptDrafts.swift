@@ -23,6 +23,17 @@ public struct KeptDrafts<Value: Codable & Equatable & Sendable>: Codable, Equata
         if entries.count > cap { entries.removeFirst(entries.count - cap) }
     }
 
+    /// A screen's unsent text went from `old` to `new` (nil: none). New text is kept; "none" only
+    /// forgets `old`, so a screen with nothing typed, or whose text another screen of the same
+    /// item has replaced, leaves that screen's text alone.
+    public mutating func update(from old: Value?, to new: Value?, for id: Int64) {
+        if let new {
+            keep(new, for: id)
+        } else if let old, self[id] == old {
+            keep(nil, for: id)
+        }
+    }
+
     /// The stored form. Data this version cannot read counts as no drafts.
     public static func decode(_ data: Data?) -> KeptDrafts {
         data.flatMap { try? JSONDecoder().decode(KeptDrafts.self, from: $0) } ?? KeptDrafts()

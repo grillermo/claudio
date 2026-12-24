@@ -205,3 +205,20 @@ private func task(_ title: String, _ prompt: String, revision: Int64? = 1) -> Cl
     #expect(kept[4] == nil)
     #expect(KeptDrafts<String>.decode(Data("junk".utf8)) == KeptDrafts())
 }
+
+/// Two screens on one task share one kept entry: a screen only forgets the text it kept itself.
+@Test func aScreenForgetsOnlyTheTextItKeptItself() {
+    var kept = KeptDrafts<String>()
+    kept.update(from: nil, to: "typed in A", for: 1)
+    // B has no changes and follows a new revision.
+    kept.update(from: nil, to: nil, for: 1)
+    #expect(kept[1] == "typed in A")
+    // B had other text of its own, which A's has replaced; B cancels.
+    kept.update(from: "typed in B", to: nil, for: 1)
+    #expect(kept[1] == "typed in A")
+    // A types on, then saves, cancels or reverts.
+    kept.update(from: "typed in A", to: "typed in A more", for: 1)
+    #expect(kept[1] == "typed in A more")
+    kept.update(from: "typed in A more", to: nil, for: 1)
+    #expect(kept[1] == nil)
+}

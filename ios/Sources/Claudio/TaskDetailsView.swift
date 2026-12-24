@@ -52,6 +52,8 @@ struct TaskDetailsView: View {
     @State private var heartbeat: Task<Void, Never>?
     /// The release under way; the next hold waits for it, so they reach the server in order.
     @State private var releasing: Task<Void, Never>?
+    /// The server this editor's hold is on; a release is never sent to another one.
+    @State private var holdServer: URL?
     /// When the user last typed, dictated, focused a field or came back to the app.
     @State private var lastInput = Date.now
     /// False once the screen is left, so a late focus or text change takes no hold.
@@ -128,9 +130,14 @@ struct TaskDetailsView: View {
             syncFields()
             updateHold()
         }
-        .onChange(of: task) { syncFields() }
-        .onChange(of: edit) {
-            if let id = loadedTaskID { store.keptEdits[id] = edit.hasChanges ? edit : nil }
+        .onChange(of: task) {
+            syncFields()
+            // Holdable again, or here only now, with unsaved text. Not input: the idle clock runs on.
+            updateHold()
+        }
+        .onChange(of: edit) { old, new in
+            guard let id = loadedTaskID else { return }
+            store.keptEdits.update(from: old.hasChanges ? old : nil, to: new.hasChanges ? new : nil, for: id)
         }
         // Only the text in changed fields: following the server is not the user's input, and
         // must not keep the hold of an idle editor.
@@ -148,7 +155,8 @@ struct TaskDetailsView: View {
             id: taskID,
             missing: listedTask == nil,
             loaded: store.loadedTasks[taskID] != nil,
-            connected: store.connected
+            connected: store.connected,
+            server: store.serverURL
         )) {
             await loadMissingTask()
         }
@@ -671,7 +679,14 @@ struct TaskDetailsView: View {
             errorMessage = nil
             lockedMessage = nil
             loadedTaskID = task.id
-            edit = store.keptEdits[task.id] ?? TaskEdit(task)
+            if var kept = store.keptEdits[task.id] {
+                kept.follow(task)
+                // Saved from elsewhere meanwhile: nothing left to offer.
+                if !kept.hasChanges { store.keptEdits[task.id] = nil }
+                edit = kept
+            } else {
+                edit = TaskEdit(task)
+            }
         }
         edit.follow(task)
     }
@@ -700,10 +715,12 @@ struct TaskDetailsView: View {
         // The newest copy: it may have changed since the button was drawn.
         let newest = self.task ?? task
         let sent = edit.request(over: newest)
+        let server = store.serverURL
         saving = true
         defer { saving = false }
         await runAction {
             let saved = try await store.updateTask(newest.id, app: newest.app, sent)
+            guard server == store.serverURL else { return }
             edit.saved(sent, as: saved)
             if !edit.hasChanges { focusedField = nil }
             updateHold()
@@ -745,6 +762,7 @@ struct TaskDetailsView: View {
         guard heartbeat == nil else { return }
         let id = task.id
         let previous = releasing
+        holdServer = store.serverURL
         heartbeat = Task {
             await previous?.value
             while !Task.isCancelled, needsHold {
@@ -782,7 +800,7 @@ struct TaskDetailsView: View {
         guard let beat = heartbeat else { return }
         beat.cancel()
         heartbeat = nil
-        guard release, let id = loadedTaskID else { return }
+        guard release, holdServer == store.serverURL, let id = loadedTaskID else { return }
         let app = app ?? task?.app ?? ""
         releasing = Task {
             await beat.value
@@ -812,6 +830,7 @@ private struct MissingTaskKey: Equatable {
     var missing: Bool
     var loaded: Bool
     var connected: Bool
+    var server: URL
 }
 
 /// TaskDetailsView as a sheet over the app graph: its own navigation stack and a Done button.
