@@ -21,39 +21,94 @@ function node(tag, attrs, kids = []) {
   };
 }
 
-test('saving again after the first copy was deleted elsewhere uses a new key', async () => {
+// select.js on a stub page. reply(method, url, body) is the server.
+function page(reply = () => ({ ok: true, status: 201, data: { id: 1 } })) {
   const m = new Map();
   const drafts = Drafts.create({
     getItem: (k) => m.get(k) ?? null, setItem: (k, v) => { m.set(k, v); }, removeItem: (k) => { m.delete(k); },
   });
   const box = node('div');
   const nodes = { '#composer': box, '#bar': node('div') };
-  const posts = [];
+  const calls = { api: [], toasts: [], unsent: 0 };
   const RV = {
-    state: { review: { id: 9 }, annotations: [], source: 'web', drafts },
+    state: { review: { id: 9 }, blocks: [{ id: 'b1' }], annotations: [], source: 'web', drafts },
     anchor: { clip: (s) => s },
     el: (tag, attrs, ...kids) => node(tag, attrs, kids),
     $: (sel) => nodes[sel],
-    api: async (method, url, body) => {
-      posts.push(body);
-      return posts.length === 1 ? { ok: false, status: 404, data: {} } : { ok: true, status: 201, data: { id: 1 } };
-    },
-    apiError: () => {}, toast: () => {}, refresh: () => {},
+    isOpen: () => true,
+    api: async (method, url, body) => { calls.api.push({ method, url, body }); return reply(method, url, body); },
+    apiError: () => {}, toast: (t) => calls.toasts.push(t), refresh: () => {},
+    renderUnsent: () => { calls.unsent++; },
   };
   const window = { RV, matchMedia: () => ({ matches: false }) };
   vm.runInNewContext(src, { window, document: { addEventListener() {} }, crypto: globalThis.crypto, setTimeout, clearTimeout });
+  // The open composer's text box and Save button.
+  return { RV, drafts, box, calls, ta: () => box.kids[2], save: () => box.kids[3].kids[1] };
+}
 
-  RV.compose({ kind: 'comment', anchor: { start_block: 'b1', end_block: 'b1', quote: 'q' }, key: 'old' });
-  const ta = box.kids[2];
-  ta.value = 'rename it';
-  const save = box.kids[3].kids[1];
-  await save.fire('click');
+const anchor = { start_block: 'b1', end_block: 'b1', quote: 'q' };
+const gone = { start_block: 'b7', end_block: 'b7', quote: 'gone' };
+
+test('saving again after the first copy was deleted elsewhere uses a new key', async () => {
+  let n = 0;
+  const { RV, drafts, box, calls, ta, save } = page(() => (n++ === 0
+    ? { ok: false, status: 404, data: {} } : { ok: true, status: 201, data: { id: 1 } }));
+  RV.compose({ kind: 'comment', anchor, key: 'old' });
+  ta().value = 'rename it';
+  await save().fire('click');
   assert.equal(box.hidden, false);
   assert.equal(drafts.loadEditor(9).text, 'rename it');
   assert.notEqual(drafts.loadEditor(9).key, 'old');
-  await save.fire('click');
-  assert.equal(posts[0].client_key, 'old');
-  assert.match(posts[1].client_key, /^[0-9a-f]{32}$/);
-  assert.equal(posts[1].body, 'rename it');
+  assert.doesNotMatch(calls.toasts[0], /deleted/); // a deleted review answers 404 too
+  await save().fire('click');
+  assert.equal(calls.api[0].body.client_key, 'old');
+  assert.match(calls.api[1].body.client_key, /^[0-9a-f]{32}$/);
+  assert.equal(calls.api[1].body.body, 'rename it');
+  assert.equal(box.hidden, true);
+});
+
+test('a new comment does not overwrite one waiting in the unsent box', () => {
+  const { RV, drafts, box, calls } = page();
+  drafts.saveEditor(9, { kind: 'comment', anchor: gone, text: 'keep me' });
+  RV.restoreEditor();
+  assert.equal(RV.state.orphanEditor, true);
+  RV.compose({ kind: 'comment', anchor });
+  assert.equal(box.hidden, true);
+  assert.equal(drafts.loadEditor(9).text, 'keep me');
+  assert.deepEqual(calls.toasts, ['Copy or discard the unsaved comment first.']);
+});
+
+test('an orphaned draft with no text is dropped, so composing is not blocked', () => {
+  for (const edit of [null, 5]) {
+    const { RV, drafts, box } = page();
+    drafts.saveEditor(9, { kind: 'deletion', anchor: gone, text: ' ', edit });
+    RV.restoreEditor();
+    assert.ok(!RV.state.orphanEditor);
+    assert.equal(drafts.loadEditor(9), null);
+    RV.compose({ kind: 'comment', anchor });
+    assert.equal(box.hidden, false);
+  }
+});
+
+test('editing a comment deleted elsewhere turns the text into a new comment', async () => {
+  const a = { id: 4, review_id: 9, kind: 'deletion', ...anchor, start_offset: 1, end_offset: 2, body: 'old', updated_at: 't4' };
+  const { RV, drafts, box, calls, ta, save } = page((method) => (method === 'PATCH'
+    ? { ok: false, status: 404, data: {} } : { ok: true, status: 201, data: { id: 6 } }));
+  RV.state.annotations = [a];
+  RV.editAnnotation(a, a.body);
+  ta().value = 'still needed';
+  await save().fire('click');
+  assert.equal(RV.state.annotations.length, 0);
+  assert.equal(box.hidden, false);
+  assert.equal(ta().value, 'still needed');
+  assert.equal(drafts.loadEditor(9).edit, null);
+  await save().fire('click');
+  const sent = calls.api[1];
+  assert.equal(sent.method, 'POST');
+  assert.equal(sent.body.kind, 'deletion');
+  assert.equal(sent.body.body, 'still needed');
+  assert.equal(sent.body.start_offset, 1);
+  assert.equal(sent.body.id, undefined);
+  assert.match(sent.body.client_key, /^[0-9a-f]{32}$/);
   assert.equal(box.hidden, true);
 });

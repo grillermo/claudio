@@ -101,6 +101,8 @@
     );
   }
 
+  const composerOpen = () => { const box = $('#composer'); return !!box && !box.hidden; };
+
   RV.renderDrawer = function () {
     if (!$('#ann-list')) buildDrawer();
     const list = sorted();
@@ -115,7 +117,12 @@
         el('div', { class: 'ann-actions' }, open ? [
           el('button', {
             type: 'button', class: 'linkish', text: 'Edit',
-            onclick: (e) => { e.stopPropagation(); RV.editAnnotation(a, a.body); },
+            onclick: (e) => {
+              e.stopPropagation();
+              // Editing would replace what the open composer holds.
+              if (composerOpen()) { RV.toast('Save or discard your comment first.'); return; }
+              RV.editAnnotation(a, a.body);
+            },
           }),
           el('button', {
             type: 'button', class: 'linkish', text: 'Remove',
@@ -318,6 +325,12 @@
       setBusy(false);
       if (!RV.isOpen()) return;
     }
+    // A decision clears the drafts: a comment not saved yet would go with them.
+    if (composerOpen() || RV.state.orphanEditor) {
+      disarmReject();
+      RV.toast('Save or discard your comment first.');
+      return;
+    }
     const r = RV.state.review;
     const note = $('#note').value.trim();
     const n = RV.state.annotations.length;
@@ -349,6 +362,8 @@
         RV.state.drafts.clear(r.id); // sent: the note, scroll and composer draft are done with
         tellNative(RV.state.review);
       } else {
+        // A composer opened meanwhile: hide it, its text stays in the drafts for the unsent box.
+        if (composerOpen()) { $('#composer').hidden = true; $('#composer').replaceChildren(); }
         RV.toast('This review was already decided. Your decision was not sent.');
       }
       RV.refresh();

@@ -25,11 +25,12 @@ function memory() {
   };
 }
 
-function page({ note = '', annotations = [], response, storage = memory() } = {}) {
+function page({ note = '', annotations = [], response, storage = memory(), composer = null } = {}) {
   const calls = { api: [], toasts: [], posted: [], refreshed: 0, menus: [] };
   const classes = new Set();
   const attrs = {};
   const nodes = {
+    '#composer': composer,
     '#decide': { hidden: false, offsetHeight: 64, replaceChildren() {} },
     '#drawer': {
       scrollTop: 40, replaceChildren() {},
@@ -227,6 +228,40 @@ test('a decision that missed a comment shows it instead', async () => { // R4
   assert.equal(calls.posted.length, 0);
   assert.match(calls.toasts[0], /changed on another device/);
   assert.ok(storage.getItem('rv:9:note'));
+});
+
+const openBox = () => ({ hidden: false, replaceChildren() {} });
+const typed = { kind: 'comment', anchor: { start_block: 'b1', end_block: 'b1' }, text: 'half a thought' };
+
+for (const [name, composer, orphanEditor] of [
+  ['an open composer', openBox(), false],
+  ['a comment in the unsent box', { hidden: true }, true],
+]) {
+  test(`no decision is sent over ${name}`, async () => {
+    const storage = memory();
+    Drafts.create(storage).saveEditor(9, typed);
+    const { RV, calls, tap, menu } = page({ storage, composer });
+    RV.state.orphanEditor = orphanEditor;
+    tap('rejected');
+    tap('approved');
+    await flush();
+    assert.equal(menu().armed, false);
+    assert.equal(calls.api.length, 0);
+    assert.equal(calls.toasts[0], 'Save or discard your comment first.');
+    assert.ok(storage.getItem('rv:9:editor'));
+  });
+}
+
+test('a composer opened while an already made decision is on its way is hidden, its text kept', async () => {
+  const storage = memory();
+  const composer = { hidden: true, replaceChildren() {} };
+  const { tap } = page({ storage, composer, response: { ok: false, status: 409, data: { id: 9, status: 'decided', decision: 'approved' } } });
+  tap('approved');
+  composer.hidden = false;
+  Drafts.create(storage).saveEditor(9, typed);
+  await flush();
+  assert.equal(composer.hidden, true);
+  assert.ok(storage.getItem('rv:9:editor'));
 });
 
 test('a failed decision keeps the note', async () => {

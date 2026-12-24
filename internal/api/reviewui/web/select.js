@@ -113,6 +113,8 @@
   // (used by edit, which passes the annotation's id as `edit`).
   // `key` names a new comment for the server, so saving again after a lost reply is the same one.
   RV.compose = function ({ kind, anchor, initial, onSave, edit = null, caret = null, base = null, key = null }) {
+    // Only one composer draft is kept per review: a new one would overwrite the unsent text.
+    if (RV.state.orphanEditor) { RV.toast('Copy or discard the unsaved comment first.'); return; }
     if (edit == null && !key) key = newKey();
     const box = $('#composer');
     const ta = el('textarea', {
@@ -149,7 +151,7 @@
   };
 
   RV.editAnnotation = function (a, text, caret = null, base = a.updated_at) {
-    RV.compose({ kind: a.kind, anchor: a, initial: text, edit: a.id, caret, base, onSave: (body) => RV.updateAnnotation(a.id, body, base) });
+    RV.compose({ kind: a.kind, anchor: a, initial: text, edit: a.id, caret, base, onSave: (body) => RV.updateAnnotation(a.id, body, base, a) });
   };
 
   function newKey() {
@@ -165,18 +167,20 @@
     if (!RV.isOpen()) return; // web/unsent.js offers the text back
     if (d.edit != null) {
       const a = RV.state.annotations.find((x) => x.id === d.edit);
-      if (a) RV.editAnnotation(a, d.text, d.caret, d.base || a.updated_at); else orphan();
+      if (a) RV.editAnnotation(a, d.text, d.caret, d.base || a.updated_at); else orphan(d);
       return;
     }
     const ids = new Set(RV.state.blocks.map((b) => b.id));
     if (ids.has(d.anchor.start_block) && ids.has(d.anchor.end_block)) {
       RV.compose({ kind: d.kind, anchor: d.anchor, initial: d.text, caret: d.caret, key: d.key });
     } else {
-      orphan();
+      orphan(d);
     }
   };
 
-  function orphan() {
+  // The kept draft d lost its place. Without text there is nothing to offer back (or to discard).
+  function orphan(d) {
+    if (!d.text.trim()) { RV.state.drafts.saveEditor(RV.state.review.id, null); return; }
     RV.state.orphanEditor = true;
     RV.renderUnsent();
   }
@@ -196,9 +200,10 @@
       RV.refresh();
       return true;
     }
-    // Saved under this client_key by an earlier try whose reply was lost, and deleted since.
+    // The review is gone, or an earlier try under this client_key was saved (its reply lost) and
+    // deleted since. Only a new key gets past the second.
     if (res.status === 404 && payload.client_key) {
-      RV.toast('The earlier copy of this comment was deleted. Save again to add it.');
+      RV.toast('Could not save: the comment or its review is no longer there. Save again to retry.');
       return null;
     }
     RV.apiError(res, 'Could not save the annotation.');
@@ -207,8 +212,9 @@
 
   // base is the updated_at the edit started from. When someone else changed the comment since,
   // the composer stays open with this text and theirs is shown in the page; saving again from
-  // there replaces it on purpose.
-  RV.updateAnnotation = async function (id, body, base) {
+  // there replaces it on purpose. When the comment `was` has been deleted, the text reopens as
+  // a new comment on the same passage.
+  RV.updateAnnotation = async function (id, body, base, was) {
     const res = await RV.api('PATCH', `/api/reviews/${RV.state.review.id}/annotations/${id}`,
       base ? { body, expected_updated_at: base } : { body });
     if (res.status === 409 && res.data && res.data.code === 'stale') {
@@ -217,6 +223,17 @@
       RV.refresh();
       RV.editAnnotation(theirs, body);
       RV.toast('Changed on another device to: \u201c' + RV.anchor.clip(theirs.body || '', 120) + '\u201d. Save again to replace it.');
+      return false;
+    }
+    if (res.status === 404 && was) {
+      RV.state.annotations = RV.state.annotations.filter((a) => a.id !== id);
+      RV.refresh();
+      const { start_block, end_block, start_offset, end_offset, quote, prefix, suffix, line_start, line_end } = was;
+      RV.compose({
+        kind: was.kind, initial: body,
+        anchor: { start_block, end_block, start_offset, end_offset, quote, prefix, suffix, line_start, line_end },
+      });
+      RV.toast('That comment was deleted. Save again to add this as a new one.');
       return false;
     }
     if (res.ok) {
