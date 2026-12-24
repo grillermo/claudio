@@ -1,0 +1,144 @@
+import Charts
+import SwiftUI
+import ClaudioCore
+
+/// Tokens or cost per day (per week for All), stacked by model, with the tokens ⇄ cost toggle.
+struct UsageChartSection: View {
+    @Bindable var model: StatisticsModel
+
+    var body: some View {
+        Section {
+            Picker("Metric", selection: $model.metric) {
+                ForEach(StatsMetric.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            if model.chartPoints.isEmpty {
+                Text("No runs in this range.").foregroundStyle(.secondary)
+            } else {
+                Chart(model.chartPoints) { point in
+                    BarMark(
+                        x: .value("Day", point.day, unit: model.filters.range.chartUnit),
+                        y: .value(model.metric.title, point.value)
+                    )
+                    .foregroundStyle(by: .value("Model", point.model))
+                }
+                .chartYAxis {
+                    AxisMarks { value in
+                        AxisGridLine()
+                        AxisValueLabel {
+                            if let v = value.as(Double.self) {
+                                Text(model.metric == .tokens ? StatsFormat.tokens(Int64(v)) : StatsFormat.cost(v))
+                            }
+                        }
+                    }
+                }
+                .frame(height: 200)
+            }
+        } header: {
+            Text(model.metric == .tokens ? "Tokens per \(model.filters.range == .all ? "week" : "day")" : "API-equivalent cost per \(model.filters.range == .all ? "week" : "day")")
+        }
+    }
+}
+
+/// Claude vs agy: one split bar, then a line per agent.
+struct AgentSplitSection: View {
+    var shares: [AgentShare]
+
+    var body: some View {
+        Section("Agents") {
+            if shares.isEmpty {
+                Text("No runs in this range.").foregroundStyle(.secondary)
+            } else {
+                Chart(shares) { share in
+                    BarMark(x: .value("Tokens", share.tokens), stacking: .normalized)
+                        .foregroundStyle(by: .value("Agent", share.name))
+                }
+                .chartXAxis(.hidden)
+                .frame(height: 28)
+                ForEach(shares) { share in
+                    HStack {
+                        Text(share.name)
+                        Spacer()
+                        Text("\(share.tasks) tasks · \(StatsFormat.tokens(share.tokens)) tokens")
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                    .font(.footnote)
+                }
+            }
+        }
+    }
+}
+
+/// One line per model: tasks, tokens, cost.
+struct ModelTableSection: View {
+    var rows: [StatsGroup]
+
+    var body: some View {
+        Section("Models") {
+            if rows.isEmpty {
+                Text("No runs in this range.").foregroundStyle(.secondary)
+            }
+            ForEach(rows) { row in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(row.key ?? "unknown").font(.subheadline)
+                    Text("\(row.tasks) tasks · \(StatsFormat.tokens(row.totalTokens)) tokens · \(StatsFormat.cost(row.costUsd))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+            }
+        }
+    }
+}
+
+/// How many tasks peaked in each 50k band, with the window as a rule line when it is in range.
+struct ContextHistogramSection: View {
+    var bins: [ContextBin]
+    var rule: Int64?
+    var window: Int64
+    var sampled: Int
+    var total: Int
+
+    var body: some View {
+        Section {
+            if bins.isEmpty {
+                Text("No context data in this range.").foregroundStyle(.secondary)
+            } else {
+                Chart {
+                    ForEach(bins) { bin in
+                        BarMark(
+                            xStart: .value("From", bin.lower),
+                            xEnd: .value("To", bin.upper),
+                            y: .value("Tasks", bin.count)
+                        )
+                    }
+                    if let rule {
+                        RuleMark(x: .value("Window", rule))
+                            .foregroundStyle(.red)
+                            .annotation(position: .top, alignment: .trailing) {
+                                Text("window \(StatsFormat.window(rule))").font(.caption2).foregroundStyle(.red)
+                            }
+                    }
+                }
+                .chartXAxis {
+                    AxisMarks { value in
+                        AxisGridLine()
+                        AxisValueLabel {
+                            if let v = value.as(Int64.self) { Text(StatsFormat.tokens(v)) }
+                        }
+                    }
+                }
+                .frame(height: 160)
+                if rule == nil, window > 0 {
+                    Text("Window: \(StatsFormat.window(window)), beyond the largest peak.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        } header: {
+            Text("Peak context per task")
+        } footer: {
+            if total > sampled { Text("Latest \(sampled) of \(total) tasks.") }
+        }
+    }
+}
