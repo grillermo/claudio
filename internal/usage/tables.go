@@ -7,10 +7,12 @@ import "strings"
 
 // contextWindows is each model's context window in tokens. Claude Code does not record it
 // and the runner has no API key to ask the Models API, so it is a table (spec 3.4).
-// Source: Anthropic model table (claude-api reference, cached 2026-11-03).
+// Source: Anthropic model table (claude-api reference, cached 2026-11-03);
+// claude-sonnet-5-6 from https://platform.claude.com/docs/en/models/sonnet-5-6/overview (2026-12-24).
 var contextWindows = map[string]int64{
 	"claude-opus-5-5":   1_000_000,
 	"claude-sonnet-5-5": 1_000_000,
+	"claude-sonnet-5-6": 1_000_000,
 	"claude-haiku-5-5":  1_000_000,
 	"claude-fable-5-2":  1_000_000,
 }
@@ -24,10 +26,12 @@ type ModelPrice struct {
 	CacheKnown bool
 }
 
-// prices, same source and date as contextWindows (spec 3.5).
+// prices, same source and date as contextWindows (spec 3.5); claude-sonnet-5-6 from
+// https://platform.claude.com/docs/en/about-claude/pricing (2026-12-24).
 var prices = map[string]ModelPrice{
 	"claude-opus-5-5":   {Input: 4, Output: 20, CacheRead: 0.20, CacheKnown: true},
 	"claude-sonnet-5-5": {Input: 2, Output: 10, CacheRead: 0.10, CacheKnown: true},
+	"claude-sonnet-5-6": {Input: 2, Output: 10, CacheRead: 0.10, CacheKnown: true},
 	"claude-haiku-5-5":  {Input: 0.10, Output: 0.50, CacheKnown: false},
 	"claude-fable-5-2":  {Input: 8, Output: 40, CacheRead: 0.20, CacheKnown: true},
 }

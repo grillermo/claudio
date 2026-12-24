@@ -98,6 +98,22 @@ treated as a rejection. A valid full name costs one tiny request per 6 hours. A 
 for another reason (network, auth) does not block the launch and is not cached. Aliases are
 never probed.
 
+### Which model an alias means
+
+The installed Claude Code decides, not Claudio. Checked on the PC on 2026-12-24 with
+`claude -p --model sonnet --output-format json` (read the keys of `modelUsage`):
+
+| Claude Code | `sonnet` runs |
+|---|---|
+| 2.1.346 | `claude-sonnet-5-5` |
+| 2.1.357 | `claude-sonnet-5-6` |
+
+So a new model needs a Claude Code update (`mise upgrade claude`), not a Claudio change. The
+runner starts `claude` afresh for each job, so it needs no restart. The full id
+`claude-sonnet-5-6` also works through `clauto` and `clauton`, but pinning it in Settings or a
+flag stops the alias from moving to later models. agy 5.6 models: none in `agy models` on
+2026-12-24, so `DefaultAgyModel` stays `claude-sonnet-5-5-medium`.
+
 ## What the runner publishes
 
 Every `-models-ttl` (default 5 min) the runner rediscovers the lists and posts them:

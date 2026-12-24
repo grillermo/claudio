@@ -137,7 +137,8 @@ any Mac (`--download` installs the published release instead). See the
   upstream tasks' summaries and answers added to the prompt.
 - **Claude Code or agy** for each task: `-agent-cmd agent` picks the one with the most
   headroom, or you pin everything to one of them.
-- **Per-kind models and effort**: plan tasks on Opus and execute tasks on Sonnet by default.
+- **Per-kind models and effort**: plan tasks on Opus and execute tasks on Sonnet by default
+  (Claude Code aliases; `sonnet` is Sonnet 5.6 from Claude Code 2.1.357).
   Flags, environment variables, and the phone's Settings all override them. Model lists are
   discovered from the installed CLIs, and a model Claude refuses falls back with a warning.
 - **Test gate**: an executable `.claudio/check` in the app must pass before a branch merges.
@@ -375,7 +376,7 @@ the tools with their arguments, example prompts and troubleshooting are in
 | `CLAUDIO_MCP_TOKEN` | `claudio-mcp` | Bearer token the Claude connector sends (32+ characters; required). `./serve` starts `claudio-mcp` only when it is set |
 
 Runner flags worth knowing: `-check-timeout` (10m), `-reap-interval` (5m), `-idle-timeout`
-(45m), `-orchestrator-model` (`sonnet`), `-machine`, `-apps-dir`, `-claude-config-dirs` and
+(45m), `-orchestrator-model` (`sonnet`, the Claude Code alias), `-machine`, `-apps-dir`, `-claude-config-dirs` and
 `-agy-dir` (`CLAUDIO_AGY_DIR`, default `~/.gemini/antigravity-cli`, opened read-only: where the runner reads
 token usage for run statistics; a sweep every 10 minutes collects it for finished tasks that have none), and `-devlog-addr` /
 `-devlog-file` (`CLAUDIO_DEVLOG_ADDR`, `CLAUDIO_DEVLOG_FILE`; see [docs/devlog.md](docs/devlog.md)). Models, effort and the
