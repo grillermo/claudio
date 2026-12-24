@@ -7,6 +7,9 @@
 #
 #   ./serve             build the committed code on main, then (re)start
 #   ./serve --no-build  (re)start the binaries built last, whatever the checkout holds
+#
+# On a Mac it refuses, because two servers would mean two writable databases. To roll back to
+# the Mac mini, stop the one on the PC first, then: CLAUDIO_ROLLBACK=1 ./serve
 set -euo pipefail
 build=1
 case "${1:-}" in
@@ -24,16 +27,18 @@ export PATH="/usr/local/go/bin:$PATH"
 PORT=4610
 
 if [ "$(uname -s)" = Linux ]; then
-  # Until the cutover copies the settings here, a server on the PC would be an empty one
-  # that every client prefers to the live one on the Mac mini.
+  # A rollback to the Mac mini renames .env, so that nothing here starts a second server.
   if [ ! -f .env ]; then
-    echo "ERROR: no .env in $APP_DIR: the server has not moved here (docs/server-move.md). Not starting."
+    echo "ERROR: no .env in $APP_DIR: the server is not set up here (docs/server-move.md). Not starting."
     exit 1
   fi
   # Every interface, for the LAN and tailscale0. The API has no authentication: ufw admits
   # only those two, and the server itself refuses any other peer (public IPv6 included) and
   # whatever comes through a Cloudflare tunnel (api.PrivateOnly).
   listen=0.0.0.0
+elif [ "${CLAUDIO_ROLLBACK:-}" != 1 ]; then
+  echo "ERROR: claudio-server runs on the PC, not here. To roll back: docs/server-move.md. Not starting."
+  exit 1
 else
   listen=127.0.0.1 # on the Mac mini, Caddy owns 192.168.1.1:4610 and proxies here
 fi

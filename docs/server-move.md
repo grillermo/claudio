@@ -2,7 +2,12 @@
 
 `claudio-server` and `claudio-mcp` move from the Mac Mini (`192.168.1.1`) to the PC
 (`192.168.1.3`). Every app and agent then talks straight to the PC, and the Mac Mini is not
-needed. The code is ready; this is the cutover, in order.
+needed.
+
+> **Done on 2026-12-24** (task #677), with a 6-second gap. Counts matched: 690 tasks, 85
+> questions, 14 reviews. Backups from that moment are in `~/backups/claudio-move/` on both
+> machines, and the old database is still on the Mac Mini. **Still open:** the Mac Mini's two
+> Caddy doors forward to the PC for sessions that started before the move; see step 11.
 
 > **New address: `http://192.168.1.3:4610`**, for every client, at home and away.
 
@@ -204,12 +209,12 @@ curl -s http://192.168.1.3:4610/health
 Once nothing uses the old door (`netstat -an | grep '\.4610 '` on the Mac Mini shows only
 `LISTEN`):
 
-- [ ] `~/c/server/after-reboot.sh`: remove `"claudio"` (if step 6 has not).
+- [x] `~/c/server/after-reboot.sh`: remove `"claudio"`.
 - [ ] `~/c/server/Caddyfile`: remove both claudio blocks, then `./reload`.
 - [ ] `~/c/server/backup-sqlite.list`: remove `claudio/data/claudio.db`, or it keeps backing up
       the stale copy.
-- [ ] `~/c/server/docs/tailscale.md`: the macmini row no longer serves claudio.
-- [ ] `~/c/agents-configs/reference/my-machines.md`: the PC's Linux address is static, and the PC
+- [x] `~/c/server/docs/tailscale.md`: the macmini row no longer serves claudio.
+- [x] `~/c/agents-configs/reference/my-machines.md`: the PC's Linux address is static, and the PC
       is reachable away from home over Tailscale.
 - [ ] This repo: delete `previous` and the probe from `internal/serverurl`, so clients only know
       the PC.
@@ -224,7 +229,7 @@ The Mac Mini keeps its checkout, `.env` and database, so going back takes a minu
 2. If the PC server had taken writes worth keeping, copy its database back the way step 4 does,
    moving the Mac Mini's `data/claudio.db*` aside first. Otherwise those writes are lost.
 3. Mac Mini: undo the Caddy change and `./reload`, put `"claudio"` back in `after-reboot.sh`, then
-   `cd ~/c/claudio && ./serve`.
+   `cd ~/c/claudio && CLAUDIO_ROLLBACK=1 ./serve` (without it, `./serve` refuses on a Mac).
 4. Point `claudio-mcp.chiq.me` back:
    `./routes modify claudio-mcp.chiq.me http://127.0.0.1:4620 --tunnel macmini-production`.
 5. Restart `claudio-runner` when idle. While the PC does not answer, clients that start find the

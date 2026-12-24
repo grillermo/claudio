@@ -253,7 +253,7 @@ loads `.env` and runs the server in
 the tmux session `claudio`, but it needs `serve-in-place.sh` from a separate server
 repository, so outside that setup run the binary as above. `./serve --no-build` restarts the
 last build. The author's server runs on the PC at `http://192.168.1.3:4610`;
-[docs/server-move.md](docs/server-move.md) covers its move there from the Mac Mini.
+[docs/server-move.md](docs/server-move.md) covers its move there from the Mac Mini, on 2026-12-24, and how to roll back.
 
 git-sync runs `./activate`, which restarts the server, only on machines that receive a commit.
 After merging server changes on the server's own machine, run `./activate` there yourself.
