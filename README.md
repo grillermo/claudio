@@ -69,7 +69,8 @@ flowchart LR
 - **Inbox** with **Next** and **Answered** sections: questions from agents and the
   orchestrator (single or multiple choice, or free text), grouped by task, with swipe to
   delete. Tasks in Next that will not run until you approve them (or their project) carry a
-  **Needs approval** tag.
+  **Needs approval** tag. Drafts of the same project are listed together under its name, with
+  one **Approve project** button.
 - **Completed** tab with **fuzzy search** (title, project, session, app, branch) and
   **infinite scroll** over every finished task.
 - **Apps** tab with each app's **graph**: every project drawn as a cluster, task cards with
