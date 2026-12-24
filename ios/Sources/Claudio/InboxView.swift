@@ -46,7 +46,9 @@ struct InboxView: View {
                             onReviewClosed: { openPath = InboxRoute.path(openPath, closingReview: $0) }
                         )
                             // No title: the tab bar already names this tab.
+                            #if os(iOS)
                             .navigationBarTitleDisplayMode(.inline)
+                            #endif
                             .toolbar { statusToolbar }
                     }
                 }
@@ -67,7 +69,9 @@ struct InboxView: View {
                             onReviewClosed: { completedPath = CompletedRoute.path(completedPath, closingReview: $0) }
                         )
                             // No title: the tab bar already names this tab.
+                            #if os(iOS)
                             .navigationBarTitleDisplayMode(.inline)
+                            #endif
                             .toolbar { statusToolbar }
                     }
                 }
@@ -403,14 +407,22 @@ struct CompletedTasksView: View {
                 }
             }
         }
+        #if os(iOS)
         .searchable(
             text: $searchText,
             placement: .navigationBarDrawer(displayMode: .automatic),
             prompt: filter.searchPrompt
         )
+        #else
+        .searchable(text: $searchText, placement: .toolbar, prompt: filter.searchPrompt)
+        #endif
         .onChange(of: searchText) { store.setCompletedSearchText(searchText) }
         .toolbar {
+            #if os(iOS)
             ToolbarItem(placement: .topBarLeading) { filterMenu }
+            #else
+            ToolbarItem(placement: .navigation) { filterMenu }
+            #endif
         }
         .task { await store.loadCompletedIfNeeded() }
         .refreshable {

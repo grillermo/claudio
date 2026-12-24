@@ -15,6 +15,9 @@ scripts/check-dictation
 # The committed review UI bundle (web/dist) must match its sources in frontend/.
 scripts/build-reviewui --check
 
+# The SwiftUI module must also compile for macOS (the Mac app links the same package).
+scripts/check-macos-build
+
 go vet ./...
 go test ./...
 
