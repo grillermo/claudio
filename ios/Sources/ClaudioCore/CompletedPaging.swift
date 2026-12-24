@@ -80,8 +80,10 @@ public enum CompletedPaging {
 
     /// Whether the row that just appeared should load the next page: it is the last row, more
     /// exist, nothing is loading, and the last load did not fail (that shows a retry row).
-    public static func shouldLoadMore(appeared id: Int64, feed: CompletedFeed) -> Bool {
-        feed.loaded && feed.hasMore && !feed.isLoading && feed.error == nil && feed.tasks.last?.id == id
+    /// `lastRow` is the last task row the list shows when it differs from the oldest task (the
+    /// list grouped by project); nil means the oldest task's row.
+    public static func shouldLoadMore(appeared id: Int64, lastRow: Int64? = nil, feed: CompletedFeed) -> Bool {
+        feed.loaded && feed.hasMore && !feed.isLoading && feed.error == nil && (lastRow ?? feed.tasks.last?.id) == id
     }
 
     /// Applies a first page (`replacing`) or a later page to the feed.
