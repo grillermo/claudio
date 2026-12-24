@@ -18,6 +18,9 @@ import AppKit
 struct VoiceTaskSheet: View {
     /// The task this one follows up; nil for a plain New Task.
     var origin: NewTaskOrigin?
+    /// `origin` as the sheet opened, for the prompt: the presenter updates `origin` from the live
+    /// store, and a Retry must compose the same request.
+    @State private var composeOrigin: NewTaskOrigin?
     var onCreated: (ClaudioTask) -> Void
     /// Cancel's extra step where `dismiss()` does nothing: the Mac's floating New Task panel
     /// (NewTaskPanel) closes itself here. Nil in sheets.
@@ -29,6 +32,7 @@ struct VoiceTaskSheet: View {
 
     init(origin: NewTaskOrigin?, onCancel: (() -> Void)? = nil, onCreated: @escaping (ClaudioTask) -> Void) {
         self.origin = origin
+        _composeOrigin = State(initialValue: origin)
         self.onCreated = onCreated
         self.onCancel = onCancel
         let preselected = origin?.preselectedApp
@@ -65,6 +69,9 @@ struct VoiceTaskSheet: View {
     @State private var appPickerOpen = false
     @State private var appQuery = ""
     @State private var lastApp: String?
+    @State private var createOnce = CreateOnce()
+    /// The send under way, so Cancel can stop it before the task is created.
+    @State private var sending: Task<Void, Never>?
     /// The app the task goes to; nil lets Send ask the picker.
     @State private var selectedApp: String?
     @State private var autoPick = VoiceAppAutoPick.State()
@@ -106,6 +113,8 @@ struct VoiceTaskSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", action: cancel)
                         .keyboardShortcut(.cancelAction)
+                        // The create request is on its way: closing now would not stop it.
+                        .disabled(isCreating)
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
@@ -133,6 +142,8 @@ struct VoiceTaskSheet: View {
             }
         }
         .onDisappear {
+            // The Mac panel's close button and Esc get here without Cancel.
+            if !isCreating { sending?.cancel() }
             dictation.cancel()
             autoPickWait?.cancel()
         }
@@ -398,7 +409,10 @@ struct VoiceTaskSheet: View {
         selectedApp = app
         if app == nil { scheduleAutoPick() } else { autoPickWait?.cancel() }
         // Already asked "Which app?": the dropdown answers it like the list does.
-        if case .chooseApp = phase, let app { Task { await create(app: app) } }
+        if case .chooseApp = phase, let app {
+            phase = .creating(app: app)
+            sending = Task { await create(app: app) }
+        }
     }
 
     /// Asks the picker about the text once it has stayed the same for the debounce interval.
@@ -642,7 +656,13 @@ struct VoiceTaskSheet: View {
         Task { await startRecording() }
     }
 
+    private var isCreating: Bool {
+        if case .creating = phase { true } else { false }
+    }
+
     private func cancel() {
+        guard !isCreating else { return }
+        sending?.cancel()
         dictation.cancel()
         dismiss()
         onCancel?()
@@ -652,7 +672,7 @@ struct VoiceTaskSheet: View {
         guard phase == .recording else { return }
         focusedSegment = nil
         phase = .transcribing
-        Task {
+        sending = Task {
             do {
                 try await finishDictation()
             } catch {
@@ -676,7 +696,7 @@ struct VoiceTaskSheet: View {
             return
         }
         phase = .transcribing
-        Task {
+        sending = Task {
             do {
                 try await finishDictation()
             } catch {
@@ -698,18 +718,20 @@ struct VoiceTaskSheet: View {
         guard phase != .picking else { return }
         if phase == .paused, !VoiceListening.canSend(.paused, text: text) { return }
         phase = .picking
-        Task { await submit(text) }
+        sending = Task { await submit(text) }
     }
 
-    /// Creates the task again in the app that failed. The phase moves on at once, so a second
+    /// Creates the task again, in the app the menu shows now (the one that failed when it shows
+    /// none). The phase moves on at once, so a second
     /// tap or Cmd+Return can't queue it twice.
     private func retry() {
-        guard case .failed = phase, let app = lastApp else { return }
+        guard case .failed = phase, let app = selectedApp ?? lastApp else { return }
         phase = .creating(app: app)
-        Task { await create(app: app) }
+        sending = Task { await create(app: app) }
     }
 
     private func submit(_ raw: String) async {
+        guard !Task.isCancelled else { return }
         let prompt: String
         switch VoicePrompt.validate(raw) {
         case .success(let p): prompt = p
@@ -726,6 +748,7 @@ struct VoiceTaskSheet: View {
         }
         phase = .picking
         let pick = await store.pickApp(text: prompt)
+        guard !Task.isCancelled else { return }
         if let app = pick.app {
             await create(app: app)
         } else {
@@ -738,8 +761,8 @@ struct VoiceTaskSheet: View {
         lastApp = app
         phase = .creating(app: app)
         do {
-            let prompt = origin?.compose(userText: text) ?? text
-            let task = try await store.createTaskFromSheet(CreateTaskRequest(app: app, prompt: prompt))
+            let prompt = composeOrigin?.compose(userText: text) ?? text
+            let task = try await store.createTaskFromSheet(createOnce.stamp(CreateTaskRequest(app: app, prompt: prompt)))
             if case .followUp(let original) = origin {
                 await store.linkFollowUp(task, to: original)
             }

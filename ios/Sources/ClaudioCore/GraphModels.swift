@@ -378,11 +378,35 @@ public struct CreateTaskRequest: Codable, Hashable, Sendable {
     public var app: String
     public var title: String?
     public var prompt: String
+    /// Names this request, so sending it again after a lost reply is the same task (CreateOnce).
+    public var clientKey: String?
+    /// The task this one fixes: 409 when it has an open fix task or nothing left to fix.
+    public var fixesTaskId: Int64?
 
-    public init(app: String, title: String? = nil, prompt: String) {
+    public init(app: String, title: String? = nil, prompt: String, fixesTaskId: Int64? = nil) {
         self.app = app
         self.title = title
         self.prompt = prompt
+        self.fixesTaskId = fixesTaskId
+    }
+}
+
+/// Gives a sheet's create requests their client key: the same one for as long as the request
+/// stays the same, a new one when its app or text changed.
+public struct CreateOnce: Sendable {
+    private var last: CreateTaskRequest?
+    private var key = ""
+
+    public init() {}
+
+    public mutating func stamp(_ request: CreateTaskRequest) -> CreateTaskRequest {
+        if request != last {
+            last = request
+            key = UUID().uuidString
+        }
+        var stamped = request
+        stamped.clientKey = key
+        return stamped
     }
 }
 

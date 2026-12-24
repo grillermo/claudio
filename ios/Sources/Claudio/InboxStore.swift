@@ -61,13 +61,16 @@ final class InboxStore {
             forgetTasks()
         }
     }
-    /// Task ids mean something else on another server, so no screen may show the old one's tasks
-    /// while the new one's are on their way. Fetches still in flight are dropped, also after
+    /// Task and question ids mean something else on another server, so no screen may show the old
+    /// one's while the new one's are on their way. Fetches still in flight are dropped, also after
     /// switching back.
     private func forgetTasks() {
         tasks = []
+        open = []
+        answered = []
         graphs = [:]
         loadedTasks = [:]
+        deletedQuestions = []
         tasksGen &+= 1
         completedGen &+= 1
         completed = CompletedFeed()
@@ -75,10 +78,13 @@ final class InboxStore {
         searchGen &+= 1
         // The query stays; the reconnect loads its results again.
         completedSearch.results = CompletedFeed()
+        syncBadge()
     }
 
     /// The latest published iOS version, as the server announced it (app.version events).
     private(set) var publishedIOSVersion: String?
+    /// Questions deleted while the app runs, so a screen still showing one can say so.
+    private(set) var deletedQuestions: Set<Int64> = []
     /// Tasks fetched one by one because no list has them (cancelled ones), kept current by events.
     private(set) var loadedTasks: [Int64: ClaudioTask] = [:]
     /// Bumped by View › Reconnect to Server (Mac); whoever runs `run()` restarts it on a change,
@@ -177,6 +183,9 @@ final class InboxStore {
 
     /// Task edits typed and not saved, kept until they are saved or discarded.
     var keptEdits: DraftBox<TaskEdit> { DraftBox("unsavedTaskEdits", server: serverURL) }
+
+    /// Answers chosen or typed and not sent.
+    var keptAnswers: DraftBox<AnswerDraft> { DraftBox("unsentAnswers", server: serverURL) }
 
     /// Loads one task that no list has. False when it does not exist any more; throws when the
     /// server could not tell (unreachable, or too old to give one task).
@@ -472,6 +481,8 @@ final class InboxStore {
             questionsLoaded = true
             open = openList
             answered = answeredList
+            // Listed, so not deleted after all (one 404 is not proof).
+            deletedQuestions.subtract((openList + answeredList).map(\.id))
         }
         var showReviews = false
         if let reviewList {
@@ -525,11 +536,19 @@ final class InboxStore {
     }
 
     func send(_ draft: AnswerDraft, for question: Question) async throws -> AnswerResult {
-        let result = try await client.answer(question.id, draft.answer(for: question))
-        switch result {
-        case .saved(let q), .alreadyAnswered(let q): receive(.question(q))
+        let server = serverURL
+        do {
+            let result = try await client.answer(question.id, draft.answer(for: question))
+            switch result {
+            case .saved(let q), .alreadyAnswered(let q):
+                if server == serverURL { receive(.question(q)) }
+            }
+            return result
+        } catch let error as APIError where error.statusCode == 404 {
+            // Deleted while this app was not listening: the screen keeps the text to copy.
+            if server == serverURL { receive(.questionDeleted(question.id)) }
+            throw error
         }
-        return result
     }
 
     /// Deletes an answered question, drops its card, and refreshes the lists.
@@ -540,7 +559,14 @@ final class InboxStore {
     }
 
     func deleteQuestion(_ q: Question) async throws {
-        try await client.deleteQuestion(q.id)
+        let server = serverURL
+        do {
+            try await client.deleteQuestion(q.id)
+        } catch let error as APIError where error.statusCode == 404 {
+            // Already deleted on another device.
+        }
+        // The id means another question on another server.
+        guard server == serverURL else { return }
         receive(.questionDeleted(q.id))
         scheduleAppSync()
         try? await refresh()
@@ -566,7 +592,9 @@ final class InboxStore {
     private func apply(_ change: CardChange) {
         switch change {
         case .question(let q): show(q)
-        case .questionDeleted(let id): remove(questionID: id)
+        case .questionDeleted(let id):
+            deletedQuestions.insert(id)
+            remove(questionID: id)
         case .review(let r, let deleted): reviews = ReviewGrouping.apply(r, deleted: deleted, to: reviews)
         }
     }
@@ -646,16 +674,11 @@ final class InboxStore {
         scheduleAppSync()
     }
 
-    func createTask(app: String, title: String?, prompt: String) async throws -> ClaudioTask {
-        let t = try await client.createTask(CreateTaskRequest(app: app, title: title, prompt: prompt))
-        await refreshApp(app)
-        return t
-    }
-
     /// Creates a task from a New Task, Follow-up or Fix problem sheet and remembers its app as
     /// the next New Task's default. The sheets share this so they create tasks the same way.
     func createTaskFromSheet(_ request: CreateTaskRequest) async throws -> ClaudioTask {
-        let task = try await createTask(app: request.app, title: request.title, prompt: request.prompt)
+        let task = try await client.createTask(request)
+        await refreshApp(request.app)
         rememberNewTaskApp(request.app)
         return task
     }
@@ -1056,6 +1079,7 @@ final class InboxStore {
     }
 
     private func show(_ q: Question) {
+        deletedQuestions.remove(q.id)
         open.removeAll { $0.id == q.id }
         answered.removeAll { $0.id == q.id }
         if q.isOpen {
