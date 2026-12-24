@@ -21,6 +21,12 @@ scripts/check-macos-build
 go vet ./...
 go test ./...
 
+# The release scripts' pure parts (./deploy, ./deploy-mac), where Ruby is installed.
+if command -v ruby >/dev/null 2>&1; then
+  ruby scripts/deploy/mac_builder_test.rb
+  ruby scripts/deploy/uploader_test.rb
+fi
+
 # The core Swift tests, where swiftly's toolchain is installed (the PC).
 swiftly_env="$HOME/.local/share/swiftly/env.sh"
 if [ -f "$swiftly_env" ]; then

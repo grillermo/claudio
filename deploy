@@ -46,6 +46,7 @@
 
 require_relative "scripts/deploy/ipa_builder"
 require_relative "scripts/deploy/uploader"
+require_relative "scripts/deploy/release"
 require "digest"
 require "fileutils"
 require "shellwords"
@@ -61,24 +62,10 @@ PROJECT_YML     = File.join(REPO_ROOT, PROJECT_YML_REL)
 INFO_PLIST      = File.join(REPO_ROOT, "ios", "App", "Info.plist")
 REMOTE          = B::GIT_REMOTE
 
-# --- .env ----------------------------------------------------------------
-# Minimal dotenv: load KEY=VALUE lines from .env without overriding a
-# variable already exported in the shell.
-def load_dotenv(path)
-  return unless File.exist?(path)
+# The app target this script releases; ios/project.yml also holds ClaudioMac (./deploy-mac).
+TARGET          = "ClaudioiOS"
 
-  File.readlines(path).each do |line|
-    line = line.strip
-    next if line.empty? || line.start_with?("#")
-
-    key, value = line.split("=", 2)
-    next unless key && value
-
-    ENV[key] ||= value.strip.gsub(/\A["']|["']\z/, "")
-  end
-end
-
-load_dotenv(File.join(REPO_ROOT, ".env"))
+Release.load_dotenv(File.join(REPO_ROOT, ".env"))
 
 BUNDLE_ID = B.bundle_id
 
@@ -103,33 +90,8 @@ ASSUME_YES = !ARGV.delete("--yes").nil?
 # CLAUDIO_DEVLOG_URL overrides). See docs/devlog.md.
 DEVLOG = !ARGV.delete("--devlog").nil?
 
-# Repeatable "--flag value" / "--flag=value" options, pulled out of ARGV so the
-# version argument stays positional wherever it sits.
-def take_option(argv, *names)
-  values = []
-  i = 0
-  while i < argv.length
-    arg = argv[i]
-    if names.include?(arg)
-      value = argv[i + 1]
-      B.die("#{arg} needs a value") if value.nil? || value.start_with?("--")
-      values << value
-      argv.slice!(i, 2)
-    elsif (eq = arg.match(/\A(--[a-z-]+)=(.*)\z/m)) && names.include?(eq[1])
-      values << eq[2]
-      argv.slice!(i, 1)
-    else
-      i += 1
-    end
-  end
-  values
-end
-
-SUMMARY = take_option(ARGV, "--summary", "-s").last
-NOTES   = take_option(ARGV, "--note", "--notes", "-n")
-          .flat_map { |n| n.split("\n") }
-          .map { |n| n.strip.sub(/\A[-*•]\s*/, "") }
-          .reject(&:empty?)
+SUMMARY = Release.take_option(ARGV, "--summary", "-s").last
+NOTES   = Release.clean_notes(Release.take_option(ARGV, "--note", "--notes", "-n"))
 
 # --- preflight ---------------------------------------------------------------
 
@@ -149,21 +111,9 @@ B.die("working tree is dirty -- commit or stash before releasing:\n#{dirty}") un
 
 # --- version bump ------------------------------------------------------------
 
-def bump(current, arg)
-  return arg if arg =~ /\A\d+\.\d+(\.\d+)?\z/
-
-  major, minor, patch = current.split(".").map(&:to_i)
-  patch ||= 0
-  case arg
-  when "major" then "#{major + 1}.0.0"
-  when "minor" then "#{major}.#{minor + 1}.0"
-  when "patch", nil then "#{major}.#{minor}.#{patch + 1}"
-  else B.die("bad argument '#{arg}' (use patch|minor|major or an X.Y[.Z] version)")
-  end
-end
-
-current = B.marketing_version
-version = bump(current, ARGV[0])
+current, current_build = Release.target_versions(File.read(PROJECT_YML), TARGET)
+version = Release.next_version(current, ARGV[0]) ||
+          B.die("bad argument '#{ARGV[0]}' (use patch|minor|major or an X.Y[.Z] version)")
 tag     = "#{SLUG}-ota-v#{version}"
 asset   = "#{APP_NAME}-#{version}.ipa"
 
@@ -177,27 +127,12 @@ B.die("tag #{tag} already exists -- bump to a new version") if existing_tag == t
 
 # --- release notes -----------------------------------------------------------
 
-NOTE_NOISE = /\A(Release .*OTA |Merge |Commit pending changes|Bump |wip\b)/i
+NOTE_NOISE = /\A(Release .*(OTA|for Mac) |Merge |Commit pending changes|Bump |wip\b)/i
 
-def notes_from_git
-  last = `git -C #{REPO_ROOT.shellescape} describe --tags --abbrev=0 --match '#{SLUG}-ota-v*' 2>/dev/null`.strip
-  range = last.empty? ? "HEAD -n 20" : "#{last}..HEAD"
-  subjects = `git -C #{REPO_ROOT.shellescape} log --no-merges --pretty=%s #{range}`.lines.map(&:strip)
-  subjects.reject { |s| s.empty? || s =~ NOTE_NOISE }.uniq.first(8)
-end
+bullets = NOTES.empty? ? Release.notes_from_git(REPO_ROOT, tag_glob: "#{SLUG}-ota-v*", noise: NOTE_NOISE) : NOTES
+DESCRIPTION = Release.release_notes_text(version, summary: SUMMARY, bullets: bullets)
 
-def release_notes(version)
-  bullets  = NOTES.empty? ? notes_from_git : NOTES
-  headline = SUMMARY || (bullets.empty? ? "Release #{version}." : "What's new in #{version}:")
-  lines = [headline]
-  lines << "" unless bullets.empty?
-  lines.concat(bullets.map { |b| "• #{b}" })
-  lines.join("\n")
-end
-
-DESCRIPTION = release_notes(version)
-
-build = B.current_project_version.to_i + 1
+build = current_build.to_i + 1
 
 puts B.bold("\n==> Releasing #{APP_NAME} (OTA) #{current} -> #{version} (build #{build})")
 puts B.bold("\n    What's New:")
@@ -233,10 +168,8 @@ at_exit do
   end
 end
 
-yml = File.read(PROJECT_YML)
-yml = yml.gsub(/^(\s*MARKETING_VERSION:\s*)"?[\d.]+"?/, "\\1\"#{version}\"")
-yml = yml.gsub(/^(\s*CURRENT_PROJECT_VERSION:\s*)"?\d+"?/, "\\1\"#{build}\"")
-File.write(PROJECT_YML, yml)
+# Only the iOS target: a whole-file substitution would bump ClaudioMac too.
+File.write(PROJECT_YML, Release.set_target_versions(File.read(PROJECT_YML), TARGET, version: version, build: build.to_s))
 
 # --- build -------------------------------------------------------------------
 
@@ -358,25 +291,7 @@ committed = true
 # message and fails without a terminal.
 B.run("git tag -a #{tag.shellescape} -m #{"#{APP_NAME} OTA #{version}".shellescape}", chdir: REPO_ROOT)
 
-# git-sync may push the commit before we do, which makes our push fail with
-# nothing left to push. That still counts: what matters is that the remote has
-# our HEAD.
-def push_branch(branch, chdir:)
-  cmd = "git push #{REMOTE} #{branch.shellescape} --tags"
-  puts "    $ #{cmd}"
-  return if system(cmd, chdir: chdir)
-
-  local  = `git -C #{chdir.shellescape} rev-parse HEAD`.strip
-  remote = `git -C #{chdir.shellescape} ls-remote #{REMOTE} refs/heads/#{branch}`.split.first.to_s
-  unless !local.empty? && local == remote
-    B.die("command failed: #{cmd} (remote is at #{remote.empty? ? "nothing" : remote[0, 7]}, " \
-          "we are at #{local[0, 7]})")
-  end
-
-  puts B.green("    remote already at #{local[0, 7]} — pushed already; continuing")
-end
-
-push_branch(BRANCH, chdir: REPO_ROOT)
+Release.push_branch(BRANCH, remote: REMOTE, chdir: REPO_ROOT)
 
 puts B.green("\n✓ Published #{APP_NAME} OTA #{version}")
 puts B.bold("\n    Install from Safari on the device:")

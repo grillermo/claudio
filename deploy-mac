@@ -1,0 +1,178 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# deploy-mac
+#
+# One-shot release of Claudio for Mac (the ClaudioMac target), run on immunemac (macmini as a
+# fallback):
+#
+#   1. bump the ClaudioMac MARKETING_VERSION (+ build number) in ios/project.yml
+#   2. regenerate ios/Claudio.xcodeproj (xcodegen), archive ClaudioMac signed with the team's
+#      Apple Development certificate, and zip the app (scripts/deploy/mac_builder.rb)
+#   3. publish Claudio-mac-X.Y.Z.zip, then claudio-mac-manifest.json (the JSON the app's
+#      update banner reads), to CLAUDIO_UPLOAD_BASE
+#   4. commit the bump, tag claudio-mac-vX.Y.Z, and push
+#   5. install the new build into /Applications on this Mac and open it
+#
+# Other Macs install with scripts/install-mac; after that the app updates itself from the
+# banner.
+#
+# Usage:
+#   ./deploy-mac                  # bump patch (0.1.0 -> 0.1.1)
+#   ./deploy-mac patch|minor|major
+#   ./deploy-mac 0.2.0            # set an explicit version
+#   ./deploy-mac --yes            # skip the confirmation prompt
+#   ./deploy-mac --no-install     # publish without replacing /Applications/Claudio.app here
+#
+# Release notes (in the manifest; the update banner shows them):
+#
+#   ./deploy-mac minor --summary "Command palette" --note "⌘K searches tasks"
+#
+# --summary is a one-line headline, --note is repeatable and becomes a bullet.
+# With neither, the notes come from commit subjects since the last claudio-mac-v* tag.
+#
+# Setup: the same two gitignored files ./deploy uses.
+#   .env                        CLAUDIO_UPLOAD_BASE=https://files.chiq.me
+#                               optional: CLAUDIO_TEAM_ID and the publish overrides listed in
+#                               scripts/deploy/uploader.rb
+#   ios/Config/Local.xcconfig   DEVELOPMENT_TEAM and CLAUDIO_BUNDLE_ID (the Mac app's bundle
+#                               ID is CLAUDIO_BUNDLE_ID + ".mac")
+#
+# CLAUDIO_UNSIGNED=1 builds an unsigned app instead, for when signing is broken and you still
+# need a binary. It is not published, since no other Mac would open it.
+
+require_relative "scripts/deploy/ipa_builder"
+require_relative "scripts/deploy/uploader"
+require_relative "scripts/deploy/release"
+require_relative "scripts/deploy/mac_builder"
+require "fileutils"
+require "shellwords"
+require "tmpdir"
+
+B = IpaBuilder
+M = MacBuilder
+
+APP_NAME        = B::APP_NAME
+REPO_ROOT       = B::REPO_ROOT
+PROJECT_YML_REL = B::PROJECT_YML
+PROJECT_YML     = File.join(REPO_ROOT, PROJECT_YML_REL)
+REMOTE          = B::GIT_REMOTE
+
+Release.load_dotenv(File.join(REPO_ROOT, ".env"))
+
+# --- flags -----------------------------------------------------------------
+
+ASSUME_YES = !ARGV.delete("--yes").nil?
+NO_INSTALL = !ARGV.delete("--no-install").nil?
+SUMMARY    = Release.take_option(ARGV, "--summary", "-s").last
+NOTES      = Release.clean_notes(Release.take_option(ARGV, "--note", "--notes", "-n"))
+
+# --- preflight ---------------------------------------------------------------
+
+B.die("deploy-mac builds with Xcode; run it on a Mac (immunemac)") unless RUBY_PLATFORM.include?("darwin")
+B.die("CLAUDIO_UNSIGNED=1 builds are not published; build one with xcodebuild directly") if B.unsigned?
+
+MANIFEST_URL = "#{Uploader.base_url}/files/#{M::MANIFEST_NAME}"
+
+puts "Publishing to #{Uploader.check!}" # dies now if no publish route works
+B.ensure_codesign_can_sign! # unlocks the keychain now, not after a long compile
+
+BRANCH = `git -C #{REPO_ROOT.shellescape} rev-parse --abbrev-ref HEAD`.strip
+B.die("on branch '#{BRANCH}', not 'main'; releases are cut from main") unless BRANCH == "main"
+
+dirty = `git -C #{REPO_ROOT.shellescape} status --porcelain`
+B.die("working tree is dirty -- commit or stash before releasing:\n#{dirty}") unless dirty.strip.empty?
+
+# --- version -------------------------------------------------------------------
+
+current, current_build = Release.target_versions(File.read(PROJECT_YML), M::TARGET)
+version = Release.next_version(current, ARGV[0]) ||
+          B.die("bad argument '#{ARGV[0]}' (use patch|minor|major or an X.Y[.Z] version)")
+build   = (current_build.to_i + 1).to_s
+tag     = "#{M::TAG_PREFIX}#{version}"
+zip_name = M.zip_name(version)
+zip_url  = "#{Uploader.base_url}/files/#{zip_name}"
+
+existing_tag = `git -C #{REPO_ROOT.shellescape} tag -l #{tag.shellescape}`.strip
+B.die("tag #{tag} already exists -- bump to a new version") if existing_tag == tag
+
+# --- release notes -----------------------------------------------------------
+
+NOTE_NOISE = /\A(Release .*(OTA|for Mac) |Merge |Commit pending changes|Bump |wip\b)/i
+
+bullets = if NOTES.empty?
+            Release.notes_from_git(REPO_ROOT, tag_glob: "#{M::TAG_PREFIX}*", noise: NOTE_NOISE)
+          else
+            NOTES
+          end
+DESCRIPTION = Release.release_notes_text(version, summary: SUMMARY, bullets: bullets)
+
+puts B.bold("\n==> Releasing #{APP_NAME} for Mac #{current} -> #{version} (build #{build})")
+puts B.bold("\n    What's New:")
+puts DESCRIPTION.lines.map { |l| "      #{l}" }.join
+puts "\n    Manifest: #{MANIFEST_URL}"
+puts "    Installs into /Applications here: #{NO_INSTALL ? 'no' : 'yes'}"
+
+unless ASSUME_YES
+  print "\n    Continue? [y/N] "
+  B.die("aborted") unless $stdin.gets.to_s.strip.downcase.start_with?("y")
+end
+
+# --- write the bump ----------------------------------------------------------
+#
+# Nothing above touches the working tree. From here on a run that dies before the commit puts
+# ios/project.yml back, so a leftover bump can't fail the next run's dirty-tree preflight
+# (same reasoning as ./deploy). at_exit covers every way out, Ctrl-C included.
+
+original_yml = File.read(PROJECT_YML)
+committed = false
+work = Dir.mktmpdir("#{APP_NAME}-mac-")
+
+at_exit do
+  File.write(PROJECT_YML, original_yml) unless committed
+  FileUtils.remove_entry(work) if File.directory?(work)
+end
+
+File.write(PROJECT_YML, M.bump_versions(original_yml, version))
+
+# --- build -------------------------------------------------------------------
+
+app, zip = M.build(manifest_url: MANIFEST_URL, out_dir: work, zip_name: zip_name)
+
+manifest = File.join(work, M::MANIFEST_NAME)
+File.write(manifest, M.manifest_json(version: version, build: build, url: zip_url,
+                                     zip_bytes: File.binread(zip), notes: bullets))
+puts B.green("    #{zip_name} — #{(File.size(zip) / 1_048_576.0).round(1)} MB")
+
+# --- publish -----------------------------------------------------------------
+#
+# The zip first: a manifest published ahead of its zip would point the banner at a 404.
+
+B.step "Publishing the zip"
+puts "    #{Uploader.upload(zip, name: zip_name)}"
+
+B.step "Publishing the manifest"
+puts "    #{Uploader.upload(manifest, name: M::MANIFEST_NAME)}"
+
+# --- commit ------------------------------------------------------------------
+
+B.step "Committing + pushing"
+B.run("git add #{PROJECT_YML_REL.shellescape}", chdir: REPO_ROOT)
+B.run("git commit -m #{"Release #{APP_NAME} for Mac #{tag}".shellescape}", chdir: REPO_ROOT)
+committed = true
+
+# Annotated, because with tag.gpgsign set a lightweight `git tag` asks for a message and fails
+# without a terminal.
+B.run("git tag -a #{tag.shellescape} -m #{"#{APP_NAME} for Mac #{version}".shellescape}", chdir: REPO_ROOT)
+Release.push_branch(BRANCH, remote: REMOTE, chdir: REPO_ROOT)
+
+# --- install here ------------------------------------------------------------
+#
+# After the commit, so a failed install can't leave a published release without its tag.
+
+M.install_locally(app) unless NO_INSTALL
+
+puts B.green("\n✓ Published #{APP_NAME} for Mac #{version}")
+puts "    Manifest: #{MANIFEST_URL}"
+puts "    Zip:      #{zip_url}"
+puts "\n    Other Macs: scripts/install-mac (once); the app's update banner does the rest."

@@ -153,7 +153,29 @@ Execute wave by wave (tasks in the same wave can run in parallel in isolated wor
 ### Independent / Optional Inbox Milestones (from `2026-12-20-dark-factory-inbox-design.md`)
 
 - [ ] **Phase M3 — Inbox Helpers & Thread Replies:** `messages` & `helper_runs` tables, read-only `claude -p` helper runner in `claudio-proxy`, thread UI in `QuestionDetailView`.
-- [ ] **Phase M4 — Native macOS App:** Add macOS target to `ios/project.yml` and build/sign with Xcode on `immunemac` (automatically includes both Inbox and M7's `GraphView`).
+- [ ] **Phase M4 — Native macOS App:** `ClaudioMac` target in `ios/project.yml`, built and signed with Xcode on `immunemac` (includes the Inbox and M7's `GraphView`). Plan: [`superpowers/plans/2026-12-23-macos-app.md`](superpowers/plans/2026-12-23-macos-app.md). Code is complete; the phase closes after the first `./deploy-mac` release and a pass of the smoke list in `ios/README.md`.
+  - [x] T1 macOS compile check on the PC (`scripts/check-macos-build`)
+  - [x] T2 pasteboard and VVTerm adapters
+  - [x] T3 review web view
+  - [x] T4 microphone
+  - [x] T5 `ClaudioMac` Xcode target
+  - [x] T6 sidebar model
+  - [x] T7 window routing
+  - [x] T8 list selection
+  - [x] T9 `NavigationSplitView` window
+  - [x] T10 menus, shortcuts, context menus
+  - [x] T11 graph on the Mac
+  - [x] T12 Settings window
+  - [x] T13 Dock badge and local notifications
+  - [x] T14 updates (manifest, banner, installer)
+  - [x] T15 fuzzy matching
+  - [x] T16 palette model
+  - [x] T17 ⌘K palette view
+  - [x] T18 global hotkey
+  - [x] T19 menu bar item and floating New Task
+  - [x] T20 `./deploy-mac` and `scripts/install-mac`
+  - [x] T21 docs and smoke list
+  - [ ] First release (`./deploy-mac 0.1.0`), `scripts/install-mac` on another Mac, and the smoke list
 
 ---
 
