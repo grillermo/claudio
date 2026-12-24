@@ -9,6 +9,8 @@ final class MacWindowModel {
     var state = MacWindowState()
     var showingNewTask = false
     var showingSettings = false
+    /// The ⌘K command palette (CommandPaletteView) over the window.
+    var showingPalette = false
 
     /// Opens the target's app graph; GraphView centers and highlights the node.
     func showInGraph(_ target: GraphFocusTarget, store: InboxStore) {
