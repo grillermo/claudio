@@ -107,6 +107,20 @@ public enum ModelSettingsEdit {
         return .success(u)
     }
 
+    /// The form after the settings changed elsewhere to `saved`: fields the user changed keep
+    /// their value, the others follow the server.
+    public static func following(_ edited: ModelSettings, from original: ModelSettings, to saved: ModelSettings) -> ModelSettings {
+        let fields: [WritableKeyPath<ModelSettings, String>] = [
+            \.planModel, \.planEffort, \.executeModel, \.executeEffort, \.agyPlanModel,
+            \.agyPlanEffort, \.agyExecuteModel, \.agyExecuteEffort, \.agyTaskModel,
+        ]
+        var result = saved
+        for field in fields where edited[keyPath: field] != original[keyPath: field] {
+            result[keyPath: field] = edited[keyPath: field]
+        }
+        return result
+    }
+
     /// True for the status a server without the settings endpoint answers (an older build):
     /// Go's mux gives 404 for an unknown path and 405 for a known path with another method.
     public static func isMissingEndpoint(statusCode: Int) -> Bool {

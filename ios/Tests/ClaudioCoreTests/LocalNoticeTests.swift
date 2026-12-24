@@ -49,3 +49,16 @@ private func q(_ id: Int64, status: String = "open") -> Question {
     let r = try JSON.decoder.decode(Review.self, from: Data(ReviewModelTests.listJSON.utf8))
     #expect(LocalNotice.notice(for: ServerEvent(type: "review.updated", review: r), appIsActive: false) == nil)
 }
+
+/// S11: two questions arrived while the Mac slept; one was already on screen before.
+@Test func whatArrivedWhileDisconnectedNotifiesOnce() throws {
+    var r = try JSON.decoder.decode(Review.self, from: Data(ReviewModelTests.listJSON.utf8))
+    r.id = 12
+    r.status = .open
+    let known: Set<PushRoute> = [.question(4)]
+    let notices = LocalNotice.missed(questions: [q(4), q(5)], reviews: [r], known: known, appIsActive: false)
+    #expect(notices.map(\.route) == [.question(5), .review(12)])
+    #expect(LocalNotice.missed(questions: [q(5)], reviews: [], known: [], appIsActive: true) == [])
+    r.status = .decided
+    #expect(LocalNotice.missed(questions: [], reviews: [r], known: [], appIsActive: false) == [])
+}

@@ -28,13 +28,8 @@ final class InboxStore {
     /// Project titles by id, from loaded graphs and GET /api/apps/{app}/projects. Task rows
     /// use them to name a project's deploy task.
     var projectTitles: [Int64: String] = [:]
-    var activeApp: String? {
-        didSet {
-            if oldValue != activeApp {
-                DevLog.event("store.activeApp", ["from": oldValue ?? "nil", "to": activeApp ?? "nil"])
-            }
-        }
-    }
+    /// The apps whose graph is on screen somewhere; events refetch these (watchesGraph).
+    @ObservationIgnored var watchedApps = WatchCounter<String>()
     /// A task node to bring into view (one just created); GraphView for its app takes it.
     var graphFocus: GraphFocusTarget? {
         didSet {
@@ -44,13 +39,27 @@ final class InboxStore {
     /// The orchestrator queue, loaded by OrchestratorQueueView; nil until its first load.
     var orchestrateQueue: OrchestrateQueue?
     var queueError: String?
-    /// True while OrchestratorQueueView is on screen. Events refetch the queue only then.
-    var queueVisible = false
+    /// How many screens show the orchestrator queue. Events refetch it only while one does.
+    @ObservationIgnored var queueWatchers = 0
     var connected = false
+    /// The settings as last heard from the server: events, fetches and saves all write them.
+    private(set) var savedModelSettings = SavedSetting<ModelSettings>()
+    private(set) var savedAvailableModels = SavedSetting<AvailableModels>()
+    private(set) var savedAgentSettings = SavedSetting<AgentSettings>()
     var lastError: String?
     /// A short, non-blocking message shown in a banner over the tabs until dismissed or it times out.
     var notice: String?
-    var serverURL: URL
+    var serverURL: URL {
+        didSet {
+            guard serverURL != oldValue else { return }
+            // Another server's backlog is not news.
+            questionsLoaded = false
+            reviewsLoaded = false
+            savedModelSettings = SavedSetting()
+            savedAvailableModels = SavedSetting()
+            savedAgentSettings = SavedSetting()
+        }
+    }
     /// The latest published iOS version, as the server announced it (app.version events).
     private(set) var publishedIOSVersion: String?
     /// Bumped by View › Reconnect to Server (Mac); whoever runs `run()` restarts it on a change,
@@ -61,6 +70,14 @@ final class InboxStore {
 
     @ObservationIgnored private var appSyncTask: Task<Void, Never>?
     @ObservationIgnored private var appsGen: UInt64 = 0
+    /// Drops the questions of a refresh that ends after a newer one was applied.
+    @ObservationIgnored private var cardsOrder = FetchOrder()
+    @ObservationIgnored private var changesDuringFetch = ChangesDuringFetch<CardChange>()
+    /// Reviews have their own order: their fetch can fail on its own, and syncApps then retries it.
+    @ObservationIgnored private var reviewsOrder = FetchOrder()
+    /// False until the first list of each kind arrives: what is in those is not news.
+    @ObservationIgnored private var questionsLoaded = false
+    @ObservationIgnored private var reviewsLoaded = false
     @ObservationIgnored private var tasksGen: UInt64 = 0
     /// Bumped by a first-page reload, so a page that was in flight is dropped.
     @ObservationIgnored private var completedGen: UInt64 = 0
@@ -74,9 +91,11 @@ final class InboxStore {
     @ObservationIgnored private var viewedOrder: [Int64] = []
     /// The pending UserDefaults write of viewedOrder; rows scrolled past in a burst share one.
     @ObservationIgnored private var viewedFlush: Task<Void, Never>?
-    @ObservationIgnored private var graphGen: [String: UInt64] = [:]
+    @ObservationIgnored private var graphOrder: [String: FetchOrder] = [:]
     @ObservationIgnored private var queueSyncTask: Task<Void, Never>?
-    @ObservationIgnored private var queueGen: UInt64 = 0
+    /// Which queue result to show, and which fetch started last (only its error is shown).
+    @ObservationIgnored private var queueOrder = FetchOrder()
+    @ObservationIgnored private var latestQueueFetch = 0
     /// Apps whose projects are being fetched, and project ids already asked for and still
     /// missing, so a gone project does not refetch forever.
     @ObservationIgnored private var projectAppsLoading: Set<String> = []
@@ -317,29 +336,73 @@ final class InboxStore {
         }
     }
 
-    /// Runs until the task is cancelled: fetch everything, follow events, reconnect after 2 s.
+    /// Runs until the task is cancelled: open the socket, fetch everything once the server is
+    /// sending events, follow them, and reconnect when the socket fails.
     func run() async {
+        var catchUp: Task<Void, Never>?
         defer {
+            catchUp?.cancel()
             appSyncTask?.cancel()
             queueSyncTask?.cancel()
         }
+        var failures = 0
         while !Task.isCancelled {
             do {
-                try await refresh()
-                connected = true
-                for try await event in client.events() {
-                    apply(event)
+                for try await update in client.events() {
+                    switch update {
+                    case .connected:
+                        failures = 0
+                        // Beside the loop, so events that arrive during the fetch are applied.
+                        catchUp = Task { [weak self] in await self?.catchUpWithServer() }
+                    case .event(let event):
+                        apply(event)
+                    }
                 }
             } catch {
                 lastError = error.localizedDescription
             }
+            catchUp?.cancel()
             connected = false
-            try? await Task.sleep(for: .seconds(2))
+            failures += 1
+            try? await Task.sleep(for: RetryDelay.after(failures: failures))
+        }
+    }
+
+    /// Fetches after a (re)connection until the questions and app counts arrive; only then is the
+    /// app "Connected". Tasks, reviews and graphs that failed are retried in the background.
+    private func catchUpWithServer() async {
+        var failures = 0
+        while !Task.isCancelled {
+            do {
+                try await refresh()
+                guard !Task.isCancelled else { return }
+                connected = true
+                // Its rows may have been deleted or renamed meanwhile.
+                if completedSearch.isActive { await reloadCompletedSearch() }
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                lastError = error.localizedDescription
+                failures += 1
+                try? await Task.sleep(for: RetryDelay.after(failures: failures))
+            }
         }
     }
 
     func refresh() async throws {
+        let server = serverURL
         appSyncTask?.cancel()
+        let cardsFetch = cardsOrder.begin()
+        let fetch = changesDuringFetch.begin()
+        var ended = false
+        // A refresh that threw or was cancelled brings nothing, so it gives back the background
+        // sync it cancelled above. The next refresh cancels that again.
+        defer {
+            if !ended {
+                _ = changesDuringFetch.end(fetch)
+                scheduleAppSync()
+            }
+        }
         let listGen = nextAppsGen()
         async let o = client.questions(status: "open")
         async let a = client.questions(status: "answered")
@@ -348,35 +411,59 @@ final class InboxStore {
         // Optional: a failed tasks fetch only costs the task titles, never the questions.
         async let fetchedTasks: [ClaudioTask]? = try? client.tasks()
         // Optional too: an old server or a failed fetch never costs the questions.
+        let reviewsFetch = reviewsOrder.begin()
         async let fetchedReviews: [Review]? = try? client.reviews()
         let (openList, answeredList, appList) = try await (o, a, fetchedApps)
-        open = openList
-        answered = answeredList
+        let (taskList, reviewList) = await (fetchedTasks, fetchedReviews)
+        try Task.checkCancellation()
+        // The old server's lists: its cards are not this one's, and its backlog is not news.
+        guard server == serverURL else { throw CancellationError() }
         setApps(appList, generation: listGen)
-        if let taskList = await fetchedTasks {
+        if let taskList {
             setTasks(taskList, generation: tGen)
+        } else {
+            scheduleAppSync()
         }
-        if let reviewList = await fetchedReviews {
-            reviews = reviewList
+        ended = true
+        let missed = changesDuringFetch.end(fetch)
+        let known = knownCards // before the lists are replaced
+        var newQuestions = false, newReviews = false // whether what they add is news
+        let showCards = cardsOrder.accept(cardsFetch) // else newer lists are on screen
+        if showCards {
+            newQuestions = questionsLoaded
+            questionsLoaded = true
+            open = openList
+            answered = answeredList
         }
-        if let app = activeApp {
-            let gGen = nextGraphGen(for: app)
-            if let g = try? await client.appGraph(app: app) {
-                setGraph(g, for: app, generation: gGen)
+        var showReviews = false
+        if let reviewList {
+            showReviews = reviewsOrder.accept(reviewsFetch)
+            if showReviews {
+                newReviews = reviewsLoaded
+                reviewsLoaded = true
+                reviews = reviewList
             }
+        } else {
+            reviewsOrder.fail(reviewsFetch)
+            scheduleAppSync()
         }
-        if queueVisible {
+        // Only on the lists just replaced: a list from a newer fetch must not go back in time.
+        for change in missed where change.isReview ? showReviews : showCards { apply(change) }
+        // After the replay: a card deleted or answered during the fetch is not announced.
+        notifyMissed(questions: newQuestions ? open : [], reviews: newReviews ? reviews : [], known: known)
+        syncBadge()
+        if await !fetchGraphs(watchedApps.keys) { scheduleAppSync() }
+        // Cancelled by a disconnect: leave its error on screen. The lists above are complete, and
+        // a graph that was not fetched is left to the app sync.
+        try Task.checkCancellation()
+        guard server == serverURL else { throw CancellationError() }
+        if queueWatchers > 0 {
             scheduleQueueSync()
         }
         if !completed.loaded, !completed.isLoading {
             Task { await loadCompletedIfNeeded() }
         }
         lastError = nil
-        #if canImport(UIKit)
-        PushManager.shared.syncBadge(badgeCount)
-        #elseif os(macOS)
-        MacNotifier.shared.syncBadge(badgeCount)
-        #endif
     }
 
     func syncDeviceToken(_ token: String, environment: String) async {
@@ -402,7 +489,7 @@ final class InboxStore {
     func send(_ draft: AnswerDraft, for question: Question) async throws -> AnswerResult {
         let result = try await client.answer(question.id, draft.answer(for: question))
         switch result {
-        case .saved(let q), .alreadyAnswered(let q): apply(q)
+        case .saved(let q), .alreadyAnswered(let q): receive(.question(q))
         }
         return result
     }
@@ -411,14 +498,39 @@ final class InboxStore {
     func deleteReview(_ r: Review) async throws {
         guard ReviewGrouping.canDelete(r) else { return }
         try await client.deleteReview(r.id)
-        reviews = ReviewGrouping.apply(r, deleted: true, to: reviews)
+        receive(.review(r, deleted: true))
     }
 
     func deleteQuestion(_ q: Question) async throws {
         try await client.deleteQuestion(q.id)
-        remove(questionID: q.id)
+        receive(.questionDeleted(q.id))
         scheduleAppSync()
         try? await refresh()
+    }
+
+    /// A question or review that changed, by an event or by this app's own request.
+    private enum CardChange {
+        case question(Question)
+        case questionDeleted(Int64)
+        case review(Review, deleted: Bool)
+
+        var isReview: Bool {
+            if case .review = self { true } else { false }
+        }
+    }
+
+    /// Records the change for a list fetch in flight, then shows it.
+    private func receive(_ change: CardChange) {
+        changesDuringFetch.record(change)
+        apply(change)
+    }
+
+    private func apply(_ change: CardChange) {
+        switch change {
+        case .question(let q): show(q)
+        case .questionDeleted(let id): remove(questionID: id)
+        case .review(let r, let deleted): reviews = ReviewGrouping.apply(r, deleted: deleted, to: reviews)
+        }
     }
 
     func apply(_ event: ServerEvent) {
@@ -429,18 +541,17 @@ final class InboxStore {
         if let version = event.iosVersion, version != publishedIOSVersion {
             publishedIOSVersion = version
         }
+        if let s = event.settings { savedModelSettings.received(s) }
+        if let m = event.availableModels { savedAvailableModels.received(m) }
+        if let a = event.agentSettings { savedAgentSettings.received(a) }
         if let r = event.review {
-            reviews = ReviewGrouping.apply(r, deleted: ReviewGrouping.isDeletion(event), to: reviews)
-            #if canImport(UIKit)
-            PushManager.shared.syncBadge(badgeCount)
-            #elseif os(macOS)
-            MacNotifier.shared.syncBadge(badgeCount)
-            #endif
+            receive(.review(r, deleted: ReviewGrouping.isDeletion(event)))
+            syncBadge()
         }
         if QuestionDeletion.isDeletion(event), let q = event.question {
-            remove(questionID: q.id)
+            receive(.questionDeleted(q.id))
         } else if let q = event.question {
-            apply(q)
+            receive(.question(q))
         }
         if let t = event.task {
             completed = CompletedPaging.apply(event: t, deleted: event.type == "task.deleted", to: completed)
@@ -451,43 +562,51 @@ final class InboxStore {
             scheduleAppSync()
         }
         // orchestrate.* events change the queue; a new task can join a queued job.
-        if queueVisible, event.orchestrateJob != nil || event.task != nil {
+        if queueWatchers > 0, event.orchestrateJob != nil || event.task != nil {
             scheduleQueueSync()
         }
     }
 
     func loadGraph(app: String) async throws {
-        activeApp = app
-        let gGen = nextGraphGen(for: app)
-        DevLog.event("loadGraph.start", ["app": app, "gen": String(gGen), "graph": DevLog.graphState(self, app: app)])
+        let fetch = beginGraphFetch(app)
+        DevLog.event("loadGraph.start", ["app": app, "gen": String(fetch), "graph": DevLog.graphState(self, app: app)])
         let graph: AppGraph
         do {
             graph = try await client.appGraph(app: app)
         } catch {
             DevLog.event("loadGraph.error", [
-                "app": app, "gen": String(gGen), "error": String(describing: error),
+                "app": app, "gen": String(fetch), "error": String(describing: error),
                 "cancelled": String(Task.isCancelled),
             ])
+            retryUnlessCancelled(error)
             throw error
         }
+        let current = setGraph(graph, for: app, fetch: fetch)
         DevLog.event("loadGraph.result", [
-            "app": app, "gen": String(gGen), "nodes": String(graph.nodes.count),
-            "current": String(gGen == graphGen[app]), "cancelled": String(Task.isCancelled),
+            "app": app, "gen": String(fetch), "nodes": String(graph.nodes.count),
+            "current": String(current), "cancelled": String(Task.isCancelled),
         ])
-        setGraph(graph, for: app, generation: gGen)
     }
 
     /// Loads an app's graph for a screen outside the graph (task details in the Inbox or
-    /// Completed tab), without making it the active app the event sync keeps refreshing.
+    /// Completed tab).
     func loadGraphInBackground(app: String) async {
-        let gGen = nextGraphGen(for: app)
-        guard let graph = try? await client.appGraph(app: app) else { return }
-        setGraph(graph, for: app, generation: gGen)
+        let fetch = beginGraphFetch(app)
+        do {
+            setGraph(try await client.appGraph(app: app), for: app, fetch: fetch)
+        } catch {
+            retryUnlessCancelled(error)
+        }
+    }
+
+    private func retryUnlessCancelled(_ error: Error) {
+        guard !Task.isCancelled, !(error is CancellationError), (error as? URLError)?.code != .cancelled else { return }
+        scheduleAppSync()
     }
 
     func createTask(app: String, title: String?, prompt: String) async throws -> ClaudioTask {
         let t = try await client.createTask(CreateTaskRequest(app: app, title: title, prompt: prompt))
-        try? await refreshApp(app)
+        await refreshApp(app)
         return t
     }
 
@@ -538,7 +657,7 @@ final class InboxStore {
 
     func updateTask(_ id: Int64, app: String, title: String? = nil, prompt: String? = nil) async throws {
         _ = try await client.updateTask(id, UpdateTaskRequest(title: title, prompt: prompt))
-        try? await refreshApp(app)
+        await refreshApp(app)
     }
 
     /// Fires a trigger and swaps in the server's task. A refused trigger (409) still swaps in
@@ -548,12 +667,12 @@ final class InboxStore {
         do {
             let task = try await client.fire(id, trigger: trigger)
             replaceLocal(task)
-            try? await refreshApp(app)
+            await refreshApp(app)
             return task
         } catch let error as APIError {
             if let task = error.task {
                 replaceLocal(task)
-                try? await refreshApp(app)
+                await refreshApp(app)
             }
             throw error
         }
@@ -568,12 +687,12 @@ final class InboxStore {
 
     func deleteTask(_ id: Int64, app: String) async throws {
         try await client.deleteTask(id)
-        try? await refreshApp(app)
+        await refreshApp(app)
     }
 
     func addDependency(taskId: Int64, app: String, depKind: String, depId: Int64, reason: String? = nil) async throws {
         _ = try await client.addDependency(taskId: taskId, AddDependencyRequest(depKind: depKind, depId: depId, source: "user", reason: reason))
-        try? await refreshApp(app)
+        await refreshApp(app)
     }
 
     /// Adds the edge from `original` to the follow-up `created`, whatever the original's status,
@@ -591,54 +710,84 @@ final class InboxStore {
 
     func deleteDependency(_ id: Int64, app: String) async throws {
         try await client.deleteDependency(id)
-        try? await refreshApp(app)
+        await refreshApp(app)
     }
 
     func approveProject(_ id: Int64, app: String) async throws {
         try await client.approveProject(id)
-        try? await refreshApp(app)
+        await refreshApp(app)
     }
 
     /// Fetches the orchestrator queue. Errors go to queueError, not lastError: a server without
     /// the queue routes must not break the rest of the app.
-    func loadOrchestrateQueue() async {
-        let gen = nextQueueGen()
+    /// False when it failed in a way worth retrying (not on a server without the route).
+    @discardableResult
+    func loadOrchestrateQueue() async -> Bool {
+        let fetch = queueOrder.begin()
+        latestQueueFetch = fetch
         do {
             let queue = try await client.orchestrateJobs()
-            guard gen == queueGen else { return }
+            guard queueOrder.accept(fetch) else { return true }
             orchestrateQueue = queue
             queueError = nil
+            return true
         } catch is CancellationError {
-            return
+            return true
         } catch let urlError as URLError where urlError.code == .cancelled {
-            return
+            return true
         } catch {
-            guard gen == queueGen else { return }
-            queueError = error.localizedDescription
+            if fetch == latestQueueFetch { queueError = error.localizedDescription }
+            guard let status = (error as? APIError)?.statusCode else { return false }
+            return ModelSettingsEdit.isMissingEndpoint(statusCode: status)
         }
     }
 
     /// Settings' Models section: nil when the server has no model settings endpoint.
+    @discardableResult
     func modelSettings() async throws -> ModelSettings? {
-        try await client.modelSettings()
+        try await fetchSetting(\.savedModelSettings) { try await $0.modelSettings() }
     }
 
     /// Settings' Models section: nil when the server has no available-models endpoint.
+    @discardableResult
     func availableModels() async throws -> AvailableModels? {
-        try await client.availableModels()
+        try await fetchSetting(\.savedAvailableModels) { try await $0.availableModels() }
     }
 
     func updateModelSettings(_ update: ModelSettingsUpdate) async throws -> ModelSettings {
-        try await client.updateModelSettings(update)
+        try await saveSetting(\.savedModelSettings) { try await $0.updateModelSettings(update) }
     }
 
     /// Settings' Agents section: nil when the server has no agent settings endpoint.
+    @discardableResult
     func agentSettings() async throws -> AgentSettings? {
-        try await client.agentSettings()
+        try await fetchSetting(\.savedAgentSettings) { try await $0.agentSettings() }
     }
 
     func updateAgentSettings(_ update: AgentSettingsUpdate) async throws -> AgentSettings {
-        try await client.updateAgentSettings(update)
+        try await saveSetting(\.savedAgentSettings) { try await $0.updateAgentSettings(update) }
+    }
+
+    private func fetchSetting<Value>(
+        _ setting: ReferenceWritableKeyPath<InboxStore, SavedSetting<Value>>,
+        _ request: (APIClient) async throws -> Value?
+    ) async throws -> Value? {
+        let server = serverURL
+        let fetch = self[keyPath: setting].beginFetch()
+        let value = try await request(client)
+        if let value, server == serverURL { self[keyPath: setting].fetched(value, fetch: fetch) }
+        return value
+    }
+
+    private func saveSetting<Value>(
+        _ setting: ReferenceWritableKeyPath<InboxStore, SavedSetting<Value>>,
+        _ request: (APIClient) async throws -> Value
+    ) async throws -> Value {
+        let server = serverURL
+        let events = self[keyPath: setting].events
+        let value = try await request(client)
+        if server == serverURL { self[keyPath: setting].saved(value, eventsAtStart: events) }
+        return value
     }
 
     /// The Statistics screen's calls. They return nil when the server has no statistics routes.
@@ -674,14 +823,13 @@ final class InboxStore {
         queueSyncTask = Task { [weak self] in
             // Coalesce bursts (a pass that adds many tasks) into one fetch.
             try? await Task.sleep(for: .milliseconds(100))
-            guard let self, !Task.isCancelled, self.queueVisible else { return }
-            await self.loadOrchestrateQueue()
+            var failures = 0
+            while let self, !Task.isCancelled, self.queueWatchers > 0 {
+                if await self.loadOrchestrateQueue() { return }
+                failures += 1
+                try? await Task.sleep(for: RetryDelay.after(failures: failures))
+            }
         }
-    }
-
-    private func nextQueueGen() -> UInt64 {
-        queueGen &+= 1
-        return queueGen
     }
 
     private func scheduleAppSync() {
@@ -689,46 +837,103 @@ final class InboxStore {
         appSyncTask = Task { [weak self] in
             // Coalesce rapid event bursts into a single parallel refresh.
             try? await Task.sleep(for: .milliseconds(100))
-            guard let self, !Task.isCancelled else { return }
-            let c = self.client
-            let app = self.activeApp
-            let listGen = self.nextAppsGen()
-            let tGen = self.nextTasksGen()
-            let gGen = app.map { self.nextGraphGen(for: $0) }
-            async let refreshedApps: [AppSummary]? = try? c.apps()
-            async let refreshedTasks: [ClaudioTask]? = try? c.tasks()
-            async let refreshedGraph: AppGraph? = {
-                guard let app else { return nil }
-                return try? await c.appGraph(app: app)
-            }()
-            let (list, taskList, graph) = await (refreshedApps, refreshedTasks, refreshedGraph)
-            guard !Task.isCancelled else { return }
-            if let list {
-                self.setApps(list, generation: listGen)
-            }
-            if let taskList {
-                self.setTasks(taskList, generation: tGen)
-            }
-            if let app, let graph, let gGen {
-                self.setGraph(graph, for: app, generation: gGen)
+            var failures = 0
+            while let self, !Task.isCancelled {
+                if await self.syncApps() { return }
+                failures += 1
+                try? await Task.sleep(for: RetryDelay.after(failures: failures))
             }
         }
     }
 
-    private func refreshApp(_ app: String) async throws {
-        appSyncTask?.cancel()
+    /// Fetches the app counts, the tasks, the graphs on screen and, after a failure, the reviews;
+    /// false when one of them failed.
+    private func syncApps() async -> Bool {
+        let c = client
+        let server = serverURL
+        let shown = watchedApps.keys
         let listGen = nextAppsGen()
-        let gGen = nextGraphGen(for: app)
         let tGen = nextTasksGen()
-        async let fetchedApps = client.apps()
-        async let g = client.appGraph(app: app)
-        async let fetchedTasks: [ClaudioTask]? = try? client.tasks()
-        let (list, graph) = try await (fetchedApps, g)
-        setApps(list, generation: listGen)
-        setGraph(graph, for: app, generation: gGen)
-        if let taskList = await fetchedTasks {
+        let retry = reviewsOrder.needsRetry
+            ? (reviews: reviewsOrder.begin(), changes: changesDuringFetch.begin()) : nil
+        async let refreshedReviews: [Review]? = retry == nil ? nil : try? c.reviews()
+        async let refreshedApps: [AppSummary]? = try? c.apps()
+        async let refreshedTasks: [ClaudioTask]? = try? c.tasks()
+        async let graphsFetched = fetchGraphs(shown)
+        let (list, taskList, gotGraphs) = await (refreshedApps, refreshedTasks, graphsFetched)
+        let reviewList = await refreshedReviews
+        let missed = retry.map { changesDuringFetch.end($0.changes) } ?? []
+        guard !Task.isCancelled, server == serverURL else { return true }
+        if let retry {
+            if let reviewList {
+                if reviewsOrder.accept(retry.reviews) {
+                    let known = knownCards, newReviews = reviewsLoaded
+                    reviewsLoaded = true
+                    reviews = reviewList
+                    for change in missed where change.isReview { apply(change) }
+                    notifyMissed(reviews: newReviews ? reviews : [], known: known)
+                    syncBadge()
+                }
+            } else {
+                reviewsOrder.fail(retry.reviews)
+            }
+        }
+        if let list {
+            setApps(list, generation: listGen)
+        }
+        if let taskList {
             setTasks(taskList, generation: tGen)
         }
+        return list != nil && taskList != nil && gotGraphs && !reviewsOrder.needsRetry
+    }
+
+    /// The cards the app has, by what a notification about them would open.
+    private var knownCards: Set<PushRoute> {
+        Set((open + answered).map { .question($0.id) } + reviews.map { .review($0.id) })
+    }
+
+    /// The Mac's notifications for cards a fetch brought that were not `known`.
+    private func notifyMissed(questions: [Question] = [], reviews: [Review] = [], known: Set<PushRoute>) {
+        #if os(macOS)
+        MacNotifier.shared.postMissed(questions: questions, reviews: reviews, known: known)
+        #endif
+    }
+
+    /// Fetches the graphs of `apps` at once; false when one failed.
+    private func fetchGraphs(_ apps: [String]) async -> Bool {
+        let c = client
+        let server = serverURL
+        let fetches = apps.map { ($0, beginGraphFetch($0)) }
+        return await withTaskGroup(of: (String, Int, AppGraph?).self) { group in
+            for (app, fetch) in fetches {
+                group.addTask { (app, fetch, try? await c.appGraph(app: app)) }
+            }
+            var all = true
+            for await (app, fetch, graph) in group {
+                guard let graph else { all = false; continue }
+                if server == serverURL { setGraph(graph, for: app, fetch: fetch) }
+            }
+            return all
+        }
+    }
+
+    /// The app counts, tasks, its graph and those on screen right after this app changed
+    /// something. The change is saved whatever happens here, so a failure is retried in the
+    /// background.
+    private func refreshApp(_ app: String) async {
+        appSyncTask?.cancel()
+        let c = client
+        let listGen = nextAppsGen()
+        let tGen = nextTasksGen()
+        // The cancelled sync may have been about another graph on screen, so fetch them all.
+        let shown = Set(watchedApps.keys).union([app]).sorted()
+        async let fetchedApps: [AppSummary]? = try? c.apps()
+        async let graphsFetched = fetchGraphs(shown)
+        async let fetchedTasks: [ClaudioTask]? = try? c.tasks()
+        let (list, gotGraphs, taskList) = await (fetchedApps, graphsFetched, fetchedTasks)
+        if let list { setApps(list, generation: listGen) }
+        if let taskList { setTasks(taskList, generation: tGen) }
+        if list == nil || !gotGraphs || taskList == nil || reviewsOrder.needsRetry { scheduleAppSync() }
     }
 
     private func setApps(_ list: [AppSummary], generation: UInt64) {
@@ -736,16 +941,18 @@ final class InboxStore {
         apps = list.sorted { $0.app.localizedCaseInsensitiveCompare($1.app) == .orderedAscending }
     }
 
-    private func setGraph(_ graph: AppGraph, for app: String, generation: UInt64) {
-        guard generation == graphGen[app] else {
+    /// Shows a fetched graph unless a newer fetch's graph is on screen already.
+    @discardableResult
+    private func setGraph(_ graph: AppGraph, for app: String, fetch: Int) -> Bool {
+        guard graphOrder[app, default: FetchOrder()].accept(fetch) else {
             DevLog.event("store.setGraph.stale", [
-                "app": app, "gen": String(generation), "current": String(graphGen[app] ?? 0),
-                "nodes": String(graph.nodes.count),
+                "app": app, "gen": String(fetch), "nodes": String(graph.nodes.count),
             ])
-            return
+            return false
         }
         graphs[app] = graph
         setProjectTitles(graph.projects)
+        return true
     }
 
     private func setTasks(_ list: [ClaudioTask], generation: UInt64) {
@@ -765,16 +972,11 @@ final class InboxStore {
         return appsGen
     }
 
-    private func nextGraphGen(for app: String) -> UInt64 {
-        let next = (graphGen[app] ?? 0) &+ 1
-        graphGen[app] = next
-        return next
+    private func beginGraphFetch(_ app: String) -> Int {
+        graphOrder[app, default: FetchOrder()].begin()
     }
 
-    /// Puts a card in the right list.
-    private func remove(questionID id: Int64) {
-        open.removeAll { $0.id == id }
-        answered.removeAll { $0.id == id }
+    private func syncBadge() {
         #if canImport(UIKit)
         PushManager.shared.syncBadge(badgeCount)
         #elseif os(macOS)
@@ -782,7 +984,14 @@ final class InboxStore {
         #endif
     }
 
-    func apply(_ q: Question) {
+    /// Puts a card in the right list.
+    private func remove(questionID id: Int64) {
+        open.removeAll { $0.id == id }
+        answered.removeAll { $0.id == id }
+        syncBadge()
+    }
+
+    private func show(_ q: Question) {
         open.removeAll { $0.id == q.id }
         answered.removeAll { $0.id == q.id }
         if q.isOpen {
@@ -792,10 +1001,6 @@ final class InboxStore {
             answered.insert(q, at: 0)
             answered.sort { ($0.answeredAt ?? .distantPast) > ($1.answeredAt ?? .distantPast) }
         }
-        #if canImport(UIKit)
-        PushManager.shared.syncBadge(badgeCount)
-        #elseif os(macOS)
-        MacNotifier.shared.syncBadge(badgeCount)
-        #endif
+        syncBadge()
     }
 }
