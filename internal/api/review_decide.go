@@ -77,8 +77,14 @@ func (s *Server) decideReview(w http.ResponseWriter, r *http.Request) {
 	}
 	decided, err := s.Store.DecideReview(id, d, revision)
 	if errors.Is(err, store.ErrStale) {
+		// The page redraws from this answer, so it needs the rendered blocks.
+		full, err := s.fullReview(id)
+		if err != nil {
+			reviewErr(w, err)
+			return
+		}
 		writeJSON(w, http.StatusConflict, model.ReviewConflict{Error: "the comments changed on another device",
-			Code: model.ConflictStale, Review: s.withURL(decided)})
+			Code: model.ConflictStale, Review: full})
 		return
 	}
 	if err != nil {
