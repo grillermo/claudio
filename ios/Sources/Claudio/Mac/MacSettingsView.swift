@@ -1,7 +1,8 @@
 #if os(macOS)
 import SwiftUI
 
-/// The Settings window (⌘,): one tab per iOS Settings section, plus General for the hotkey.
+/// The Settings window (⌘,): one tab per iOS Settings section, plus Statistics (a
+/// three-dot menu item on iOS) and General for the hotkey.
 struct MacSettingsView: View {
     var body: some View {
         TabView {

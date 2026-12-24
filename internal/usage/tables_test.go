@@ -11,6 +11,7 @@ func TestContextWindow(t *testing.T) {
 	cases := map[string]int64{
 		"claude-opus-5-5":             1_000_000,
 		"claude-sonnet-5-5":           1_000_000,
+		"claude-sonnet-5-6":           1_000_000,
 		"claude-haiku-5-5":            1_000_000,
 		"claude-fable-5-2":            1_000_000,
 		"claude-opus-5-5-20261201":    1_000_000, // dated snapshot
@@ -39,6 +40,18 @@ func TestCostCacheWriteMultipliers(t *testing.T) {
 	got, ok := Cost("claude-sonnet-5-5", Tokens{CacheWrite5m: 1_000_000, CacheWrite1h: 1_000_000})
 	if !ok || !near(got, 6.5) {
 		t.Fatalf("Cost = %v, %v; want 6.5, true", got, ok)
+	}
+}
+
+// Claude Code 2.1.357 reported costUSD 0.105288 for this Sonnet 5.6 call (its modelUsage entry).
+func TestCostSonnet56(t *testing.T) {
+	got, ok := Cost("claude-sonnet-5-6", Tokens{Input: 2, Output: 4, CacheWrite1h: 26311})
+	if !ok || !near(got, 0.105288) {
+		t.Fatalf("Cost = %v, %v; want 0.105288, true", got, ok)
+	}
+	got, ok = Cost("claude-sonnet-5-6", Tokens{CacheRead: 1_000_000, CacheWrite5m: 1_000_000})
+	if !ok || !near(got, 2.6) {
+		t.Fatalf("cache cost = %v, %v; want 2.6, true", got, ok)
 	}
 }
 

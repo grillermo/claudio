@@ -179,6 +179,7 @@ Execute wave by wave (tasks in the same wave can run in parallel in isolated wor
   - [ ] First release (`./deploy-mac 0.1.0`), `scripts/install-mac` on another Mac, and the smoke list
 - [x] **New App entry (task #570):** a hard-coded `New App` app (`apppicker.NewAppName`) in `GET /api/app-folders` and the jev choices; the runner creates `~/c/<name>` with a private GitHub repo (`gh repo create --private`) before the task's first launch, then moves the task to it (`POST /api/tasks/{id}/app`).
 - [x] **iOS version on the WebSocket, server half (task #613):** with `CLAUDIO_IOS_MANIFEST_URL` set, `claudio-server` polls the OTA manifest (`internal/iosversion`) and sends `app.version` events on connect, each heartbeat and each change; the iOS app does not react to them yet.
+- [x] **Sonnet 5.6 (task #664):** the orchestrator and execute tasks get it through the `sonnet` alias since the PC moved to Claude Code 2.1.357; `internal/usage` knows its context window and prices (see [`agent-model-lists.md`](agent-model-lists.md#which-model-an-alias-means)).
 
 ---
 

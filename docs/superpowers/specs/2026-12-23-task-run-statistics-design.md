@@ -480,6 +480,7 @@ They spill statistics into views made for managing tasks (D9).
   rather see tokens only (or both)? The spec shows both.
 - **Q2.** Where should the one entry to Statistics live: a fifth tab, a row in Settings
   (recommended: out of the task views, per D9), or a toolbar button on the Completed tab?
+  **Now:** an item in the iOS three-dot menu, which opens a sheet; on the Mac, a Settings tab.
 - **Q3.** Should runs record which Claude account (claude-swap slot) they used, to see which
   account burns most? Not stored in v1.
 - **Q4.** Should orchestrator passes be counted too, as their own rows (not task runs)?

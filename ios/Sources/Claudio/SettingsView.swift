@@ -13,15 +13,6 @@ struct SettingsView: View {
             ServerSection()
             AgentsSection()
             ModelsSection()
-            Section {
-                NavigationLink {
-                    StatisticsView()
-                } label: {
-                    Label("Statistics", systemImage: "chart.bar.xaxis")
-                }
-            } footer: {
-                Text("Tokens, cost and context per task run.")
-            }
             VoiceInputSection()
             #if canImport(UIKit)
             notificationsSection
