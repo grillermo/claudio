@@ -181,7 +181,7 @@ func (h *fireHooks) OnExitHold(context.Context) error {
 }
 
 func (h *fireHooks) OnClaim(_ context.Context, a lifecycle.ClaimArgs) error {
-	_, err := h.tx.db.Exec(`UPDATE tasks SET runner_machine=?, worktree_path=?, branch=?, tmux_session=?, agent=?, model=?, effort=?, started_at=? WHERE id=?`,
+	_, err := h.tx.db.Exec(`UPDATE tasks SET runner_machine=?, worktree_path=?, branch=?, tmux_session=?, agent=COALESCE(NULLIF(?,''), agent), model=COALESCE(NULLIF(?,''), model), effort=COALESCE(NULLIF(?,''), effort), started_at=? WHERE id=?`,
 		a.RunnerMachine, a.WorktreePath, a.Branch, a.TmuxSession, a.Agent, a.Model, a.Effort, h.tx.Now().UnixMilli(), h.before.ID)
 	return err
 }

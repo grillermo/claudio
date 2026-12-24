@@ -365,3 +365,22 @@ func TestRunStatsByTask(t *testing.T) {
 		t.Fatalf("no ids: %v, %v", empty, err)
 	}
 }
+
+func TestReclaimWithoutAgentKeepsEarlierValues(t *testing.T) {
+	s, _ := newStore(t)
+	task := queuedTask(t, s, "claudio")
+	if _, err := s.ClaimTask(task.ID, model.ClaimRequest{RunnerMachine: "pc", TmuxSession: "s",
+		Agent: "claude", Model: "opus", Effort: "medium"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE tasks SET status=? WHERE id=?`, model.TaskStatusQueued, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClaimTask(task.ID, model.ClaimRequest{RunnerMachine: "pc", TmuxSession: "s2"}); err != nil {
+		t.Fatal(err)
+	}
+	agent, mdl, effort, err := s.taskLaunch(task.ID)
+	if err != nil || agent != "claude" || mdl != "opus" || effort != "medium" {
+		t.Fatalf("taskLaunch = %q %q %q, %v; an empty claim must not blank them", agent, mdl, effort, err)
+	}
+}
