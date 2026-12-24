@@ -52,6 +52,50 @@ final class ClaudioAppDelegate: NSObject, UIApplicationDelegate {
 }
 #endif
 
+#if os(macOS)
+import AppKit
+import ClaudioCore
+
+/// The Mac app's shared store and its global hotkey. The store lives here, not in a window,
+/// so the menu bar item stays live and the hotkey works while every window is closed.
+@MainActor
+final class ClaudioMacAppDelegate: NSObject, NSApplicationDelegate {
+    let store = ClaudioRootView.makeStore()
+    private var storeRun: Task<Void, Never>?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        runStore()
+        GlobalHotKey.shared.onPress = { [weak self] in
+            guard let self else { return }
+            NewTaskPanel.shared.showFromMenuBar(store: self.store)
+        }
+        if let spec = GlobalHotKey.storedSpec { GlobalHotKey.shared.register(spec) }
+    }
+
+    /// Closing the window keeps the app (its menu bar item and hotkey) running.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    /// Clicking the Dock icon with no window open brings the main window back.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag { MacRouter.shared.showMainWindow() }
+        return true
+    }
+
+    /// Runs the store, restarting when Settings changes the server URL (what iOS gets from
+    /// `.task(id: store.serverURL)` in ClaudioRootView).
+    private func runStore() {
+        storeRun?.cancel()
+        let store = store
+        storeRun = Task { await store.run() }
+        withObservationTracking {
+            _ = store.serverURL
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.runStore() }
+        }
+    }
+}
+#endif
+
 // xtool builds the iOS app from the library product; this is its entry point, and the
 // ClaudioMac Xcode target's too (one @main, different scenes on each platform).
 @main
@@ -59,13 +103,21 @@ struct ClaudioApp: App {
     #if canImport(UIKit)
     @UIApplicationDelegateAdaptor(ClaudioAppDelegate.self) private var appDelegate
     #endif
+    #if os(macOS)
+    @NSApplicationDelegateAdaptor(ClaudioMacAppDelegate.self) private var macDelegate
+    #endif
 
     var body: some Scene {
         #if os(macOS)
-        // ClaudioRootView draws MacRootView (the split view) here. Settings, the menu bar item
-        // and the hotkey panel are added as their own scenes.
-        WindowGroup("Claudio", id: "main") { ClaudioRootView() }
+        // ClaudioRootView draws MacRootView (the split view) here. Every window shares the
+        // delegate's store with the menu bar item; the hotkey panel is an NSPanel (NewTaskPanel).
+        WindowGroup("Claudio", id: "main") { ClaudioRootView(store: macDelegate.store) }
             .defaultSize(width: 1180, height: 760)
+        MenuBarExtra {
+            MenuBarContent().environment(macDelegate.store)
+        } label: {
+            MenuBarLabel(store: macDelegate.store)
+        }
         #else
         WindowGroup { ClaudioRootView() }
         #endif

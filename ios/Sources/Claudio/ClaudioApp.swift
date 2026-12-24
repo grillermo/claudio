@@ -9,8 +9,21 @@ public struct ClaudioRootView: View {
     @State private var store: InboxStore
 
     public init() {
-        let saved = UserDefaults.standard.string(forKey: "serverURL") ?? Self.defaultServerURLString
-        _store = State(initialValue: InboxStore(serverURL: Self.validatedURL(saved) ?? Self.defaultServerURL))
+        _store = State(initialValue: Self.makeStore())
+    }
+
+    #if os(macOS)
+    /// The Mac's windows share the app's store (ClaudioMacAppDelegate), which also feeds the
+    /// menu bar item and runs while every window is closed.
+    init(store: InboxStore) {
+        _store = State(initialValue: store)
+    }
+    #endif
+
+    /// A store for the saved server URL, or the default one.
+    static func makeStore() -> InboxStore {
+        let saved = UserDefaults.standard.string(forKey: "serverURL") ?? defaultServerURLString
+        return InboxStore(serverURL: validatedURL(saved) ?? defaultServerURL)
     }
 
     #if canImport(UIKit)
@@ -30,7 +43,10 @@ public struct ClaudioRootView: View {
             #endif
         }
             .environment(store)
+            #if !os(macOS)
+            // On the Mac the app delegate runs the store, so it outlives the window.
             .task(id: store.serverURL) { await store.run() }
+            #endif
             .onChange(of: serverURL) { updateStoreURL() }
             #if canImport(UIKit)
             .task(id: DeviceSyncKey(serverURL: store.serverURL, token: PushManager.shared.deviceToken, connected: store.connected)) {

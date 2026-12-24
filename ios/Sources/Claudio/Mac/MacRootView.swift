@@ -8,6 +8,7 @@ struct MacRootView: View {
     @Environment(InboxStore.self) private var store
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
+    @Environment(\.openWindow) private var openWindow
     @State private var window = MacWindowModel()
     @State private var updateChecker = UpdateChecker()
 
@@ -31,6 +32,8 @@ struct MacRootView: View {
                 .environment(store)
             }
             .task { await updateChecker.checkIfNeeded() }
+            .onAppear { MacRouter.shared.openWindow = openWindow }
+            .onChange(of: MacRouter.shared.pending, initial: true) { applyPendingRoute() }
             .onChange(of: scenePhase) {
                 guard scenePhase == .active else { return }
                 Task { await updateChecker.checkIfNeeded() }
@@ -118,6 +121,17 @@ struct MacRootView: View {
                     .padding(.top, 60)
                     .shadow(radius: 20)
             }
+        }
+    }
+
+    /// A question picked in the menu bar item, or a task made in the hotkey panel.
+    private func applyPendingRoute() {
+        guard let route = MacRouter.shared.pending else { return }
+        MacRouter.shared.pending = nil
+        window.showingPalette = false
+        switch route {
+        case .question(let q): window.state.open(question: q)
+        case .created(let task): window.showCreated(task, store: store)
         }
     }
 
