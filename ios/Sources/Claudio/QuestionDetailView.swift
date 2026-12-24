@@ -35,7 +35,7 @@ struct QuestionDetailView: View {
                 }
             }
             if !current.summary.isEmpty {
-                Section("Context") { Text(current.summary) }
+                Section("Context") { SelectableMarkdownView(source: current.summary) }
             }
             if let a = current.answer {
                 Section("Answer") { Text(AnswerSummary.text(a)) }
