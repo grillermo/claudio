@@ -161,7 +161,18 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	task, created, err := s.Store.CreateTaskOnce(req)
+	var task model.Task
+	var created bool
+	var err error
+	create := func() []model.Task {
+		task, created, err = s.Store.CreateTaskOnce(req)
+		return nil
+	}
+	if req.ProjectID != nil { // the project's deploy task is made to wait for the new one
+		s.publishingChanges(strings.TrimSpace(req.App), create)
+	} else {
+		create()
+	}
 	conflict := func(code, msg string) {
 		body := conflictBody(msg, task)
 		body.Code = code
@@ -214,7 +225,18 @@ func (s *Server) updateTask(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	task, err := s.Store.EditTask(id, req)
+	var task model.Task
+	var err error
+	edit := func() []model.Task {
+		task, err = s.Store.EditTask(id, req)
+		return []model.Task{task} // published below
+	}
+	// A legacy status change can rewire the project's deploy task.
+	if cur, gerr := s.Store.GetTask(id); req.Status != nil && gerr == nil {
+		s.publishingChanges(cur.App, edit)
+	} else {
+		edit()
+	}
 	switch {
 	case errors.Is(err, store.ErrStale):
 		s.writeStale(w, id, err)
@@ -255,7 +277,18 @@ func (s *Server) deleteTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	task, demoted, err := s.Store.DeleteTaskAt(id, expected)
+	var task model.Task
+	var demoted []model.Task
+	remove := func() []model.Task {
+		task, demoted, err = s.Store.DeleteTaskAt(id, expected)
+		return demoted // published below
+	}
+	// The tasks that waited for this one lose their edges to it.
+	if cur, gerr := s.Store.GetTask(id); gerr == nil {
+		s.publishingChanges(cur.App, remove)
+	} else {
+		remove()
+	}
 	switch {
 	case errors.Is(err, store.ErrStale):
 		s.writeStale(w, id, err)
@@ -282,7 +315,18 @@ func (s *Server) addDependency(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	dep, joined, err := s.Store.AddUserDependency(id, req)
+	var dep model.Dependency
+	var joined []model.Task
+	add := func() []model.Task {
+		dep, joined, err = s.Store.AddUserDependency(id, req)
+		return joined // published below
+	}
+	// The edge changes the waiting task, and may rewire a project's deploy task.
+	if cur, gerr := s.Store.GetTask(id); gerr == nil {
+		s.publishingChanges(cur.App, add)
+	} else {
+		add()
+	}
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, 404, err.Error())
@@ -315,6 +359,9 @@ func (s *Server) deleteDependency(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 	default:
 		s.Hub.Publish(model.Event{Type: "dependency.deleted", Dependency: &dep})
+		if t, err := s.Store.GetTask(dep.TaskID); err == nil { // the edge raised its revision
+			s.Hub.Publish(model.Event{Type: "task.updated", Task: &t})
+		}
 		w.WriteHeader(204)
 	}
 }
@@ -340,7 +387,12 @@ func (s *Server) applySuggestions(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	res, err := s.Store.ApplySuggestions(r.PathValue("app"), req)
+	var res model.SuggestionsResult
+	var err error
+	s.publishingChanges(r.PathValue("app"), func() []model.Task {
+		res, err = s.Store.ApplySuggestions(r.PathValue("app"), req)
+		return nil
+	})
 	for i := range res.Tasks {
 		s.Hub.Publish(model.Event{Type: "task.created", Task: &res.Tasks[i]})
 	}

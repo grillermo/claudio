@@ -839,6 +839,11 @@ func (s *Store) ReportTaskModel(id int64, tmuxSession, mdl string) (task model.T
 	return task, changed, err
 }
 
+// UnfinishedTasks returns the app's tasks that may still change by themselves.
+func (s *Store) UnfinishedTasks(app string) ([]model.Task, error) {
+	return s.queryTasks(`WHERE t.app=? AND t.status NOT IN ('done','cancelled') ORDER BY t.id ASC`, app)
+}
+
 // NextReadyTask returns the oldest queued task whose incoming task dependencies are all done
 // and whose incoming question dependencies are all answered.
 func (s *Store) NextReadyTask() (*model.Task, error) {

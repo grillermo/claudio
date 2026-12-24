@@ -265,6 +265,11 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.publishReview("review.created", rev)
+	if rev.TaskID != nil { // its approval_status is pending now
+		if t, err := s.Store.GetTask(*rev.TaskID); err == nil {
+			s.Hub.Publish(model.Event{Type: "task.updated", Task: &t})
+		}
+	}
 	event := model.ReviewEventCreated
 	if rev.Version > 1 {
 		event = model.ReviewEventRevised
