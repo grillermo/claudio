@@ -21,16 +21,14 @@ import (
 
 	"claudio/internal/model"
 	"claudio/internal/reviewfile"
+	"claudio/internal/serverurl"
 )
 
 // stdout is where review prints; tests swap it.
 var stdout io.Writer = os.Stdout
 
 func main() {
-	baseURL := strings.TrimRight(os.Getenv("CLAUDIO_URL"), "/")
-	if baseURL == "" {
-		baseURL = "http://192.168.1.1:4610"
-	}
+	baseURL := serverurl.Resolve(os.Getenv("CLAUDIO_URL"))
 	if err := run(baseURL, &http.Client{Timeout: 15 * time.Second}, os.Args[1:], os.Getenv("CLAUDIO_TASK_ID")); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

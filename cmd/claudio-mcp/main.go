@@ -6,7 +6,7 @@
 // Environment:
 //
 //	CLAUDIO_MCP_TOKEN  required, 32+ characters: the connector's API key (Authorization: Bearer)
-//	CLAUDIO_URL        claudio-server's LAN address (default http://192.168.1.1:4610)
+//	CLAUDIO_URL        claudio-server's LAN address (default http://192.168.1.3:4610, the PC)
 package main
 
 import (
@@ -14,20 +14,17 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 
 	"claudio/internal/mcpremote"
+	"claudio/internal/serverurl"
 )
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:4620", "listen address; point the tunnel at it")
 	flag.Parse()
 
-	baseURL := strings.TrimRight(os.Getenv("CLAUDIO_URL"), "/")
-	if baseURL == "" {
-		baseURL = "http://192.168.1.1:4610"
-	}
+	baseURL := serverurl.Resolve(os.Getenv("CLAUDIO_URL"))
 	c := &mcpremote.Client{BaseURL: baseURL, HTTP: &http.Client{Timeout: 20 * time.Second}}
 	h, err := mcpremote.Handler(c, os.Getenv("CLAUDIO_MCP_TOKEN"), "0.1.0")
 	if err != nil {
