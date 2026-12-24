@@ -8,6 +8,7 @@ require (
 	github.com/qmuntal/stateless v1.8.0
 	github.com/sideshow/apns2 v0.25.0
 	github.com/yuin/goldmark v1.8.8
+	google.golang.org/protobuf v1.36.12
 	modernc.org/sqlite v1.64.0
 )
 

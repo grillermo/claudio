@@ -52,6 +52,8 @@ func main() {
 	claudeConfigDirs := flag.String("claude-config-dirs",
 		envDefault("CLAUDIO_CLAUDE_CONFIG_DIRS", "~/.claude,~/.local/share/claude-swap/sessions/*"),
 		"comma separated Claude Code config dirs (globs allowed, ~ expanded) searched for a merged task's transcript, to record its token usage; empty disables; env CLAUDIO_CLAUDE_CONFIG_DIRS")
+	agyDir := flag.String("agy-dir", envDefault("CLAUDIO_AGY_DIR", filepath.Join(home, ".gemini", "antigravity-cli")),
+		"agy's data dir (conversation_summaries.db and conversations/), opened read-only to collect run statistics; empty skips agy statistics; env CLAUDIO_AGY_DIR")
 	agyTaskModel := flag.String("agy-task-model", envDefault("CLAUDIO_AGY_TASK_MODEL", ""), "agy --model for tasks (empty = agy's own default); env CLAUDIO_AGY_TASK_MODEL")
 	agyPlanModel := flag.String("agy-plan-model", envDefault("CLAUDIO_AGY_PLAN_MODEL", ""), "agy --model for plan tasks (empty falls back to -agy-task-model); env CLAUDIO_AGY_PLAN_MODEL")
 	agyPlanEffort := flag.String("agy-plan-effort", envDefault("CLAUDIO_AGY_PLAN_EFFORT", ""), "agy --effort for plan tasks (none|low|medium|high|xhigh|max; empty omits --effort); env CLAUDIO_AGY_PLAN_EFFORT")
@@ -136,6 +138,7 @@ func main() {
 		ReapInterval:     *reapInterval,
 		IdleTimeout:      *idleTimeout,
 		ClaudeConfigDirs: usage.ParseDirList(*claudeConfigDirs, home),
+		AgyDir:           *agyDir,
 	}
 	// Re-exec a rebuilt binary on its own (./activate replaces it), so a deploy of the
 	// orchestrator prompt or its checks takes effect even when the runner was busy then.

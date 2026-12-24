@@ -97,6 +97,12 @@ type Runner struct {
 	// waits for the session's closing cost-state (0 = 10 s, negative = do not wait).
 	ClaudeConfigDirs []string
 	UsageWait        time.Duration
+	// AgyDir is agy's data dir (~/.gemini/antigravity-cli), opened read-only by the statistics
+	// sweep; empty skips agy statistics.
+	AgyDir string
+	// StatsInterval is how often statsLoop sweeps for tasks without statistics; <= 0 means 10
+	// minutes. The loop runs only when AgyDir or ClaudeConfigDirs is set.
+	StatsInterval time.Duration
 	// BinaryReplaced reports that a new runner build is installed (see WatchBinary). Run then
 	// returns ErrBinaryReplaced between steps, once no orchestrator pass is in flight, so the
 	// caller can re-exec it; task sessions live in tmux and Reconcile restores them. nil never does.
@@ -175,6 +181,9 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 	if r.Models != nil {
 		go r.modelsLoop(ctx)
+	}
+	if r.statsEnabled() {
+		go r.statsLoop(ctx)
 	}
 	defer r.WaitOrchestrator()
 	for {
