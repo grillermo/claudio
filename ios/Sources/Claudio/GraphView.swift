@@ -112,20 +112,24 @@ struct GraphView: View {
         }
     }
 
+    #if os(iOS)
+    /// The graph's own controls in one menu, so the plug and the three-dot menu fit beside it
+    /// on a narrow iPhone.
+    private var graphMenu: some View {
+        Menu {
+            layoutPickers
+            Toggle("Show done tasks", isOn: $showDoneTasks)
+            Button("Reset Zoom", systemImage: "viewfinder") { resetViewport() }
+        } label: {
+            Label("Graph options", systemImage: "slider.horizontal.3")
+        }
+    }
+    #else
     @ToolbarContentBuilder
     private var graphToolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
             Menu {
-                Picker("Layout", selection: $layoutMode) {
-                    Label("Column", systemImage: "list.bullet.rectangle").tag(GraphLayoutMode.column)
-                    Label("Graph", systemImage: "point.3.connected.trianglepath.dotted").tag(GraphLayoutMode.branching)
-                }
-                if layoutMode == .branching {
-                    Picker("Direction", selection: $direction) {
-                        Label("Top-Bottom", systemImage: "arrow.down.square").tag(GraphDirection.topBottom)
-                        Label("Left-Right", systemImage: "arrow.right.square").tag(GraphDirection.leftRight)
-                    }
-                }
+                layoutPickers
             } label: {
                 Label(
                     "Layout: \(layoutMode.title)",
@@ -150,6 +154,21 @@ struct GraphView: View {
                 resetViewport()
             } label: {
                 Label("Reset Zoom", systemImage: "viewfinder")
+            }
+        }
+    }
+    #endif
+
+    @ViewBuilder
+    private var layoutPickers: some View {
+        Picker("Layout", selection: $layoutMode) {
+            Label("Column", systemImage: "list.bullet.rectangle").tag(GraphLayoutMode.column)
+            Label("Graph", systemImage: "point.3.connected.trianglepath.dotted").tag(GraphLayoutMode.branching)
+        }
+        if layoutMode == .branching {
+            Picker("Direction", selection: $direction) {
+                Label("Top-Bottom", systemImage: "arrow.down.square").tag(GraphDirection.topBottom)
+                Label("Left-Right", systemImage: "arrow.right.square").tag(GraphDirection.leftRight)
             }
         }
     }
@@ -187,8 +206,10 @@ struct GraphView: View {
         .navigationTitle(app)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .statusToolbar { graphMenu }
+        #else
         .toolbar { graphToolbar }
+        #endif
         .onAppear {
             DevLog.event("graph.appear", logFields)
             recomputeLayout()
@@ -269,6 +290,7 @@ struct GraphView: View {
                         }
                     }
             }
+            .sheetScreens()
         }
         .sheet(item: $selectedEdge) { edge in
             EdgeDetailSheet(app: app, positionedEdge: edge, graph: graph)

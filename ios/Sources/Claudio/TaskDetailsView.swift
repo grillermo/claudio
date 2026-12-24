@@ -85,6 +85,7 @@ struct TaskDetailsView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        .statusToolbar()
         .onAppear { syncFields() }
         .onChange(of: task) { syncFields() }
         .onChange(of: task?.status, initial: true) {
@@ -581,5 +582,6 @@ struct TaskDetailsSheet: View {
                 }
             }
         }
+        .sheetScreens()
     }
 }
