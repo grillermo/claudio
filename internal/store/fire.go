@@ -47,6 +47,9 @@ type FireOpts struct {
 	// ExpectedRevision is the task's revision the caller acted on; 0 skips the check. A permitted
 	// trigger on a task that has moved past it is refused with ErrStale.
 	ExpectedRevision int64
+	// Holder names the editor behind a hold, a release, or an approve from an editor that has the
+	// task on hold (one id per open editor). "" is the one holder all older clients share.
+	Holder string
 }
 
 // Fire fires trigger t on task id in its own transaction and returns the task as it is after.
@@ -119,6 +122,12 @@ func (s *Store) fireCollect(id int64, t lifecycle.Trigger, o FireOpts) (model.Ta
 	if err := checkRevision(before, o.ExpectedRevision); err != nil {
 		return model.Task{}, nil, err
 	}
+	if done, err := s.shareHold(before, t, o); err != nil {
+		return model.Task{}, nil, err
+	} else if done {
+		after, err := s.GetTask(id)
+		return after, nil, err
+	}
 	if err := sm.FireCtx(ctx, t, o.Args); err != nil {
 		if h.conflict {
 			// Read the row again so the caller sees what beat it. The error rolls the
@@ -176,16 +185,22 @@ func (h *fireHooks) SetStatus(_ context.Context, from, to lifecycle.Status) erro
 // OnHold records the lease. Entering the hold also remembers the status to go back to; a
 // refresh of a task already on hold leaves prev_status alone.
 func (h *fireHooks) OnHold(_ context.Context, lease time.Duration) error {
-	until := h.tx.Now().Add(lease).UnixMilli()
+	until, err := h.tx.addHolder(h.before.ID, h.opts.Holder, lease)
+	if err != nil {
+		return err
+	}
 	if h.before.Status == model.TaskStatusOnHold {
 		_, err := h.tx.db.Exec(`UPDATE tasks SET hold_until=? WHERE id=?`, until, h.before.ID)
 		return err
 	}
-	_, err := h.tx.db.Exec(`UPDATE tasks SET prev_status=?, hold_until=? WHERE id=?`, h.before.Status, until, h.before.ID)
+	_, err = h.tx.db.Exec(`UPDATE tasks SET prev_status=?, hold_until=? WHERE id=?`, h.before.Status, until, h.before.ID)
 	return err
 }
 
 func (h *fireHooks) OnExitHold(context.Context) error {
+	if _, err := h.tx.db.Exec(`DELETE FROM task_holds WHERE task_id=?`, h.before.ID); err != nil {
+		return err
+	}
 	_, err := h.tx.db.Exec(`UPDATE tasks SET prev_status='', hold_until=NULL WHERE id=?`, h.before.ID)
 	return err
 }

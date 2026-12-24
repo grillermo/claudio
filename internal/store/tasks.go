@@ -101,6 +101,9 @@ func (s *Store) migrateTasks() error {
 			return fmt.Errorf("add questions.task_id: %w", err)
 		}
 	}
+	if _, err := s.db.Exec(holdSchema); err != nil {
+		return fmt.Errorf("hold schema: %w", err)
+	}
 	if err := s.addTaskColumns(); err != nil {
 		return err
 	}
@@ -697,6 +700,9 @@ func (s *Store) deleteTask(task model.Task) error {
 		return err
 	}
 	if _, err := s.db.Exec(`DELETE FROM task_transitions WHERE task_id=?`, id); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`DELETE FROM task_holds WHERE task_id=?`, id); err != nil {
 		return err
 	}
 	if _, err := s.db.Exec(`DELETE FROM tasks WHERE id=?`, id); err != nil {
