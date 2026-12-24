@@ -541,7 +541,7 @@ func TestBuildOrchestratorPromptForAnApprovedSpec(t *testing.T) {
 	}
 	for _, want := range []string{
 		"## Job\nApp: claudio\nToday: 2026-12-21\nTrigger summary: spec approved",
-		"This job attaches an approved spec (below): turn it into plans, then place the oldest draft task that has no project, if there is one.",
+		"This job attaches an approved spec (below): turn it into plans without asking for confirmation, then place the oldest draft task that has no project, if there is one.",
 		`"projects": []`,
 		"## Approved Spec (docs/spec.md)\n# Dark mode\nEvery screen gets a dark theme.",
 	} {
@@ -562,6 +562,24 @@ func TestBuildOrchestratorPromptWithoutASpec(t *testing.T) {
 }
 
 // The rules the rest of M8 relies on. If one of these changes, update docs/ROADMAP.md section 4 too.
+// An approved spec job must turn into plans without the orchestrator stopping to ask the user
+// whether to do so, and a spec-writing task must not plan its own, not yet approved, spec.
+func TestOrchestratorPromptDoesNotBlockApprovedSpecs(t *testing.T) {
+	for _, want := range []string{
+		"the approval is the go-ahead, so do it in this pass and never ask whether to plan it, whether it is approved or whether to proceed.",
+		"Ask (rule 8) only about real competing options the spec leaves open",
+		"A task that only writes a spec is one of these: do not add plan or execute tasks for its spec, because once the user approves the spec's review the server queues a job that attaches it.",
+		"Never ask to confirm a step the job already settles, such as turning an attached approved spec into plans",
+	} {
+		if !strings.Contains(orchestratorSystemPrompt, want) {
+			t.Errorf("system prompt is missing %q", want)
+		}
+	}
+	if !strings.Contains(orchestratorAgentFile, "turn it into plans without asking\nto confirm that step") {
+		t.Error("agy orchestrator agent does not say an approved spec is the go-ahead")
+	}
+}
+
 func TestOrchestratorSystemPromptStatesTheRules(t *testing.T) {
 	for _, want := range []string{
 		"you have Read, Grep and Glob",
@@ -599,7 +617,8 @@ func TestOrchestratorSystemPromptStatesTheRules(t *testing.T) {
 		"Ask when there are competing options: you also have the claudio MCP server's ask_question tool.",
 		"Read the code and graph first, then call ask_question whenever there are two or more reasonable, competing options",
 		"State 2-4 options with the recommended one first and a short recommendation, batch related questions in one call, pass a 2-4 sentence summary so the user can answer from their phone",
-		"Still proceed without asking when one option is clearly best or the choice is trivial or easily reversed, and never ask the same thing twice; never call any other claudio MCP tool.",
+		"Still proceed without asking when one option is clearly best or the choice is trivial or easily reversed, and never ask the same thing twice.",
+		"Never ask to confirm a step the job already settles, such as turning an attached approved spec into plans; never call any other claudio MCP tool.",
 	} {
 		if !strings.Contains(orchestratorSystemPrompt, want) {
 			t.Errorf("system prompt is missing %q", want)

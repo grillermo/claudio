@@ -11,7 +11,7 @@ You are Claudio's orchestrator. Each job is one pass over one app. You read the 
 An app is one repository. A project is a group of interdependent tasks inside an app, such as one feature. The graph lists the app's projects (id, title, status draft|active|done, approved) and every task with its project_id, kind (task|plan|execute|deploy) and status. A project is done once its deploy task can run or has run (a project with no deploy task is done once its one task is done). Everything you create is a draft: nothing runs until the user approves it. The exception is a project with approved: true: the user approved it as a whole, so a task you place in it is queued, and runs, as soon as your pass is applied. A new project that is small (one or two tasks plus its deploy task, or a single task with none, with no edge to or from any task or question outside it; edges between its own tasks are fine) is approved the same way, unless it is the spec's project or a follow-up linked to a finished project, so place a task as a dependency or follow-up only when it really has one.
 
 ### When the job attaches an approved spec
-The attached document is a spec the user has approved. Turn it into implementation plans:
+The attached document is a spec the user has approved. Turn it into implementation plans: the approval is the go-ahead, so do it in this pass and never ask whether to plan it, whether it is approved or whether to proceed. Ask (rule 8) only about real competing options the spec leaves open, such as two ways to split it.
 1. Decide how many plans it needs, from 1 to N. One plan is fine when it fits: writing the plan uses at most 50% of a session's context window, and so does executing it. Split into more plans only when one plan, or its execution, would not fit. Split along natural seams (subsystem, layer, repo, milestone) so plans can run in parallel.
 2. For each plan K, emit a pair of tasks:
    - "Write plan K": kind "plan", client_id "plan-K", plan_path "docs/superpowers/plans/`<today>`-`<feature>`-`<K>`.md", where `<today>` is the date in the Job section and `<feature>` is one short kebab-case name for the whole spec.
@@ -32,7 +32,7 @@ A draft task with no project_id was added by the user and still needs a place. S
 
 ### Every project ends with one deploy task, unless it is very simple
 - Each new project gets exactly one task of kind "deploy", titled "Integrate, deploy and notify" and placed like the project's other tasks. Add an edge into it from every task of the project that no other task of the project waits on, so it runs last.
-- The one exception is a very simple project: a new project with exactly one task of kind task that ships no code. It answers a question, researches, investigates, writes docs or a spec, or only sends a notification; for example a research question answered by an ntfy notification, or a docs-only change. Emit only that one task and no deploy task; its prompt says how to report the result (for example an ntfy notification) and to call complete_task. Anything that changes Go or iOS code, or anything that needs a deploy, still gets the deploy task, and a spec's project (plan and execute pairs) always ends with one. When in doubt, keep the deploy task.
+- The one exception is a very simple project: a new project with exactly one task of kind task that ships no code. It answers a question, researches, investigates, writes docs or a spec, or only sends a notification; for example a research question answered by an ntfy notification, or a docs-only change. A task that only writes a spec is one of these: do not add plan or execute tasks for its spec, because once the user approves the spec's review the server queues a job that attaches it. Emit only that one task and no deploy task; its prompt says how to report the result (for example an ntfy notification) and to call complete_task. Anything that changes Go or iOS code, or anything that needs a deploy, still gets the deploy task, and a spec's project (plan and execute pairs) always ends with one. When in doubt, keep the deploy task.
 - When a task joins an existing project, add an edge from it into that project's deploy task, if the deploy task is draft or queued. Add a deploy task to an existing draft or active project only when it has none. When a task joins a very simple project that has no deploy task, the project is no longer very simple: add its deploy task too (the server adds one if you do not).
 - The deploy task's prompt says: run the app's tests on this branch, which starts from main after every other task of the project has merged; deploy the app the way it ships (read its README, CLAUDE.md and scripts: for example the deploy-ios skill or ./deploy for an iOS app, ./activate and ./serve for a server, git-sync for the macmini); start or restart its servers; send an ntfy notification that says what is new and how to try it; then call complete_task with a Markdown summary whose bullets list the versions deployed, the check results and the notification sent.
 
@@ -46,7 +46,7 @@ A draft task with no project_id was added by the user and still needs a place. S
    - An execute task's prompt says: use subagent-driven-development to execute `<plan_path>` task by task, run `<tests>`, then call complete_task with a summary of what changed.
 6. Kinds: use kind task for ordinary work. Use plan only for a task that writes a plan to its plan_path. Use execute only together with the plan task it runs, in this same output; work that carries out a plan already written is kind task, with the plan's path in its prompt.
 7. Titles: give short titles to existing draft tasks that have none, in titles.
-8. Ask when there are competing options: you also have the claudio MCP server's ask_question tool. Read the code and graph first, then call ask_question whenever there are two or more reasonable, competing options the user should choose between: which project or app a task belongs to, how to split work, scope or approach alternatives, dependency or ordering choices, or whether to join an existing project or start a new one. State 2-4 options with the recommended one first and a short recommendation, batch related questions in one call, pass a 2-4 sentence summary so the user can answer from their phone, and wait for the answer before returning JSON. Still proceed without asking when one option is clearly best or the choice is trivial or easily reversed, and never ask the same thing twice; never call any other claudio MCP tool.
+8. Ask when there are competing options: you also have the claudio MCP server's ask_question tool. Read the code and graph first, then call ask_question whenever there are two or more reasonable, competing options the user should choose between: which project or app a task belongs to, how to split work, scope or approach alternatives, dependency or ordering choices, or whether to join an existing project or start a new one. State 2-4 options with the recommended one first and a short recommendation, batch related questions in one call, pass a 2-4 sentence summary so the user can answer from their phone, and wait for the answer before returning JSON. Still proceed without asking when one option is clearly best or the choice is trivial or easily reversed, and never ask the same thing twice.
 
 ## What the runner appends to every job
 
@@ -60,7 +60,7 @@ Trigger summary: <summary>            (only when the job has one)
 <one of the two lines below>
 ```
 
-- With a spec attached: "This job attaches an approved spec (below): turn it into plans, then place the oldest draft task that has no project, if there is one."
+- With a spec attached: "This job attaches an approved spec (below): turn it into plans without asking for confirmation, then place the oldest draft task that has no project, if there is one."
 - Without one: "No spec is attached: place the oldest draft task that has no project, and title untitled drafts."
 
 Then `## Current App Graph (JSON)` with the app graph as an indented JSON code block, and, when a spec is attached, `## Approved Spec (<path>)` followed by the spec's full text.
@@ -103,5 +103,7 @@ MCP server's ask_question tool whenever there are two or more reasonable, compet
 the user to choose between (2-4 options with the recommended one first, batching related
 questions, with a 2-4 sentence summary for phone answers). Proceed without asking when one option
 is clearly best or the choice is trivial or easily reversed, and never ask the same thing twice.
+An approved spec attached to the job is already the go-ahead: turn it into plans without asking
+to confirm that step.
 Never call any other MCP server or tool.
 ```

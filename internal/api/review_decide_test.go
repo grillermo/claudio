@@ -253,3 +253,66 @@ func TestFeedbackRevisionV2ApproveLoop(t *testing.T) {
 		t.Fatalf("deciding the superseded v1: want 409, got %d", c)
 	}
 }
+
+// specReview posts a review of a spec (docs/superpowers/specs/*-design.md) with no task.
+func specReview(t *testing.T, e *reviewEnv, path string) model.Review {
+	t.Helper()
+	body := newReviewBody(specV1)
+	body["path"] = path
+	var r model.Review
+	if c := e.call(t, "POST", "/api/reviews", body, &r); c != 201 {
+		t.Fatalf("create: %d", c)
+	}
+	e.wantPush(t)
+	return r
+}
+
+func docJobsOf(t *testing.T, e *reviewEnv) []model.OrchestrateJob {
+	t.Helper()
+	jobs, err := e.st.ListOrchestrateJobs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []model.OrchestrateJob
+	for _, j := range jobs {
+		if j.DocumentPath != "" {
+			out = append(out, j)
+		}
+	}
+	return out
+}
+
+func TestApprovingSpecReviewQueuesOrchestratorOnce(t *testing.T) {
+	e := newReviewEnv(t)
+	path := "docs/superpowers/specs/2026-12-23-thing-design.md"
+	r := specReview(t, e, path)
+	events := e.events()
+	if c := e.call(t, "POST", decisionPath(r), map[string]string{"decision": "approved", "source": "ios"}, nil); c != 200 {
+		t.Fatalf("approve: %d", c)
+	}
+	if got := eventTypes(events()); got != "review.updated,orchestrate.queued" {
+		t.Fatalf("events: %s", got)
+	}
+	if c := e.call(t, "POST", decisionPath(r), map[string]string{"decision": "approved", "source": "web"}, nil); c != 409 {
+		t.Fatalf("repeat approval: %d", c)
+	}
+	jobs := docJobsOf(t, e)
+	if len(jobs) != 1 || jobs[0].App != "claudio" || jobs[0].DocumentPath != path || jobs[0].Status != model.OrchestrateQueued {
+		t.Fatalf("jobs: %+v", jobs)
+	}
+}
+
+func TestApprovingNonSpecReviewQueuesNoOrchestrator(t *testing.T) {
+	e := newReviewEnv(t)
+	r := specReview(t, e, "docs/spec.md")
+	events := e.events()
+	if c := e.call(t, "POST", decisionPath(r), map[string]string{"decision": "approved", "source": "ios"}, nil); c != 200 {
+		t.Fatalf("approve: %d", c)
+	}
+	if got := eventTypes(events()); got != "review.updated" {
+		t.Fatalf("events: %s", got)
+	}
+	if jobs := docJobsOf(t, e); len(jobs) != 0 {
+		t.Fatalf("jobs: %+v", jobs)
+	}
+}

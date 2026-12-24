@@ -42,6 +42,7 @@ func (s *Store) addOrchestrateColumns() error {
 		{"error", "TEXT NOT NULL DEFAULT ''"},
 		{"finished_at", "INTEGER"},
 		{"skipped_edges", "TEXT NOT NULL DEFAULT ''"}, // JSON []model.SkippedEdge
+		{"review_id", "INTEGER"},                      // the approved spec review that queued it
 	} {
 		if cols[c.name] {
 			continue
@@ -52,6 +53,10 @@ func (s *Store) addOrchestrateColumns() error {
 	}
 	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS orchestrate_jobs_status ON orchestrate_jobs(status, app)`); err != nil {
 		return fmt.Errorf("index orchestrate_jobs.status: %w", err)
+	}
+	// One job per approved spec review, however often the approval is replayed.
+	if _, err := s.db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS orchestrate_jobs_review ON orchestrate_jobs(review_id) WHERE review_id IS NOT NULL`); err != nil {
+		return fmt.Errorf("index orchestrate_jobs.review_id: %w", err)
 	}
 	// A draft waiting for the orchestrator used to need no job: NextOrchestrateJob made one up.
 	// Give each such app a real one, so drafts from before this change still get placed.
@@ -68,7 +73,10 @@ func (s *Store) addOrchestrateColumns() error {
 
 // QueueOrchestrate queues an orchestrator pass for app. A request with a document or a
 // summary (an approved spec, a plan) gets a job of its own. An empty one joins the app's
-// queued job when there is one, since every pass sees the app's whole graph.
+// queued job when there is one, since every pass sees the app's whole graph. A document the
+// server already handed on returns that job instead of a second one: a queued or running job
+// for the same app and path, or the job its spec review's approval queued (unless it failed),
+// so a session that calls orchestrate_app after approving does not get the plans twice.
 func (s *Store) QueueOrchestrate(app string, req model.OrchestrateRequest) (model.OrchestrateJob, error) {
 	app = strings.TrimSpace(app)
 	if app == "" {
@@ -76,6 +84,16 @@ func (s *Store) QueueOrchestrate(app string, req model.OrchestrateRequest) (mode
 	}
 	req.DocumentPath = strings.TrimSpace(req.DocumentPath)
 	req.Summary = strings.TrimSpace(req.Summary)
+	if req.DocumentPath != "" {
+		jobs, err := s.queryJobs(`WHERE j.app=? AND j.document_path=? AND (j.status IN ('queued','running')
+			OR (j.review_id IS NOT NULL AND j.status != 'failed')) ORDER BY j.id ASC LIMIT 1`, app, req.DocumentPath)
+		if err != nil {
+			return model.OrchestrateJob{}, err
+		}
+		if len(jobs) > 0 {
+			return jobs[0], nil
+		}
+	}
 	if req.DocumentPath == "" && req.Summary == "" {
 		jobs, err := s.queryJobs(`WHERE j.app=? AND j.status='queued' ORDER BY j.id ASC LIMIT 1`, app)
 		if err != nil {
@@ -102,6 +120,33 @@ func (s *Store) queueForApp(app string) error {
 		SELECT ?, ?, 'queued', ? WHERE NOT EXISTS (SELECT 1 FROM orchestrate_jobs WHERE app=? AND status='queued')`,
 		app, placeTasksSummary, s.Now().UnixMilli(), app)
 	return err
+}
+
+// queueSpecReview queues the orchestrator pass that turns an approved spec review into plans:
+// one job per review (the unique index on review_id makes a replay a no-op), for the review's
+// app with document_path set to the repo-relative spec path. The approval note, if any, is
+// guidance for the plans and travels in the job's summary.
+func (s *Store) queueSpecReview(r model.Review, docPath, note string) error {
+	summary := fmt.Sprintf("Spec review #%d (%s) approved: turn the spec into plans", r.ID, r.Title)
+	if note = strings.TrimSpace(note); note != "" {
+		summary += ". The user's approval note, guidance for the plans:\n" + note
+	}
+	_, err := s.db.Exec(`INSERT OR IGNORE INTO orchestrate_jobs(app, document_path, summary, status, created_at, review_id)
+		VALUES(?,?,?,'queued',?,?)`,
+		r.App, docPath, summary, s.Now().UnixMilli(), r.ID)
+	return err
+}
+
+// OrchestrateJobForReview returns the job an approved spec review queued, or ErrNotFound.
+func (s *Store) OrchestrateJobForReview(reviewID int64) (model.OrchestrateJob, error) {
+	jobs, err := s.queryJobs(`WHERE j.review_id=?`, reviewID)
+	if err != nil {
+		return model.OrchestrateJob{}, err
+	}
+	if len(jobs) == 0 {
+		return model.OrchestrateJob{}, ErrNotFound
+	}
+	return jobs[0], nil
 }
 
 // NextOrchestrateJob returns the queued job that ClaimOrchestrateJob would hand out next, or
