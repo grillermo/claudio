@@ -1,4 +1,4 @@
-# Claudio iOS app
+# Claudio iOS and macOS app
 
 The code is a Swift package (`Package.swift`):
 
@@ -16,6 +16,7 @@ The code is a Swift package (`Package.swift`):
 
 - **iOS build check on the PC:** `./build.sh` runs `xtool dev build` and writes `xtool/Claudio.app`.
 - **Release install on the phone** (Mac only): `./deploy` from the repo root.
+- **macOS compile check on the PC:** `scripts/check-macos-build`; the Mac app itself is below.
 
 ## Text fields get a mic
 
@@ -27,7 +28,7 @@ token, number, model name, filter box, the New Task voice field) goes in
 
 ## OTA deploy (`./deploy`)
 
-`./deploy` bumps `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `ios/project.yml`, regenerates `ios/Claudio.xcodeproj` with `xcodegen`, builds an ad-hoc-signed `.ipa` and its OTA `manifest.plist`, publishes them to `files.chiq.me`, and commits, tags (`claudio-ota-vX.Y.Z`), and pushes.
+`./deploy` bumps the `ClaudioiOS` target's `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `ios/project.yml`, regenerates `ios/Claudio.xcodeproj` with `xcodegen`, builds an ad-hoc-signed `.ipa` and its OTA `manifest.plist`, publishes them to `files.chiq.me`, and commits, tags (`claudio-ota-vX.Y.Z`), and pushes.
 
 Usage:
 
@@ -53,6 +54,112 @@ Required gitignored config on the Mac running `./deploy`:
 Set `CLAUDIO_UNSIGNED=1` to build an unsigned `Payload/` zip without signing.
 
 The server URL is set on the app's Settings tab (default `http://192.168.1.1:4610`).
+
+## macOS app (`ClaudioMac`)
+
+`ios/project.yml` has a second app target, `ClaudioMac`, that links the same `Claudio` library
+as the iOS app. Mac-only code lives in `Sources/Claudio/Mac/` behind `#if os(macOS)`, and
+`AppEntry.swift`'s one `@main` sets up the Mac scenes: the main window (sidebar, list and
+detail in a `NavigationSplitView`), the Settings window (⌘,), a menu bar item and a floating
+New Task panel. The app is not sandboxed, has the hardened runtime on, and asks only for the
+microphone. Its version line is its own: `MARKETING_VERSION` of `ClaudioMac`, tags
+`claudio-mac-vX.Y.Z`, bundle ID `CLAUDIO_BUNDLE_ID` + `.mac`.
+
+### Compile check on the PC
+
+`scripts/check-macos-build` (part of `.claudio/check`) type-checks ClaudioCore and the whole
+SwiftUI module for macOS against xtool's Darwin SDK, so iOS-only APIs leaking into shared code
+fail on the PC. It does not link, sign or bundle the app; where swiftly or the SDK is missing
+it prints "skipped" and exits 0.
+
+```bash
+scripts/check-macos-build
+```
+
+### Build on a Mac (immunemac)
+
+```bash
+cd ios && xcodegen && xcodebuild -project Claudio.xcodeproj -scheme ClaudioMac -configuration Debug build
+```
+
+### Release (`./deploy-mac`, on immunemac)
+
+`./deploy-mac` bumps only the `ClaudioMac` versions in `ios/project.yml`, archives the app
+signed with the team's Apple Development certificate (not notarized), zips it with `ditto`,
+publishes `Claudio-mac-X.Y.Z.zip` and then `claudio-mac-manifest.json` to files.chiq.me,
+commits the bump, tags `claudio-mac-vX.Y.Z`, pushes, and installs the build into
+`/Applications` on the Mac it runs on. It must run from a clean `main`.
+
+```bash
+./deploy-mac                   # bump patch (0.1.0 -> 0.1.1)
+./deploy-mac patch|minor|major
+./deploy-mac 0.2.0             # explicit version
+./deploy-mac --yes             # skip the confirmation prompt
+./deploy-mac --no-install      # publish without replacing /Applications/Claudio.app here
+./deploy-mac minor --summary "Headline" --note "Detail bullet"
+```
+
+It needs the same gitignored config as `./deploy`: `CLAUDIO_UPLOAD_BASE` in `.env`, and
+`DEVELOPMENT_TEAM` (plus `CLAUDIO_BUNDLE_ID`) in `ios/Config/Local.xcconfig`. The manifest
+looks like this, and the app's update banner reads it (`MacUpdateManifest`):
+
+```json
+{"version":"0.2.0","build":"7","url":"https://files.chiq.me/files/Claudio-mac-0.2.0.zip","sha256":"…","notes":["…"]}
+```
+
+The zip name carries the version because Cloudflare caches zips at the edge for hours; a
+pinned name would serve the previous release and fail the checksum.
+
+`./deploy` (iOS) bumps only `ClaudioiOS`, so the two releases never move each other's version.
+Their shared plumbing is `scripts/deploy/release.rb`; its tests and the manifest's are
+`ruby scripts/deploy/mac_builder_test.rb`, run by `.claudio/check` where Ruby is installed.
+
+### Install on the other Macs
+
+Once per Mac; after that the update banner's **Install** downloads the zip, checks its SHA-256,
+swaps the bundle and relaunches.
+
+```bash
+scripts/install-mac
+```
+
+It reads the manifest, downloads and verifies the zip, quits a running Claudio and replaces
+`/Applications/Claudio.app`. A curl download carries no quarantine flag, so Gatekeeper opens
+the un-notarized app without asking; the same zip downloaded in a browser would be refused.
+
+### Hotkey, menu bar and notifications
+
+- **New Task hotkey:** ⌃⌥Space by default, from any app (Carbon `RegisterEventHotKey`, no
+  Accessibility permission). Change it in **Settings › General**: type a combination such as
+  `ctrl+opt+space` and press Return. A combination another app owns is refused.
+- **Menu bar item:** New Task, up to five open questions, the running task count and Open
+  Claudio. Closing the last window keeps the app running there.
+- **Notifications are local**, posted from the live WebSocket when the app is not frontmost,
+  with the open question count on the Dock icon. The Mac gets no APNs push.
+
+### Smoke list
+
+Run on immunemac before each Mac release (none of it is covered by automated tests):
+
+1. **Inbox:** every Next section shows; ⌘1/⌘2/⌘3; select a question, answer with option
+   digits and ⌘↩; delete by right-click and ⌫.
+2. **Completed:** filter menu; ⌘F search; scrolling to the end loads more; open a done task,
+   an answered question and a decided review.
+3. **Task details:** server actions, edit on hold, Fix this problem, Add follow-up (⇧⌘N), Show
+   in app graph (⌘G), Depends on…, Copy session, Open in VVTerm, Copy attach command, Delete.
+4. **Graph:** pan (drag, two-finger scroll), pinch, ⌘-scroll zoom, ⌘0/⌘=/⌘-, layout,
+   direction, Show done, Approve N, edge Remove, Connect, re-run orchestrator, right-click
+   Open Details.
+5. **Review:** comments, delete a section, diff, each of the four decisions closes the screen.
+6. **New Task:** the ⌘N sheet and the ⌃⌥Space panel from another app (field focused, Cancel
+   and Create shown); app dropdown with filter; dictation, pause, resume, paste & send.
+7. **Palette:** ⌘K finds commands, apps, tasks and completed items.
+8. **Settings:** all seven tabs; change the server URL; change the hotkey.
+9. **Background:** a notification for a new question and a new review; clicking it opens the
+   item; Dock badge and menu bar count update live; Open Claudio and the Dock icon reopen a
+   closed window.
+10. **Update:** the banner appears for a newer manifest; Install relaunches into the new
+    version.
 
 ## DevLog (debug records)
 

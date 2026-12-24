@@ -96,6 +96,15 @@ flowchart LR
   and other tasks (per agent, picked from the models the runner discovered), voice input, and
   notifications.
 
+### macOS app
+
+The same SwiftUI code also builds a native Mac app (the `ClaudioMac` target): a sidebar, list
+and detail window with menus and keyboard shortcuts, a ⌘K command palette that also searches
+completed work, a menu bar item, a global New Task hotkey (⌃⌥Space) with a floating composer,
+local notifications with a Dock badge, and an in-app updater. `./deploy-mac` builds, publishes
+and installs it on immunemac, and `scripts/install-mac` installs it on the other Macs. See the
+[macOS app section of `ios/README.md`](ios/README.md#macos-app-claudiomac).
+
 ### Server (`claudio-server`)
 
 - One Go binary with a **SQLite** store: questions, tasks, dependencies, apps, projects,
@@ -267,6 +276,9 @@ Then publish a build:
 It bumps the version, builds an ad hoc signed `.ipa`, publishes it with an install page, and
 commits, tags and pushes the release. Open the printed install page in Safari on the iPhone
 and add it to the Home Screen: it always installs the newest build.
+
+For the Mac app, run `./deploy-mac` on a Mac with the same two files (it installs into
+`/Applications` there), then `scripts/install-mac` on each other Mac.
 
 ### 6. First run
 
