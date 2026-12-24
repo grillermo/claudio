@@ -63,3 +63,18 @@ import ClaudioCore
     #expect(order.accept(older) == true)
     #expect(order.accept(newer) == true)
 }
+
+/// S3 and N1: one copy of a graph goes away while another shows the same app.
+@Test func aThingIsWatchedUntilItsLastScreenCloses() {
+    var watched = WatchCounter<String>()
+    watched.add("beta")
+    watched.add("alpha")
+    watched.add("alpha")
+    #expect(watched.keys == ["alpha", "beta"])
+    watched.remove("alpha")
+    #expect(watched.contains("alpha"))
+    watched.remove("alpha")
+    #expect(!watched.contains("alpha"))
+    watched.remove("alpha")
+    #expect(watched.keys == ["beta"])
+}

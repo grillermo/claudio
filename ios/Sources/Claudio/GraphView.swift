@@ -256,6 +256,7 @@ struct GraphView: View {
             recomputeLayout()
         }
         .task(id: app) { await loadAppGraph() }
+        .watchesGraph(of: app, in: store)
         #if os(macOS)
         .focusedSceneValue(\.focusedGraph, menuActions)
         #endif
@@ -279,9 +280,6 @@ struct GraphView: View {
         }
         .onDisappear {
             DevLog.event("graph.disappear", logFields)
-            if store.activeApp == app {
-                store.activeApp = nil
-            }
         }
         .sheet(item: $selectedTask, onDismiss: {
             guard let created = createdFollowUp else { return }

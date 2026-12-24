@@ -229,7 +229,7 @@ struct InboxView: View {
             "target": DevLog.describe(target), "tab": DevLog.describe(selectedTab),
             "appsPath": DevLog.describe(appsPath), "focus": DevLog.describe(store.graphFocus),
             "apps": String(store.apps.count), "appListed": String(store.apps.contains { $0.app == target.app }),
-            "graph": DevLog.graphState(store, app: target.app), "activeApp": store.activeApp ?? "nil",
+            "graph": DevLog.graphState(store, app: target.app), "watched": store.watchedApps.keys.joined(separator: ","),
         ])
         store.graphFocus = target
         selectedTab = .apps

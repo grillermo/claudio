@@ -28,13 +28,8 @@ final class InboxStore {
     /// Project titles by id, from loaded graphs and GET /api/apps/{app}/projects. Task rows
     /// use them to name a project's deploy task.
     var projectTitles: [Int64: String] = [:]
-    var activeApp: String? {
-        didSet {
-            if oldValue != activeApp {
-                DevLog.event("store.activeApp", ["from": oldValue ?? "nil", "to": activeApp ?? "nil"])
-            }
-        }
-    }
+    /// The apps whose graph is on screen somewhere; events refetch these (watchesGraph).
+    @ObservationIgnored var watchedApps = WatchCounter<String>()
     /// A task node to bring into view (one just created); GraphView for its app takes it.
     var graphFocus: GraphFocusTarget? {
         didSet {
@@ -44,8 +39,8 @@ final class InboxStore {
     /// The orchestrator queue, loaded by OrchestratorQueueView; nil until its first load.
     var orchestrateQueue: OrchestrateQueue?
     var queueError: String?
-    /// True while OrchestratorQueueView is on screen. Events refetch the queue only then.
-    var queueVisible = false
+    /// How many screens show the orchestrator queue. Events refetch it only while one does.
+    @ObservationIgnored var queueWatchers = 0
     var connected = false
     var lastError: String?
     /// A short, non-blocking message shown in a banner over the tabs until dismissed or it times out.
@@ -409,13 +404,11 @@ final class InboxStore {
             if let reviewList { reviews = reviewList }
             for change in missed { apply(change) }
         }
-        if let app = activeApp {
-            let gGen = nextGraphGen(for: app)
-            if let g = try? await client.appGraph(app: app) {
-                setGraph(g, for: app, generation: gGen)
-            }
-        }
-        if queueVisible {
+        if await !fetchGraphs(watchedApps.keys) { scheduleAppSync() }
+        // Cancelled by a disconnect: leave its error on screen. The lists above are complete, and
+        // a graph that was not fetched is left to the app sync.
+        try Task.checkCancellation()
+        if queueWatchers > 0 {
             scheduleQueueSync()
         }
         if !completed.loaded, !completed.isLoading {
@@ -522,13 +515,12 @@ final class InboxStore {
             scheduleAppSync()
         }
         // orchestrate.* events change the queue; a new task can join a queued job.
-        if queueVisible, event.orchestrateJob != nil || event.task != nil {
+        if queueWatchers > 0, event.orchestrateJob != nil || event.task != nil {
             scheduleQueueSync()
         }
     }
 
     func loadGraph(app: String) async throws {
-        activeApp = app
         let gGen = nextGraphGen(for: app)
         DevLog.event("loadGraph.start", ["app": app, "gen": String(gGen), "graph": DevLog.graphState(self, app: app)])
         let graph: AppGraph
@@ -549,7 +541,7 @@ final class InboxStore {
     }
 
     /// Loads an app's graph for a screen outside the graph (task details in the Inbox or
-    /// Completed tab), without making it the active app the event sync keeps refreshing.
+    /// Completed tab).
     func loadGraphInBackground(app: String) async {
         let gGen = nextGraphGen(for: app)
         guard let graph = try? await client.appGraph(app: app) else { return }
@@ -745,7 +737,7 @@ final class InboxStore {
         queueSyncTask = Task { [weak self] in
             // Coalesce bursts (a pass that adds many tasks) into one fetch.
             try? await Task.sleep(for: .milliseconds(100))
-            guard let self, !Task.isCancelled, self.queueVisible else { return }
+            guard let self, !Task.isCancelled, self.queueWatchers > 0 else { return }
             await self.loadOrchestrateQueue()
         }
     }
@@ -769,20 +761,16 @@ final class InboxStore {
         }
     }
 
-    /// Fetches the app counts, the tasks and the open graph; false when one of them failed.
+    /// Fetches the app counts, the tasks and the graphs on screen; false when one of them failed.
     private func syncApps() async -> Bool {
         let c = client
-        let app = activeApp
+        let shown = watchedApps.keys
         let listGen = nextAppsGen()
         let tGen = nextTasksGen()
-        let gGen = app.map { nextGraphGen(for: $0) }
         async let refreshedApps: [AppSummary]? = try? c.apps()
         async let refreshedTasks: [ClaudioTask]? = try? c.tasks()
-        async let refreshedGraph: AppGraph? = {
-            guard let app else { return nil }
-            return try? await c.appGraph(app: app)
-        }()
-        let (list, taskList, graph) = await (refreshedApps, refreshedTasks, refreshedGraph)
+        async let graphsFetched = fetchGraphs(shown)
+        let (list, taskList, gotGraphs) = await (refreshedApps, refreshedTasks, graphsFetched)
         guard !Task.isCancelled else { return true }
         if let list {
             setApps(list, generation: listGen)
@@ -790,10 +778,23 @@ final class InboxStore {
         if let taskList {
             setTasks(taskList, generation: tGen)
         }
-        if let app, let graph, let gGen {
-            setGraph(graph, for: app, generation: gGen)
+        return list != nil && taskList != nil && gotGraphs
+    }
+
+    /// Fetches the graphs of `apps` at once; false when one failed.
+    private func fetchGraphs(_ apps: [String]) async -> Bool {
+        let c = client
+        let gens = apps.map { ($0, nextGraphGen(for: $0)) }
+        return await withTaskGroup(of: (String, UInt64, AppGraph?).self) { group in
+            for (app, gen) in gens {
+                group.addTask { (app, gen, try? await c.appGraph(app: app)) }
+            }
+            var all = true
+            for await (app, gen, graph) in group {
+                if let graph { setGraph(graph, for: app, generation: gen) } else { all = false }
+            }
+            return all
         }
-        return list != nil && taskList != nil && (app == nil || graph != nil)
     }
 
     /// The app's counts, graph and tasks right after this app changed something. The change is

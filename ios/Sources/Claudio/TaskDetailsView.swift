@@ -113,6 +113,7 @@ struct TaskDetailsView: View {
             guard context == .list, let app = task?.app else { return }
             await store.loadGraphInBackground(app: app)
         }
+        .watchesGraph(of: context == .list ? task?.app : nil, in: store)
     }
 
     @ViewBuilder

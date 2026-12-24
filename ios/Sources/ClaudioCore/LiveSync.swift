@@ -89,3 +89,21 @@ public struct FetchOrder {
         return true
     }
 }
+
+/// Which things are on screen, when the same one can be on several screens or windows at once.
+public struct WatchCounter<Key: Hashable & Comparable> {
+    private var counts: [Key: Int] = [:]
+
+    public init() {}
+
+    public var keys: [Key] { counts.keys.sorted() }
+
+    public func contains(_ key: Key) -> Bool { counts[key] != nil }
+
+    public mutating func add(_ key: Key) { counts[key, default: 0] += 1 }
+
+    public mutating func remove(_ key: Key) {
+        guard let count = counts[key] else { return }
+        counts[key] = count > 1 ? count - 1 : nil
+    }
+}
