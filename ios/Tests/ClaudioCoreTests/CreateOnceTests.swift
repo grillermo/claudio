@@ -18,4 +18,6 @@ import ClaudioCore
     var once = CreateOnce()
     let first = once.stamp(CreateTaskRequest(app: "alpha", prompt: "go"))
     #expect(once.stamp(CreateTaskRequest(app: "beta", prompt: "go")).clientKey != first.clientKey)
+    let second = once.stamp(CreateTaskRequest(app: "alpha", prompt: "go"))
+    #expect(once.stamp(CreateTaskRequest(app: "alpha", prompt: "stop")).clientKey != second.clientKey)
 }

@@ -18,6 +18,9 @@ import AppKit
 struct VoiceTaskSheet: View {
     /// The task this one follows up; nil for a plain New Task.
     var origin: NewTaskOrigin?
+    /// `origin` as the sheet opened, for the prompt: the presenter updates `origin` from the live
+    /// store, and a Retry must compose the same request.
+    @State private var composeOrigin: NewTaskOrigin?
     var onCreated: (ClaudioTask) -> Void
     /// Cancel's extra step where `dismiss()` does nothing: the Mac's floating New Task panel
     /// (NewTaskPanel) closes itself here. Nil in sheets.
@@ -29,6 +32,7 @@ struct VoiceTaskSheet: View {
 
     init(origin: NewTaskOrigin?, onCancel: (() -> Void)? = nil, onCreated: @escaping (ClaudioTask) -> Void) {
         self.origin = origin
+        _composeOrigin = State(initialValue: origin)
         self.onCreated = onCreated
         self.onCancel = onCancel
         let preselected = origin?.preselectedApp
@@ -757,7 +761,7 @@ struct VoiceTaskSheet: View {
         lastApp = app
         phase = .creating(app: app)
         do {
-            let prompt = origin?.compose(userText: text) ?? text
+            let prompt = composeOrigin?.compose(userText: text) ?? text
             let task = try await store.createTaskFromSheet(createOnce.stamp(CreateTaskRequest(app: app, prompt: prompt)))
             if case .followUp(let original) = origin {
                 await store.linkFollowUp(task, to: original)
