@@ -293,7 +293,7 @@ func (s *Server) wait(w http.ResponseWriter, r *http.Request) {
 	deadline := time.After(timeout)
 	for {
 		changed := s.Hub.Changed()
-		qs, err := s.Store.Get(ids)
+		qs, err := s.Store.GetAsked(ids)
 		if err != nil {
 			writeErr(w, 500, err.Error())
 			return

@@ -101,6 +101,11 @@ func (s *Store) migrateTasks() error {
 			return fmt.Errorf("add questions.task_id: %w", err)
 		}
 	}
+	if !cols["deleted_at"] { // hidden by DeleteQuestion, still readable by the agent that asked
+		if _, err := s.db.Exec(`ALTER TABLE questions ADD COLUMN deleted_at INTEGER`); err != nil {
+			return fmt.Errorf("add questions.deleted_at: %w", err)
+		}
+	}
 	if _, err := s.db.Exec(holdSchema); err != nil {
 		return fmt.Errorf("hold schema: %w", err)
 	}
@@ -1276,7 +1281,7 @@ func (s *Store) AppGraph(app string) (model.AppGraph, error) {
 	if err != nil {
 		return model.AppGraph{}, err
 	}
-	allQs, err := s.query(`WHERE q.status='open' OR q.answered_at >= ? ORDER BY q.id ASC`,
+	allQs, err := s.query(`WHERE (q.status='open' OR q.answered_at >= ?) AND q.deleted_at IS NULL ORDER BY q.id ASC`,
 		s.Now().Add(-model.ReattachWindow).UnixMilli())
 	if err != nil {
 		return model.AppGraph{}, err

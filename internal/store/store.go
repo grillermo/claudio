@@ -198,7 +198,7 @@ func (s *Store) Ask(req model.AskRequest) (all []model.Question, created []model
 	if err := tx.Commit(); err != nil {
 		return nil, nil, err
 	}
-	all, err = s.Get(ids)
+	all, err = s.GetAsked(ids)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -240,8 +240,10 @@ func (s *Store) Answer(id int64, a model.Answer) (model.Question, error) {
 	return qs[0], nil
 }
 
-// DeleteQuestion removes an answered question and any dependency edges that wait on it, and
-// returns it as it was. Open questions are refused with ErrQuestionOpen.
+// DeleteQuestion hides an answered question from every list and graph, removes any dependency
+// edges that wait on it, and returns it as it was. The row stays: the agent that asked it may
+// still be waiting for its other questions and gets this answer too (GetAsked). Open questions
+// are refused with ErrQuestionOpen.
 func (s *Store) DeleteQuestion(id int64) (model.Question, error) {
 	qs, err := s.Get([]int64{id})
 	if err != nil {
@@ -261,7 +263,7 @@ func (s *Store) DeleteQuestion(id int64) (model.Question, error) {
 	if _, err := tx.Exec(`DELETE FROM task_dependencies WHERE dep_kind='question' AND dep_id=?`, id); err != nil {
 		return model.Question{}, err
 	}
-	if _, err := tx.Exec(`DELETE FROM questions WHERE id=? AND status!='open'`, id); err != nil {
+	if _, err := tx.Exec(`UPDATE questions SET deleted_at=? WHERE id=? AND status!='open'`, s.Now().UnixMilli(), id); err != nil {
 		return model.Question{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -270,11 +272,22 @@ func (s *Store) DeleteQuestion(id int64) (model.Question, error) {
 	return qs[0], nil
 }
 
-// Get returns the questions with these ids, in the order given. Unknown ids are skipped.
+// Get returns the questions with these ids, in the order given. Unknown and deleted ids are
+// skipped.
 func (s *Store) Get(ids []int64) ([]model.Question, error) {
+	return s.getEach(`WHERE q.id=? AND q.deleted_at IS NULL`, ids)
+}
+
+// GetAsked is Get for the agent that asked: a question the user answered and then deleted is
+// still there, with its answer.
+func (s *Store) GetAsked(ids []int64) ([]model.Question, error) {
+	return s.getEach(`WHERE q.id=?`, ids)
+}
+
+func (s *Store) getEach(where string, ids []int64) ([]model.Question, error) {
 	out := make([]model.Question, 0, len(ids))
 	for _, id := range ids {
-		qs, err := s.query(`WHERE q.id=?`, id)
+		qs, err := s.query(where, id)
 		if err != nil {
 			return nil, err
 		}
@@ -286,7 +299,7 @@ func (s *Store) Get(ids []int64) ([]model.Question, error) {
 // List returns open questions oldest first, or answered ones newest first (at most limit).
 func (s *Store) List(status string, limit int) ([]model.Question, error) {
 	if status == model.StatusAnswered {
-		return s.query(`WHERE q.status='answered' ORDER BY q.answered_at DESC LIMIT ?`, limit)
+		return s.query(`WHERE q.status='answered' AND q.deleted_at IS NULL ORDER BY q.answered_at DESC LIMIT ?`, limit)
 	}
 	return s.query(`WHERE q.status='open' ORDER BY q.id ASC LIMIT ?`, limit)
 }
@@ -294,7 +307,7 @@ func (s *Store) List(status string, limit int) ([]model.Question, error) {
 // ForSession returns the open questions, and those answered within ReattachWindow,
 // asked from this machine and cwd, oldest first.
 func (s *Store) ForSession(machine, cwd string) ([]model.Question, error) {
-	return s.query(`WHERE q.machine=? AND q.cwd=? AND (q.status='open' OR q.answered_at >= ?) ORDER BY q.id ASC`,
+	return s.query(`WHERE q.machine=? AND q.cwd=? AND (q.status='open' OR q.answered_at >= ?) AND q.deleted_at IS NULL ORDER BY q.id ASC`,
 		machine, cwd, s.Now().Add(-model.ReattachWindow).UnixMilli())
 }
 
