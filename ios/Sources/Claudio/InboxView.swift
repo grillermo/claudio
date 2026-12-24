@@ -53,9 +53,9 @@ struct InboxView: View {
                     }
                 }
                 // The number of rows in the Inbox's Next list (the app icon badge still
-                // counts open questions and reviews: see InboxStore.badgeCount). Drawn in
-                // blue by UITabBarItem.appearance().badgeColor in ClaudioAppDelegate; hidden at 0.
-                .badge(store.inboxSections.itemCount)
+                // counts open questions and reviews: see InboxStore.badgeCount). Hidden at 0,
+                // "99+" above 99 (InboxTabBadge); drawn in blue by TabBarBadgeTint below.
+                .badge(InboxTabBadge.text(count: store.inboxSections.itemCount).map { Text($0) })
                 Tab("Apps", systemImage: "point.3.connected.trianglepath.dotted", value: AppTab.apps) {
                     NavigationStack(path: $appsPath) {
                         AppsView(onCreated: showCreatedTask)
@@ -76,6 +76,9 @@ struct InboxView: View {
                     }
                 }
             }
+            #if canImport(UIKit)
+            .background(TabBarBadgeTint(count: store.inboxSections.itemCount))
+            #endif
         }
         .newTaskSheet(isPresented: $showingNewTask, onCreated: showCreatedTask)
         .sheet(isPresented: $showingSettings) {
