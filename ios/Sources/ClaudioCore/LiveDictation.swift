@@ -1,7 +1,7 @@
 import Foundation
 
 // Live dictation: mema's /v1/stream events, the transcript they build, and the appender that
-// writes that transcript at the end of a field the user edits while speaking. Ported from
+// writes that transcript after a field's text, which stays read-only while speaking. Ported from
 // VVTerm (Features/VoiceInput and ClaudeSessionLaunch/Domain).
 
 /// The `error` codes of mema's `/v1/stream` protocol (server/README.md, "Server to client").
@@ -151,139 +151,47 @@ public struct MemaLiveTranscript: Equatable, Sendable {
     }
 }
 
-/// Writes live dictation into a text field the user may edit at any moment, always at the END
-/// of the field, wherever the caret is.
-///
-/// The field is the source of truth: every update is merged into the field's text as it is
-/// right now (typed edits included), never into a copy kept here. The only text this ever
-/// replaces is the open partial it wrote last (`openTail`), and only while it is still intact
-/// at the end of the field. Finalized speech is appended once and then belongs to the user like
-/// anything they typed. When the user edits the open partial itself (or types after it), those
-/// words become theirs (`adoption`) and later revisions of that segment add only the words after
-/// them, so nothing is repeated or overwritten.
+/// Writes live dictation into a text field that is read-only while recording: the field shows
+/// the text it held when recording started (`base`) with what has been said so far after it.
+/// Nothing else can change the field meanwhile, so every update simply rewrites the spoken part.
 public struct LiveDictationAppender: Equatable, Sendable {
-    public struct Adoption: Equatable, Sendable {
-        public let segment: Int
-        public var wordCount: Int
+    /// The field's text when recording started; speech always goes after it.
+    public let base: String
+    /// What has been said so far, as the field shows it after `base`.
+    public private(set) var spoken = ""
 
-        public init(segment: Int, wordCount: Int) {
-            self.segment = segment
-            self.wordCount = wordCount
-        }
+    public init(base: String = "") {
+        self.base = base
     }
 
-    /// The open partial written at the end of the field, with its leading separator; "" when
-    /// nothing is open.
-    public private(set) var openTail = ""
-    public private(set) var openSegment: Int?
-    /// Words of a segment the user took over while it was still open.
-    public private(set) var adoption: Adoption?
-    /// Spoken words now in the field for good (appended finals, adopted and kept partials), so
-    /// `finish` adds only what a whole-recording transcript says beyond them.
-    public private(set) var dictatedWordCount = 0
-
-    private var appliedFinals = 0
-
-    public init() {}
-
-    /// The field's new text for `transcript`: `field` (the user's current text) with the
-    /// last open partial taken off its end, the new finals appended, then the new open partial.
-    public mutating func merge(_ transcript: MemaLiveTranscript, into field: String) -> String {
-        if transcript.isEmpty {
-            keepTail(in: field)
-            appliedFinals = 0
-            adoption = nil
-            return field
-        }
-        var base = releaseTail(from: field)
-
-        for segment in transcript.committed.dropFirst(appliedFinals) {
-            let remaining = unadoptedWords(of: segment)
-            if !remaining.isEmpty {
-                base += Self.separator(after: base) + remaining.joined(separator: " ")
-                dictatedWordCount += remaining.count
-            }
-            if adoption?.segment == segment.index { adoption = nil }
-        }
-        appliedFinals = transcript.committed.count
-
-        if let partial = transcript.partial {
-            let remaining = unadoptedWords(of: partial)
-            if !remaining.isEmpty {
-                openTail = Self.separator(after: base) + remaining.joined(separator: " ")
-                openSegment = partial.index
-            }
-        }
-        return base + openTail
+    /// `base` and `spoken` with one space between them when `base` does not end in whitespace.
+    public var text: String {
+        guard !spoken.isEmpty else { return base }
+        return base + Self.separator(after: base) + spoken
     }
 
-    /// The field's text once recording stops: `field` keeps the open partial as said, then gets
-    /// the words of `spoken` (the stream's or the upload's whole transcript) not in it yet.
-    public mutating func finish(merging spoken: String, into field: String) -> String {
-        keepTail(in: field)
-        let trimmedSpoken = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        if dictatedWordCount == 0 && field.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            dictatedWordCount = MemaLiveTranscript.words(trimmedSpoken).count
-            return trimmedSpoken
+    /// The field's text for `transcript`: the finals and the open partial after `base`. An
+    /// empty transcript, or the stream's closing `done` (which drops the open partial), leaves
+    /// the field as it is: `finish` settles the final text.
+    public mutating func merge(_ transcript: MemaLiveTranscript) -> String {
+        if !transcript.isEmpty, transcript.doneText == nil {
+            spoken = transcript.displayText
         }
+        return text
+    }
 
-        var text = field
-        let words = MemaLiveTranscript.words(trimmedSpoken)
-        let remaining = words.dropFirst(min(dictatedWordCount, words.count))
-        if !remaining.isEmpty {
-            text += Self.separator(after: text) + remaining.joined(separator: " ")
-            dictatedWordCount += remaining.count
+    /// The field's text once recording stops: what the field shows (the last partial kept as
+    /// said), then the words of `whole` (the stream's or the upload's whole transcript) beyond
+    /// those already shown. Trimmed.
+    public mutating func finish(merging whole: String) -> String {
+        let shown = MemaLiveTranscript.words(spoken)
+        let words = MemaLiveTranscript.words(whole)
+        if shown.isEmpty {
+            spoken = words.joined(separator: " ")
+        } else if words.count > shown.count {
+            spoken += " " + words.dropFirst(shown.count).joined(separator: " ")
         }
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    /// `field` without the open partial when it is still intact at the end. When the user
-    /// changed it (or typed after it), it stays as their text and its words count as adopted.
-    private mutating func releaseTail(from field: String) -> String {
-        defer { clearTail() }
-        guard !openTail.isEmpty else { return field }
-        if Self.endsIntact(field, with: openTail) {
-            let units = field.utf16
-            return String(decoding: units.prefix(units.count - openTail.utf16.count), as: UTF16.self)
-        }
-        let words = MemaLiveTranscript.words(openTail).count
-        dictatedWordCount += words
-        if let segment = openSegment {
-            if var existing = adoption, existing.segment == segment {
-                existing.wordCount += words
-                adoption = existing
-            } else {
-                adoption = Adoption(segment: segment, wordCount: words)
-            }
-        }
-        return field
-    }
-
-    /// Leaves the open partial in the field as said: its words are dictated for good.
-    private mutating func keepTail(in field: String) {
-        if !openTail.isEmpty, Self.endsIntact(field, with: openTail) {
-            dictatedWordCount += MemaLiveTranscript.words(openTail).count
-            clearTail()
-        } else {
-            _ = releaseTail(from: field)
-        }
-    }
-
-    private mutating func clearTail() {
-        openTail = ""
-        openSegment = nil
-    }
-
-    private func unadoptedWords(of segment: MemaLiveTranscript.Segment) -> ArraySlice<String> {
-        let words = MemaLiveTranscript.words(segment.text)
-        let drop = adoption?.segment == segment.index ? (adoption?.wordCount ?? 0) : 0
-        return words.dropFirst(min(drop, words.count))
-    }
-
-    private static func endsIntact(_ field: String, with tail: String) -> Bool {
-        let f = field.utf16, t = tail.utf16
-        return f.count >= t.count && f.suffix(t.count).elementsEqual(t)
     }
 
     private static func separator(after prefix: String) -> String {

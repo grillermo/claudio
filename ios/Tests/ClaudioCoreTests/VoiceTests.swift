@@ -159,11 +159,11 @@ import ClaudioCore
 
 @Test func resumeKeepsTypedEditsAndAppendsNewSpeech() {
     // What Pause leaves in the field, edited by hand, becomes Resume's draft.
-    var appender = LiveDictationAppender()
     let draft = "fix the login, and also"
+    var appender = LiveDictationAppender(base: draft)
     var transcript = MemaLiveTranscript()
     transcript.apply(.partial(segment: 0, text: "check the logout"))
-    let field = appender.merge(transcript, into: draft)
+    let field = appender.merge(transcript)
     #expect(field == "fix the login, and also check the logout")
-    #expect(appender.finish(merging: "check the logout", into: field) == "fix the login, and also check the logout")
+    #expect(appender.finish(merging: "check the logout") == "fix the login, and also check the logout")
 }

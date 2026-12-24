@@ -7,9 +7,9 @@ import AppKit
 #endif
 
 /// "New Task" by voice: records the moment it opens and writes what is said into the field
-/// live (mema's stream), always at the end of the field wherever the caret is, and queues the task for the orchestrator to place. The field stays
-/// editable while recording, and Pause stops listening so the rest can be typed (Resume dictates
-/// again after the text, keeping the edits). The App dropdown follows the server's pick as soon as the text says
+/// live (mema's stream), after the text already there, and queues the task for the orchestrator
+/// to place. The field is read-only while dictating; Pause stops listening so the rest can be
+/// typed (Resume dictates again after the text, keeping the edits). The App dropdown follows the server's pick as soon as the text says
 /// "project" or "app", until the user chooses one by hand; with no app selected, Send asks the
 /// server (or which app, when it can't tell).
 struct VoiceTaskSheet: View {
@@ -83,7 +83,10 @@ struct VoiceTaskSheet: View {
                 appMenu
             }
             .padding()
-            .background { commandReturnShortcut }
+            .background {
+                commandReturnShortcut
+                recordingReturnShortcut
+            }
             .navigationTitle(origin?.sheetTitle ?? "New Task")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -131,11 +134,26 @@ struct VoiceTaskSheet: View {
         }
     }
 
-    private var editable: Bool {
+    /// The text can still change (by dictation or typing), so the app picker keeps up with it.
+    private var textCanChange: Bool {
         switch phase {
         case .starting, .recording, .paused, .chooseApp, .failed, .recordError: true
         default: false
         }
+    }
+
+    /// The user can type in the field: not while dictation owns it (starting, recording,
+    /// pausing) nor while a send is going on.
+    private var editable: Bool {
+        switch phase {
+        case .paused, .chooseApp, .failed, .recordError: true
+        default: false
+        }
+    }
+
+    /// Dictation owns the field: it is read-only and dimmed, with a hint below it.
+    private var dictating: Bool {
+        phase == .starting || phase == .recording
     }
 
     /// The phase as Pause/Resume and Send see it.
@@ -164,6 +182,7 @@ struct VoiceTaskSheet: View {
             .focused($editorFocused)
             .submitLabel(.send)
             .disabled(!editable)
+            .opacity(dictating ? 0.7 : 1)
             .padding(12)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             // The box fills the height the sheet leaves; a tap in its empty space below the
@@ -175,7 +194,8 @@ struct VoiceTaskSheet: View {
             }
             // A hardware keyboard's Return sends and Shift+Return types a line break. Cmd+Return
             // is taken here too, since the focused field can keep it from the sheet's shortcut;
-            // both run commandReturn, which does nothing once a send has started.
+            // both run commandReturn, which does nothing once a send has started. While
+            // dictating the field can't have focus: recordingReturnShortcut takes Return then.
             .onKeyPress(.return, phases: .down) { press in
                 if press.modifiers.contains(.command) {
                     commandReturn()
@@ -189,11 +209,11 @@ struct VoiceTaskSheet: View {
             }
             .onChange(of: text) { old, typed in
                 // The software keyboard's Return reaches a multi-line field as a typed line
-                // break: take it back out and send instead. Dictation's own updates are not keys.
-                let fromDictation = dictation.isRecording && typed == dictation.lastWritten
+                // break: take it back out and send instead. Only typing can do that, and the
+                // field takes typing only while it is editable (dictation writes no line breaks).
                 if allowNewline {
                     allowNewline = false
-                } else if !fromDictation, let kept = VoiceReturnKey.typedReturn(old: old, new: typed),
+                } else if editable, let kept = VoiceReturnKey.typedReturn(old: old, new: typed),
                           returnPressed(over: kept) {
                     return
                 }
@@ -329,7 +349,7 @@ struct VoiceTaskSheet: View {
     /// Asks the picker about the text once it has stayed the same for the debounce interval.
     private func scheduleAutoPick() {
         autoPickWait?.cancel()
-        guard editable, autoPick.shouldAsk(text) else { return }
+        guard textCanChange, autoPick.shouldAsk(text) else { return }
         autoPickWait = Task {
             try? await Task.sleep(for: VoiceAppAutoPick.debounce)
             guard !Task.isCancelled else { return }
@@ -339,7 +359,7 @@ struct VoiceTaskSheet: View {
 
     private func autoPickNow() async {
         let asked = text
-        guard editable, autoPick.shouldAsk(asked) else { return }
+        guard textCanChange, autoPick.shouldAsk(asked) else { return }
         let ticket = autoPick.begin(asked)
         let pick = await store.pickApp(text: VoiceAppAutoPick.normalized(asked))
         if autoPick.finish(ticket), let app = pick.app {
@@ -403,12 +423,29 @@ struct VoiceTaskSheet: View {
             .accessibilityHidden(true)
     }
 
+    /// Plain Return while dictating, when the read-only field can't take keys: stops the
+    /// recording and sends, like the Send button. Off in every other phase, so Return reaches
+    /// the editable field there.
+    private var recordingReturnShortcut: some View {
+        Button("Send") { _ = returnPressed(over: text) }
+            .keyboardShortcut(.return, modifiers: [])
+            .disabled(phase != .recording || VoiceReturnKey.action(state: .recording, text: text) == .ignore)
+            .opacity(0)
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+    }
+
     @ViewBuilder
     private var content: some View {
         switch phase {
         case .starting:
             Label("Starting voice input", systemImage: "mic").foregroundStyle(.secondary)
-        case .recording, .pausing, .paused, .transcribing, .picking, .creating:
+        case .recording:
+            Label("Dictating… pause to edit", systemImage: "waveform")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        case .pausing, .paused, .transcribing, .picking, .creating:
             EmptyView()
         case .chooseApp(let reason):
             appChooser(reason: reason)
@@ -531,7 +568,9 @@ struct VoiceTaskSheet: View {
             }
             guard phase == .pausing else { return }
             phase = .paused
-            editorFocused = true
+            // The field turns editable with this phase; focus it once it has.
+            await Task.yield()
+            if phase == .paused { editorFocused = true }
         }
     }
 

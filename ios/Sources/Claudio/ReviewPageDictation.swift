@@ -8,9 +8,9 @@ import WebKit
 /// LiveDictation as every other mic in the app, then writes the words back into the page
 /// (ReviewMicScript, window.RVMic). The page decides the gestures (tap, tap, hold to discard).
 ///
-/// The page's field is mirrored in `mirror`: LiveDictation merges speech into it (at its END,
-/// LiveDictationAppender), and every change goes to the page as (base, next) so the page can
-/// splice it onto typing the app has not heard about yet. The page reports typing (`mic.text`).
+/// The page's field is mirrored in `mirror`: LiveDictation writes speech after the text it held
+/// at the start (LiveDictationAppender), and every change goes to the page as (base, next) for
+/// it to splice. The page keeps the field read-only while recording (web/mic.js).
 @MainActor
 final class ReviewPageDictation {
     weak var webView: WKWebView?
