@@ -60,7 +60,8 @@ struct AppsView: View {
     }
 }
 
-private struct AppSummaryRow: View {
+/// One app: its name and status pills. The Apps tab rows and the Mac sidebar app rows.
+struct AppSummaryRow: View {
     var summary: AppSummary
 
     private var pills: [(text: String, color: Color)] {

@@ -22,7 +22,13 @@ public struct ClaudioRootView: View {
     #endif
 
     public var body: some View {
-        InboxView()
+        Group {
+            #if os(macOS)
+            MacRootView()
+            #else
+            InboxView()
+            #endif
+        }
             .environment(store)
             .task(id: store.serverURL) { await store.run() }
             .onChange(of: serverURL) { updateStoreURL() }
