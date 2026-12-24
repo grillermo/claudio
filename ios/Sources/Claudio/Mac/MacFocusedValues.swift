@@ -21,7 +21,8 @@ struct FocusedGraphActions {
     var zoomIn: () -> Void
     var zoomOut: () -> Void
     var showDoneTasks: Bool
-    var toggleShowDone: () -> Void
+    /// Nil while only one task's graph is shown, which always has its done tasks.
+    var toggleShowDone: (() -> Void)?
     /// Nil in the column layout, which has no direction.
     var toggleDirection: (() -> Void)?
 }
