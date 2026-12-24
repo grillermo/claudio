@@ -52,7 +52,8 @@ final class ClaudioAppDelegate: NSObject, UIApplicationDelegate {
 }
 #endif
 
-// xtool builds the app from the library product; this is its entry point.
+// xtool builds the iOS app from the library product; this is its entry point, and the
+// ClaudioMac Xcode target's too (one @main, different scenes on each platform).
 @main
 struct ClaudioApp: App {
     #if canImport(UIKit)
@@ -60,6 +61,13 @@ struct ClaudioApp: App {
     #endif
 
     var body: some Scene {
+        #if os(macOS)
+        // First cut: InboxView's TabView in one window. The split view (MacRootView), Settings,
+        // menu bar item and hotkey panel are added as their own scenes here.
+        WindowGroup("Claudio", id: "main") { ClaudioRootView() }
+            .defaultSize(width: 1180, height: 760)
+        #else
         WindowGroup { ClaudioRootView() }
+        #endif
     }
 }
