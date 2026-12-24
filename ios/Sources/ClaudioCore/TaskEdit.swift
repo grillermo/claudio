@@ -50,12 +50,19 @@ public struct TaskEdit: Codable, Equatable, Sendable {
         hasChanges && !Self.clean(prompt).isEmpty && conflicts(with: task).isEmpty
     }
 
-    /// The server's task changed: unchanged fields show its text. The base moves along unless a
-    /// field is in conflict, which the user resolves first.
+    /// The server's task changed: unchanged fields show its new text (one it did not change keeps
+    /// what is typed, trailing space included). The base moves along unless a field is in
+    /// conflict, which the user resolves first.
     public mutating func follow(_ task: ClaudioTask) {
         let changed = changedFields
-        if !changed.contains(.title) { title = task.title; baseTitle = task.title }
-        if !changed.contains(.prompt) { prompt = task.prompt; basePrompt = task.prompt }
+        if !changed.contains(.title) {
+            if Self.clean(task.title) != Self.clean(baseTitle) { title = task.title }
+            baseTitle = task.title
+        }
+        if !changed.contains(.prompt) {
+            if Self.clean(task.prompt) != Self.clean(basePrompt) { prompt = task.prompt }
+            basePrompt = task.prompt
+        }
         if conflicts(with: task).isEmpty { setBase(task) }
     }
 
@@ -70,11 +77,14 @@ public struct TaskEdit: Codable, Equatable, Sendable {
             basePrompt = theirs
             if !keepMine { prompt = theirs }
         }
-        if conflicts(with: task).isEmpty { setBase(task) }
+        follow(task)
     }
 
-    /// The PATCH body: only the changed fields.
-    public var request: UpdateTaskRequest {
+    /// The PATCH body to save over `task`: only the changed fields. It follows `task` first, so a
+    /// conflict cleared by typing does not leave an old revision the server would refuse forever.
+    /// Ask `canSave(over:)` before sending it.
+    public mutating func request(over task: ClaudioTask) -> UpdateTaskRequest {
+        follow(task)
         let changed = changedFields
         return UpdateTaskRequest(
             title: changed.contains(.title) ? Self.clean(title) : nil,

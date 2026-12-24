@@ -14,7 +14,8 @@ private func task(_ title: String, _ prompt: String, revision: Int64? = 1) -> Cl
     edit.follow(theirs)
     #expect(edit.prompt == "their prompt")
     #expect(edit.conflicts(with: theirs).isEmpty)
-    #expect(edit.request == UpdateTaskRequest(title: "new", prompt: nil, baseRevision: 2))
+    let sent = edit.request(over: theirs)
+    #expect(sent == UpdateTaskRequest(title: "new", prompt: nil, baseRevision: 2))
 }
 
 @Test func theSameFieldChangedTwiceIsAConflict() {
@@ -26,12 +27,14 @@ private func task(_ title: String, _ prompt: String, revision: Int64? = 1) -> Cl
     #expect(edit.conflicts(with: theirs).map(\.field) == [.prompt])
     #expect(edit.conflicts(with: theirs).map(\.theirs) == ["theirs"])
     #expect(!edit.canSave(over: theirs))
-    #expect(edit.request.baseRevision == 1)
+    let early = edit.request(over: theirs)
+    #expect(early.baseRevision == 1)
 
     var keep = edit
     keep.resolve(.prompt, with: theirs, keepMine: true)
     #expect(keep.canSave(over: theirs))
-    #expect(keep.request == UpdateTaskRequest(prompt: "mine", baseRevision: 2))
+    let kept = keep.request(over: theirs)
+    #expect(kept == UpdateTaskRequest(prompt: "mine", baseRevision: 2))
 
     edit.resolve(.prompt, with: theirs, keepMine: false)
     #expect(edit.prompt == "theirs")
@@ -49,17 +52,19 @@ private func task(_ title: String, _ prompt: String, revision: Int64? = 1) -> Cl
 @Test func textTypedDuringASaveStaysUnsaved() {
     var edit = TaskEdit(task("t", "prompt"))
     edit.prompt = "one"
-    let sent = edit.request
+    let sent = edit.request(over: task("t", "prompt"))
     edit.prompt = "one two"
-    edit.saved(sent, as: task("t", "one", revision: 2))
-    #expect(edit.request == UpdateTaskRequest(prompt: "one two", baseRevision: 2))
+    let reply = task("t", "one", revision: 2)
+    edit.saved(sent, as: reply)
+    let next = edit.request(over: reply)
+    #expect(next == UpdateTaskRequest(prompt: "one two", baseRevision: 2))
 }
 
 /// T1, with the other title arriving first in the save's own reply.
 @Test func aSaveDoesNotTakeBackAFieldItDidNotSend() {
     var edit = TaskEdit(task("t", "prompt"))
     edit.prompt = "mine"
-    let sent = edit.request
+    let sent = edit.request(over: task("t", "prompt"))
     edit.saved(sent, as: task("their title", "mine", revision: 3))
     #expect(edit.title == "their title")
     #expect(!edit.hasChanges)
@@ -68,7 +73,7 @@ private func task(_ title: String, _ prompt: String, revision: Int64? = 1) -> Cl
 @Test func aFieldTypedDuringASaveStillConflicts() {
     var edit = TaskEdit(task("t", "prompt"))
     edit.prompt = "mine"
-    let sent = edit.request
+    let sent = edit.request(over: task("t", "prompt"))
     edit.title = "my title"
     let reply = task("their title", "mine", revision: 3)
     edit.saved(sent, as: reply)
@@ -84,11 +89,96 @@ private func task(_ title: String, _ prompt: String, revision: Int64? = 1) -> Cl
     #expect(!edit.canSave(over: t))
 }
 
+/// Using their prompt must not mark their title, typed back to the old one, as seen.
+@Test func resolvingOneFieldFollowsTheUnchangedOther() {
+    var edit = TaskEdit(task("T0", "P0"))
+    edit.title = "mine"
+    edit.prompt = "mine"
+    let theirs = task("T1", "P1", revision: 2)
+    edit.follow(theirs)
+    edit.title = "T0"
+    edit.resolve(.prompt, with: theirs, keepMine: false)
+    #expect(edit.title == "T1")
+    #expect(!edit.hasChanges)
+}
+
+@Test(arguments: [true, false]) func twoConflictsAreResolvedOneAtATime(keepTitle: Bool) {
+    var edit = TaskEdit(task("T0", "P0"))
+    edit.title = "my title"
+    edit.prompt = "my prompt"
+    let theirs = task("T1", "P1", revision: 2)
+    edit.follow(theirs)
+    #expect(edit.conflicts(with: theirs).map(\.field) == [.title, .prompt])
+
+    edit.resolve(.title, with: theirs, keepMine: keepTitle)
+    #expect(edit.title == (keepTitle ? "my title" : "T1"))
+    #expect(edit.conflicts(with: theirs).map(\.field) == [.prompt])
+    #expect(!edit.canSave(over: theirs))
+
+    edit.resolve(.prompt, with: theirs, keepMine: true)
+    #expect(edit.canSave(over: theirs))
+    let sent = edit.request(over: theirs)
+    #expect(sent == UpdateTaskRequest(title: keepTitle ? "my title" : nil, prompt: "my prompt", baseRevision: 2))
+}
+
+@Test func aTaskUpdateKeepsTheSpaceJustTyped() {
+    var edit = TaskEdit(task("t", "prompt"))
+    edit.title = "t "
+    edit.prompt = "prompt\n"
+    edit.follow(task("t", "prompt", revision: 2))
+    #expect(edit.title == "t ")
+    #expect(edit.prompt == "prompt\n")
+}
+
+@Test func typingTheirTextEndsTheConflictAtTheirRevision() {
+    var edit = TaskEdit(task("t", "prompt"))
+    edit.prompt = "mine"
+    let theirs = task("t", "theirs", revision: 2)
+    edit.follow(theirs)
+    edit.prompt = "theirs"
+    edit.title = "new"
+    let sent = edit.request(over: theirs)
+    #expect(sent == UpdateTaskRequest(title: "new", baseRevision: 2))
+}
+
+@Test func typingTheOldTextBackEndsTheConflictAtTheirRevision() {
+    var edit = TaskEdit(task("t", "prompt"))
+    edit.prompt = "mine"
+    let theirs = task("t", "theirs", revision: 2)
+    edit.follow(theirs)
+    edit.prompt = "prompt"
+    edit.title = "new"
+    let sent = edit.request(over: theirs)
+    #expect(sent == UpdateTaskRequest(title: "new", baseRevision: 2))
+    #expect(edit.prompt == "theirs")
+}
+
+@Test func conflictsAreFoundAndResolvedWithoutRevisions() {
+    var edit = TaskEdit(task("t", "prompt", revision: nil))
+    edit.prompt = "mine"
+    let theirs = task("t", "theirs", revision: nil)
+    edit.follow(theirs)
+    #expect(edit.conflicts(with: theirs).map(\.field) == [.prompt])
+    edit.resolve(.prompt, with: theirs, keepMine: true)
+    #expect(edit.canSave(over: theirs))
+    let sent = edit.request(over: theirs)
+    #expect(sent == UpdateTaskRequest(prompt: "mine"))
+}
+
+@Test func unsavedTextHoldsEveryChangedField() {
+    var edit = TaskEdit(task("t", "prompt"))
+    edit.title = " my title "
+    edit.prompt = "my prompt\n"
+    #expect(edit.unsavedText == "my title\n\nmy prompt")
+}
+
 /// A server from before revisions sends none, and gets none back.
 @Test func revisionIsOptional() throws {
-    var edit = TaskEdit(task("t", "p", revision: nil))
+    let t = task("t", "p", revision: nil)
+    var edit = TaskEdit(t)
     edit.title = "x"
-    let body = String(decoding: try JSON.encoder.encode(edit.request), as: UTF8.self)
+    let sent = edit.request(over: t)
+    let body = String(decoding: try JSON.encoder.encode(sent), as: UTF8.self)
     #expect(body == #"{"title":"x"}"#)
 }
 
