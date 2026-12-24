@@ -16,10 +16,11 @@ import (
 // with an edit of the other. See docs/concurrency/design.md.
 //
 // Triggers bump it for texts and edges, so every writer is covered, the orchestrator's passes
-// included. SetStatus (fire.go) bumps it for the status. The two exceptions bump it for a held
+// included. SetStatus (fire.go) bumps it for the status. Three places bump it for a held
 // task themselves, because its status stays on_hold while what the release will do changes:
-// ApproveProject (projects.go), where a held draft will now be queued, and demote (tasks.go),
-// where a held queued task will now return to draft.
+// ApproveProject (projects.go), where a held draft will now be queued, demote (tasks.go), where
+// a held queued task will now return to draft, and shareHold (holders.go), where an approve or
+// move to draft waits for the other editors.
 const revisionTriggers = `
 CREATE TRIGGER IF NOT EXISTS tasks_rev_title AFTER UPDATE OF title ON tasks WHEN NEW.title IS NOT OLD.title
 BEGIN UPDATE tasks SET revision=revision+1, title_rev=revision+1 WHERE id=NEW.id; END;

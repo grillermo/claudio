@@ -595,7 +595,11 @@ func approveTask(ctx context.Context, c *Client, id int64) (TaskOutput, error) {
 	if err != nil {
 		return TaskOutput{}, err
 	}
-	return TaskOutput{Task: detail(t, false), Message: fmt.Sprintf("Approved task %d: it is queued and runs once its dependencies are done.", id)}, nil
+	msg := fmt.Sprintf("Approved task %d: it is queued and runs once its dependencies are done.", id)
+	if t.Status == model.TaskStatusOnHold { // opened in an editor since the check above
+		msg = fmt.Sprintf("Approved task %d: it is open in the app, so it is queued once the editor closes and runs once its dependencies are done.", id)
+	}
+	return TaskOutput{Task: detail(t, false), Message: msg}, nil
 }
 
 func approveProject(ctx context.Context, c *Client, id int64) (ApproveProjectOutput, error) {
