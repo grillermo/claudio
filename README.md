@@ -356,6 +356,7 @@ the tools with their arguments, example prompts and troubleshooting are in
 |---|---|---|
 | `CLAUDIO_URL` | runner, proxy, `claudio` CLI, `claudio-mcp` | Server base URL (`claudio-mcp` defaults to the LAN door `http://192.168.1.1:4610`) |
 | `CLAUDIO_PUBLIC_URL` | server | Base URL used in document review links (`/r/{id}`) |
+| `CLAUDIO_IOS_MANIFEST_URL` | server | OTA manifest `./deploy` publishes, e.g. `https://<files-host>/files/claudio-manifest.plist`. The server polls it every 15 s and sends its version to the apps over the WebSocket as `{"type":"app.version","ios_version":"0.47.0"}`: on connect, with each 30 s heartbeat, and as soon as it changes (off when unset) |
 | `CLAUDIO_MAX_AGENTS` | server | Agent cap when the `max_agents` setting is unset (default 4) |
 | `CLAUDIO_APPS_DIR` | server, runner | Folder holding one repo per app (default `~/c`); New App tasks create their folder here |
 | `JEV_API_KEY`, `JEV_URL`, `PICK_MIN_CONFIDENCE` | server | App picker for spoken requests (off without a key) |
@@ -382,7 +383,7 @@ agent cap set from the phone's Settings override the flags and environment for t
 
 | Part | Where | Role |
 |---|---|---|
-| `claudio-server` | `cmd/claudio-server`, `internal/api`, `internal/store`, `internal/push`, `internal/review`, `internal/apppicker` | HTTP and WebSocket API, SQLite store, APNs, review pages (`internal/api/reviewui`, React + Mantine bundle in its `frontend/`) |
+| `claudio-server` | `cmd/claudio-server`, `internal/api`, `internal/store`, `internal/push`, `internal/review`, `internal/apppicker`, `internal/iosversion` | HTTP and WebSocket API, SQLite store, APNs, review pages (`internal/api/reviewui`, React + Mantine bundle in its `frontend/`) |
 | `claudio-runner` | `cmd/claudio-runner`, `internal/runner` | Orchestrator passes, task launches, test gate, merges, reaper |
 | `claudio-proxy` | `cmd/claudio-proxy`, `internal/proxy` | stdio MCP server each agent session starts |
 | `claudio-mcp` | `cmd/claudio-mcp`, `internal/mcpremote` | Remote MCP server (streamable HTTP, bearer token) for the Claude apps' custom connector; the only part meant for a public tunnel |
