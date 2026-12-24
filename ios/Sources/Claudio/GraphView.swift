@@ -209,6 +209,9 @@ struct GraphView: View {
             recomputeLayout()
         }
         .task(id: app) { await loadAppGraph() }
+        #if os(macOS)
+        .focusedSceneValue(\.focusedGraph, menuActions)
+        #endif
     }
 
     var body: some View {
@@ -338,6 +341,9 @@ struct GraphView: View {
             .clipped()
             .gesture(panGesture)
             .simultaneousGesture(zoomGesture(viewportSize: proxy.size))
+            #if os(macOS)
+            .onScrollPan(scrolled)
+            #endif
             .onGeometryChange(for: CGSize.self, of: { $0.size }) { size in
                 viewportSize = size
             }
@@ -419,15 +425,14 @@ struct GraphView: View {
     private func zoomGesture(viewportSize: CGSize) -> some Gesture {
         MagnifyGesture()
             .onChanged { value in
-                let newScale = min(max(lastScale * value.magnification, 0.4), 2.0)
-                let ratio = newScale / lastScale
-                let centerX = viewportSize.width / 2
-                let centerY = viewportSize.height / 2
-                scale = newScale
-                offset = CGSize(
-                    width: centerX - ratio * (centerX - lastOffset.width),
-                    height: centerY - ratio * (centerY - lastOffset.height)
+                let zoomed = GraphViewport.zoomed(
+                    scale: Double(lastScale),
+                    offset: GraphPoint(x: Double(lastOffset.width), y: Double(lastOffset.height)),
+                    by: Double(value.magnification),
+                    around: GraphPoint(x: Double(viewportSize.width / 2), y: Double(viewportSize.height / 2))
                 )
+                scale = CGFloat(zoomed.scale)
+                offset = CGSize(width: zoomed.offset.x, height: zoomed.offset.y)
             }
             .onEnded { _ in
                 lastScale = scale
@@ -477,6 +482,13 @@ struct GraphView: View {
                 handleNodeTap(kind: "task", id: task.id, question: nil)
             }
             .contextMenu {
+                #if os(macOS)
+                // A click opens the details too; the menu says so on the Mac.
+                Button("Open Details", systemImage: "info.circle") {
+                    handleNodeTap(kind: "task", id: task.id, question: nil)
+                }
+                .disabled(connectingForTaskID != nil)
+                #endif
                 CopySessionMenuItem(task: task)
                 Button(role: .destructive) {
                     Task { await deleteTask(task.id) }
@@ -582,6 +594,55 @@ struct GraphView: View {
         offset = .zero
         lastOffset = .zero
     }
+
+    /// Zooms by `factor` around `anchor` (viewport coordinates; the middle when nil), within
+    /// the pinch gesture's range. The Mac Graph menu and ⌘-scroll.
+    private func zoom(by factor: CGFloat, around anchor: CGPoint? = nil) {
+        let point = anchor ?? CGPoint(x: viewportSize.width / 2, y: viewportSize.height / 2)
+        let zoomed = GraphViewport.zoomed(
+            scale: Double(scale),
+            offset: GraphPoint(x: Double(offset.width), y: Double(offset.height)),
+            by: Double(factor),
+            around: GraphPoint(x: Double(point.x), y: Double(point.y))
+        )
+        scale = CGFloat(zoomed.scale)
+        offset = CGSize(width: zoomed.offset.x, height: zoomed.offset.y)
+        lastScale = scale
+        lastOffset = offset
+    }
+
+    #if os(macOS)
+    /// What the Graph menu does to this graph.
+    private var menuActions: FocusedGraphActions {
+        FocusedGraphActions(
+            resetZoom: {
+                withAnimation(.easeInOut(duration: 0.2)) { resetViewport() }
+            },
+            zoomIn: {
+                withAnimation(.easeInOut(duration: 0.15)) { zoom(by: 1.25) }
+            },
+            zoomOut: {
+                withAnimation(.easeInOut(duration: 0.15)) { zoom(by: 0.8) }
+            },
+            showDoneTasks: showDoneTasks,
+            toggleShowDone: { showDoneTasks.toggle() },
+            toggleDirection: layoutMode == .branching
+                ? { direction = direction == .topBottom ? .leftRight : .topBottom }
+                : nil
+        )
+    }
+
+    /// A two-finger scroll pans the canvas; with ⌘ held it zooms around the pointer.
+    private func scrolled(_ scroll: ScrollPan) {
+        if scroll.zooms {
+            // About 10% per notch of a mouse wheel; trackpad deltas are smaller and smoother.
+            zoom(by: exp(scroll.delta.height / 100), around: scroll.location)
+        } else {
+            offset = CGSize(width: offset.width + scroll.delta.width, height: offset.height + scroll.delta.height)
+            lastOffset = offset
+        }
+    }
+    #endif
 
     private func drawClusters(in context: inout GraphicsContext, clusters: [ProjectCluster]) {
         for cluster in clusters {

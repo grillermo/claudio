@@ -123,6 +123,7 @@ struct ClaudioApp: App {
         .commands {
             MacUpdateCommands(updateChecker: updateChecker, store: macDelegate.store)
             MacCommands(store: macDelegate.store)
+            MacGraphCommands()
         }
         Settings { MacSettingsView().environment(macDelegate.store) }
         MenuBarExtra {
