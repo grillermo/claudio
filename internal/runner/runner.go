@@ -92,6 +92,11 @@ type Runner struct {
 	CheckTimeout  time.Duration // limit for an app's .claudio/check; <= 0 means defaultCheckTimeout
 	ReapInterval  time.Duration // how often Run looks for stuck sessions; <= 0 never does
 	IdleTimeout   time.Duration // idle time after which a session is stuck; <= 0 only flags gone sessions
+	// ClaudeConfigDirs are the Claude Code config dirs (glob patterns allowed) searched for a
+	// merged task's transcript; empty disables usage collection. UsageWait is how long a merge
+	// waits for the session's closing cost-state (0 = 10 s, negative = do not wait).
+	ClaudeConfigDirs []string
+	UsageWait        time.Duration
 	// BinaryReplaced reports that a new runner build is installed (see WatchBinary). Run then
 	// returns ErrBinaryReplaced between steps, once no orchestrator pass is in flight, so the
 	// caller can re-exec it; task sessions live in tmux and Reconcile restores them. nil never does.
@@ -343,6 +348,7 @@ func (r *Runner) handleMerge(ctx context.Context, task model.Task) error {
 	if task.TmuxSession != "" {
 		r.tmuxKillSession(ctx, task.TmuxSession)
 	}
+	r.postRunsForMerge(ctx, task)
 	_, ferr := r.fireOrMoved(ctx, task.ID, triggerMerged, model.TransitionRequest{Actor: actorRunner})
 	return ferr
 }
