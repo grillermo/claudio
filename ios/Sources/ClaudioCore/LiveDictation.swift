@@ -1,8 +1,9 @@
 import Foundation
 
 // Live dictation: mema's /v1/stream events, the transcript they build, and the appender that
-// writes that transcript after a field's text, which stays read-only while speaking. Ported from
-// VVTerm (Features/VoiceInput and ClaudeSessionLaunch/Domain).
+// writes that transcript after a field's text, which stays read-only while speaking (the
+// `.dictation()` fields). The New Task sheet stays editable instead: see DictationSegments.
+// Ported from VVTerm (Features/VoiceInput and ClaudeSessionLaunch/Domain).
 
 /// The `error` codes of mema's `/v1/stream` protocol (server/README.md, "Server to client").
 public enum MemaStreamErrorCode: Equatable, Sendable {

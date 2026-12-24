@@ -365,8 +365,8 @@ public enum VoiceAppAutoPick {
 }
 
 /// Pause and Resume in the voice New Task sheet. Pause stops the microphone and the live stream
-/// but keeps everything said, so the user can type the rest; Resume dictates again on top of
-/// the field's text, typed edits included. While paused, Send, Return and
+/// but keeps everything said, so the user can type the rest; Resume dictates again into a new
+/// live field below the text, typed edits included (`DictationSegments`). While paused, Send, Return and
 /// Cmd+Return send the field as it is, with no recording.
 public enum VoiceListening {
     /// Where the sheet's listening is.
