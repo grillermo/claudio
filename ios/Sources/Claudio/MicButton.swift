@@ -74,20 +74,24 @@ struct MicButton: View {
 
 extension View {
     /// Puts a MicButton at the trailing edge of a text field, writing into `text`. The field is
-    /// read-only while the mic records.
-    func dictation(_ text: Binding<String>) -> some View {
-        modifier(DictationField(text: text))
+    /// read-only while the mic records. Pass `isRecording` to know when that is: it is true from the
+    /// tap on the mic until the last words are in `text`.
+    func dictation(_ text: Binding<String>, isRecording: Binding<Bool>? = nil) -> some View {
+        modifier(DictationField(text: text, sharedRecording: isRecording))
     }
 }
 
 private struct DictationField: ViewModifier {
     @Binding var text: String
-    @State private var isRecording = false
+    /// The caller's flag, used instead of `ownRecording` when given.
+    var sharedRecording: Binding<Bool>?
+    @State private var ownRecording = false
 
     func body(content: Content) -> some View {
+        let isRecording = sharedRecording ?? $ownRecording
         HStack(alignment: .firstTextBaseline) {
-            content.disabled(isRecording)
-            MicButton(text: $text, isRecording: $isRecording)
+            content.disabled(isRecording.wrappedValue)
+            MicButton(text: $text, isRecording: isRecording)
         }
     }
 }
