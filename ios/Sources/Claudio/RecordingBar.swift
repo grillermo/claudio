@@ -29,8 +29,11 @@ struct RecordingBar: View {
                 Circle()
                     .fill(.red)
                     .frame(width: 10, height: 10)
-                    .opacity(pulse ? 0.3 : 1)
-                    .animation(.easeInOut(duration: 0.7).repeatForever(), value: pulse)
+                    // Scoped to the opacity: `.animation(_:value:)` also catches the dot's
+                    // position when the layout settles as it appears, and repeats that forever.
+                    .animation(.easeInOut(duration: 0.7).repeatForever()) { dot in
+                        dot.opacity(pulse ? 0.3 : 1)
+                    }
                     .onAppear { pulse = true }
                 Text(Self.timer(recorder.elapsed))
                     .font(.callout.monospacedDigit())
