@@ -55,9 +55,9 @@ func (s *Server) decideReview(w http.ResponseWriter, r *http.Request) {
 		reviewErr(w, err)
 		return
 	}
-	// Approving stores the note plus the annotations on the task; rejecting stores the note only.
+	// Approving stores the note plus the answers and annotations on the task; rejecting stores the note only.
 	if d.Decision == model.ReviewDecisionApproved || d.Decision == model.ReviewDecisionApprovedWithNote {
-		if d.Note != "" || len(before.Annotations) > 0 {
+		if d.Note != "" || len(before.Annotations) > 0 || len(before.Answers) > 0 {
 			d.ApprovalNote = feedbackFor(before, d.Decision, d.Note)
 		}
 	}

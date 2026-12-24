@@ -4,7 +4,7 @@
   const RV = (window.RV = {
     anchor: window.RVAnchor,
     state: {
-      review: null, blocks: [], texts: [], annotations: [], diff: [], diffOn: false, ios: false, source: 'web',
+      review: null, blocks: [], texts: [], annotations: [], answers: [], diff: [], diffOn: false, ios: false, source: 'web',
       // localStorage can throw (private mode, blocked storage): then nothing is kept.
       drafts: window.RVDrafts.create((() => { try { return window.localStorage; } catch (e) { return null; } })()),
     },
@@ -76,6 +76,7 @@
         a.target = '_blank';
         a.rel = 'noopener noreferrer';
       }
+      RV.wireQuestion(body, b); // web/questions.js: adds no text either
       RV.addCopyButtons(body); // web/copybtn.js: adds no text, so the offsets below hold
       const blk = RV.el('div', { class: 'blk blk-' + b.kind, 'data-block': b.id, 'data-index': String(i) }, body);
       doc.append(blk);

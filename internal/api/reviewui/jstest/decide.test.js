@@ -9,6 +9,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const panelSrc = fs.readFileSync(path.join(__dirname, '../web/panel.js'), 'utf8');
+const questionsSrc = fs.readFileSync(path.join(__dirname, '../web/questions.js'), 'utf8');
 const Drafts = require('../web/drafts.js');
 const Comments = require('../web/comments.js');
 
@@ -25,7 +26,7 @@ function memory() {
   };
 }
 
-function page({ note = '', annotations = [], response, storage = memory() } = {}) {
+function page({ note = '', annotations = [], blocks = [], answers = [], api, response, storage = memory() } = {}) {
   const calls = { api: [], toasts: [], posted: [], refreshed: 0, menus: [] };
   const classes = new Set();
   const attrs = {};
@@ -43,7 +44,7 @@ function page({ note = '', annotations = [], response, storage = memory() } = {}
     '.note-dot': { hidden: true },
   };
   const RV = {
-    state: { review: { id: 9, version: 1, status: 'open' }, annotations, source: 'ios', drafts: Drafts.create(storage) },
+    state: { review: { id: 9, version: 1, status: 'open' }, blocks, annotations, answers, source: 'ios', drafts: Drafts.create(storage) },
     el: (tag, attrs) => ({ tag, attrs, addEventListener() {} }),
     $: (sel) => nodes[sel] || null,
     $$: () => [],
@@ -51,6 +52,7 @@ function page({ note = '', annotations = [], response, storage = memory() } = {}
     toast: (msg) => calls.toasts.push(msg),
     api: async (method, url, body) => {
       calls.api.push({ method, url, body });
+      if (api) { const r = await api(method, url, body); if (r) return r; }
       return response || { ok: true, status: 200, data: { id: 9, status: 'decided', decision: body.decision } };
     },
     apiError: () => {},
@@ -75,7 +77,10 @@ function page({ note = '', annotations = [], response, storage = memory() } = {}
     setTimeout: (...a) => setTimeout(...a),
     clearTimeout: (id) => clearTimeout(id),
   };
-  vm.runInNewContext(panelSrc, ctx);
+  vm.createContext(ctx);
+  vm.runInContext(questionsSrc, ctx);
+  vm.runInContext(panelSrc, ctx);
+  RV.adoptAnswers(answers);
   RV.buildDecide();
   const menu = () => calls.menus[calls.menus.length - 1];
   return { RV, calls, nodes, storage, menu, attrs, panelOpen: () => classes.has('open'), tap: (value) => menu().onDecide(value) };
@@ -252,4 +257,61 @@ test('tapping the summary button opens and closes the sheet', () => {
   assert.equal(panelOpen(), true);
   RV.closePanel();
   assert.equal(panelOpen(), false);
+});
+
+// --- questions (web/questions.js) ---
+const question = (id) => ({ id, kind: 'question' });
+
+test('an answer alone is enough to send feedback, and blocks without one are not', async () => {
+  const none = page({ blocks: [question('b1')] });
+  none.tap('changes_requested');
+  await flush();
+  assert.equal(none.calls.api.length, 0);
+  assert.deepEqual(none.calls.toasts, ['Answer a question, add a note or comment on some text first.']);
+
+  const one = page({ blocks: [question('b1')], answers: [{ block: 'b1', selected: [0] }] });
+  one.tap('changes_requested');
+  await flush();
+  assert.equal(one.calls.api.length, 1);
+});
+
+test('the decision waits for a pick that is still being saved', async () => {
+  let release;
+  const p = page({
+    blocks: [question('b1')],
+    api: (method) => (method === 'PUT' ? new Promise((r) => { release = () => r({ ok: true, status: 200, data: {} }); }) : null),
+  });
+  p.RV.pick('b1', [1]);
+  p.tap('changes_requested');
+  await flush();
+  assert.deepEqual(p.calls.api.map((c) => c.method), ['PUT']);
+  assert.deepEqual(plain(p.calls.api[0].body), { selected: [1], source: 'ios' });
+  assert.equal(p.calls.api[0].url, '/api/reviews/9/answers/b1');
+  release();
+  await flush();
+  assert.deepEqual(p.calls.api.map((c) => c.method), ['PUT', 'POST']);
+});
+
+test('a pick that fails to save is undone and holds the decision back once', async () => {
+  const p = page({
+    blocks: [question('b1')], answers: [{ block: 'b1', selected: [0] }],
+    api: (method) => (method === 'PUT' ? { ok: false, status: 0, data: {} } : null),
+  });
+  p.RV.pick('b1', [1]);
+  p.tap('approved');
+  await flush();
+  assert.deepEqual(p.calls.api.map((c) => c.method), ['PUT'], 'no decision without the pick');
+  assert.deepEqual(plain(p.RV.state.answers), [{ block: 'b1', selected: [0] }]);
+  p.tap('approved');
+  await flush();
+  assert.equal(p.calls.api.length, 2, 'the next tap decides');
+});
+
+test('an old failed save does not undo a newer pick', async () => {
+  let n = 0;
+  const p = page({ blocks: [question('b1')], api: (method) => (method === 'PUT' && ++n === 1 ? { ok: false, status: 0 } : null) });
+  p.RV.pick('b1', [0]);
+  p.RV.pick('b1', [2]);
+  assert.equal(await p.RV.answersSaved(), true);
+  assert.deepEqual(plain(p.RV.state.answers), [{ block: 'b1', selected: [2] }]);
 });

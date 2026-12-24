@@ -67,12 +67,19 @@ type rev struct {
 	Content          string         `json:"content,omitempty"`
 	Blocks           []review.Block `json:"blocks,omitempty"`
 	Annotations      []annotation   `json:"annotations,omitempty"`
+	Answers          []answer       `json:"answers,omitempty"`
+}
+
+type answer struct {
+	Block    string `json:"block"`
+	Selected []int  `json:"selected"`
 }
 
 type server struct {
 	mu      sync.Mutex
 	revs    map[int64]*rev
 	anns    map[int64][]annotation
+	picks   map[int64]map[string][]int
 	nextAnn int64
 }
 
@@ -97,7 +104,7 @@ func newServer() *server {
 	v1 := string(must(fixtures.ReadFile("testdata/v1.md")))
 	v2 := string(must(fixtures.ReadFile("testdata/v2.md")))
 	id1, id2 := int64(1), int64(2)
-	s := &server{revs: map[int64]*rev{}, anns: map[int64][]annotation{}, nextAnn: 1}
+	s := &server{revs: map[int64]*rev{}, anns: map[int64][]annotation{}, picks: map[int64]map[string][]int{}, nextAnn: 1}
 	s.revs[1] = &rev{
 		ID: 1, NextReviewID: &id2, Version: 1, App: "claudio", Machine: "pc", Path: "docs/pocket-gardens.md",
 		Title: "Pocket Gardens — design", Summary: "A fake spec for trying the review page.",
@@ -141,6 +148,9 @@ func (s *server) get(id int64, full bool) (rev, bool) {
 	c.AnnotationCount = len(s.anns[id])
 	if full {
 		c.Annotations = append([]annotation{}, s.anns[id]...)
+		for b, sel := range s.picks[id] {
+			c.Answers = append(c.Answers, answer{b, sel})
+		}
 	} else {
 		c.Content, c.Blocks = "", nil
 	}
@@ -190,6 +200,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /api/reviews/{id}/annotations", s.jsonOnly(s.addAnnotation))
 	mux.HandleFunc("PATCH /api/reviews/{id}/annotations/{aid}", s.jsonOnly(s.patchAnnotation))
 	mux.HandleFunc("DELETE /api/reviews/{id}/annotations/{aid}", s.jsonOnly(s.deleteAnnotation))
+	mux.HandleFunc("PUT /api/reviews/{id}/answers/{block}", s.jsonOnly(s.putAnswer))
 	mux.HandleFunc("POST /api/reviews/{id}/decision", s.jsonOnly(s.decide))
 	reviewui.Mount(mux)
 	return mux
@@ -280,6 +291,42 @@ func (s *server) deleteAnnotation(w http.ResponseWriter, r *http.Request) {
 	writeErr(w, 404, "no such annotation")
 }
 
+func (s *server) putAnswer(w http.ResponseWriter, r *http.Request) {
+	id, _ := pathID(r, "id")
+	a := answer{Block: r.PathValue("block")}
+	if err := json.NewDecoder(r.Body).Decode(&a); err != nil {
+		writeErr(w, 422, "bad json")
+		return
+	}
+	a.Block = r.PathValue("block")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rv, ok := s.revs[id]
+	if !ok || rv.Status != "open" {
+		writeErr(w, 409, "review is not open")
+		return
+	}
+	for _, b := range rv.Blocks {
+		if b.ID != a.Block || b.Question == nil {
+			continue
+		}
+		if err := b.Question.CheckAnswer(a.Selected); err != nil {
+			writeErr(w, 422, err.Error())
+			return
+		}
+		if s.picks[id] == nil {
+			s.picks[id] = map[string][]int{}
+		}
+		s.picks[id][a.Block] = a.Selected
+		if len(a.Selected) == 0 {
+			delete(s.picks[id], a.Block)
+		}
+		writeJSON(w, 200, a)
+		return
+	}
+	writeErr(w, 404, "no such question")
+}
+
 func (s *server) decide(w http.ResponseWriter, r *http.Request) {
 	id, _ := pathID(r, "id")
 	var in struct {
@@ -302,7 +349,7 @@ func (s *server) decide(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	note := strings.TrimSpace(in.Note)
-	n := len(s.anns[id])
+	n := len(s.anns[id]) + len(s.picks[id])
 	switch in.Decision {
 	case "approved":
 		if note != "" || n > 0 { // D7
@@ -310,7 +357,7 @@ func (s *server) decide(w http.ResponseWriter, r *http.Request) {
 		}
 	case "approved_with_note", "changes_requested":
 		if note == "" && n == 0 {
-			writeErr(w, 422, "a note or at least one annotation is required")
+			writeErr(w, 422, "a note, an annotation or an answer is required")
 			return
 		}
 	case "rejected":
@@ -332,8 +379,9 @@ func (s *server) decide(w http.ResponseWriter, r *http.Request) {
 			Quote: a.Quote, Body: a.Body, LineStart: a.LineStart, LineEnd: a.LineEnd,
 		})
 	}
+	answers, _ := review.Answers(rv.Content, s.picks[id])
 	fmt.Printf("---- feedback for review %d ----\n%s\n", id, review.Feedback(review.FeedbackInput{
-		Path: rv.Path, Version: rv.Version, Decision: in.Decision, Note: note, Annotations: anns,
+		Path: rv.Path, Version: rv.Version, Decision: in.Decision, Note: note, Answers: answers, Annotations: anns,
 	}))
 	c, _ := s.get(id, false)
 	writeJSON(w, 200, c)

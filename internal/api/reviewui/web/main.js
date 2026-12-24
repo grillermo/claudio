@@ -32,6 +32,7 @@
     RV.state.review = r;
     RV.state.blocks = r.blocks || [];
     RV.state.annotations = r.annotations || [];
+    RV.adoptAnswers(r.answers || []);
     if (finished(r)) RV.state.drafts.clear(r.id);
   }
 
@@ -78,10 +79,12 @@
   document.addEventListener('visibilitychange', async () => {
     if (document.hidden) { saveScrollSoon.flush(); return; }
     if (!RV.state.review || RV.state.diffOn || !$('#composer').hidden) return;
+    await RV.answersSaved(); // else the reload would undo a pick still on its way
     const r = await fetchReview();
     if (!r) return;
-    const sig = (x) => JSON.stringify([x.status, x.decision, x.annotations || []]);
-    if (sig(r) !== sig({ ...RV.state.review, annotations: RV.state.annotations })) {
+    const sig = (x) => JSON.stringify([x.status, x.decision, x.annotations || [],
+      (x.answers || []).map((a) => [a.block, a.selected]).sort()]);
+    if (sig(r) !== sig({ ...RV.state.review, annotations: RV.state.annotations, answers: RV.state.answers })) {
       adopt(r);
       RV.refresh();
     }

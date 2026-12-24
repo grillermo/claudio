@@ -24,11 +24,14 @@ var md = goldmark.New(goldmark.WithExtensions(extension.GFM))
 // Block is one top-level markdown block, the unit annotations anchor to.
 type Block struct {
 	ID        string `json:"id"`              // "b0", "b1", ... in document order
-	Kind      string `json:"kind"`            // heading | paragraph | list | code | table | quote | rule
+	Kind      string `json:"kind"`            // heading | paragraph | list | code | table | quote | rule | question
 	Level     int    `json:"level,omitempty"` // heading level 1-6
 	LineStart int    `json:"line_start"`      // 1-based source lines, inclusive
 	LineEnd   int    `json:"line_end"`
 	HTML      string `json:"html"`
+
+	// Question is set on a question block (questions.go).
+	Question *Question `json:"-"`
 }
 
 var closeFenceRe = regexp.MustCompile("^\\s{0,3}(`{3,}|~{3,})\\s*$")
@@ -88,6 +91,16 @@ func Render(src string) ([]Block, error) {
 		}
 		if h, ok := sp.node.(*ast.Heading); ok {
 			blk.Level = h.Level
+		}
+		if f, ok := sp.node.(*ast.FencedCodeBlock); ok {
+			if q, ok := parseQuestion(f, b); ok {
+				q.Block, q.LineStart, q.LineEnd = blk.ID, blk.LineStart, blk.LineEnd
+				form, err := q.html()
+				if err != nil {
+					return nil, err
+				}
+				blk.Kind, blk.HTML, blk.Question = kindQuestion, form, &q
+			}
 		}
 		blocks = append(blocks, blk)
 	}

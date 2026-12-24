@@ -79,8 +79,9 @@
       const url = C.linkText(a.getAttribute('href'), a.textContent);
       if (url) a.after(RV.copyButton(() => url, { what: 'link', cls: 'copy-link' }));
     }
+    // Not inside an option: tapping one picks it (web/questions.js).
     for (const code of body.querySelectorAll('code')) {
-      if (code.closest('pre, a') || !code.textContent.trim()) continue;
+      if (code.closest('pre, a, .q-opt') || !code.textContent.trim()) continue;
       code.classList.add('copy-inline');
       code.title = 'Copy';
     }

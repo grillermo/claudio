@@ -43,7 +43,10 @@ const createReviewDescription = `Put a markdown document (a spec, a plan, any .m
 Commit the document, call create_review, print the returned URL for the user, and finish your turn, or call complete_task if you are in a Claudio task. Do not wait for approval, do not poll, and do not call ask_question about the review: the server pushes a notification to the user's phone, who reads the document in the Claudio app, comments on or deletes any span of text, and decides: approve, approve with a note, send feedback or reject.
 The decision reaches Claudio's task system without you: an approval is recorded on the originating task (task_id, which defaults to CLAUDIO_TASK_ID), and an approved spec, plan or plan index also goes to the orchestrator, so do not call orchestrate_app for it; "send feedback" queues a revision task that edits the file and calls create_review again with review_id set to this review's id and a change_summary, which publishes the next version and notifies the user again; a rejection is recorded on the task.
 Give exactly one of path (a file under your working directory or ~/c, .md/.markdown/.mdx/.txt, at most 1 MiB, UTF-8) or content. summary is required for a first version: 2-4 sentences on what the document is and what to look at. When publishing a revised version, pass review_id and change_summary (summary and title may be left out).
-Use get_review later only if you need the user's decision or annotations.`
+Use get_review later only if you need the user's decision, answers or annotations.
+Questions with options: when the document leaves choices to the user, put each one in a fenced block the user answers by tapping. A radio fence takes one option, a checkbox fence takes any number. The lines before the list are the question, each list item is an option (at least two), and an indented line continues an option:
+` + "```radio\nWhich store do we use?\n- SQLite (recommended)\n  One file, no server to run.\n- Postgres\n```\n```checkbox\nWhich exports ship first?\n- CSV\n- PDF\n- JSON\n```" + `
+Nothing is preselected; say which option you recommend in its text. One question per fence, at the top level of the document (not inside a list or quote), next to the text it is about. Inline markdown works in both. A plain "- [ ]" list is not a question. The answers are sent with the user's decision: they are in the revision task's prompt after "send feedback", in the task's approval note after an approval, and in get_review's feedback, with every option listed, the chosen ones as [x], and unanswered questions marked.`
 
 func registerReviewTools(s *mcp.Server, c *Client) {
 	mcp.AddTool(s, &mcp.Tool{Name: "create_review", Description: createReviewDescription},
@@ -136,7 +139,7 @@ type GetReviewOutput struct {
 	Feedback string       `json:"feedback"`
 }
 
-const getReviewDescription = `Read the state of a review made with create_review: its status (open, revising, decided, superseded), the user's decision and note, its annotations, and "feedback", the same markdown the revision task is given (comments and deletions in document order, with line numbers and quotes). Use it to find out what the user decided after a resume, or to read the annotations of a review you are revising. It returns at once and never waits for the user.`
+const getReviewDescription = `Read the state of a review made with create_review: its status (open, revising, decided, superseded), the user's decision and note, its annotations, its answers (option indexes per question block), and "feedback", the same markdown the revision task is given (the answers spelled out, then comments and deletions in document order, with line numbers and quotes). Use it to find out what the user decided after a resume, or to read the annotations of a review you are revising. It returns at once and never waits for the user.`
 
 func registerGetReview(s *mcp.Server, c *Client) {
 	mcp.AddTool(s, &mcp.Tool{Name: "get_review", Description: getReviewDescription},
@@ -151,6 +154,10 @@ func getReview(ctx context.Context, c *Client, in GetReviewInput) (GetReviewOutp
 		return GetReviewOutput{}, errors.New("review_id is required")
 	}
 	rv, err := c.GetReview(ctx, in.ReviewID)
+	if err != nil {
+		return GetReviewOutput{}, err
+	}
+	answers, err := review.Answers(rv.Content, rv.AnswerPicks())
 	if err != nil {
 		return GetReviewOutput{}, err
 	}
@@ -174,8 +181,8 @@ func getReview(ctx context.Context, c *Client, in GetReviewInput) (GetReviewOutp
 			EndOffset: a.EndOffset, Quote: a.Quote, Body: a.Body, LineStart: a.LineStart, LineEnd: a.LineEnd}
 	}
 	feedback := ""
-	if len(anns) > 0 || strings.TrimSpace(rv.Note) != "" {
-		feedback = review.Feedback(review.FeedbackInput{Path: rv.Path, Version: rv.Version, Decision: rv.Decision, Note: rv.Note, Annotations: anns})
+	if len(anns) > 0 || len(answers) > 0 || strings.TrimSpace(rv.Note) != "" {
+		feedback = review.Feedback(review.FeedbackInput{Path: rv.Path, Version: rv.Version, Decision: rv.Decision, Note: rv.Note, Answers: answers, Annotations: anns})
 	}
 	return GetReviewOutput{Review: rv, Feedback: feedback}, nil
 }

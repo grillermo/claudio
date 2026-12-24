@@ -44,8 +44,8 @@ const (
 	ReviewRetention = 90 * 24 * time.Hour
 )
 
-// Review is one version of a document under review. List calls leave Content, Blocks and
-// Annotations empty; GetReview fills Content and Annotations. Blocks is filled by the API (P2/P3).
+// Review is one version of a document under review. List calls leave Content, Blocks,
+// Annotations and Answers empty; GetReview fills all but Blocks. Blocks is filled by the API (P2/P3).
 type Review struct {
 	ID               int64              `json:"id"`
 	RootReviewID     *int64             `json:"root_review_id,omitempty"` // nil on v1
@@ -75,12 +75,13 @@ type Review struct {
 	Content          string             `json:"content,omitempty"`
 	Blocks           []ReviewBlock      `json:"blocks,omitempty"`
 	Annotations      []ReviewAnnotation `json:"annotations,omitempty"`
+	Answers          []ReviewAnswer     `json:"answers,omitempty"`
 }
 
 // ReviewBlock is one top-level markdown block of a rendered review (filled by internal/review).
 type ReviewBlock struct {
 	ID        string `json:"id"`
-	Kind      string `json:"kind"` // heading | paragraph | list | code | table | quote | rule
+	Kind      string `json:"kind"` // heading | paragraph | list | code | table | quote | rule | question
 	Level     int    `json:"level,omitempty"`
 	LineStart int    `json:"line_start"`
 	LineEnd   int    `json:"line_end"`
@@ -105,6 +106,31 @@ type ReviewAnnotation struct {
 	Source      string    `json:"source"` // ReviewSource*
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+// ReviewAnswer is what the user picked in one question block of a review (a radio or checkbox
+// fence, see internal/review/questions.go). An unanswered question has none.
+type ReviewAnswer struct {
+	Block     string    `json:"block"`    // "b4"
+	Selected  []int     `json:"selected"` // option indexes, ascending, never empty when stored
+	Source    string    `json:"source"`   // ReviewSource*
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// AnswerPicks is a review's answers by block id, as internal/review takes them.
+func (r Review) AnswerPicks() map[string][]int {
+	picks := make(map[string][]int, len(r.Answers))
+	for _, a := range r.Answers {
+		picks[a.Block] = a.Selected
+	}
+	return picks
+}
+
+// AnswerInput is the body of PUT /api/reviews/{id}/answers/{block}. An empty Selected clears
+// the answer.
+type AnswerInput struct {
+	Selected []int  `json:"selected"`
+	Source   string `json:"source"`
 }
 
 // CreateReviewRequest is what Store.CreateReview takes. With PreviousReviewID set it publishes
