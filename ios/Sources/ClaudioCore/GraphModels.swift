@@ -14,13 +14,16 @@ public struct TaskAction: Codable, Hashable, Sendable, Identifiable {
     public var trigger: String
     /// "default" or "destructive".
     public var style: String
+    /// What to ask before firing, when the server wants the user to confirm.
+    public var confirm: String?
 
     public var id: String { trigger }
     public var isDestructive: Bool { style == "destructive" }
 
-    public init(trigger: String, style: String = "default") {
+    public init(trigger: String, style: String = "default", confirm: String? = nil) {
         self.trigger = trigger
         self.style = style
+        self.confirm = confirm
     }
 }
 
@@ -73,6 +76,9 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
     public var holdable: Bool
     /// The buttons the server permits, in the order to draw them.
     public var actions: [TaskAction]
+    /// Counts the changes a stale screen must not act on; sent back with edits, actions and
+    /// deletes. nil from a server that has none.
+    public var revision: Int64?
 
     public init(
         id: Int64,
@@ -104,7 +110,8 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         needsApproval: Bool = false,
         displayStatus: String? = nil,
         holdable: Bool = false,
-        actions: [TaskAction] = []
+        actions: [TaskAction] = [],
+        revision: Int64? = nil
     ) {
         self.id = id
         self.app = app
@@ -136,6 +143,7 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         self.displayStatus = displayStatus ?? status
         self.holdable = holdable
         self.actions = actions
+        self.revision = revision
     }
 
     /// `displayStatus` plus the "waiting" pill for a running task that asked a question. Pills
@@ -149,7 +157,7 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         case waitingForAnswer, orchestratorNeeded, orchestratorError, runnerMachine, worktreePath
         case branch, tmuxSession, summary, error, createdAt, startedAt, completedAt
         case prevStatus, holdUntil, needsApproval, displayStatus, holdable, actions
-        case agent, modelRequested, modelObserved
+        case agent, modelRequested, modelObserved, revision
     }
 
     public init(from decoder: Decoder) throws {
@@ -184,6 +192,7 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         displayStatus = try c.decodeIfPresent(String.self, forKey: .displayStatus) ?? status
         holdable = try c.decodeIfPresent(Bool.self, forKey: .holdable) ?? false
         actions = try c.decodeIfPresent([TaskAction].self, forKey: .actions) ?? []
+        revision = try c.decodeIfPresent(Int64.self, forKey: .revision)
     }
 
     /// The kind, with a missing or unknown value read as a plain task.
@@ -380,11 +389,21 @@ public struct CreateTaskRequest: Codable, Hashable, Sendable {
 public struct UpdateTaskRequest: Codable, Hashable, Sendable {
     public var title: String?
     public var prompt: String?
+    /// The revision the edit started from: 409 when a field sent here changed since.
+    public var baseRevision: Int64?
 
-    public init(title: String? = nil, prompt: String? = nil) {
+    public init(title: String? = nil, prompt: String? = nil, baseRevision: Int64? = nil) {
         self.title = title
         self.prompt = prompt
+        self.baseRevision = baseRevision
     }
+}
+
+/// The body of POST /api/projects/{id}/approve: only the drafts the user saw.
+public struct ApproveProjectRequest: Codable, Hashable, Sendable {
+    public var taskIds: [Int64]
+
+    public init(taskIds: [Int64]) { self.taskIds = taskIds }
 }
 
 public struct AddDependencyRequest: Codable, Hashable, Sendable {
@@ -401,15 +420,18 @@ public struct AddDependencyRequest: Codable, Hashable, Sendable {
     }
 }
 
+extension Sequence where Element == ClaudioTask {
+    /// Ids of a project's draft tasks in this list, as AppGraph.draftTaskIDs(inProject:).
+    public func draftTaskIDs(inProject projectID: Int64) -> [Int64] {
+        filter { $0.projectId == projectID && $0.displayStatus == "draft" }.map(\.id)
+    }
+}
+
 extension AppGraph {
     /// Ids of a project's draft tasks: the ones approving the project queues. A draft on hold
     /// while it is edited counts (the server queues it when the hold ends).
     public func draftTaskIDs(inProject projectID: Int64) -> [Int64] {
-        nodes.compactMap { node in
-            guard let task = node.task, task.projectId == projectID,
-                  task.displayStatus == "draft" else { return nil }
-            return task.id
-        }
+        nodes.compactMap(\.task).draftTaskIDs(inProject: projectID)
     }
 }
 

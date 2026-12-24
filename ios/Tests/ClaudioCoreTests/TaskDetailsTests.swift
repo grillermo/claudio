@@ -301,3 +301,11 @@ private let bothSides = AppGraph(app: "claudio", edges: [
     #expect(TaskStatusText.label("approve") == "Approve")
     #expect(TaskStatusText.label("") == "")
 }
+
+/// N6: a task cancelled on another device leaves the task list; its own copy is shown.
+@Test func aTaskInNoListIsShownFromItsOwnCopy() {
+    let cancelled = ClaudioTask(id: 9, app: "a", prompt: "p", status: "cancelled")
+    let live = ClaudioTask(id: 9, app: "a", prompt: "p", status: "draft")
+    #expect(TaskDetails.task(id: 9, tasks: [], graph: nil, completed: [], loaded: cancelled)?.status == "cancelled")
+    #expect(TaskDetails.task(id: 9, tasks: [live], graph: nil, completed: [], loaded: cancelled)?.status == "draft")
+}

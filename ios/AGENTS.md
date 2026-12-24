@@ -6,7 +6,8 @@ The app is a renderer for task state. The server's state machine decides what a 
   whether a task needs approval, which section a task is grouped in) comes from the server's
   `actions`, `holdable`, `needs_approval` and `display_status`.
 - The app may compare `status` only to choose an icon, a colour or pill text.
-- Every status change is `InboxStore.fire(_:trigger:app:)`. Do not add a PATCH with `status`, and
+- Every status change is `InboxStore.fire(_:on:holder:)` (hold and release:
+  `fireHold(_:_:app:holder:)`). Do not add a PATCH with `status`, and
   do not add a client-side table of statuses and buttons.
 - On a 409 the server's `error` is shown and the task from its body is rendered. No retry, no
   optimistic change.
