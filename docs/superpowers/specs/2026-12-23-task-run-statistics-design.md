@@ -1,6 +1,6 @@
 # Task Run Statistics — Design
 
-Date: 2026-12-23 · Status: proposed · Task: #533 (from draft #532)
+Date: 2026-12-23 · Status: proposed (v2: all presentation in the Statistics screen) · Task: #533 (from draft #532)
 
 ## 1. Summary
 
@@ -18,9 +18,10 @@ whose `gen_metadata` rows carry per-call token counts and the context limit. Thi
   per model inside that session), written by the runner;
 - a parser in the runner that reads those files when a task merges, plus a sweep that catches
   tasks that ended another way and backfills the ~365 tasks already run;
-- routes to read a task's runs and aggregate statistics, and a compact `run_stats` on every task;
-- a per-task **Run** block in the task details view, then a **Statistics** screen with charts,
-  a most-expensive leaderboard and context-usage bars, and read-only connector tools.
+- routes to read a task's runs and aggregate statistics;
+- one dedicated **Statistics** screen that holds every view of this data (charts, a
+  most-expensive leaderboard, a per-task run page), and read-only connector tools. Nothing about
+  runs is added to the existing task views (D9).
 
 ## 2. Goals and non-goals
 
@@ -30,7 +31,8 @@ whose `gen_metadata` rows carry per-call token counts and the context limit. Thi
   cache-read / cache-write tokens, API calls (turns), subagents, peak context tokens, the model's
   context window, start / end / duration, a cost estimate, and where each number came from.
 - G2. Collect automatically with no action from the agent or the user, and backfill old tasks.
-- G3. Show it per task and in aggregate (by agent, model, app, project, over time).
+- G3. Show it per task and in aggregate (by agent, model, app, project, over time), all inside
+  the Statistics screen.
 - G4. Expose it to the Claude connector (claudio-mcp) so the user can ask Claude about spend.
 
 **Non-goals**
@@ -42,6 +44,8 @@ whose `gen_metadata` rows carry per-call token counts and the context limit. Thi
   `"credential":"login"`), so dollar figures are **API-equivalent estimates**, not a bill.
 - N4. Storing prompts, transcripts or any message content on the server. Only numbers.
 - N5. Budgets or alerts ("stop a task past $5"). Possible later on top of this data.
+- N6. Showing run numbers in the existing task views (task details, Completed rows, graph nodes,
+  task lists). See D9.
 
 ## 3. What data exists today (measured, not assumed)
 
@@ -201,6 +205,10 @@ reconstruction above; the 5m one is the documented rate and is unverified here (
   minutes collects whatever ended otherwise (cancel, resolve, needs_review left alone) and does
   the backfill with the same code.
 - **D8. Cost is labelled "API-equivalent".** See N3.
+- **D9. Presentation lives only in the Statistics screen.** Statistics are a specialized view,
+  not decoration on the views that manage tasks. No Run block in `TaskDetailsView`, no context
+  bars in Completed rows or graph nodes, no new fields on the `Task` JSON that lists and events
+  carry. A task's own numbers are one tap away inside Statistics (§8.2).
 
 ## 5. Data model
 
@@ -347,19 +355,24 @@ transcript streams it (largest seen: 2 MB); the full backfill reads ~360 MB once
 | `GET /api/runner/stats-pending?machine=&limit=` | runner | `[]Task` needing collection (§6.2). |
 | `GET /api/stats?from=&to=&app=&project_id=&agent=&model=&group_by=day\|week\|model\|agent\|app` | app, connector | `{"totals":{…},"groups":[{"key":"2026-12-22","tasks":12,"input_tokens":…,"output_tokens":…,"cache_read_tokens":…,"cache_write_tokens":…,"cost_usd":…,"median_peak_context":…,"max_peak_context":…}]}`. `model` filtering and grouping use `task_run_usage`; the rest use `task_runs`. |
 | `GET /api/stats/top?metric=cost\|tokens\|output\|peak_context\|duration&limit=20&from=&to=&app=&project_id=` | app, connector | `[{"task":{id,title,app,project_title},"run_stats":{…}}]` |
+| `GET /api/stats/tasks?q=&app=&project_id=&from=&to=&limit=50&offset=` | app | Finished tasks with their `run_stats`, newest first, for the Statistics screen's task search. |
 
-Every `Task` gains `"agent"`, `"model"`, `"effort"` (requested, D6) and `"run_stats"`
-(omitempty), filled with one `LEFT JOIN` on an aggregate of `task_runs`.
+`run_stats` (agent, models, totals, peak context, window, duration, cost) is computed by the stats
+routes only. The `Task` JSON used by `GET /api/tasks`, details and events does **not** change
+(D9); the requested `agent` / `model` / `effort` (D6) are stored on the `tasks` row but returned
+only through `GET /api/tasks/{id}/runs` and the stats routes.
 
-**Events.** No new type: after a `PUT …/runs` the server publishes `task.updated` with the task,
-which now carries `run_stats`, so open details views refresh. The aggregate screens refetch on
-appear and on pull-to-refresh; they do not listen to every task event.
+**Events.** None. A `PUT …/runs` publishes nothing, because no task view shows run data. The
+Statistics screen refetches on appear and on pull-to-refresh.
 
 ## 8. Presentation (the brainstorm)
 
 ### 8.1 Options
 
-**A. Per-task "Run" block in `TaskDetailsView`.** Below the summary, a card:
+All options below are views **inside the Statistics screen** (D9); none touches the existing
+task views.
+
+**A. Per-task run page.** Opened from the leaderboard (C) or the task search in B, a page with:
 
 ```
 Claude · claude-opus-5-5 · medium          7 m 32 s · 27 calls
@@ -370,11 +383,13 @@ Context  ▓▓░░░░░░░░░░░░░░░░░░  85k / 1M 
 ```
 
 Requested vs observed shows only when they differ ("asked opus, ran claude-opus-5-5"). agy runs
-show "cost unknown" and a "≈ best-effort" mark. Cheap, answers "what did this task cost?" where
-the user already looks.
+show "cost unknown" and a "≈ best-effort" mark. A "Open task" link goes to the normal task
+details; there is no link the other way.
 
 **B. Statistics screen.** A new screen with:
 - range picker (7 d / 30 d / all) and filter chips for app, project, agent and model;
+- a task search (title, app) listing finished tasks with their cost and peak context; a tap opens
+  that task's run page (A);
 - KPI tiles: tasks run, output tokens, total tokens, API-equivalent cost, median peak context;
 - a stacked bar chart of tokens (or cost) per day, stacked by model (Swift Charts `BarMark`),
   with a toggle tokens ⇄ cost;
@@ -384,9 +399,9 @@ the user already looks.
 **C. Leaderboard of the most expensive tasks.** A list sorted by cost (or tokens, peak context,
 duration) with app and title; a tap opens the task. Fits as a section of B.
 
-**D. Context-usage bars everywhere a task is listed.** A thin bar (peak / window) in Completed
-rows and graph nodes, tinted green < 25 %, amber < 60 %, red above. Spots context-hungry tasks
-at a glance but adds noise to dense views.
+**D. Context bars in the Statistics lists.** A thin bar (peak / window), tinted green < 25 %,
+amber < 60 %, red above, on rows of the leaderboard and the task search only. Spots
+context-hungry tasks at a glance without adding anything to the Completed tab or the graph.
 
 **E. Connector (claudio-mcp) tools.** `get_task` returns `run_stats` and its runs; new read-only
 tools `task_stats` (the `/api/stats` filters and `group_by`) and `top_tasks` (the leaderboard).
@@ -398,10 +413,13 @@ effort once B's aggregation exists; optional.
 
 ### 8.2 Recommendation
 
-Do **A first** (the cheapest view that uses the data on day one), then **B with C inside it**,
-reached from a "Statistics" row at the top of the **Completed** tab (the place that already lists
-finished tasks) rather than a fifth tab; then **E**. Keep **D** to the Completed rows only, and
-leave F for later. Charts use Swift Charts, which is in the SDK, so no dependency.
+Build one **Statistics screen** holding **B, with C, A and D inside it**: the overview first,
+the leaderboard and task search below, each row opening the task's run page. Its only entry point
+is a single "Statistics" navigation row (where is Q2); no other screen shows run numbers. Then
+**E**. Leave F for later. Charts use Swift Charts, which is in the SDK, so no dependency.
+
+Rejected: a Run block in `TaskDetailsView` and context bars in Completed rows or graph nodes.
+They spill statistics into views made for managing tasks (D9).
 
 ## 9. Alternative designs
 
@@ -430,44 +448,42 @@ leave F for later. Charts use Swift Charts, which is in the SDK, so no dependenc
   (last wins); a transcript of another task in the same project dir, rejected by title and time.
   agy: a small SQLite file built in the test with `protowire`-encoded blobs, plus one corrupt
   blob that must be skipped.
-- **Store tests**: upsert idempotency, attempt numbering, usage replacement, `run_stats` join,
+- **Store tests**: upsert idempotency, attempt numbering, usage replacement, `run_stats` aggregate,
   stats aggregation by each `group_by`, filters, `stats-pending` selection.
-- **API tests** for each route (404s, bad params, JSON shape) and that `PUT …/runs` publishes
-  `task.updated`.
+- **API tests** for each route (404s, bad params, JSON shape), and that `GET /api/tasks` and
+  task events keep their current shape (no run fields).
 - **Runner tests**: claim carries agent/model/effort; `handleMerge` posts runs and still marks
   merged when collection fails; `statsLoop` with a fake client.
-- **iOS**: decoding tests for `TaskRun`, `RunStats`, stats responses; previews for the Run block
-  and the Statistics screen with fixture data.
+- **iOS**: decoding tests for `TaskRun`, `RunStats`, stats responses; previews for the
+  Statistics screen and the per-task run page with fixture data.
 - **Manual check after Phase 3**: compare the backfilled total of `cost_usd` with the $334.13
   summed from transcripts in §3.2.
 
 ## 12. Phases (each one task)
 
 1. **Server: schema and routes.** `task_runs`, `task_run_usage`, `tasks.agent/model/effort`;
-   store methods; `PUT/GET /api/tasks/{id}/runs`; `run_stats` on tasks; claim accepts
-   agent/model/effort; `task.updated` on upsert. Tests.
+   store methods; `PUT/GET /api/tasks/{id}/runs`; claim accepts agent/model/effort. Tests.
 2. **Runner: Claude collection at merge.** `internal/usage` Claude parser + tables; claim sends
    agent/model/effort; `handleMerge` collects. Tests with fixtures.
 3. **Runner: agy parser, sweep and backfill.** agy parser; `GET /api/runner/stats-pending`
    (server side) and `statsLoop`; the "none" mark. Run the backfill on the PC.
-4. **iOS: Run block** in `TaskDetailsView` and the context bar in Completed rows (options A, D).
-   Deploy.
-5. **Server: aggregates.** `GET /api/stats` and `GET /api/stats/top`. Tests.
-6. **iOS: Statistics screen** with filters, charts and the leaderboard (options B, C), reached
-   from the Completed tab. Deploy.
-7. **Connector.** `run_stats` in `get_task`, new `task_stats` and `top_tasks` tools in
+4. **Server: aggregates.** `GET /api/stats`, `GET /api/stats/top` and `GET /api/stats/tasks`.
+   Tests.
+5. **iOS: Statistics screen** with filters, charts, the leaderboard, the task search, context
+   bars on its rows and the per-task run page (options A–D), behind one navigation row. Deploy.
+6. **Connector.** `run_stats` in `get_task`, new `task_stats` and `top_tasks` tools in
    `internal/mcpremote` (option E); update `docs/claude-connector.md`.
 
 ## 13. Open questions for the user
 
 - **Q1.** Is an "API-equivalent $" figure useful when you pay a subscription, or would you
   rather see tokens only (or both)? The spec shows both.
-- **Q2.** Where should Statistics live: a row at the top of the Completed tab (recommended), a
-  fifth tab, or in Settings?
+- **Q2.** Where should the one entry to Statistics live: a fifth tab, a row in Settings
+  (recommended: out of the task views, per D9), or a toolbar button on the Completed tab?
 - **Q3.** Should runs record which Claude account (claude-swap slot) they used, to see which
   account burns most? Not stored in v1.
 - **Q4.** Should orchestrator passes be counted too, as their own rows (not task runs)?
-- **Q5.** For the context bar, is "max" the model's window (1M for current Claude models) or
+- **Q5.** For the context bars in Statistics, is "max" the model's window (1M for current Claude models) or
   Claude Code's auto-compaction threshold, which is what a task actually runs into?
 - **Q6.** Worth storing a downsampled per-call context series (≤ 64 points) for a sparkline of
   how context grew during a task? Cheap, not in v1.
