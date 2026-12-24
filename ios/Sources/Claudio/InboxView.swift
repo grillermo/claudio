@@ -17,6 +17,8 @@ struct InboxView: View {
     #endif
     /// The three-dot menu's Settings item opens SettingsView in a sheet.
     @State private var showingSettings = false
+    /// The three-dot menu's Statistics item opens StatisticsView in a sheet.
+    @State private var showingStatistics = false
     /// The tab bar's New Task item opens the voice New Task sheet.
     @State private var showingNewTask = false
 
@@ -72,7 +74,10 @@ struct InboxView: View {
                     }
                 }
             }
-            .tabStackScreens(showSettings: { showingSettings = true })
+            .tabStackScreens(
+                showSettings: { showingSettings = true },
+                showStatistics: { showingStatistics = true }
+            )
             #if canImport(UIKit)
             .background(TabBarBadgeTint(count: store.inboxSections.itemCount))
             #endif
@@ -87,6 +92,18 @@ struct InboxView: View {
                         }
                     }
             }
+            .environment(store)
+        }
+        .sheet(isPresented: $showingStatistics) {
+            NavigationStack {
+                StatisticsView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showingStatistics = false }
+                        }
+                    }
+            }
+            .sheetScreens()
             .environment(store)
         }
         .task {
@@ -1023,12 +1040,17 @@ struct QuestionRow: View {
 /// The three-dot menu next to the plug icon. Add new items here.
 struct MoreMenu: View {
     var onSettings: () -> Void
+    /// iOS only: the Mac shows Statistics as a tab of its Settings window.
+    var onStatistics: (() -> Void)? = nil
     /// The Mac window's extra items; iOS passes neither.
     var onQueue: (() -> Void)? = nil
     var onRefresh: (() -> Void)? = nil
     var body: some View {
         Menu {
             Button("Settings", systemImage: "gear", action: onSettings)
+            if let onStatistics {
+                Button("Statistics", systemImage: "chart.bar.xaxis", action: onStatistics)
+            }
             if let onQueue {
                 Button("Orchestrator Queue", systemImage: "list.bullet.rectangle", action: onQueue)
             }
