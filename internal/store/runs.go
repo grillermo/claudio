@@ -313,3 +313,45 @@ func (s *Store) loadRuns(where string, args ...any) ([]model.TaskRun, error) {
 	}
 	return out, urows.Err()
 }
+
+// PendingStatsTasks returns up to limit tasks that ran on machine and still need their usage
+// collected, in id order: done, cancelled, or needs_review and idle for over an hour, with no
+// complete run (a "none" mark counts as complete) and no run collected in the last hour.
+func (s *Store) PendingStatsTasks(machine string, limit int) ([]model.Task, error) {
+	hourAgo := s.Now().Add(-time.Hour).UnixMilli()
+	ts, err := s.queryTasks(`WHERE t.runner_machine=? AND t.status IN ('done','cancelled','needs_review')
+		AND (t.status!='needs_review' OR COALESCE((SELECT MAX(x.created_at) FROM task_transitions x WHERE x.task_id=t.id), 0) < ?)
+		AND NOT EXISTS (SELECT 1 FROM task_runs r WHERE r.task_id=t.id AND (r.complete=1 OR r.collected_at > ?))
+		ORDER BY t.id ASC LIMIT ?`, machine, hourAgo, hourAgo, limit)
+	if err != nil {
+		return nil, err
+	}
+	if ts == nil {
+		ts = []model.Task{}
+	}
+	return ts, nil
+}
+
+// runStatsByTask returns model.RunStatsOf for each of the tasks that has a real run.
+func (s *Store) runStatsByTask(ids []int64) (map[int64]model.RunStats, error) {
+	out := map[int64]model.RunStats{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	runs, err := s.loadRuns(`WHERE r.source!='none' AND r.task_id IN (`+strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	byTask := map[int64][]model.TaskRun{}
+	for _, r := range runs {
+		byTask[r.TaskID] = append(byTask[r.TaskID], r)
+	}
+	for id, rs := range byTask {
+		out[id] = model.RunStatsOf(rs)
+	}
+	return out, nil
+}

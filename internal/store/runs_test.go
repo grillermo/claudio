@@ -258,3 +258,107 @@ func TestDeleteTaskRemovesItsRuns(t *testing.T) {
 		t.Fatalf("left behind: %d runs, %d usage rows", runs, usage)
 	}
 }
+
+// claimedOn queues a task, claims it for machine and forces its status.
+func claimedOn(t *testing.T, s *Store, machine, status string) model.Task {
+	t.Helper()
+	task := queuedTask(t, s, "claudio")
+	if _, err := s.ClaimTask(task.ID, model.ClaimRequest{RunnerMachine: machine, TmuxSession: "s", Agent: "claude"}); err != nil {
+		t.Fatal(err)
+	}
+	setStatusAt(t, s, task.ID, status, t0)
+	return task
+}
+
+func pendingIDs(t *testing.T, s *Store, machine string, limit int) []int64 {
+	t.Helper()
+	ts, err := s.PendingStatsTasks(machine, limit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := []int64{}
+	for _, tk := range ts {
+		ids = append(ids, tk.ID)
+	}
+	return ids
+}
+
+func TestPendingStatsTasksSelection(t *testing.T) {
+	s, _ := newStore(t)
+	done := claimedOn(t, s, "PC", model.TaskStatusDone)
+	cancelled := claimedOn(t, s, "PC", model.TaskStatusCancelled)
+	claimedOn(t, s, "PC", model.TaskStatusRunning) // not finished: never pending
+	claimedOn(t, s, "mac", model.TaskStatusDone)   // another machine's
+	if got := pendingIDs(t, s, "PC", 10); len(got) != 2 || got[0] != done.ID || got[1] != cancelled.ID {
+		t.Fatalf("pending = %v, want done and cancelled of PC in id order", got)
+	}
+	if got := pendingIDs(t, s, "PC", 1); len(got) != 1 || got[0] != done.ID {
+		t.Fatalf("limit 1: %v", got)
+	}
+	// A complete run takes the task off the list.
+	if _, err := s.UpsertTaskRuns(done.ID, []model.TaskRun{claudeRun("a", t0, opusUsage())}); err != nil {
+		t.Fatal(err)
+	}
+	// A none mark does too.
+	if err := s.MarkRunsNone(cancelled.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := pendingIDs(t, s, "PC", 10); len(got) != 0 {
+		t.Fatalf("pending after collecting = %v, want none", got)
+	}
+}
+
+func TestPendingStatsTasksRetriesIncompleteRunsAfterAnHour(t *testing.T) {
+	s, now := newStore(t)
+	task := claimedOn(t, s, "PC", model.TaskStatusDone)
+	open := claudeRun("a", t0, opusUsage())
+	open.Complete = false
+	if _, err := s.UpsertTaskRuns(task.ID, []model.TaskRun{open}); err != nil {
+		t.Fatal(err)
+	}
+	if got := pendingIDs(t, s, "PC", 10); len(got) != 0 {
+		t.Fatalf("collected just now: %v, want none", got)
+	}
+	*now = now.Add(61 * time.Minute)
+	if got := pendingIDs(t, s, "PC", 10); len(got) != 1 || got[0] != task.ID {
+		t.Fatalf("an hour later: %v, want the task again", got)
+	}
+}
+
+func TestPendingStatsTasksWaitsAnHourOnNeedsReview(t *testing.T) {
+	s, now := newStore(t)
+	task := claimedOn(t, s, "PC", model.TaskStatusNeedsReview)
+	if _, err := s.db.Exec(`INSERT INTO task_transitions(task_id, "trigger", from_status, to_status, actor, created_at)
+		VALUES(?, 'merge_failed', 'completing', 'needs_review', 'runner', ?)`, task.ID, now.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if got := pendingIDs(t, s, "PC", 10); len(got) != 0 {
+		t.Fatalf("needs_review just now: %v, want none (the user may still be working in it)", got)
+	}
+	*now = now.Add(61 * time.Minute)
+	if got := pendingIDs(t, s, "PC", 10); len(got) != 1 {
+		t.Fatalf("needs_review idle > 1h: %v, want the task", got)
+	}
+}
+
+func TestRunStatsByTask(t *testing.T) {
+	s, _ := newStore(t)
+	a := queuedTask(t, s, "claudio")
+	b := queuedTask(t, s, "claudio")
+	if _, err := s.UpsertTaskRuns(a.ID, []model.TaskRun{claudeRun("a", t0, opusUsage(), sonnetUsage())}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.runStatsByTask([]int64{a.ID, b.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got[b.ID]; ok {
+		t.Fatalf("a task without runs has no entry: %+v", got)
+	}
+	if rs := got[a.ID]; rs.Runs != 1 || rs.TotalTokens != 15+150+1500+50 || rs.Model != "claude-opus-5-5" || rs.Agent != "claude" {
+		t.Fatalf("stats of a: %+v", rs)
+	}
+	if empty, err := s.runStatsByTask(nil); err != nil || len(empty) != 0 {
+		t.Fatalf("no ids: %v, %v", empty, err)
+	}
+}
