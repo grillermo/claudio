@@ -79,7 +79,6 @@ so after reproducing a blank Apps screen the log shows which step did not happen
 | `showInGraph.created` | A task was created and its graph is opened |
 | `showInGraph.start` / `.end` | `InboxView.showInGraph` before and after setting focus, tab and path |
 | `store.graphFocus` | `InboxStore.graphFocus` changes (from, to) |
-| `store.activeApp` | `InboxStore.activeApp` changes |
 | `tab.changed` | `selectedTab` changes |
 | `appsPath.changed` | The Apps tab's navigation path changes, with its value |
 | `apps.appear` / `.disappear` / `.listChanged` | The Apps list, with the apps it holds |
@@ -88,7 +87,7 @@ so after reproducing a blank Apps screen the log shows which step did not happen
 | `graph.content` | Which branch GraphView shows changes: `spinner`, `empty(unloaded)`, `empty(noTasks)`, `allDone`, `canvas`, `canvas(emptyLayout)` |
 | `graph.appTask.start` / `.end` / `.cancelled` / `.error` | GraphView's graph load for its app |
 | `loadGraph.start` / `.result` / `.error` | `InboxStore.loadGraph` (generation, node count, whether the result is current) |
-| `store.setGraph.stale` | A loaded graph was dropped because a newer load started |
+| `store.setGraph.stale` | A loaded graph was dropped because a newer one is on screen |
 | `graph.layout` / `graph.layout.error` | The layout was computed (nodes, edges, size, empty) |
 | `graph.viewport` | The canvas got a size |
 | `graph.takeFocus.start` / `.pending` / `.end` | GraphView took the focus, refreshed, set it pending, cleared it |

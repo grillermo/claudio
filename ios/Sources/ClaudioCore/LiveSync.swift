@@ -74,6 +74,7 @@ public struct ChangesDuringFetch<Change> {
 public struct FetchOrder {
     private var lastFetch = 0
     private var applied = 0
+    private var failed = 0
 
     public init() {}
 
@@ -88,6 +89,13 @@ public struct FetchOrder {
         applied = fetch
         return true
     }
+
+    public mutating func fail(_ fetch: Int) {
+        failed = max(failed, fetch)
+    }
+
+    /// Whether a fetch newer than what is on screen failed.
+    public var needsRetry: Bool { failed > applied }
 }
 
 /// Which things are on screen, when the same one can be on several screens or windows at once.

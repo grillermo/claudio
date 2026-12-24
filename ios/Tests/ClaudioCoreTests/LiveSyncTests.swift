@@ -78,3 +78,25 @@ import ClaudioCore
     watched.remove("alpha")
     #expect(watched.keys == ["beta"])
 }
+
+/// An older result that lands after a newer fetch failed is shown, but is not the last word.
+@Test func aFailureNewerThanWhatIsShownNeedsARetry() {
+    var order = FetchOrder()
+    #expect(!order.needsRetry)
+    let older = order.begin()
+    let newer = order.begin()
+    order.fail(newer)
+    #expect(order.needsRetry)
+    #expect(order.accept(older) == true)
+    #expect(order.needsRetry)
+    #expect(order.accept(order.begin()) == true)
+    #expect(!order.needsRetry)
+}
+
+@Test func aFailureOlderThanWhatIsShownNeedsNoRetry() {
+    var order = FetchOrder()
+    let older = order.begin()
+    #expect(order.accept(order.begin()) == true)
+    order.fail(older)
+    #expect(!order.needsRetry)
+}

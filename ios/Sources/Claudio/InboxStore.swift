@@ -59,6 +59,8 @@ final class InboxStore {
     /// Drops the questions and reviews of a refresh that ends after a newer one was applied.
     @ObservationIgnored private var cardsOrder = FetchOrder()
     @ObservationIgnored private var changesDuringFetch = ChangesDuringFetch<CardChange>()
+    /// Reviews have their own order: their fetch can fail on its own, and syncApps then retries it.
+    @ObservationIgnored private var reviewsOrder = FetchOrder()
     @ObservationIgnored private var tasksGen: UInt64 = 0
     /// Bumped by a first-page reload, so a page that was in flight is dropped.
     @ObservationIgnored private var completedGen: UInt64 = 0
@@ -72,9 +74,11 @@ final class InboxStore {
     @ObservationIgnored private var viewedOrder: [Int64] = []
     /// The pending UserDefaults write of viewedOrder; rows scrolled past in a burst share one.
     @ObservationIgnored private var viewedFlush: Task<Void, Never>?
-    @ObservationIgnored private var graphGen: [String: UInt64] = [:]
+    @ObservationIgnored private var graphOrder: [String: FetchOrder] = [:]
     @ObservationIgnored private var queueSyncTask: Task<Void, Never>?
-    @ObservationIgnored private var queueGen: UInt64 = 0
+    /// Which queue result to show, and which fetch started last (only its error is shown).
+    @ObservationIgnored private var queueOrder = FetchOrder()
+    @ObservationIgnored private var latestQueueFetch = 0
     /// Apps whose projects are being fetched, and project ids already asked for and still
     /// missing, so a gone project does not refetch forever.
     @ObservationIgnored private var projectAppsLoading: Set<String> = []
@@ -386,6 +390,7 @@ final class InboxStore {
         // Optional: a failed tasks fetch only costs the task titles, never the questions.
         async let fetchedTasks: [ClaudioTask]? = try? client.tasks()
         // Optional too: an old server or a failed fetch never costs the questions.
+        let reviewsFetch = reviewsOrder.begin()
         async let fetchedReviews: [Review]? = try? client.reviews()
         let (openList, answeredList, appList) = try await (o, a, fetchedApps)
         let (taskList, reviewList) = await (fetchedTasks, fetchedReviews)
@@ -398,12 +403,22 @@ final class InboxStore {
         }
         ended = true
         let missed = changesDuringFetch.end(fetch)
-        if cardsOrder.accept(cardsFetch) { // else newer lists are on screen
+        let showCards = cardsOrder.accept(cardsFetch) // else newer lists are on screen
+        if showCards {
             open = openList
             answered = answeredList
-            if let reviewList { reviews = reviewList }
-            for change in missed { apply(change) }
         }
+        var showReviews = false
+        if let reviewList {
+            showReviews = reviewsOrder.accept(reviewsFetch)
+            if showReviews { reviews = reviewList }
+        } else {
+            reviewsOrder.fail(reviewsFetch)
+            scheduleAppSync()
+        }
+        // Only on the lists just replaced: a list from a newer fetch must not go back in time.
+        for change in missed where change.isReview ? showReviews : showCards { apply(change) }
+        syncBadge()
         if await !fetchGraphs(watchedApps.keys) { scheduleAppSync() }
         // Cancelled by a disconnect: leave its error on screen. The lists above are complete, and
         // a graph that was not fetched is left to the app sync.
@@ -415,11 +430,6 @@ final class InboxStore {
             Task { await loadCompletedIfNeeded() }
         }
         lastError = nil
-        #if canImport(UIKit)
-        PushManager.shared.syncBadge(badgeCount)
-        #elseif os(macOS)
-        MacNotifier.shared.syncBadge(badgeCount)
-        #endif
     }
 
     func syncDeviceToken(_ token: String, environment: String) async {
@@ -469,6 +479,10 @@ final class InboxStore {
         case question(Question)
         case questionDeleted(Int64)
         case review(Review, deleted: Bool)
+
+        var isReview: Bool {
+            if case .review = self { true } else { false }
+        }
     }
 
     /// Records the change for a list fetch in flight, then shows it.
@@ -495,11 +509,7 @@ final class InboxStore {
         }
         if let r = event.review {
             receive(.review(r, deleted: ReviewGrouping.isDeletion(event)))
-            #if canImport(UIKit)
-            PushManager.shared.syncBadge(badgeCount)
-            #elseif os(macOS)
-            MacNotifier.shared.syncBadge(badgeCount)
-            #endif
+            syncBadge()
         }
         if QuestionDeletion.isDeletion(event), let q = event.question {
             receive(.questionDeleted(q.id))
@@ -521,31 +531,40 @@ final class InboxStore {
     }
 
     func loadGraph(app: String) async throws {
-        let gGen = nextGraphGen(for: app)
-        DevLog.event("loadGraph.start", ["app": app, "gen": String(gGen), "graph": DevLog.graphState(self, app: app)])
+        let fetch = beginGraphFetch(app)
+        DevLog.event("loadGraph.start", ["app": app, "gen": String(fetch), "graph": DevLog.graphState(self, app: app)])
         let graph: AppGraph
         do {
             graph = try await client.appGraph(app: app)
         } catch {
             DevLog.event("loadGraph.error", [
-                "app": app, "gen": String(gGen), "error": String(describing: error),
+                "app": app, "gen": String(fetch), "error": String(describing: error),
                 "cancelled": String(Task.isCancelled),
             ])
+            retryUnlessCancelled(error)
             throw error
         }
+        let current = setGraph(graph, for: app, fetch: fetch)
         DevLog.event("loadGraph.result", [
-            "app": app, "gen": String(gGen), "nodes": String(graph.nodes.count),
-            "current": String(gGen == graphGen[app]), "cancelled": String(Task.isCancelled),
+            "app": app, "gen": String(fetch), "nodes": String(graph.nodes.count),
+            "current": String(current), "cancelled": String(Task.isCancelled),
         ])
-        setGraph(graph, for: app, generation: gGen)
     }
 
     /// Loads an app's graph for a screen outside the graph (task details in the Inbox or
     /// Completed tab).
     func loadGraphInBackground(app: String) async {
-        let gGen = nextGraphGen(for: app)
-        guard let graph = try? await client.appGraph(app: app) else { return }
-        setGraph(graph, for: app, generation: gGen)
+        let fetch = beginGraphFetch(app)
+        do {
+            setGraph(try await client.appGraph(app: app), for: app, fetch: fetch)
+        } catch {
+            retryUnlessCancelled(error)
+        }
+    }
+
+    private func retryUnlessCancelled(_ error: Error) {
+        guard !Task.isCancelled, !(error is CancellationError), (error as? URLError)?.code != .cancelled else { return }
+        scheduleAppSync()
     }
 
     func createTask(app: String, title: String?, prompt: String) async throws -> ClaudioTask {
@@ -664,20 +683,25 @@ final class InboxStore {
 
     /// Fetches the orchestrator queue. Errors go to queueError, not lastError: a server without
     /// the queue routes must not break the rest of the app.
-    func loadOrchestrateQueue() async {
-        let gen = nextQueueGen()
+    /// False when it failed in a way worth retrying (not on a server without the route).
+    @discardableResult
+    func loadOrchestrateQueue() async -> Bool {
+        let fetch = queueOrder.begin()
+        latestQueueFetch = fetch
         do {
             let queue = try await client.orchestrateJobs()
-            guard gen == queueGen else { return }
+            guard queueOrder.accept(fetch) else { return true }
             orchestrateQueue = queue
             queueError = nil
+            return true
         } catch is CancellationError {
-            return
+            return true
         } catch let urlError as URLError where urlError.code == .cancelled {
-            return
+            return true
         } catch {
-            guard gen == queueGen else { return }
-            queueError = error.localizedDescription
+            if fetch == latestQueueFetch { queueError = error.localizedDescription }
+            guard let status = (error as? APIError)?.statusCode else { return false }
+            return ModelSettingsEdit.isMissingEndpoint(statusCode: status)
         }
     }
 
@@ -737,14 +761,13 @@ final class InboxStore {
         queueSyncTask = Task { [weak self] in
             // Coalesce bursts (a pass that adds many tasks) into one fetch.
             try? await Task.sleep(for: .milliseconds(100))
-            guard let self, !Task.isCancelled, self.queueWatchers > 0 else { return }
-            await self.loadOrchestrateQueue()
+            var failures = 0
+            while let self, !Task.isCancelled, self.queueWatchers > 0 {
+                if await self.loadOrchestrateQueue() { return }
+                failures += 1
+                try? await Task.sleep(for: RetryDelay.after(failures: failures))
+            }
         }
-    }
-
-    private func nextQueueGen() -> UInt64 {
-        queueGen &+= 1
-        return queueGen
     }
 
     private func scheduleAppSync() {
@@ -761,58 +784,76 @@ final class InboxStore {
         }
     }
 
-    /// Fetches the app counts, the tasks and the graphs on screen; false when one of them failed.
+    /// Fetches the app counts, the tasks, the graphs on screen and, after a failure, the reviews;
+    /// false when one of them failed.
     private func syncApps() async -> Bool {
         let c = client
         let shown = watchedApps.keys
         let listGen = nextAppsGen()
         let tGen = nextTasksGen()
+        let retry = reviewsOrder.needsRetry
+            ? (reviews: reviewsOrder.begin(), changes: changesDuringFetch.begin()) : nil
+        async let refreshedReviews: [Review]? = retry == nil ? nil : try? c.reviews()
         async let refreshedApps: [AppSummary]? = try? c.apps()
         async let refreshedTasks: [ClaudioTask]? = try? c.tasks()
         async let graphsFetched = fetchGraphs(shown)
         let (list, taskList, gotGraphs) = await (refreshedApps, refreshedTasks, graphsFetched)
+        let reviewList = await refreshedReviews
+        let missed = retry.map { changesDuringFetch.end($0.changes) } ?? []
         guard !Task.isCancelled else { return true }
+        if let retry {
+            if let reviewList {
+                if reviewsOrder.accept(retry.reviews) {
+                    reviews = reviewList
+                    for change in missed where change.isReview { apply(change) }
+                    syncBadge()
+                }
+            } else {
+                reviewsOrder.fail(retry.reviews)
+            }
+        }
         if let list {
             setApps(list, generation: listGen)
         }
         if let taskList {
             setTasks(taskList, generation: tGen)
         }
-        return list != nil && taskList != nil && gotGraphs
+        return list != nil && taskList != nil && gotGraphs && !reviewsOrder.needsRetry
     }
 
     /// Fetches the graphs of `apps` at once; false when one failed.
     private func fetchGraphs(_ apps: [String]) async -> Bool {
         let c = client
-        let gens = apps.map { ($0, nextGraphGen(for: $0)) }
-        return await withTaskGroup(of: (String, UInt64, AppGraph?).self) { group in
-            for (app, gen) in gens {
-                group.addTask { (app, gen, try? await c.appGraph(app: app)) }
+        let fetches = apps.map { ($0, beginGraphFetch($0)) }
+        return await withTaskGroup(of: (String, Int, AppGraph?).self) { group in
+            for (app, fetch) in fetches {
+                group.addTask { (app, fetch, try? await c.appGraph(app: app)) }
             }
             var all = true
-            for await (app, gen, graph) in group {
-                if let graph { setGraph(graph, for: app, generation: gen) } else { all = false }
+            for await (app, fetch, graph) in group {
+                if let graph { setGraph(graph, for: app, fetch: fetch) } else { all = false }
             }
             return all
         }
     }
 
-    /// The app's counts, graph and tasks right after this app changed something. The change is
-    /// saved whatever happens here, so a failure is retried in the background.
+    /// The app counts, tasks, its graph and those on screen right after this app changed
+    /// something. The change is saved whatever happens here, so a failure is retried in the
+    /// background.
     private func refreshApp(_ app: String) async {
         appSyncTask?.cancel()
         let c = client
         let listGen = nextAppsGen()
-        let gGen = nextGraphGen(for: app)
         let tGen = nextTasksGen()
+        // The cancelled sync may have been about another graph on screen, so fetch them all.
+        let shown = Set(watchedApps.keys).union([app]).sorted()
         async let fetchedApps: [AppSummary]? = try? c.apps()
-        async let fetchedGraph: AppGraph? = try? c.appGraph(app: app)
+        async let graphsFetched = fetchGraphs(shown)
         async let fetchedTasks: [ClaudioTask]? = try? c.tasks()
-        let (list, graph, taskList) = await (fetchedApps, fetchedGraph, fetchedTasks)
+        let (list, gotGraphs, taskList) = await (fetchedApps, graphsFetched, fetchedTasks)
         if let list { setApps(list, generation: listGen) }
-        if let graph { setGraph(graph, for: app, generation: gGen) }
         if let taskList { setTasks(taskList, generation: tGen) }
-        if list == nil || graph == nil || taskList == nil { scheduleAppSync() }
+        if list == nil || !gotGraphs || taskList == nil || reviewsOrder.needsRetry { scheduleAppSync() }
     }
 
     private func setApps(_ list: [AppSummary], generation: UInt64) {
@@ -820,16 +861,18 @@ final class InboxStore {
         apps = list.sorted { $0.app.localizedCaseInsensitiveCompare($1.app) == .orderedAscending }
     }
 
-    private func setGraph(_ graph: AppGraph, for app: String, generation: UInt64) {
-        guard generation == graphGen[app] else {
+    /// Shows a fetched graph unless a newer fetch's graph is on screen already.
+    @discardableResult
+    private func setGraph(_ graph: AppGraph, for app: String, fetch: Int) -> Bool {
+        guard graphOrder[app, default: FetchOrder()].accept(fetch) else {
             DevLog.event("store.setGraph.stale", [
-                "app": app, "gen": String(generation), "current": String(graphGen[app] ?? 0),
-                "nodes": String(graph.nodes.count),
+                "app": app, "gen": String(fetch), "nodes": String(graph.nodes.count),
             ])
-            return
+            return false
         }
         graphs[app] = graph
         setProjectTitles(graph.projects)
+        return true
     }
 
     private func setTasks(_ list: [ClaudioTask], generation: UInt64) {
@@ -849,21 +892,23 @@ final class InboxStore {
         return appsGen
     }
 
-    private func nextGraphGen(for app: String) -> UInt64 {
-        let next = (graphGen[app] ?? 0) &+ 1
-        graphGen[app] = next
-        return next
+    private func beginGraphFetch(_ app: String) -> Int {
+        graphOrder[app, default: FetchOrder()].begin()
+    }
+
+    private func syncBadge() {
+        #if canImport(UIKit)
+        PushManager.shared.syncBadge(badgeCount)
+        #elseif os(macOS)
+        MacNotifier.shared.syncBadge(badgeCount)
+        #endif
     }
 
     /// Puts a card in the right list.
     private func remove(questionID id: Int64) {
         open.removeAll { $0.id == id }
         answered.removeAll { $0.id == id }
-        #if canImport(UIKit)
-        PushManager.shared.syncBadge(badgeCount)
-        #elseif os(macOS)
-        MacNotifier.shared.syncBadge(badgeCount)
-        #endif
+        syncBadge()
     }
 
     private func show(_ q: Question) {
@@ -876,10 +921,6 @@ final class InboxStore {
             answered.insert(q, at: 0)
             answered.sort { ($0.answeredAt ?? .distantPast) > ($1.answeredAt ?? .distantPast) }
         }
-        #if canImport(UIKit)
-        PushManager.shared.syncBadge(badgeCount)
-        #elseif os(macOS)
-        MacNotifier.shared.syncBadge(badgeCount)
-        #endif
+        syncBadge()
     }
 }
