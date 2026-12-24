@@ -51,7 +51,15 @@ type Server struct {
 	// Picker names the app a spoken task is about (POST /api/pick-app) and lists the app
 	// folders (GET /api/app-folders). nil means no picker: no pick, and only the New App entry.
 	Picker *apppicker.Picker
+	// IOSVersion returns the latest published iOS version without blocking, or "" when it is
+	// not known. nil means the feature is off: clients get no app.version events.
+	IOSVersion func() string
+	// HeartbeatInterval is the time between WebSocket heartbeats. 0 means DefaultHeartbeat.
+	HeartbeatInterval time.Duration
 }
+
+// DefaultHeartbeat is the time between two heartbeats on a WebSocket.
+const DefaultHeartbeat = 30 * time.Second
 
 // Handler returns the routes.
 func (s *Server) Handler() http.Handler {
@@ -308,7 +316,8 @@ func (s *Server) wait(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// ws streams model.Event values as JSON text messages, with a ping every 30 s.
+// ws streams model.Event values as JSON text messages. Every HeartbeatInterval it sends
+// the latest iOS version, if known, and a protocol ping; the version also goes out on connect.
 func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 	c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true}) // LAN-only, no browser clients
 	if err != nil {
@@ -318,8 +327,31 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 	events, cancel := s.Hub.Subscribe()
 	defer cancel()
 	ctx := c.CloseRead(r.Context()) // we never read; this handles control frames and close
-	ping := time.NewTicker(30 * time.Second)
-	defer ping.Stop()
+	write := func(e model.Event) error {
+		wctx, done := context.WithTimeout(ctx, 10*time.Second)
+		defer done()
+		return wsjson.Write(wctx, c, e)
+	}
+	writeVersion := func() error {
+		if s.IOSVersion == nil {
+			return nil
+		}
+		v := s.IOSVersion()
+		if v == "" {
+			return nil
+		}
+		return write(AppVersionEvent(v))
+	}
+	// After Subscribe, so a change in between is not missed.
+	if err := writeVersion(); err != nil {
+		return
+	}
+	interval := s.HeartbeatInterval
+	if interval <= 0 {
+		interval = DefaultHeartbeat
+	}
+	heartbeat := time.NewTicker(interval)
+	defer heartbeat.Stop()
 	for {
 		select {
 		case e, ok := <-events:
@@ -327,13 +359,13 @@ func (s *Server) ws(w http.ResponseWriter, r *http.Request) {
 				c.Close(websocket.StatusTryAgainLater, "too slow; reconnect")
 				return
 			}
-			wctx, done := context.WithTimeout(ctx, 10*time.Second)
-			err := wsjson.Write(wctx, c, e)
-			done()
-			if err != nil {
+			if err := write(e); err != nil {
 				return
 			}
-		case <-ping.C:
+		case <-heartbeat.C:
+			if err := writeVersion(); err != nil {
+				return
+			}
 			pctx, done := context.WithTimeout(ctx, 10*time.Second)
 			err := c.Ping(pctx)
 			done()
