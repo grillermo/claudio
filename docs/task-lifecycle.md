@@ -63,6 +63,7 @@ errors. The body is optional JSON (`model.TransitionRequest`):
 | `summary` | `complete`, `retry_merge`: the handoff summary |
 | `error` | `merge_failed`, `session_lost`, `launch_failed`: what went wrong |
 | `lease_seconds` | `hold`: lease length (capped at one hour; 0 means the default) |
+| `expected_revision` | The task `revision` the caller acted on. A task that has moved past it answers 409 with `code: "stale"`. Absent: no check |
 | `runner_machine`, `tmux_session`, `worktree_path`, `branch` | `claim`: the first two are required |
 
 | Code | When |
@@ -70,7 +71,7 @@ errors. The body is optional JSON (`model.TransitionRequest`):
 | 200 | The trigger fired; the body is the task as it is now |
 | 400 | Unknown trigger, bad actor, bad id or bad `lease_seconds` |
 | 404 | No such task |
-| 409 | The trigger is not allowed from the task's status, or another writer won the race. The body is `{error, status, permitted, task}`: `permitted` lists the user-facing triggers the task allows now |
+| 409 | The trigger is not allowed from the task's status, another writer won the race, or the task moved past `expected_revision` (`code: "stale"`). The body is `{error, status, permitted, task}`: `permitted` lists the user-facing triggers the task allows now |
 | 422 | The trigger lacks arguments it needs (`claim` without `runner_machine` and `tmux_session`) |
 
 A fired trigger publishes `task.updated` on the hub (the hold lease refresh included).
@@ -83,14 +84,24 @@ fields the app renders from:
 - `display_status`: `prev_status` while on hold (`draft` when empty), else `status`.
 - `needs_approval`: always present.
 - `holdable`: whether the task may be held and its title and prompt edited.
-- `actions`: `[{trigger, style}]`, the buttons to show, in display order (the table above).
+- `actions`: `[{trigger, style, confirm}]`, the buttons to show, in display order (the table
+  above). `confirm`, when present, is the text to ask before posting the trigger.
+- `revision`: counts the changes to the title, prompt, shown status and incoming edges. Holds and
+  releases do not change it. Clients send it back to act only on what they had on screen.
 
 ### History and edits
 
 - `GET /api/tasks/{id}/transitions` lists the task's status history, oldest first (404 for an
   unknown task).
 - `PATCH /api/tasks/{id}` takes `title` and `prompt`. A task that is not holdable answers 409
-  when the edit changes either. A `status` in the body still works as a legacy mapping (below).
+  when the edit changes either. With `base_revision`, a text that someone else changed after that
+  revision is not overwritten: 409 with `code: "stale"`, `fields` and the current `task`. Without
+  it (older clients) the last write wins. A `status` in the body still works as a legacy mapping (below).
+- `DELETE /api/tasks/{id}?expected_revision=N` answers the same 409 when the task has changed.
+  Queued tasks that waited for a deleted unfinished task go back to `draft`, except the deploy task of the same project.
+- `POST /api/projects/{id}/approve` queues the project's drafts. With `task_ids`, only the listed
+  ones: `left` in the answer counts the others, and the project is marked approved only when it
+  is 0. An empty list approves none; without the field every draft is approved.
 
 ### Pushes by trigger
 

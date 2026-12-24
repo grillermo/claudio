@@ -44,6 +44,9 @@ type FireOpts struct {
 	Actor  string         // lifecycle.Actor*; empty means user. History only, not authorization.
 	Args   lifecycle.Args // lease, summary, error, claim fields
 	NoWire bool           // a pass re-wires its projects itself, so cancel does not
+	// ExpectedRevision is the task's revision the caller acted on; 0 skips the check. A permitted
+	// trigger on a task that has moved past it is refused with ErrStale.
+	ExpectedRevision int64
 }
 
 // Fire fires trigger t on task id in its own transaction and returns the task as it is after.
@@ -113,6 +116,9 @@ func (s *Store) fireCollect(id int64, t lifecycle.Trigger, o FireOpts) (model.Ta
 	if !ok {
 		return model.Task{}, nil, refused(false, before.Status, row)
 	}
+	if err := checkRevision(before, o.ExpectedRevision); err != nil {
+		return model.Task{}, nil, err
+	}
 	if err := sm.FireCtx(ctx, t, o.Args); err != nil {
 		if h.conflict {
 			// Read the row again so the caller sees what beat it. The error rolls the
@@ -149,7 +155,11 @@ type fireHooks struct {
 
 // SetStatus is the mutator and the only SQL that writes tasks.status.
 func (h *fireHooks) SetStatus(_ context.Context, from, to lifecycle.Status) error {
-	res, err := h.tx.db.Exec(`UPDATE tasks SET status=? WHERE id=? AND status=?`, string(to), h.before.ID, string(from))
+	bump := 1
+	if h.trigger == lifecycle.Hold || h.trigger == lifecycle.Release {
+		bump = 0 // the status a user sees stays the same
+	}
+	res, err := h.tx.db.Exec(`UPDATE tasks SET status=?, revision=revision+? WHERE id=? AND status=?`, string(to), bump, h.before.ID, string(from))
 	if err != nil {
 		return err
 	}

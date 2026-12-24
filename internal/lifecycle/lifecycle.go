@@ -61,6 +61,15 @@ func Style(t Trigger) string {
 	return "default"
 }
 
+// Confirm is what the app must ask before it fires a user-facing trigger from status, or "" when
+// a tap is enough. Cancelling a running task stops its agent.
+func Confirm(t Trigger, status Status) string {
+	if t == Cancel && status == Running {
+		return "This stops the running agent."
+	}
+	return ""
+}
+
 // Known reports whether t is a trigger of the table.
 func Known(t Trigger) bool {
 	for _, k := range AllTriggers {

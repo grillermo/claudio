@@ -319,6 +319,9 @@ type Task struct {
 	// NeedsApproval is set from AwaitsApproval: the task won't run until the user approves it
 	// (or its project). Always present.
 	NeedsApproval bool `json:"needs_approval"`
+	// Revision counts the changes to the title, prompt, shown status and incoming edges. A client
+	// sends it back as base_revision or expected_revision, to act only on what it had on screen.
+	Revision int64 `json:"revision"`
 	// Holdable is true while the task may still be held for editing: draft, queued or on_hold.
 	// It also means the title and prompt may be edited.
 	Holdable bool `json:"holdable"`
@@ -347,8 +350,9 @@ func (t Task) AwaitsApproval(projectApproved bool) bool {
 
 // TaskAction is one button of a task: a user-facing trigger the task permits now.
 type TaskAction struct {
-	Trigger string `json:"trigger"` // the name to POST to /api/tasks/{id}/transitions/{trigger}
-	Style   string `json:"style"`   // "default" or "destructive"
+	Trigger string `json:"trigger"`           // the name to POST to /api/tasks/{id}/transitions/{trigger}
+	Style   string `json:"style"`             // "default" or "destructive"
+	Confirm string `json:"confirm,omitempty"` // when set, the client asks this before it posts the trigger
 }
 
 // TransitionRequest is the optional body of POST /api/tasks/{id}/transitions/{trigger}. A
@@ -365,6 +369,9 @@ type TransitionRequest struct {
 	Agent         string `json:"agent,omitempty"`  // claim only; see ClaimRequest
 	Model         string `json:"model,omitempty"`  // claim only
 	Effort        string `json:"effort,omitempty"` // claim only
+	// ExpectedRevision is the revision the caller acted on; a task that has moved past it answers
+	// 409 with code "stale". 0 (older clients) skips the check.
+	ExpectedRevision int64 `json:"expected_revision,omitempty"`
 }
 
 // ReportModelRequest is the body of PUT /api/tasks/{id}/model: the model a running task's
@@ -385,7 +392,12 @@ type TransitionConflict struct {
 	Status    string   `json:"status"`
 	Permitted []string `json:"permitted"`
 	Task      *Task    `json:"task,omitempty"`
+	Code      string   `json:"code,omitempty"`   // ConflictStale, or empty for a refused trigger
+	Fields    []string `json:"fields,omitempty"` // stale edit: the texts that changed, "title" and "prompt"
 }
+
+// ConflictStale is TransitionConflict.Code when the task changed after the client read it.
+const ConflictStale = "stale"
 
 // HoldRequest is the optional body of POST /api/tasks/{id}/hold.
 type HoldRequest struct {
@@ -585,6 +597,9 @@ type UpdateTaskRequest struct {
 	Title  *string `json:"title,omitempty"`
 	Prompt *string `json:"prompt,omitempty"`
 	Status *string `json:"status,omitempty"`
+	// BaseRevision is the task's revision the edit started from. With it, a text someone else
+	// changed since is not overwritten (409, code "stale"). 0 (older clients): last write wins.
+	BaseRevision int64 `json:"base_revision,omitempty"`
 }
 
 // AddDependencyRequest is the body of POST /api/tasks/{id}/dependencies.
@@ -709,6 +724,15 @@ type SuggestionsRequest struct {
 type ApproveProjectResult struct {
 	Project Project `json:"project"`
 	Tasks   []Task  `json:"tasks"`
+	// Left counts the drafts the request did not name: added since the client last looked.
+	Left int `json:"left"`
+}
+
+// ApproveProjectRequest is the optional body of POST /api/projects/{id}/approve. TaskIDs are the
+// drafts the client showed; only those are approved, so an empty list approves none. Without it
+// (or null) every draft is.
+type ApproveProjectRequest struct {
+	TaskIDs []int64 `json:"task_ids"`
 }
 
 // SuggestionsResult is what one orchestrator pass added, and the response of

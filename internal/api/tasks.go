@@ -174,7 +174,8 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 }
 
 // updateTask serves PATCH /api/tasks/{id}: title and prompt, and only while the task is
-// holdable (a started task's prompt was already handed to its agent). A body with status is
+// holdable (a started task's prompt was already handed to its agent). With base_revision, a text
+// changed by someone else since is answered 409 with code "stale". A body with status is
 // the legacy way to change status: it maps to a trigger inside Store.UpdateTask until the
 // cutover removes it; its refusals are 409, and needs_review has no trigger.
 func (s *Server) updateTask(w http.ResponseWriter, r *http.Request) {
@@ -186,33 +187,35 @@ func (s *Server) updateTask(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	cur, err := s.Store.GetTask(id)
-	if err != nil {
-		s.writeFireError(w, id, "", err)
-		return
-	}
-	if !cur.Holdable && ((req.Title != nil && strings.TrimSpace(*req.Title) != cur.Title) ||
-		(req.Prompt != nil && strings.TrimSpace(*req.Prompt) != cur.Prompt)) {
-		writeJSON(w, 409, conflictBody(fmt.Sprintf("cannot edit a %s task", words(cur.Status)), cur))
-		return
-	}
 	if req.Status != nil {
 		logLegacy(r, "PATCH status")
 		if *req.Status == model.TaskStatusNeedsReview { // no trigger leads there from the app
+			cur, err := s.Store.GetTask(id)
+			if err != nil {
+				s.writeFireError(w, id, "", err)
+				return
+			}
 			writeJSON(w, 409, conflictBody("cannot set status needs review by hand", cur))
 			return
 		}
 	}
-	task, err := s.Store.UpdateTask(id, req)
+	task, err := s.Store.EditTask(id, req)
 	switch {
+	case errors.Is(err, store.ErrStale):
+		s.writeStale(w, id, err)
+	case errors.Is(err, store.ErrNotEditable):
+		cur, ok := s.rereadTask(w, id)
+		if !ok {
+			return
+		}
+		writeJSON(w, 409, conflictBody(fmt.Sprintf("cannot edit a %s task", words(cur.Status)), cur))
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, 404, err.Error())
 	case errors.Is(err, store.ErrInvalidTask):
 		writeErr(w, 422, err.Error())
 	case errors.Is(err, store.ErrTransitionRefused), errors.Is(err, store.ErrConflict):
-		now, gerr := s.Store.GetTask(id)
-		if gerr != nil {
-			writeErr(w, 500, gerr.Error())
+		now, ok := s.rereadTask(w, id)
+		if !ok {
 			return
 		}
 		writeJSON(w, 409, conflictBody(fmt.Sprintf("cannot change the status of a %s task", words(now.Status)), now))
@@ -224,20 +227,32 @@ func (s *Server) updateTask(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// deleteTask serves DELETE /api/tasks/{id}. ?expected_revision= refuses (409, code "stale") to
+// delete a task that changed after the client read it.
 func (s *Server) deleteTask(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		writeErr(w, 400, "bad id")
 		return
 	}
-	task, err := s.Store.DeleteTask(id)
+	expected, err := expectedRevision(r)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	task, demoted, err := s.Store.DeleteTaskAt(id, expected)
 	switch {
+	case errors.Is(err, store.ErrStale):
+		s.writeStale(w, id, err)
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, 404, err.Error())
 	case err != nil:
 		writeErr(w, 500, err.Error())
 	default:
 		s.Hub.Publish(model.Event{Type: "task.deleted", Task: &task})
+		for i := range demoted {
+			s.Hub.Publish(model.Event{Type: "task.updated", Task: &demoted[i]})
+		}
 		w.WriteHeader(204)
 	}
 }

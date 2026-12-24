@@ -124,6 +124,9 @@ func (s *Store) addTaskColumns() error {
 		return err
 	}
 	for _, c := range []struct{ name, def string }{
+		{"revision", "INTEGER NOT NULL DEFAULT 1"}, // this and the next two: see revision.go
+		{"title_rev", "INTEGER NOT NULL DEFAULT 1"},
+		{"prompt_rev", "INTEGER NOT NULL DEFAULT 1"},
 		{"project_id", "INTEGER"},
 		{"kind", "TEXT NOT NULL DEFAULT 'task'"},
 		{"plan_path", "TEXT NOT NULL DEFAULT ''"},
@@ -147,6 +150,9 @@ func (s *Store) addTaskColumns() error {
 	// Not in taskSchema: that runs before the column exists.
 	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS tasks_project_id ON tasks(project_id)`); err != nil {
 		return fmt.Errorf("index tasks.project_id: %w", err)
+	}
+	if _, err := s.db.Exec(revisionTriggers); err != nil {
+		return fmt.Errorf("revision triggers: %w", err)
 	}
 	return nil
 }
@@ -221,7 +227,10 @@ func (s *Store) CreateTask(req model.CreateTaskRequest) (model.Task, error) {
 		}
 		// Edges that would close a cycle are dropped silently: edges added by hand are not
 		// guarded (a known limit).
-		_, _, err = tx.wireFinalTask(*task.ProjectID, nil)
+		if _, _, err = tx.wireFinalTask(*task.ProjectID, nil); err != nil {
+			return err
+		}
+		task, err = tx.GetTask(task.ID) // an edge into it raised its revision
 		return err
 	})
 	if err != nil {
@@ -602,45 +611,106 @@ func (s *Store) wouldCycle(taskID, depID int64) (bool, error) {
 
 // DeleteTask removes a task, its dependency edges, and clears any question.task_id references.
 func (s *Store) DeleteTask(id int64) (model.Task, error) {
-	task, err := s.GetTask(id)
+	task, _, err := s.DeleteTaskAt(id, 0)
+	return task, err
+}
+
+// DeleteTaskAt is DeleteTask for a caller that saw the task at revision expected: a task that
+// has moved past it is kept (ErrStale). 0 skips the check. It also returns the queued tasks that
+// waited for an unfinished task: they go back to draft, so none starts without that work until
+// the user approves it again.
+func (s *Store) DeleteTaskAt(id, expected int64) (model.Task, []model.Task, error) {
+	var task model.Task
+	var demoted []model.Task
+	err := s.inTx(func(tx *Store) error {
+		var err error
+		if task, err = tx.GetTask(id); err != nil {
+			return err
+		}
+		if err := checkRevision(task, expected); err != nil {
+			return err
+		}
+		waiting, err := tx.queuedDependents(task)
+		if err != nil {
+			return err
+		}
+		if err := tx.deleteTask(task); err != nil {
+			return err
+		}
+		demoted, err = tx.demote(waiting)
+		return err
+	})
 	if err != nil {
-		return model.Task{}, err
+		return model.Task{}, nil, err
 	}
-	tx, err := s.begin()
-	if err != nil {
-		return model.Task{}, err
+	return task, demoted, nil
+}
+
+// queuedDependents are the approved tasks that wait on task and would lose its work if it were
+// deleted. A done task's work is already there. The deploy task of the same project only waits
+// for whatever is left in it, as after a cancel.
+func (s *Store) queuedDependents(task model.Task) ([]model.Task, error) {
+	if task.Status == model.TaskStatusDone {
+		return nil, nil
 	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(`DELETE FROM task_dependencies WHERE task_id=? OR (dep_kind='task' AND dep_id=?)`, id, id); err != nil {
-		return model.Task{}, err
+	return s.queryTasks(`WHERE t.id IN (SELECT task_id FROM task_dependencies WHERE dep_kind='task' AND dep_id=?)
+		AND (t.status='queued' OR (t.status='on_hold' AND t.prev_status='queued'))
+		AND NOT (t.kind='deploy' AND COALESCE(t.project_id = ?, 0))
+		ORDER BY t.id ASC`, task.ID, task.ProjectID)
+}
+
+// demote moves approved tasks back to draft and returns them. One that is held for editing
+// stays held and becomes a draft on release. It must run inside inTx.
+func (s *Store) demote(ts []model.Task) ([]model.Task, error) {
+	var out []model.Task
+	for _, t := range ts {
+		var err error
+		if t.Status == model.TaskStatusOnHold {
+			_, err = s.db.Exec(`UPDATE tasks SET prev_status='draft', revision=revision+1 WHERE id=?`, t.ID)
+		} else {
+			_, err = s.fire(t.ID, lifecycle.MoveToDraft, FireOpts{Actor: lifecycle.ActorSystem})
+		}
+		if err != nil {
+			return nil, err
+		}
+		if t, err = s.GetTask(t.ID); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
 	}
-	if _, err := tx.Exec(`UPDATE questions SET task_id=NULL WHERE task_id=?`, id); err != nil {
-		return model.Task{}, err
+	return out, nil
+}
+
+// deleteTask does the work of DeleteTaskAt. It must run inside inTx.
+func (s *Store) deleteTask(task model.Task) error {
+	id := task.ID
+	if _, err := s.db.Exec(`DELETE FROM task_dependencies WHERE task_id=? OR (dep_kind='task' AND dep_id=?)`, id, id); err != nil {
+		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM task_run_usage WHERE run_id IN (SELECT id FROM task_runs WHERE task_id=?)`, id); err != nil {
-		return model.Task{}, err
+	if _, err := s.db.Exec(`UPDATE questions SET task_id=NULL WHERE task_id=?`, id); err != nil {
+		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM task_runs WHERE task_id=?`, id); err != nil {
-		return model.Task{}, err
+	if _, err := s.db.Exec(`DELETE FROM task_run_usage WHERE run_id IN (SELECT id FROM task_runs WHERE task_id=?)`, id); err != nil {
+		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM task_transitions WHERE task_id=?`, id); err != nil {
-		return model.Task{}, err
+	if _, err := s.db.Exec(`DELETE FROM task_runs WHERE task_id=?`, id); err != nil {
+		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM tasks WHERE id=?`, id); err != nil {
-		return model.Task{}, err
+	if _, err := s.db.Exec(`DELETE FROM task_transitions WHERE task_id=?`, id); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`DELETE FROM tasks WHERE id=?`, id); err != nil {
+		return err
 	}
 	// A deleted task's agent must stop: queue its session for the runner that owns it. A done
 	// task's session was killed by its merge, and one never claimed has none.
 	if task.TmuxSession != "" && task.RunnerMachine != "" && task.Status != model.TaskStatusDone {
-		if _, err := tx.Exec(`INSERT INTO session_kills(task_id, runner_machine, tmux_session, created_at) VALUES(?,?,?,?)`,
+		if _, err := s.db.Exec(`INSERT INTO session_kills(task_id, runner_machine, tmux_session, created_at) VALUES(?,?,?,?)`,
 			id, task.RunnerMachine, task.TmuxSession, s.Now().UnixMilli()); err != nil {
-			return model.Task{}, err
+			return err
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return model.Task{}, err
-	}
-	return task, nil
+	return nil
 }
 
 // NextSessionKill takes the oldest session queued for runner to kill, or returns nil when
@@ -686,7 +756,7 @@ func (s *Store) DeleteDependency(id int64) (model.Dependency, error) {
 }
 
 func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
-	rows, err := s.db.Query(`SELECT t.id, t.app, t.project_id, COALESCE(tp.title, ''), t.kind, t.plan_path, t.title, t.prompt, t.status, t.prev_status, t.hold_until, t.orchestrator_needed,
+	rows, err := s.db.Query(`SELECT t.id, t.revision, t.app, t.project_id, COALESCE(tp.title, ''), t.kind, t.plan_path, t.title, t.prompt, t.status, t.prev_status, t.hold_until, t.orchestrator_needed,
 		t.orchestrator_error, t.runner_machine, t.worktree_path, t.branch, t.tmux_session,
 		t.summary, t.error, t.created_at, t.started_at, t.completed_at,
 		t.approval_status, t.approval_note, t.approved_at, t.agent, t.model, t.model_observed,
@@ -703,7 +773,7 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 		var created int64
 		var projectID, started, completed, holdUntil, approved sql.NullInt64
 		var waiting, projectApproved bool
-		if err := rows.Scan(&t.ID, &t.App, &projectID, &t.ProjectTitle, &t.Kind, &t.PlanPath, &t.Title, &t.Prompt, &t.Status, &t.PrevStatus, &holdUntil, &t.OrchestratorNeeded,
+		if err := rows.Scan(&t.ID, &t.Revision, &t.App, &projectID, &t.ProjectTitle, &t.Kind, &t.PlanPath, &t.Title, &t.Prompt, &t.Status, &t.PrevStatus, &holdUntil, &t.OrchestratorNeeded,
 			&t.OrchestratorError, &t.RunnerMachine, &t.WorktreePath, &t.Branch, &t.TmuxSession,
 			&t.Summary, &t.Error, &created, &started, &completed, &t.ApprovalStatus, &t.ApprovalNote, &approved,
 			&t.Agent, &t.ModelRequested, &t.ModelObserved, &waiting, &projectApproved); err != nil {
@@ -1109,6 +1179,9 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 	// Skipping a held draft placed nothing, so the app's other unplaced drafts wait too.
 	keepWaiting := job.DocumentPath != "" || placedOne || heldSkipped
 	if err := s.settleDrafts(app, job, "", keepWaiting); err != nil {
+		return p.res, err
+	}
+	if err := p.reloadTasks(); err != nil {
 		return p.res, err
 	}
 	return p.res, s.finishPass(req.JobID, "")
