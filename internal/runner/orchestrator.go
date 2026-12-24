@@ -37,7 +37,7 @@ Every project you start, the top-level project's title and every new_project_tit
 Give every task in new_tasks a placement with a one-line reason:
 - independent: it starts a new project. Set new_project_title; tasks that start the same project use the same title.
 - dependency: it joins an existing project that is draft or active (set project_id), and some of that project's tasks that have not started (draft or queued) now wait on it: add edges from it into them.
-- follow_up: it waits on some of an existing project's tasks: add edges from those tasks into it. If that project is draft or active, join it with project_id. If it is done, start a new project linked to it: set new_project_title and linked_project_id, not project_id.
+- follow_up: it waits on some of an existing project's tasks: add edges from those tasks into it. If that project is draft or active, join it with project_id. If it is done, start a new project linked to it: set new_project_title and linked_project_id, not project_id. A new project is linked to at most one finished project; its other tasks may be independent with the same title.
 Never set project_id to a done project.
 A draft task with no project_id was added by the user and still needs a place. Set replace_task_id to the oldest such task (replace_task_id may only name a draft task) and emit it again in new_tasks with its placement, split into several tasks if it is too big. Any others wait for the next pass. Never name the replaced task in an edge: it is cancelled, so use its replacements.
 
@@ -405,12 +405,19 @@ func CheckSuggestions(req model.SuggestionsRequest, graph model.AppGraph) error 
 	newDeploys := map[string]int{}                // project key -> deploy tasks in this output
 	newWork := map[string][]model.SuggestedTask{} // project key -> tasks in this output that are not deploy tasks
 	var newProjects []string                      // titles of the projects this output starts, in order
+	links := map[string][]int64{}                 // title of a project this output starts -> the projects it is linked to
 	for _, t := range req.NewTasks {
 		errs = append(errs, checkTask(t, byClientID, projects, req.Edges)...)
 		if t.Placement == nil {
 			continue
 		}
 		key := projectKey(t.Placement)
+		if l := t.Placement.LinkedProjectID; l != nil && t.Placement.ProjectID == nil {
+			title := strings.TrimSpace(t.Placement.NewProjectTitle)
+			if !slices.Contains(links[title], *l) {
+				links[title] = append(links[title], *l)
+			}
+		}
 		if t.Placement.ProjectID == nil && strings.TrimSpace(t.Placement.NewProjectTitle) != "" && !slices.Contains(newProjects, t.Placement.NewProjectTitle) {
 			newProjects = append(newProjects, t.Placement.NewProjectTitle)
 		}
@@ -427,6 +434,11 @@ func CheckSuggestions(req model.SuggestionsRequest, graph model.AppGraph) error 
 		}
 		if n != 1 {
 			fail("new project %q has %d deploy tasks, want exactly 1", title, n)
+		}
+	}
+	for _, title := range newProjects {
+		if l := links[strings.TrimSpace(title)]; len(l) > 1 {
+			fail("new project %q is linked to projects %d and %d: a new project follows up at most one finished project", title, l[0], l[1])
 		}
 	}
 	for _, p := range graph.Projects {
