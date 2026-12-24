@@ -55,7 +55,7 @@ func TestTaskColumnsMigrationIsIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Make it look like a database from before this change.
-	for _, c := range []string{"agent", "model", "effort"} {
+	for _, c := range []string{"agent", "model", "effort", "model_observed"} {
 		if _, err := s.db.Exec(`ALTER TABLE tasks DROP COLUMN ` + c); err != nil {
 			t.Fatal(err)
 		}
@@ -67,7 +67,7 @@ func TestTaskColumnsMigrationIsIdempotent(t *testing.T) {
 			t.Fatalf("open #%d: %v", i+1, err)
 		}
 		cols, err := s.columns("tasks")
-		if err != nil || !cols["agent"] || !cols["model"] || !cols["effort"] {
+		if err != nil || !cols["agent"] || !cols["model"] || !cols["effort"] || !cols["model_observed"] {
 			t.Fatalf("open #%d: columns %v, %v", i+1, cols, err)
 		}
 		s.Close()

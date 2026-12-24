@@ -91,7 +91,7 @@ type TaskRun struct {
 }
 
 // RunStats is the compact summary of a task's runs. Only the stats routes return it; Task
-// never carries it (decision D9).
+// never carries it (decision D9; Task has only the agent and model of the current run).
 type RunStats struct {
 	Agent             string   `json:"agent"`
 	Model             string   `json:"model"`
