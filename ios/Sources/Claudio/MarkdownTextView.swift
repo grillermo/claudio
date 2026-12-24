@@ -4,10 +4,13 @@ import ClaudioCore
 /// Read-only Markdown: headings, paragraphs (line breaks kept), lists, code blocks, quotes,
 /// tables and rules from MarkdownText.blocks, with bold, italic, inline code and links inside
 /// each block. Bare URLs are links too; only http, https and mailto links are kept and opened.
-/// Pair it with `.copyOnTap(raw, linkAware: true)` so a tap off a link copies the source.
+/// Pair it with `.copyOnTap(raw, linkAware: true)` so a tap off a link copies the source, and
+/// with CopyChips below for its inline code and URLs. Every code block has a copy button.
 struct MarkdownTextView: View {
     var source: String
     var font: Font = .body
+    /// For a Button's label: nothing inside scrolls, opens or copies, so every tap is the button's.
+    var isStatic = false
 
     @Environment(\.openURL) private var openURL
 
@@ -25,6 +28,7 @@ struct MarkdownTextView: View {
             openURL(safe)
             return .handled
         })
+        .allowsHitTesting(!isStatic)
     }
 
     @ViewBuilder
@@ -45,11 +49,24 @@ struct MarkdownTextView: View {
             .font(font)
             .padding(.leading, CGFloat(indent) * 16)
         case let .code(_, code):
-            ScrollView(.horizontal, showsIndicators: false) {
-                Text(code)
-                    .font(.callout.monospaced())
-                    .fixedSize()
-                    .padding(8)
+            Group {
+                if isStatic {
+                    Text(code)
+                        .font(.caption.monospaced())
+                        .padding(8)
+                } else {
+                    HStack(alignment: .top, spacing: 0) {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            Text(code)
+                                .font(.callout.monospaced())
+                                .fixedSize()
+                                .padding(8)
+                        }
+                        if !CopyableText.isBlank(code) {
+                            CopyButton(text: code, name: "code")
+                        }
+                    }
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
@@ -64,22 +81,29 @@ struct MarkdownTextView: View {
                         .frame(width: 3)
                 }
         case let .table(rows):
-            ScrollView(.horizontal, showsIndicators: false) {
-                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
-                    ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                        GridRow {
-                            ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                                Text(Self.inline(cell))
-                                    .fontWeight(index == 0 ? .semibold : nil)
-                            }
-                        }
-                        if index == 0 { Divider() }
-                    }
+            if isStatic {
+                table(rows).font(font)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    table(rows).font(.callout)
                 }
-                .font(.callout)
             }
         case .rule:
             Divider()
+        }
+    }
+
+    private func table(_ rows: [[String]]) -> some View {
+        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                GridRow {
+                    ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
+                        Text(Self.inline(cell))
+                            .fontWeight(index == 0 ? .semibold : nil)
+                    }
+                }
+                if index == 0 { Divider() }
+            }
         }
     }
 

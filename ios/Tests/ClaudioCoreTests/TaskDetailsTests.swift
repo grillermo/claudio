@@ -53,6 +53,37 @@ private func question(id: Int64, taskId: Int64?, status: String = "open") -> Que
     }
 }
 
+@Test func floatingBarShowsWhenEitherFloatingButtonApplies() {
+    // Both Show in Graph and Add follow-up.
+    let both = TaskDetailsLayout(task: task(status: "done"), context: .list)
+    #expect(both.showsShowInGraph)
+    #expect(both.showsFollowUp)
+    #expect(both.showsFloatingBar)
+
+    // Show in Graph alone (cancelled task opened from a list).
+    let graphOnly = TaskDetailsLayout(task: task(status: "cancelled"), context: .list)
+    #expect(graphOnly.showsShowInGraph)
+    #expect(!graphOnly.showsFollowUp)
+    #expect(graphOnly.showsFloatingBar)
+
+    // Add follow-up alone (sheet opened from the app graph).
+    let followUpOnly = TaskDetailsLayout(task: task(status: "done"), context: .appGraph)
+    #expect(!followUpOnly.showsShowInGraph)
+    #expect(followUpOnly.showsFollowUp)
+    #expect(followUpOnly.showsFloatingBar)
+
+    // Neither (cancelled task on the app graph, or cancelled task without an app).
+    let neitherFromGraph = TaskDetailsLayout(task: task(status: "cancelled"), context: .appGraph)
+    #expect(!neitherFromGraph.showsShowInGraph)
+    #expect(!neitherFromGraph.showsFollowUp)
+    #expect(!neitherFromGraph.showsFloatingBar)
+
+    let neitherNoApp = TaskDetailsLayout(task: task(app: " ", status: "cancelled"), context: .list)
+    #expect(!neitherNoApp.showsShowInGraph)
+    #expect(!neitherNoApp.showsFollowUp)
+    #expect(!neitherNoApp.showsFloatingBar)
+}
+
 @Test func runtimeRowsSkipEmptyValues() {
     let t = task(status: "running", runner: "pc", branch: " ", worktree: "/w", tmux: "claudio-1")
     #expect(TaskDetails.runtimeRows(for: t).map(\.field) == [.runner, .model, .worktree, .tmux])

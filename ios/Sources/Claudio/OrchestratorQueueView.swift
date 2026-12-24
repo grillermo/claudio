@@ -18,6 +18,7 @@ struct OrchestratorQueueView: View {
                         Label("Couldn't refresh: \(error)", systemImage: "exclamationmark.triangle")
                             .font(.caption)
                             .foregroundStyle(.red)
+                            .copyOnTap(CopyOnTap.text(for: error))
                     }
                 }
                 Section {
@@ -159,6 +160,8 @@ private struct OrchestrateJobRow: View {
                     .foregroundStyle(.red)
                     .lineLimit(3)
                     .textSelection(.enabled)
+                // The whole error: the text above is cut to three lines.
+                CopyChips(source: error, includesCode: true, all: error)
             }
             if job.canRetry {
                 Button(retrying ? "Retrying…" : "Retry", action: onRetry)
