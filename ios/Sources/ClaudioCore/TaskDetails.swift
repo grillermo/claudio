@@ -3,7 +3,7 @@ import Foundation
 /// Where the shared task details screen (TaskDetailsView) is shown. The screen is the same
 /// everywhere; the context only hides what makes no sense there.
 public enum TaskDetailsContext: Hashable, Sendable {
-    /// A sheet over the task's own app graph, opened by tapping its node. "Show in app graph"
+    /// A sheet over the task's own app graph, opened by tapping its node. "Show in Graph"
     /// is hidden (the graph is already behind the sheet) and "Depends on…" is offered, since
     /// picking the other node happens on that graph.
     case appGraph
@@ -51,6 +51,8 @@ public struct TaskDetailsLayout: Hashable, Sendable {
     public var showsSummary: Bool
     public var showsShowInGraph: Bool
     public var showsFollowUp: Bool
+    /// Whether the floating action bar above the tab bar (and the spacer row below the form) shows.
+    public var showsFloatingBar: Bool { showsShowInGraph || showsFollowUp }
     public var showsOpenInVVTerm: Bool
     /// The "Depends on…" button, which starts connect mode on the graph.
     public var showsDependsOn: Bool
