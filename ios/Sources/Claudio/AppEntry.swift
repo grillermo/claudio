@@ -62,8 +62,8 @@ struct ClaudioApp: App {
 
     var body: some Scene {
         #if os(macOS)
-        // First cut: InboxView's TabView in one window. The split view (MacRootView), Settings,
-        // menu bar item and hotkey panel are added as their own scenes here.
+        // ClaudioRootView draws MacRootView (the split view) here. Settings, the menu bar item
+        // and the hotkey panel are added as their own scenes.
         WindowGroup("Claudio", id: "main") { ClaudioRootView() }
             .defaultSize(width: 1180, height: 760)
         #else

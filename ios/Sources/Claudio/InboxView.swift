@@ -241,10 +241,12 @@ struct InboxRootView: View {
 /// open questions with no task, running tasks, then draft tasks.
 struct OpenInboxList: View {
     var sections: InboxSections
+    /// The Mac split view's selection: rows set it instead of pushing. iOS passes none.
+    var selection: Binding<InboxRoute?>? = nil
     @Environment(InboxStore.self) private var store
 
     var body: some View {
-        List {
+        SelectableList(selection: selection) {
             if !sections.needsReview.isEmpty {
                 Section("Needs review") {
                     ForEach(sections.needsReview) { task in
@@ -326,6 +328,22 @@ struct OpenInboxList: View {
     }
 }
 
+/// A List that drives `selection` when it is given one, so in a NavigationSplitView its
+/// NavigationLink(value:) rows select instead of pushing (the Mac window). Without one it is a
+/// plain List whose links push (iOS).
+struct SelectableList<Selection: Hashable, Content: View>: View {
+    var selection: Binding<Selection?>?
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        if let selection {
+            List(selection: selection) { content }
+        } else {
+            List { content }
+        }
+    }
+}
+
 /// The Completed tab's root: done tasks, answered questions and reviewed (decided or
 /// superseded) documents. A filter menu beside the search field (remembered under
 /// CompletedFilter.storageKey) picks All, one mixed list newest first with each row tagged by
@@ -345,6 +363,8 @@ struct CompletedTasksView: View {
     var onShowInGraph: (GraphFocusTarget) -> Void = { _ in }
     /// A review screen reported a decision: pop review `id` off the Completed path.
     var onReviewClosed: (Int64) -> Void = { _ in }
+    /// The Mac split view's selection: rows set it instead of pushing. iOS passes none.
+    var selection: Binding<CompletedRoute?>? = nil
     @Environment(InboxStore.self) private var store
     @AppStorage(CompletedFilter.storageKey) private var storedFilter = CompletedFilter.all.rawValue
     /// "Group by project" in the filter menu; on until switched off (CompletedGrouping).
@@ -373,7 +393,7 @@ struct CompletedTasksView: View {
             : nil
         let lastTaskRow = sections.flatMap(CompletedGrouping.lastTaskID(in:))
         ScrollViewReader { proxy in
-            List {
+            SelectableList(selection: selection) {
                 if let sections {
                     ForEach(sections) { section in
                         Section {
