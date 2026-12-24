@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"testing"
+	"time"
 
 	"claudio/internal/usage/usagetest"
 )
@@ -160,5 +161,90 @@ func TestFindAgyConversationsNothingForAnUnknownWorktree(t *testing.T) {
 func TestFindAgyConversationsMissingSummariesIsAnError(t *testing.T) {
 	if _, err := FindAgyConversations(t.TempDir()+"/conversation_summaries.db", "/w/task-1"); err == nil {
 		t.Fatal("want an error when agy has no summaries database")
+	}
+}
+func TestCollectAgyFoldsSubagentsIntoTheirRoot(t *testing.T) {
+	d := usagetest.NewAgyDir(t)
+	d.Add(t, "root1", "", "/w/task-7", "2026-12-22 19:00:00+00:00",
+		neon(1000, 100, 500, 2000), neon(200, 50, 1500, 3500))
+	d.Add(t, "sub1", "root1", "/w/task-7", "2026-12-22 19:20:00+00:00",
+		usagetest.Blob(usagetest.Call{Model: "claude-sonnet-5-5-medium", In: 40, Out: 8, CacheRead: 4, Peak: 9000, Window: 1000000}))
+	d.Add(t, "sub2", "root1", "/w/task-7", "2026-12-22 19:10:00+00:00",
+		neon(7, 3, 0, 100))
+	d.Add(t, "emptysub", "root1", "/w/task-7", "2026-12-22 19:11:00+00:00") // no calls yet
+
+	now := time.Date(2026, 12, 22, 21, 0, 0, 0, time.UTC)
+	runs, err := CollectAgy(d.Dir, "/w/task-7", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 1 {
+		t.Fatalf("runs = %d, want 1", len(runs))
+	}
+	r := runs[0]
+	if r.SourceRef != "root1" || r.Subagents != 2 {
+		t.Fatalf("ref %q subagents %d, want root1 and 2 (the empty one is not counted)", r.SourceRef, r.Subagents)
+	}
+	if r.APICalls != 2 || r.PeakContextTokens != 3500 {
+		t.Fatalf("headline calls/peak = %d/%d, want the root's 2/3500", r.APICalls, r.PeakContextTokens)
+	}
+	if r.InputTokens != 1000+200+40+7 || r.OutputTokens != 100+50+8+3 || r.CacheReadTokens != 500+1500+4 {
+		t.Fatalf("tokens in/out/cr = %d/%d/%d", r.InputTokens, r.OutputTokens, r.CacheReadTokens)
+	}
+	if len(r.Usage) != 2 {
+		t.Fatalf("usage rows = %+v", r.Usage)
+	}
+	var neonRow, sonnetRow bool
+	for _, u := range r.Usage {
+		switch u.Model {
+		case "gemini-4-neon":
+			neonRow = u.InputTokens == 1207 && u.APICalls == 3
+		case "claude-sonnet-5-5-medium":
+			sonnetRow = u.InputTokens == 40 && u.PeakContextTokens == 9000
+		}
+	}
+	if !neonRow || !sonnetRow {
+		t.Fatalf("usage rows not folded as expected: %+v", r.Usage)
+	}
+	wantEnd := time.Date(2026, 12, 22, 19, 20, 0, 0, time.UTC)
+	if !r.EndedAt.Equal(wantEnd) || !r.StartedAt.IsZero() {
+		t.Fatalf("ended %v started %v, want the newest modification and a zero start", r.EndedAt, r.StartedAt)
+	}
+	if !r.Complete {
+		t.Fatal("idle for 1h40m: want Complete")
+	}
+}
+
+func TestCollectAgyRecentConversationIsNotComplete(t *testing.T) {
+	d := usagetest.NewAgyDir(t)
+	d.Add(t, "root1", "", "/w/task-7", "2026-12-22 19:00:00+00:00", neon(1, 1, 0, 1))
+	runs, err := CollectAgy(d.Dir, "/w/task-7", time.Date(2026, 12, 22, 19, 30, 0, 0, time.UTC))
+	if err != nil || len(runs) != 1 || runs[0].Complete {
+		t.Fatalf("runs %+v err %v; want one incomplete run", runs, err)
+	}
+}
+
+func TestCollectAgyNothingFound(t *testing.T) {
+	d := usagetest.NewAgyDir(t)
+	runs, err := CollectAgy(d.Dir, "/w/task-404", time.Now())
+	if err != nil || len(runs) != 0 {
+		t.Fatalf("runs %v err %v, want none", runs, err)
+	}
+	// a data dir that does not exist is "nothing found", not an error: agy may never have run here
+	runs, err = CollectAgy(t.TempDir()+"/absent", "/w/task-404", time.Now())
+	if err != nil || len(runs) != 0 {
+		t.Fatalf("absent dir: runs %v err %v, want none", runs, err)
+	}
+}
+
+func TestCollectAgyRootWithoutAConversationFileIsSkipped(t *testing.T) {
+	d := usagetest.NewAgyDir(t)
+	d.Add(t, "gone", "", "/w/task-7", agyTime, neon(1, 1, 0, 1))
+	if err := os.Remove(d.ConversationPath("gone")); err != nil {
+		t.Fatal(err)
+	}
+	runs, err := CollectAgy(d.Dir, "/w/task-7", time.Now())
+	if err != nil || len(runs) != 0 {
+		t.Fatalf("runs %v err %v, want none", runs, err)
 	}
 }

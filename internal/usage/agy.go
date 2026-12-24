@@ -3,8 +3,11 @@ package usage
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -176,4 +179,125 @@ func parseAgyTime(v any) time.Time {
 		}
 	}
 	return time.Time{}
+}
+
+// agyCompleteAfter is how long a conversation must be left alone before its run counts as
+// complete: agy writes no end marker, so idle time stands in for one.
+const agyCompleteAfter = time.Hour
+
+// CollectAgy returns the runs agy recorded for the task that worked in worktreePath: one per
+// root conversation, usually one. agyDir is agy's data dir (~/.gemini/antigravity-cli). Each
+// conversation spawned from a root is folded into it: its tokens join the root's per-model
+// usage rows and it counts in Subagents, while the headline APICalls and PeakContextTokens stay
+// the root's own. EndedAt is the newest last_modified_time of the family; StartedAt is left
+// zero because agy records none, and Complete is true once the family has been idle for an
+// hour as of now. A missing agy dir, no matching conversation, or a conversation with no
+// usable calls is "nothing found" (no runs, no error).
+func CollectAgy(agyDir, worktreePath string, now time.Time) ([]model.TaskRun, error) {
+	summaries := filepath.Join(agyDir, "conversation_summaries.db")
+	if _, err := os.Stat(summaries); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	convs, err := FindAgyConversations(summaries, worktreePath)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]AgyConversation, len(convs))
+	for _, c := range convs {
+		byID[c.ID] = c
+	}
+	rootOf := func(c AgyConversation) string {
+		for i := 0; c.ParentID != "" && i < 32; i++ {
+			parent, ok := byID[c.ParentID]
+			if !ok {
+				break
+			}
+			c = parent
+		}
+		return c.ID
+	}
+
+	var runs []model.TaskRun
+	index := map[string]int{} // root id -> position in runs
+	for _, c := range convs {
+		if c.ParentID != "" {
+			continue
+		}
+		run, err := parseConversation(agyDir, c.ID)
+		if err != nil {
+			return nil, err
+		}
+		if run == nil {
+			continue
+		}
+		run.EndedAt = c.LastModified
+		index[c.ID] = len(runs)
+		runs = append(runs, *run)
+	}
+	for _, c := range convs {
+		if c.ParentID == "" {
+			continue
+		}
+		i, ok := index[rootOf(c)]
+		if !ok {
+			continue
+		}
+		child, err := parseConversation(agyDir, c.ID)
+		if err != nil {
+			return nil, err
+		}
+		if child == nil {
+			continue
+		}
+		foldSubagent(&runs[i], *child)
+		if c.LastModified.After(runs[i].EndedAt) {
+			runs[i].EndedAt = c.LastModified
+		}
+	}
+	for i := range runs {
+		runs[i].Complete = now.Sub(runs[i].EndedAt) >= agyCompleteAfter
+	}
+	return runs, nil
+}
+
+// parseConversation parses conversations/<id>.db, or returns nil when there is nothing to
+// read: the file is gone or holds no usable call.
+func parseConversation(agyDir, id string) (*model.TaskRun, error) {
+	path := filepath.Join(agyDir, "conversations", id+".db")
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	run, err := ParseAgyConversation(path)
+	if errors.Is(err, ErrNoUsage) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &run, nil
+}
+
+// foldSubagent adds a subagent's per-model usage to its root run's rows and totals. The
+// root's APICalls and PeakContextTokens are the main thread's, so they do not change.
+func foldSubagent(root *model.TaskRun, child model.TaskRun) {
+	root.Subagents++
+	for _, cu := range child.Usage {
+		i := slices.IndexFunc(root.Usage, func(u model.TaskRunUsage) bool { return u.Model == cu.Model })
+		if i < 0 {
+			root.Usage = append(root.Usage, cu)
+		} else {
+			u := &root.Usage[i]
+			u.InputTokens += cu.InputTokens
+			u.OutputTokens += cu.OutputTokens
+			u.CacheReadTokens += cu.CacheReadTokens
+			u.CacheWriteTokens += cu.CacheWriteTokens
+			u.APICalls += cu.APICalls
+			u.PeakContextTokens = max(u.PeakContextTokens, cu.PeakContextTokens)
+		}
+		root.InputTokens += cu.InputTokens
+		root.OutputTokens += cu.OutputTokens
+		root.CacheReadTokens += cu.CacheReadTokens
+		root.CacheWriteTokens += cu.CacheWriteTokens
+	}
+	root.ContextWindow = max(root.ContextWindow, child.ContextWindow)
 }
