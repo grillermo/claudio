@@ -118,9 +118,8 @@ func (s *Server) writeFireError(w http.ResponseWriter, id int64, t lifecycle.Tri
 	case errors.Is(err, store.ErrStale):
 		s.writeStale(w, id, err)
 	case errors.Is(err, store.ErrTransitionRefused), errors.Is(err, store.ErrConflict):
-		cur, gerr := s.Store.GetTask(id)
-		if gerr != nil {
-			writeErr(w, 500, gerr.Error())
+		cur, ok := s.rereadTask(w, id)
+		if !ok {
 			return
 		}
 		writeJSON(w, 409, conflictBody(fmt.Sprintf("cannot %s a %s task", words(string(t)), words(cur.Status)), cur))
@@ -138,20 +137,34 @@ func conflictBody(msg string, cur model.Task) model.TransitionConflict {
 	return model.TransitionConflict{Error: msg, Status: cur.Status, Permitted: permitted, Task: &cur}
 }
 
+// rereadTask reads the task again for a 409 body. When it cannot, it answers the request
+// itself (404 if the task has been deleted meanwhile, else 500) and returns false.
+func (s *Server) rereadTask(w http.ResponseWriter, id int64) (model.Task, bool) {
+	cur, err := s.Store.GetTask(id)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeErr(w, 404, err.Error())
+	case err != nil:
+		writeErr(w, 500, err.Error())
+	default:
+		return cur, true
+	}
+	return model.Task{}, false
+}
+
 // writeStale answers a write made from an older revision: 409, code "stale", the changed texts
-// and the task as it is now, so the client can show both versions.
-func (s *Server) writeStale(w http.ResponseWriter, id int64, err error) {
-	cur, gerr := s.Store.GetTask(id)
-	if gerr != nil {
-		writeErr(w, 500, gerr.Error())
+// and the task, so the client can show both versions. Both come from the error, read by the
+// transaction that refused: a later read could pair the fields with a newer revision, and a
+// retry from it would overwrite a text nobody saw.
+func (s *Server) writeStale(w http.ResponseWriter, _ int64, err error) {
+	var stale *store.StaleError
+	if !errors.As(err, &stale) {
+		writeErr(w, 500, err.Error())
 		return
 	}
-	body := conflictBody(err.Error(), cur)
+	body := conflictBody(err.Error(), stale.Task)
 	body.Code = model.ConflictStale
-	var stale *store.StaleError
-	if errors.As(err, &stale) {
-		body.Fields = stale.Fields
-	}
+	body.Fields = stale.Fields
 	writeJSON(w, 409, body)
 }
 

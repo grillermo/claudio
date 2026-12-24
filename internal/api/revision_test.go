@@ -3,11 +3,14 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"testing"
 
 	"claudio/internal/model"
+	"claudio/internal/store"
 )
 
 func conflictOf(t *testing.T, raw []byte) model.TransitionConflict {
@@ -59,19 +62,70 @@ func TestAStaleDeleteIsRefused(t *testing.T) {
 	srv, st, _ := newCappedServer(t, 4)
 	task := readyTask(t, st, "claudio")
 	transition(t, srv.URL, task.ID, "claim", legacyClaim)
-	del := func(query string) int {
-		resp := doReq(t, http.MethodDelete, fmt.Sprintf("%s/api/tasks/%d%s", srv.URL, task.ID, query), nil)
-		resp.Body.Close()
-		return resp.StatusCode
+	del := func(id int64, query string) (int, []byte) {
+		resp := doReq(t, http.MethodDelete, fmt.Sprintf("%s/api/tasks/%d%s", srv.URL, id, query), nil)
+		defer resp.Body.Close()
+		raw, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, raw
 	}
-	if code := del("?expected_revision=x"); code != 400 {
-		t.Fatalf("bad revision: %d", code)
+	if code, raw := del(task.ID, "?expected_revision=x"); code != 400 {
+		t.Fatalf("bad revision: %d %s", code, raw)
 	}
-	if code := del(fmt.Sprintf("?expected_revision=%d", task.Revision)); code != 409 {
-		t.Fatalf("stale delete: %d", code)
+	code, raw := del(task.ID, fmt.Sprintf("?expected_revision=%d", task.Revision))
+	c := conflictOf(t, raw)
+	if code != 409 || c.Code != model.ConflictStale || c.Task == nil || c.Task.ID != task.ID ||
+		c.Task.Status != model.TaskStatusRunning || c.Task.Revision <= task.Revision {
+		t.Fatalf("stale delete: %d %s", code, raw)
 	}
-	if code := del(""); code != 204 { // an older client
-		t.Fatalf("delete without a revision: %d", code)
+	if _, err := st.GetTask(task.ID); err != nil {
+		t.Fatalf("a refused delete removed the task: %v", err)
+	}
+	if code, raw := del(task.ID, fmt.Sprintf("?expected_revision=%d", c.Task.Revision)); code != 204 {
+		t.Fatalf("delete at the current revision: %d %s", code, raw)
+	}
+	other := readyTask(t, st, "claudio")
+	if code, raw := del(other.ID, ""); code != 204 { // an older client
+		t.Fatalf("delete without a revision: %d %s", code, raw)
+	}
+}
+
+// The 409 shows the task the refusing transaction read, even if it is deleted before the
+// answer is written.
+func TestAStaleAnswerUsesTheTaskCarriedByTheError(t *testing.T) {
+	_, st, _ := newCappedServer(t, 4)
+	task := readyTask(t, st, "claudio")
+	if _, err := st.DeleteTask(task.ID); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	(&Server{Store: st}).writeStale(w, task.ID, &store.StaleError{Fields: []string{"prompt"}, Task: task})
+	c := conflictOf(t, w.Body.Bytes())
+	if w.Code != 409 || c.Code != model.ConflictStale || c.Task == nil || c.Task.Revision != task.Revision {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+}
+
+func TestRereadTaskAnswers404ForADeletedTask(t *testing.T) {
+	_, st, _ := newCappedServer(t, 4)
+	task := readyTask(t, st, "claudio")
+	s := &Server{Store: st}
+	w := httptest.NewRecorder()
+	if got, ok := s.rereadTask(w, task.ID); !ok || got.ID != task.ID || w.Body.Len() != 0 {
+		t.Fatalf("existing task: %v %+v %s", ok, got, w.Body)
+	}
+	w = httptest.NewRecorder()
+	if _, ok := s.rereadTask(w, task.ID+1); ok || w.Code != 404 {
+		t.Fatalf("missing task: %v %d %s", ok, w.Code, w.Body)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	w = httptest.NewRecorder()
+	if _, ok := s.rereadTask(w, task.ID); ok || w.Code != 500 {
+		t.Fatalf("broken store: %v %d %s", ok, w.Code, w.Body)
 	}
 }
 

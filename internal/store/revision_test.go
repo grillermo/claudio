@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -71,6 +72,7 @@ func TestEditTaskRefusesAStaleText(t *testing.T) {
 	if !errors.As(err, &stale) || !slices.Equal(stale.Fields, []string{"prompt"}) {
 		t.Fatalf("want a stale prompt, got %v", err)
 	}
+	wantTaskAsItIs(t, s, stale)
 	if got, _ := s.GetTask(task.ID); got.Prompt != "A's prompt" || got.Title == "B's title" {
 		t.Fatalf("a refused edit changed the task: %+v", got)
 	}
@@ -86,6 +88,40 @@ func TestEditTaskRefusesAStaleText(t *testing.T) {
 	// An older client sends no base revision and keeps last write wins.
 	if got, err := s.EditTask(task.ID, model.UpdateTaskRequest{Prompt: ptr("old client")}); err != nil || got.Prompt != "old client" {
 		t.Fatalf("old client: %+v, %v", got, err)
+	}
+}
+
+// wantTaskAsItIs fails unless the error carries the task as the refusing transaction read it,
+// which is what the 409 shows.
+func wantTaskAsItIs(t *testing.T, s *Store, stale *StaleError) {
+	t.Helper()
+	now, err := s.GetTask(stale.Task.ID)
+	if err != nil || !reflect.DeepEqual(stale.Task, now) {
+		t.Fatalf("StaleError carries %+v, task is %+v (%v)", stale.Task, now, err)
+	}
+}
+
+// A refused trigger or delete carries the task too.
+func TestAStaleTriggerOrDeleteCarriesTheTask(t *testing.T) {
+	s, _ := newStore(t)
+	task := holdFixture(t, s, model.TaskStatusDraft)
+	old := task.Revision
+	if _, err := s.EditTask(task.ID, model.UpdateTaskRequest{Prompt: ptr("newer")}); err != nil {
+		t.Fatal(err)
+	}
+	writes := map[string]func() error{
+		"trigger": func() error {
+			_, err := s.Fire(task.ID, lifecycle.Approve, FireOpts{ExpectedRevision: old})
+			return err
+		},
+		"delete": func() error { _, err := s.DeleteTaskAt(task.ID, old); return err },
+	}
+	for name, write := range writes {
+		var stale *StaleError
+		if err := write(); !errors.As(err, &stale) {
+			t.Fatalf("%s: want a StaleError, got %v", name, err)
+		}
+		wantTaskAsItIs(t, s, stale)
 	}
 }
 

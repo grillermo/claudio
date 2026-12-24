@@ -39,7 +39,8 @@ var ErrNotEditable = errors.New("task cannot be edited")
 
 // StaleError is a write refused because the task changed after the caller read it.
 type StaleError struct {
-	Fields []string // the edited texts that changed: "title", "prompt"; empty for a trigger or a delete
+	Fields []string   // the edited texts that changed: "title", "prompt"; empty for a trigger or a delete
+	Task   model.Task // the task as the refusing transaction read it
 }
 
 func (e *StaleError) Error() string {
@@ -55,7 +56,7 @@ func (e *StaleError) Is(target error) bool { return target == ErrStale }
 // that sends none.
 func checkRevision(t model.Task, expected int64) error {
 	if expected > 0 && expected != t.Revision {
-		return &StaleError{}
+		return &StaleError{Task: t}
 	}
 	return nil
 }
@@ -89,7 +90,7 @@ func (s *Store) EditTask(id int64, req model.UpdateTaskRequest) (model.Task, err
 				fields = append(fields, "prompt")
 			}
 			if len(fields) > 0 {
-				return &StaleError{Fields: fields}
+				return &StaleError{Fields: fields, Task: cur}
 			}
 		}
 		out, err = tx.updateTask(id, req)

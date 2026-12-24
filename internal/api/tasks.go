@@ -204,9 +204,8 @@ func (s *Server) updateTask(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, store.ErrStale):
 		s.writeStale(w, id, err)
 	case errors.Is(err, store.ErrNotEditable):
-		cur, gerr := s.Store.GetTask(id)
-		if gerr != nil {
-			writeErr(w, 500, gerr.Error())
+		cur, ok := s.rereadTask(w, id)
+		if !ok {
 			return
 		}
 		writeJSON(w, 409, conflictBody(fmt.Sprintf("cannot edit a %s task", words(cur.Status)), cur))
@@ -215,9 +214,8 @@ func (s *Server) updateTask(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, store.ErrInvalidTask):
 		writeErr(w, 422, err.Error())
 	case errors.Is(err, store.ErrTransitionRefused), errors.Is(err, store.ErrConflict):
-		now, gerr := s.Store.GetTask(id)
-		if gerr != nil {
-			writeErr(w, 500, gerr.Error())
+		now, ok := s.rereadTask(w, id)
+		if !ok {
 			return
 		}
 		writeJSON(w, 409, conflictBody(fmt.Sprintf("cannot change the status of a %s task", words(now.Status)), now))
