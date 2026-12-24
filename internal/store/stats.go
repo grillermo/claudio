@@ -87,6 +87,8 @@ func (r statRow) tokens() int64 { return r.input + r.output + r.cacheRead + r.ca
 // statKey is the group a row belongs to.
 func statKey(groupBy string, r statRow) string {
 	switch groupBy {
+	case model.GroupByHour:
+		return r.started.Truncate(time.Hour).Format(time.RFC3339)
 	case model.GroupByDay:
 		return r.started.Format("2006-01-02")
 	case model.GroupByWeek:
@@ -139,7 +141,8 @@ func aggregate(key string, rows []statRow) model.StatsGroup {
 }
 
 // Stats aggregates the runs that pass f: totals, and one group per f.GroupBy value (none when
-// GroupBy is ""). Day and week groups come oldest first (UTC; a week is its Monday); the others
+// GroupBy is ""). Hour, day and week groups come oldest first (UTC; an hour is its
+// RFC 3339 start, a week is its Monday); the others
 // most tokens first, then by key. ErrInvalidFilter for an unknown GroupBy.
 func (s *Store) Stats(f model.StatsFilter) (model.StatsResponse, error) {
 	if f.GroupBy != "" && !slices.Contains(model.GroupBys, f.GroupBy) {
@@ -161,7 +164,7 @@ func (s *Store) Stats(f model.StatsFilter) (model.StatsResponse, error) {
 	for k, rs := range byKey {
 		resp.Groups = append(resp.Groups, aggregate(k, rs))
 	}
-	timeline := f.GroupBy == model.GroupByDay || f.GroupBy == model.GroupByWeek
+	timeline := f.GroupBy == model.GroupByHour || f.GroupBy == model.GroupByDay || f.GroupBy == model.GroupByWeek
 	slices.SortFunc(resp.Groups, func(a, b model.StatsGroup) int {
 		if !timeline {
 			ta := a.InputTokens + a.OutputTokens + a.CacheReadTokens + a.CacheWriteTokens

@@ -76,7 +76,7 @@ func writeStatsErr(w http.ResponseWriter, err error) {
 	writeErr(w, 500, err.Error())
 }
 
-// getStats serves GET /api/stats?from=&to=&app=&project_id=&agent=&model=&group_by=day|week|model|agent|app.
+// getStats serves GET /api/stats?from=&to=&app=&project_id=&agent=&model=&group_by=hour|day|week|model|agent|app.
 func (s *Server) getStats(w http.ResponseWriter, r *http.Request) {
 	f, err := statsFilter(r.URL.Query())
 	if err != nil {

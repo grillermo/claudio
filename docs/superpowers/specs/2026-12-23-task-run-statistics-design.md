@@ -353,7 +353,7 @@ transcript streams it (largest seen: 2 MB); the full backfill reads ~360 MB once
 | `PUT /api/tasks/{id}/runs` | runner | Body: `{"runs":[TaskRun…]}` or `{"none":true}`. Upserts by `(task_id, source_ref)`, renumbers `attempt`, replaces usage rows. 404 unknown task. |
 | `GET /api/tasks/{id}/runs` | app, connector | `[]TaskRun` with `usage`, oldest first. |
 | `GET /api/runner/stats-pending?machine=&limit=` | runner | `[]Task` needing collection (§6.2). |
-| `GET /api/stats?from=&to=&app=&project_id=&agent=&model=&group_by=day\|week\|model\|agent\|app` | app, connector | `{"totals":{…},"groups":[{"key":"2026-12-22","tasks":12,"input_tokens":…,"output_tokens":…,"cache_read_tokens":…,"cache_write_tokens":…,"cost_usd":…,"median_peak_context":…,"max_peak_context":…}]}`. `model` filtering and grouping use `task_run_usage`; the rest use `task_runs`. |
+| `GET /api/stats?from=&to=&app=&project_id=&agent=&model=&group_by=hour\|day\|week\|model\|agent\|app` | app, connector | `{"totals":{…},"groups":[{"key":"2026-12-22","tasks":12,"input_tokens":…,"output_tokens":…,"cache_read_tokens":…,"cache_write_tokens":…,"cost_usd":…,"median_peak_context":…,"max_peak_context":…}]}`. `model` filtering and grouping use `task_run_usage`; the rest use `task_runs`. |
 | `GET /api/stats/top?metric=cost\|tokens\|output\|peak_context\|duration&limit=20&from=&to=&app=&project_id=` | app, connector | `[{"task":{id,title,app,project_title},"run_stats":{…}}]` |
 | `GET /api/stats/tasks?q=&app=&project_id=&from=&to=&limit=50&offset=` | app | Finished tasks with their `run_stats`, newest first, for the Statistics screen's task search. |
 
@@ -387,11 +387,11 @@ show "cost unknown" and a "≈ best-effort" mark. A "Open task" link goes to the
 details; there is no link the other way.
 
 **B. Statistics screen.** A new screen with:
-- range picker (7 d / 30 d / all) and filter chips for app, project, agent and model;
+- range picker (6 h / 8 h / 7 d / 30 d / all) and filter chips for app, project, agent and model;
 - a task search (title, app) listing finished tasks with their cost and peak context; a tap opens
   that task's run page (A);
 - KPI tiles: tasks run, output tokens, total tokens, API-equivalent cost, median peak context;
-- a stacked bar chart of tokens (or cost) per day, stacked by model (Swift Charts `BarMark`),
+- a stacked bar chart of tokens (or cost) per day (per hour for 6 h and 8 h), stacked by model (Swift Charts `BarMark`),
   with a toggle tokens ⇄ cost;
 - an agent split bar (Claude vs agy: tasks, tokens) and a model table;
 - a context histogram: how many tasks peaked in each 50k band, with the window as a rule line.

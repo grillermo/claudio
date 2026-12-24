@@ -32,6 +32,11 @@ final class StatisticsModel {
     private(set) var agentShares: [AgentShare] = []
     private(set) var modelRows: [StatsGroup] = []
     private(set) var series: [StatsSeries] = []
+    /// The range `series` was fetched for; `filters.range` is already the new one during a reload.
+    private(set) var chartRange = StatsFilters().range
+    /// The clock reading of the loaded reload. Follow-up requests (search, more tasks, another
+    /// leaderboard metric) reuse it, so they cover the same window as the rest of the screen.
+    private(set) var loadedNow = Date()
     private(set) var top: [TopTask] = []
     private(set) var tasks: [StatsTask] = []
     private(set) var tasksTotal = 0
@@ -51,6 +56,7 @@ final class StatisticsModel {
 
     /// Chart segments for the chosen metric.
     var chartPoints: [StatsChartPoint] { StatsAggregation.stackedPoints(series: series, metric: metric) }
+    var chartDomain: ClosedRange<Date>? { chartRange.chartDomain(now: loadedNow) }
     var bins: [ContextBin] { StatsAggregation.contextBins(peaks: peaks) }
     var windowRule: Int64? { StatsAggregation.windowRule(window: commonWindow, bins: bins) }
     var kpis: [KPITile] { StatsAggregation.kpiTiles(totals: totals) }
@@ -63,7 +69,7 @@ final class StatisticsModel {
         let filters = filters
         let topMetric = topMetric
         let search = trimmedSearch
-        // One clock reading for every call, so the windows of the requests cannot straddle midnight.
+        // One clock reading for every call, so the windows of the requests agree.
         let now = Date()
         do {
             guard let byAgent = try await store.stats(filters, groupBy: .agent, now: now),
@@ -106,6 +112,8 @@ final class StatisticsModel {
             modelRows = StatsAggregation.modelRows(byModel.groups)
             knownModels = Array(Set(knownModels).union(byModel.groups.compactMap(\.key))).sorted()
             series = perModel
+            chartRange = filters.range
+            loadedNow = now
             top = topResult
             peaks = (sampleResult?.tasks ?? []).map(\.runStats.peakContextTokens)
             peaksTotal = sampleResult?.total ?? 0
@@ -141,7 +149,7 @@ final class StatisticsModel {
     /// Reloads only the leaderboard (the metric picker changed).
     func reloadTop(_ store: InboxStore) async {
         let gen = generation
-        let rows = (try? await store.statsTop(filters, metric: topMetric, limit: 20)) ?? nil
+        let rows = (try? await store.statsTop(filters, metric: topMetric, limit: 20, now: loadedNow)) ?? nil
         guard gen == generation, let rows else { return }
         top = rows
     }
@@ -152,7 +160,7 @@ final class StatisticsModel {
         guard search != loadedSearch else { return }
         let gen = generation
         do {
-            guard let page = try await store.statsTasks(filters, search: search, limit: Self.pageSize, offset: 0),
+            guard let page = try await store.statsTasks(filters, search: search, limit: Self.pageSize, offset: 0, now: loadedNow),
                   gen == generation, search == trimmedSearch else { return }
             tasks = page.tasks
             tasksTotal = page.total
@@ -169,7 +177,7 @@ final class StatisticsModel {
         defer { loadingMore = false }
         let gen = generation
         let search = loadedSearch
-        guard let page = try? await store.statsTasks(filters, search: search, limit: Self.pageSize, offset: tasks.count),
+        guard let page = try? await store.statsTasks(filters, search: search, limit: Self.pageSize, offset: tasks.count, now: loadedNow),
               gen == generation, search == loadedSearch else { return }
         let known = Set(tasks.map(\.id))
         tasks += page.tasks.filter { !known.contains($0.id) }

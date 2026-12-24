@@ -58,6 +58,33 @@ func TestGetStats(t *testing.T) {
 	}
 }
 
+func TestGetStatsByHourFromAnExactTime(t *testing.T) {
+	base, _, b := statsServer(t) // B starts 2026-12-21 09:00Z
+	var got model.StatsResponse
+	getJSON(t, base+"/api/stats?group_by=hour", &got)
+	if len(got.Groups) != 2 || got.Groups[0].Key != apiT0.UTC().Format("2006-01-02T15:00:00Z") || got.Groups[1].Key != "2026-12-21T09:00:00Z" {
+		t.Fatalf("by hour: %+v", got.Groups)
+	}
+	getJSON(t, base+"/api/stats?group_by=hour&from=2026-12-21T09%3A00%3A00Z", &got)
+	if got.Totals.Tasks != 1 || len(got.Groups) != 1 || got.Groups[0].Key != "2026-12-21T09:00:00Z" {
+		t.Fatalf("from its start: %+v", got)
+	}
+	getJSON(t, base+"/api/stats?group_by=hour&from=2026-12-21T09%3A00%3A01Z", &got)
+	if got.Totals.Tasks != 0 || len(got.Groups) != 0 {
+		t.Fatalf("from a second later: %+v, want no runs", got)
+	}
+	var top []model.TopTask
+	getJSON(t, base+"/api/stats/top?from=2026-12-21T08%3A59%3A59Z", &top)
+	if len(top) != 1 || top[0].Task.ID != b.ID {
+		t.Fatalf("top from an exact time: %+v", top)
+	}
+	var page model.StatsTasksPage
+	getJSON(t, base+"/api/stats/tasks?from=2026-12-21T08%3A59%3A59Z", &page)
+	if page.Total != 1 || page.Tasks[0].Task.ID != b.ID {
+		t.Fatalf("tasks from an exact time: %+v", page)
+	}
+}
+
 func TestStatsRoutesRejectBadParameters(t *testing.T) {
 	base, _, _ := statsServer(t)
 	for _, u := range []string{

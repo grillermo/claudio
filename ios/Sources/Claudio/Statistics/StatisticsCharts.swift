@@ -2,7 +2,7 @@ import Charts
 import SwiftUI
 import ClaudioCore
 
-/// Tokens or cost per day (per week for All), stacked by model, with the tokens ⇄ cost toggle.
+/// Tokens or cost per day (per hour for the hour ranges, per week for All), stacked by model, with the tokens ⇄ cost toggle.
 struct UsageChartSection: View {
     @Bindable var model: StatisticsModel
 
@@ -15,28 +15,50 @@ struct UsageChartSection: View {
             if model.chartPoints.isEmpty {
                 Text("No runs in this range.").foregroundStyle(.secondary)
             } else {
-                Chart(model.chartPoints) { point in
-                    BarMark(
-                        x: .value("Day", point.day, unit: model.filters.range.chartUnit),
-                        y: .value(model.metric.title, point.value)
-                    )
-                    .foregroundStyle(by: .value("Model", point.model))
-                }
-                .chartYAxis {
-                    AxisMarks { value in
-                        AxisGridLine()
-                        AxisValueLabel {
-                            if let v = value.as(Double.self) {
-                                Text(model.metric == .tokens ? StatsFormat.tokens(Int64(v)) : StatsFormat.cost(v))
-                            }
-                        }
-                    }
-                }
-                .frame(height: 200)
+                chart
             }
         } header: {
-            Text(model.metric == .tokens ? "Tokens per \(model.filters.range == .all ? "week" : "day")" : "API-equivalent cost per \(model.filters.range == .all ? "week" : "day")")
+            Text("\(model.metric == .tokens ? "Tokens" : "API-equivalent cost") per \(model.chartRange.chartUnitName)")
         }
+    }
+
+    /// The hour ranges show their whole window with local hour labels; the others fit the data.
+    @ViewBuilder private var chart: some View {
+        if let domain = model.chartDomain {
+            bars
+                .chartXScale(domain: domain)
+                .chartXAxis {
+                    // Every second hour, so the labels fit a narrow iPhone.
+                    AxisMarks(values: .stride(by: .hour, count: 2)) { _ in
+                        AxisGridLine()
+                        AxisTick()
+                        AxisValueLabel(format: .dateTime.hour())
+                    }
+                }
+        } else {
+            bars
+        }
+    }
+
+    private var bars: some View {
+        Chart(model.chartPoints) { point in
+            BarMark(
+                x: .value(model.chartRange.chartUnitName.capitalized, point.day, unit: model.chartRange.chartUnit),
+                y: .value(model.metric.title, point.value)
+            )
+            .foregroundStyle(by: .value("Model", point.model))
+        }
+        .chartYAxis {
+            AxisMarks { value in
+                AxisGridLine()
+                AxisValueLabel {
+                    if let v = value.as(Double.self) {
+                        Text(model.metric == .tokens ? StatsFormat.tokens(Int64(v)) : StatsFormat.cost(v))
+                    }
+                }
+            }
+        }
+        .frame(height: 200)
     }
 }
 

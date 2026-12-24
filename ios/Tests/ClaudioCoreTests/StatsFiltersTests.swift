@@ -4,10 +4,10 @@ import ClaudioCore
 
 private let now = ISO8601DateFormatter().date(from: "2026-12-23T12:00:00Z")!
 
-@Test func statsRangeFromDayIsUTCAndOpenForAll() {
-    #expect(StatsRange.week.fromDay(now: now) == "2026-12-16")
-    #expect(StatsRange.month.fromDay(now: now) == "2026-11-23")
-    #expect(StatsRange.all.fromDay(now: now) == nil)
+@Test func statsRangeFromIsAUTCDayAndOpenForAll() {
+    #expect(StatsRange.week.from(now: now) == "2026-12-16")
+    #expect(StatsRange.month.from(now: now) == "2026-11-23")
+    #expect(StatsRange.all.from(now: now) == nil)
 }
 
 @Test func statsDayRoundTripsAKey() throws {
@@ -15,6 +15,46 @@ private let now = ISO8601DateFormatter().date(from: "2026-12-23T12:00:00Z")!
     #expect(StatsDay.string(from: date) == "2026-12-22")
     #expect(StatsDay.date(from: "claude") == nil)
     #expect(StatsDay.date(from: "2026-13-40") == nil)
+}
+
+@Test func statsHourRangesStartAtAnExactUTCTime() {
+    let late = ISO8601DateFormatter().date(from: "2026-12-24T03:04:05Z")!
+    #expect(StatsRange.sixHours.from(now: late) == "2026-12-23T21:04:05Z")
+    #expect(StatsRange.eightHours.from(now: late) == "2026-12-23T19:04:05Z")
+}
+
+@Test func statsRangeOrderTitlesAndDefault() {
+    #expect(StatsRange.allCases.map(\.title) == ["6 h", "8 h", "7 d", "30 d", "All"])
+    #expect(StatsFilters().range == .week)
+}
+
+@Test func statsHourRoundTripsAKey() throws {
+    let date = try #require(StatsInstant.date(from: "2026-12-24T06:00:00Z"))
+    #expect(date == ISO8601DateFormatter().date(from: "2026-12-24T06:00:00Z"))
+    #expect(StatsInstant.string(from: date) == "2026-12-24T06:00:00Z")
+    #expect(StatsInstant.date(from: "2026-12-24") == nil)
+    #expect(StatsInstant.date(from: "2026-12-24T25:00:00Z") == nil)
+    #expect(StatsInstant.date(from: "claude") == nil)
+}
+
+@Test func statsHourRangesChartByHour() {
+    for range in [StatsRange.sixHours, .eightHours] {
+        #expect(range.chartGroupBy == .hour)
+        #expect(range.chartUnit == .hour)
+        #expect(range.chartUnitName == "hour")
+    }
+    #expect(StatsRange.week.chartUnitName == "day")
+    #expect(StatsRange.month.chartUnitName == "day")
+    #expect(StatsRange.all.chartUnitName == "week")
+}
+
+@Test func statsHourRangesPlotWholeHoursAroundTheWindow() throws {
+    let at = { (s: String) in ISO8601DateFormatter().date(from: s)! }
+    let domain = try #require(StatsRange.sixHours.chartDomain(now: at("2026-12-24T12:34:56Z")))
+    #expect(domain.lowerBound == at("2026-12-24T06:00:00Z"))
+    #expect(domain.upperBound == at("2026-12-24T13:00:00Z"))
+    #expect(StatsRange.week.chartDomain(now: now) == nil)
+    #expect(StatsRange.all.chartDomain(now: now) == nil)
 }
 
 @Test func statsRangeChartsByDayUnlessAll() {
