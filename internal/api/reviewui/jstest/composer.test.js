@@ -16,6 +16,7 @@ function node(tag, attrs, kids = []) {
     addEventListener: (k, f) => { on[k] = f; },
     fire: (k) => on[k]({}),
     replaceChildren(...c) { this.kids = c; },
+    contains(n) { return this.kids.includes(n); },
     focus() {},
     setSelectionRange() {},
   };
@@ -121,3 +122,70 @@ test('no composer opens while a decision is on its way: its success would clear 
   assert.equal(drafts.loadEditor(9), null);
   assert.deepEqual(calls.toasts, ['Sending your decision. Try again in a moment.']);
 });
+
+test('a retried save of a comment already on the page does not show it twice', async () => {
+  const { RV, ta, save } = page();
+  RV.state.annotations = [{ id: 1, body: 'x' }];
+  RV.compose({ kind: 'comment', anchor, key: 'k' });
+  ta().value = 'x';
+  await save().fire('click');
+  assert.equal(RV.state.annotations.length, 1);
+});
+
+// A save whose reply is held back, after which Escape and a new composer replace the first one.
+function late() {
+  let answer;
+  const p = page(() => new Promise((r) => { answer = r; }));
+  const newer = () => {
+    p.RV.closeTransient();
+    p.RV.compose({ kind: 'comment', anchor });
+    p.ta().value = 'newer';
+    p.ta().fire('input');
+  };
+  return Object.assign(p, { newer, answer: (r) => answer(r) });
+}
+
+test('a late reply leaves a newer composer and its draft alone', async () => {
+  const p = late();
+  p.RV.compose({ kind: 'comment', anchor });
+  const first = p.ta();
+  const cancel = p.box.kids[3].kids[0];
+  first.value = 'older';
+  const sent = p.save().fire('click');
+  assert.equal(first.readOnly, true);
+  assert.equal(cancel.disabled, true);
+  p.newer();
+  p.answer({ ok: true, status: 201, data: { id: 1 } });
+  await sent;
+  assert.equal(p.box.hidden, false);
+  assert.equal(p.drafts.loadEditor(9).text, 'newer');
+});
+
+test('a failed save gives the text box and Cancel back', async () => {
+  const { RV, ta, save, box } = page(() => ({ ok: false, status: 0, data: {} }));
+  RV.compose({ kind: 'comment', anchor });
+  ta().value = 'x';
+  await save().fire('click');
+  assert.equal(ta().readOnly, false);
+  assert.equal(box.kids[3].kids[0].disabled, false);
+});
+
+for (const [name, reply] of [
+  ['stale', { ok: false, status: 409, data: { code: 'stale', annotation: { id: 4, kind: 'comment', ...anchor, body: 'theirs' } } }],
+  ['deleted', { ok: false, status: 404, data: {} }],
+]) {
+  test(`a late ${name} edit does not replace a newer composer, and its text is set aside`, async () => {
+    const a = { id: 4, kind: 'comment', ...anchor, body: 'old', updated_at: 't4' };
+    const p = late();
+    p.RV.state.annotations = [a];
+    p.RV.editAnnotation(a, a.body);
+    p.ta().value = 'older';
+    const sent = p.save().fire('click');
+    p.newer();
+    p.answer(reply);
+    await sent;
+    assert.equal(p.ta().value, 'newer');
+    assert.equal(p.drafts.loadEditor(9).text, 'newer');
+    assert.deepEqual(p.drafts.loadAside(9).map((x) => x.text), ['older']);
+  });
+}

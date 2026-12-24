@@ -8,6 +8,7 @@
   let section = null;     // [first, last] block of the selected heading's section, or null
   let barPressed = false; // true while a finger or the mouse is on the bar
   let timer = 0;
+  let composers = 0;      // counts composers opened, so a late reply can tell it was replaced
 
   RV.makeAnchor = function (si, so, ei, eo) {
     const { blocks, texts } = RV.state;
@@ -118,6 +119,8 @@
     // A decision that succeeds clears the drafts, so text typed meanwhile would be lost.
     if (RV.deciding && RV.deciding()) { RV.toast('Sending your decision. Try again in a moment.'); return; }
     if (edit == null && !key) key = newKey();
+    composers += 1;
+    const mine = composers;
     const box = $('#composer');
     const ta = el('textarea', {
       rows: '3', maxlength: '16000',
@@ -127,23 +130,37 @@
     const keep = () => keepEditor({ kind, anchor, text: ta.value, edit, caret: ta.selectionEnd, base, key });
     ta.addEventListener('input', keep);
     const close = () => { box.hidden = true; box.replaceChildren(); keepEditor(null); };
+    const cancel = el('button', { type: 'button', text: 'Cancel', onclick: close });
     const save = el('button', { type: 'button', class: 'primary', text: kind === 'deletion' ? 'Mark for deletion' : 'Save' });
+    const sending = (on) => { save.disabled = cancel.disabled = ta.readOnly = on; };
     save.addEventListener('click', async () => {
       const body = ta.value.trim();
       if (kind === 'comment' && !body) { ta.focus(); return; }
-      save.disabled = true;
+      sending(true);
       const ok = onSave
         ? await onSave(body)
         : await RV.createAnnotation({ ...anchor, kind, body, source: RV.state.source, client_key: key });
+      // Escape, or a composer opened since, took this one away: what is in the box now stays.
+      if (!box.contains(ta)) {
+        const d = RV.state.drafts.loadEditor(RV.state.review.id);
+        const same = !!d && d.text.trim() === ta.value.trim();
+        if (ok) { if (same && d.key === key && d.edit === edit) keepEditor(null); return; }
+        // Not saved and displaced by other text: set it aside for the unsent box.
+        if (composers !== mine && !same && body) {
+          RV.state.drafts.addAside(RV.state.review.id, { text: ta.value, quote: anchor.quote });
+          RV.renderUnsent();
+        }
+        return;
+      }
       if (ok) { close(); return; }
-      save.disabled = false;
+      sending(false);
       if (ok === null) { key = newKey(); keep(); } // that key's comment is gone: the next Save adds it anew
     });
     box.replaceChildren(
       el('div', { class: 'cmp-title', text: kind === 'deletion' ? 'Delete this text' : 'Comment on' }),
       el('blockquote', { class: 'cmp-quote', text: RV.anchor.clip(anchor.quote, 240) }),
       ta,
-      el('div', { class: 'cmp-actions' }, el('button', { type: 'button', text: 'Cancel', onclick: close }), save),
+      el('div', { class: 'cmp-actions' }, cancel, save),
     );
     box.hidden = false;
     hideBar();
@@ -198,7 +215,8 @@
   RV.createAnnotation = async function (payload) {
     const res = await RV.api('POST', `/api/reviews/${RV.state.review.id}/annotations`, payload);
     if (res.ok) {
-      RV.state.annotations.push(res.data);
+      // A retried save answers with a comment the page may already list.
+      RV.state.annotations = [...RV.state.annotations.filter((a) => a.id !== res.data.id), res.data];
       RV.refresh();
       return true;
     }
@@ -217,12 +235,14 @@
   // there replaces it on purpose. When the comment `was` has been deleted, the text reopens as
   // a new comment on the same passage.
   RV.updateAnnotation = async function (id, body, base, was) {
+    const asked = composers;
     const res = await RV.api('PATCH', `/api/reviews/${RV.state.review.id}/annotations/${id}`,
       base ? { body, expected_updated_at: base } : { body });
     if (res.status === 409 && res.data && res.data.code === 'stale') {
       const theirs = res.data.annotation;
       RV.state.annotations = RV.state.annotations.map((a) => (a.id === id ? theirs : a));
       RV.refresh();
+      if (composers !== asked) return false; // a newer composer: compose's save keeps this text
       RV.editAnnotation(theirs, body);
       RV.toast('Changed on another device to: \u201c' + RV.anchor.clip(theirs.body || '', 120) + '\u201d. Save again to replace it.');
       return false;
@@ -230,6 +250,7 @@
     if (res.status === 404 && was) {
       RV.state.annotations = RV.state.annotations.filter((a) => a.id !== id);
       RV.refresh();
+      if (composers !== asked) return false;
       const { start_block, end_block, start_offset, end_offset, quote, prefix, suffix, line_start, line_end } = was;
       RV.compose({
         kind: was.kind, initial: body,

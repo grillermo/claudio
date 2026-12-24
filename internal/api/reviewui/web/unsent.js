@@ -4,18 +4,23 @@
 // localStorage (web/drafts.js) and is shown here to copy or discard, never dropped silently.
 // unsentTexts has no DOM, so `node --test` runs it (jstest/unsent.test.js).
 (function () {
+  const on = (quote) => (quote ? ` on \u201c${quote.slice(0, 80)}\u201d` : '');
+
   // The kept texts to offer back for review id: [{ kind, label, text }]. While the review is
   // open, the note and a restorable comment are in their own fields, so only a comment that lost
-  // its place (orphan) is listed.
-  function unsentTexts(drafts, id, { open, orphan }) {
+  // its place (orphan) is listed, plus any set aside. sentNote is the note the decision carries:
+  // the same text was sent, even if this page never got the reply.
+  function unsentTexts(drafts, id, { open, orphan, sentNote }) {
     const out = [];
     const note = open ? null : drafts.loadNote(id);
-    if (note && note.text.trim()) out.push({ kind: 'note', label: 'Your note was not sent', text: note.text });
+    if (note && note.text.trim() && note.text.trim() !== (sentNote || '').trim()) out.push({ kind: 'note', label: 'Your note was not sent', text: note.text });
     const editor = !open || orphan ? drafts.loadEditor(id) : null;
     if (editor && editor.text.trim()) {
-      const quote = editor.anchor.quote ? ` on \u201c${editor.anchor.quote.slice(0, 80)}\u201d` : '';
-      out.push({ kind: 'editor', label: `Your comment${quote} was not saved`, text: editor.text });
+      out.push({ kind: 'editor', label: `Your comment${on(editor.anchor.quote)} was not saved`, text: editor.text });
     }
+    drafts.loadAside(id).forEach((a, index) => {
+      out.push({ kind: 'aside', index, label: `Your comment${on(a.quote)} was not saved`, text: a.text });
+    });
     return out;
   }
 
@@ -27,7 +32,7 @@
   RV.renderUnsent = function () {
     const r = RV.state.review;
     const drafts = RV.state.drafts;
-    const items = unsentTexts(drafts, r.id, { open: RV.isOpen(), orphan: !!RV.state.orphanEditor });
+    const items = unsentTexts(drafts, r.id, { open: RV.isOpen(), orphan: !!RV.state.orphanEditor, sentNote: r.note });
     // Another tab can remove the stored draft: then nothing is waiting, and nothing should block.
     if (!items.some((it) => it.kind === 'editor')) RV.state.orphanEditor = false;
     $('#unsent').replaceChildren(...items.map((it) => {
@@ -39,6 +44,7 @@
         el('button', {
           type: 'button', text: 'Discard', onclick: () => {
             if (it.kind === 'note') drafts.saveNote(r.id, { text: '', open: false });
+            else if (it.kind === 'aside') drafts.dropAside(r.id, it.index);
             else { drafts.saveEditor(r.id, null); RV.state.orphanEditor = false; }
             RV.renderUnsent();
           },

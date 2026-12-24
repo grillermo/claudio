@@ -17,7 +17,7 @@ async function page(first) {
   const composer = { hidden: true, replaceChildren() {} };
   const listen = (type, fn) => { (p.on[type] = p.on[type] || []).push(fn); };
   const RV = {
-    $: () => composer, $$: () => [],
+    $: (sel) => (sel === '#composer' ? composer : p.menuOpen && sel === '#decide-menu [aria-expanded="true"]' ? {} : null), $$: () => [],
     state: { drafts: Drafts.create(null), annotations: [] },
     api: async () => p.answer,
     toast: (m) => p.toasts.push(m),
@@ -138,4 +138,17 @@ test('a review deleted while on screen keeps the page, and says so once', async 
   assert.equal(p.fatal, null);
   assert.equal(p.toasts.length, 1);
   assert.match(p.toasts[0], /deleted/);
+});
+
+test('nothing is redrawn under an open Decide menu, and news from elsewhere is announced', async () => {
+  const p = await page(review());
+  const drawn = p.refreshed;
+  p.answer = review({ annotations: [{ id: 4 }] });
+  p.menuOpen = true;
+  await p.tick();
+  assert.equal(p.refreshed, drawn);
+  p.menuOpen = false;
+  await p.tick();
+  assert.equal(p.refreshed, drawn + 1);
+  assert.deepEqual(p.toasts, ['Comments changed on another device.']);
 });

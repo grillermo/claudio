@@ -361,8 +361,13 @@
     if ((res.ok || res.status === 409) && res.data && res.data.id) {
       const { blocks, annotations, content, ...rest } = res.data; // keep what the page already holds
       RV.state.review = { ...RV.state.review, ...rest };
-      if (res.ok) {
-        RV.state.drafts.clear(r.id); // sent: the note, scroll and composer draft are done with
+      // Already decided with exactly this: an earlier try got through and its reply was lost.
+      // The server stores an approval with feedback as approved_with_note.
+      const kind = (d) => (d === 'approved_with_note' ? 'approved' : d);
+      if (res.ok || (kind(res.data.decision) === kind(decision) && (res.data.note || '') === note)) {
+        RV.state.drafts.clear(r.id, { keepAside: true }); // sent: note, scroll and composer draft are done with
+        const typed = $('#note').value; // typed while it was on its way: not sent, so kept
+        if (typed.trim() !== note) RV.state.drafts.saveNote(r.id, { text: typed, open: false });
         tellNative(RV.state.review);
       } else {
         // A composer opened meanwhile: hide it, its text stays in the drafts for the unsent box.

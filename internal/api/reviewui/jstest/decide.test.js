@@ -182,7 +182,7 @@ test('closing the menu disarms Reject', () => {
 });
 
 test('an already decided review is reported, not posted to the app', async () => {
-  const { calls, tap } = page({ response: { ok: false, status: 409, data: { id: 9, status: 'decided', decision: 'approved' } } });
+  const { calls, tap } = page({ response: { ok: false, status: 409, data: { id: 9, status: 'decided', decision: 'rejected' } } });
   tap('approved');
   await flush();
   assert.deepEqual(calls.toasts, ['This review was already decided. Your decision was not sent.']);
@@ -193,7 +193,7 @@ test('an already decided review is reported, not posted to the app', async () =>
 // someone else decided first, what was typed here was never sent, so it must survive (R1).
 for (const [name, response, left] of [
   ['this decision', undefined, ['rv:10:note']],
-  ['a decision made elsewhere', { ok: false, status: 409, data: { id: 9, status: 'decided', decision: 'approved' } },
+  ['a decision made elsewhere', { ok: false, status: 409, data: { id: 9, status: 'decided', decision: 'rejected' } },
     ['rv:9:note', 'rv:9:v1:scroll', 'rv:9:editor', 'rv:10:note']],
 ]) {
   test(`what is kept for the review after ${name}`, async () => {
@@ -257,7 +257,7 @@ for (const [name, composer, orphanEditor, toast] of [
 test('a composer opened while an already made decision is on its way is hidden, its text kept', async () => {
   const storage = memory();
   const composer = { hidden: true, replaceChildren() {} };
-  const { tap } = page({ storage, composer, response: { ok: false, status: 409, data: { id: 9, status: 'decided', decision: 'approved' } } });
+  const { tap } = page({ storage, composer, response: { ok: false, status: 409, data: { id: 9, status: 'decided', decision: 'rejected' } } });
   tap('approved');
   composer.hidden = false;
   Drafts.create(storage).saveEditor(9, typed);
@@ -316,4 +316,27 @@ test('tapping the summary button opens and closes the sheet', () => {
   assert.equal(panelOpen(), true);
   RV.closePanel();
   assert.equal(panelOpen(), false);
+});
+
+for (const [sent, stored] of [['approved', 'approved_with_note'], ['approved_with_note', 'approved_with_note'], ['changes_requested', 'changes_requested']]) {
+  test(`${sent}: finding it already stored after a lost reply is success`, async () => {
+    const storage = memory();
+    Drafts.create(storage).saveNote(9, { text: 'ship it', open: false });
+    const { calls, tap } = page({ note: 'ship it', storage, response: { ok: false, status: 409, data: { id: 9, status: 'decided', decision: stored, note: 'ship it' } } });
+    tap(sent);
+    await flush();
+    assert.deepEqual(calls.toasts, []);
+    assert.equal(calls.posted.length, 1);
+    assert.equal(storage.getItem('rv:9:note'), null);
+  });
+}
+
+test('a note typed while the decision is on its way is kept', async () => {
+  const storage = memory();
+  const { calls, tap, nodes } = page({ note: 'ship it', storage });
+  tap('approved');
+  nodes['#note'].value = 'ship it, and one more thing';
+  await flush();
+  assert.equal(Drafts.create(storage).loadNote(9).text, 'ship it, and one more thing');
+  assert.equal(calls.refreshed, 1, 'the unsent box is drawn');
 });

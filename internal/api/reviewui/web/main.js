@@ -107,7 +107,8 @@
   const POLL_MS = 15000;
   const selecting = () => { const s = window.getSelection(); return !!s && !s.isCollapsed; };
   const busy = () => document.hidden || !RV.state.review || RV.state.diffOn || !$('#composer').hidden
-    || selecting() || !!(RV.mic && RV.mic.active()) || !!(RV.deciding && RV.deciding());
+    || selecting() || !!(RV.mic && RV.mic.active()) || !!(RV.deciding && RV.deciding())
+    || !!$('#decide-menu [aria-expanded="true"]'); // the Decide menu: the tap counts what was seen
   // What a redraw would change. By id: the server lists comments in document order, the page
   // appends the ones made here.
   const sig = (r, annotations) => JSON.stringify([r.status, r.decision, [...(annotations || [])].sort((a, b) => a.id - b.id)]);
@@ -119,8 +120,11 @@
     // A change made here while the request was out is newer than this answer.
     if (!r || busy() || shown() !== before) return;
     if (sig(r, r.annotations) !== before) {
+      const comments = (list) => sig({}, list);
+      const news = comments(r.annotations) !== comments(RV.state.annotations);
       adopt(r);
       RV.refresh();
+      if (news) RV.toast('Comments changed on another device.');
     }
   }
   document.addEventListener('visibilitychange', () => {

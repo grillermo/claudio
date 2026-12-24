@@ -8,6 +8,7 @@
 //   rv:<id>:v<version>:scroll  {block, frac} or {y}   where the viewport's top was
 //   rv:<id>:note               {text, open}           the note textarea
 //   rv:<id>:editor             {kind, anchor, text, edit, caret, base, key}  the open composer
+//   rv:<id>:aside              {items: [{text, quote}]}  comments a newer composer displaced
 // All of a review's keys go once this page decides it (clear). When it was decided or replaced
 // elsewhere, the texts stay and web/unsent.js offers them back. prune() drops
 // reviews untouched for 90 days or beyond the 50 most recently touched.
@@ -20,6 +21,7 @@
   const scrollKey = (id, version) => `${PREFIX}${id}:v${version}:scroll`;
   const noteKey = (id) => `${PREFIX}${id}:note`;
   const editorKey = (id) => `${PREFIX}${id}:editor`;
+  const asideKey = (id) => `${PREFIX}${id}:aside`;
 
   const NONE = { length: 0, key: () => null, getItem: () => null, setItem() {}, removeItem() {} };
 
@@ -46,7 +48,20 @@
       return out;
     }
 
+    function loadAside(id) {
+      const v = read(asideKey(id));
+      return v && Array.isArray(v.items) ? v.items : [];
+    }
+    function saveAside(id, items) {
+      if (items.length) write(asideKey(id), { items });
+      else remove(asideKey(id));
+    }
+
     return {
+      loadAside,
+      addAside(id, item) { saveAside(id, [...loadAside(id), item]); },
+      dropAside(id, index) { saveAside(id, loadAside(id).filter((_, i) => i !== index)); },
+
       saveScroll(id, version, anchor) {
         if (anchor) write(scrollKey(id, version), anchor);
         else remove(scrollKey(id, version)); // at the top: nothing to restore
@@ -88,10 +103,11 @@
         };
       },
 
-      // Everything kept for review id, every version's scroll included.
-      clear(id) {
+      // Everything kept for review id, every version's scroll included. keepAside: a decision
+      // was sent, but the set-aside comments were not part of it.
+      clear(id, { keepAside = false } = {}) {
         const mine = PREFIX + id + ':';
-        for (const k of keys()) if (k && k.startsWith(mine)) remove(k);
+        for (const k of keys()) if (k && k.startsWith(mine) && !(keepAside && k === asideKey(id))) remove(k);
         remove(LEGACY_NOTE + id);
       },
 

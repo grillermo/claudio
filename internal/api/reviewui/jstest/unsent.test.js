@@ -65,3 +65,23 @@ test('a draft removed by another tab no longer blocks composing and deciding', (
   RV.renderUnsent();
   assert.equal(RV.state.orphanEditor, false);
 });
+
+test('a note that the decision already carries is not called unsent', () => {
+  const d = drafts();
+  d.saveNote(9, { text: 'ship it\n', open: false });
+  assert.deepEqual(unsentTexts(d, 9, { open: false, orphan: false, sentNote: 'ship it' }), []);
+  assert.equal(unsentTexts(d, 9, { open: false, orphan: false, sentNote: 'other' }).length, 1);
+});
+
+test('text set aside is listed until discarded, and outlives a decision but not pruning', () => {
+  const d = drafts();
+  d.addAside(9, { text: 'older', quote: 'the table' });
+  assert.deepEqual(unsentTexts(d, 9, { open: true, orphan: false }).map((x) => x.text), ['older']);
+  d.clear(9, { keepAside: true });
+  assert.equal(d.loadAside(9).length, 1);
+  d.dropAside(9, 0);
+  assert.equal(d.loadAside(9).length, 0);
+  d.addAside(9, { text: 'x', quote: '' });
+  d.clear(9);
+  assert.equal(d.loadAside(9).length, 0);
+});

@@ -31,17 +31,21 @@
     const init = { method, credentials: 'same-origin', headers: {} };
     if (method !== 'GET') init.headers['Content-Type'] = 'application/json';
     if (body !== undefined) init.body = JSON.stringify(body);
+    const failed = { ok: false, status: 0, data: { error: 'Network error' } };
     let res;
+    let raw;
     try {
       res = await fetch(path, init);
+      raw = await res.text(); // a body can be cut off after the status line
     } catch (e) {
-      return { ok: false, status: 0, data: { error: 'Network error' } };
+      return failed;
     }
-    const raw = await res.text();
     let data = null;
     if (raw) {
       try { data = JSON.parse(raw); } catch (e) { data = null; }
     }
+    // A success other than 204 carries JSON. Anything else (a login page) is not the server's.
+    if (res.ok && res.status !== 204 && data === null) return failed;
     return { ok: res.ok, status: res.status, data };
   };
 
