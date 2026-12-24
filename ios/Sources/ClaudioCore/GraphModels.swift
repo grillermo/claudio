@@ -403,10 +403,19 @@ extension AppGraph {
     /// done tasks goes with them. Edges lose a hidden end and go too, and so do projects left with
     /// no task shown. A done task stays, though, when it is the originator of a follow-up still
     /// shown (a "Follow-up to task #N" edge from it to a task that is not done), so the
-    /// follow-up never floats unconnected.
+    /// follow-up never floats unconnected. A done task in a project that still has an unfinished
+    /// task (one neither done nor cancelled) stays too, so a live cluster is always shown whole;
+    /// done tasks with no project, or in a project with nothing left to do, go.
     public func hidingDoneTasks() -> AppGraph {
-        let allDone = Set(nodes.compactMap { node in
-            node.task?.displayStatus == "done" ? node.nodeKey : nil
+        let liveProjects = Set(nodes.compactMap { node -> Int64? in
+            guard let task = node.task, let project = task.projectId,
+                  task.displayStatus != "done", task.displayStatus != "cancelled" else { return nil }
+            return project
+        })
+        let allDone = Set(nodes.compactMap { node -> String? in
+            guard let task = node.task, task.displayStatus == "done" else { return nil }
+            if let project = task.projectId, liveProjects.contains(project) { return nil }
+            return node.nodeKey
         })
         guard !allDone.isEmpty else { return self }
         let liveOriginators = Set(edges.compactMap { edge in
