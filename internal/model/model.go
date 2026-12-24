@@ -311,6 +311,9 @@ type Task struct {
 	// NeedsApproval is set from AwaitsApproval: the task won't run until the user approves it
 	// (or its project). Always present.
 	NeedsApproval bool `json:"needs_approval"`
+	// Revision counts the changes to the title, prompt, shown status and incoming edges. A client
+	// sends it back as base_revision or expected_revision, to act only on what it had on screen.
+	Revision int64 `json:"revision"`
 	// Holdable is true while the task may still be held for editing: draft, queued or on_hold.
 	// It also means the title and prompt may be edited.
 	Holdable bool `json:"holdable"`
@@ -357,6 +360,9 @@ type TransitionRequest struct {
 	Agent         string `json:"agent,omitempty"`  // claim only; see ClaimRequest
 	Model         string `json:"model,omitempty"`  // claim only
 	Effort        string `json:"effort,omitempty"` // claim only
+	// ExpectedRevision is the revision the caller acted on; a task that has moved past it answers
+	// 409 with code "stale". 0 (older clients) skips the check.
+	ExpectedRevision int64 `json:"expected_revision,omitempty"`
 }
 
 // TransitionActors are the values TransitionRequest.Actor may take.
@@ -370,7 +376,12 @@ type TransitionConflict struct {
 	Status    string   `json:"status"`
 	Permitted []string `json:"permitted"`
 	Task      *Task    `json:"task,omitempty"`
+	Code      string   `json:"code,omitempty"`   // ConflictStale, or empty for a refused trigger
+	Fields    []string `json:"fields,omitempty"` // stale edit: the texts that changed, "title" and "prompt"
 }
+
+// ConflictStale is TransitionConflict.Code when the task changed after the client read it.
+const ConflictStale = "stale"
 
 // HoldRequest is the optional body of POST /api/tasks/{id}/hold.
 type HoldRequest struct {
@@ -570,6 +581,9 @@ type UpdateTaskRequest struct {
 	Title  *string `json:"title,omitempty"`
 	Prompt *string `json:"prompt,omitempty"`
 	Status *string `json:"status,omitempty"`
+	// BaseRevision is the task's revision the edit started from. With it, a text someone else
+	// changed since is not overwritten (409, code "stale"). 0 (older clients): last write wins.
+	BaseRevision int64 `json:"base_revision,omitempty"`
 }
 
 // AddDependencyRequest is the body of POST /api/tasks/{id}/dependencies.

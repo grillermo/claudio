@@ -132,9 +132,12 @@ func (s *Store) addTaskColumns() error {
 		{"approval_status", "TEXT NOT NULL DEFAULT ''"}, // '' | pending | approved | rejected (a review's verdict)
 		{"approval_note", "TEXT NOT NULL DEFAULT ''"},
 		{"approved_at", "INTEGER"},
-		{"agent", "TEXT NOT NULL DEFAULT ''"},  // claim: claude | agy
-		{"model", "TEXT NOT NULL DEFAULT ''"},  // claim: the --model the runner passed
-		{"effort", "TEXT NOT NULL DEFAULT ''"}, // claim: the effort the runner passed
+		{"agent", "TEXT NOT NULL DEFAULT ''"},      // claim: claude | agy
+		{"model", "TEXT NOT NULL DEFAULT ''"},      // claim: the --model the runner passed
+		{"effort", "TEXT NOT NULL DEFAULT ''"},     // claim: the effort the runner passed
+		{"revision", "INTEGER NOT NULL DEFAULT 1"}, // see revision.go
+		{"title_rev", "INTEGER NOT NULL DEFAULT 1"},
+		{"prompt_rev", "INTEGER NOT NULL DEFAULT 1"},
 	} {
 		if cols[c.name] {
 			continue
@@ -146,6 +149,9 @@ func (s *Store) addTaskColumns() error {
 	// Not in taskSchema: that runs before the column exists.
 	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS tasks_project_id ON tasks(project_id)`); err != nil {
 		return fmt.Errorf("index tasks.project_id: %w", err)
+	}
+	if _, err := s.db.Exec(revisionTriggers); err != nil {
+		return fmt.Errorf("revision triggers: %w", err)
 	}
 	return nil
 }
@@ -690,7 +696,7 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 		t.summary, t.error, t.created_at, t.started_at, t.completed_at,
 		t.approval_status, t.approval_note, t.approved_at,
 		EXISTS(SELECT 1 FROM questions q WHERE q.task_id=t.id AND q.status='open'),
-		COALESCE(tp.approved, 0)
+		COALESCE(tp.approved, 0), t.revision
 		FROM tasks t LEFT JOIN projects tp ON tp.id=t.project_id `+where, args...)
 	if err != nil {
 		return nil, err
@@ -704,7 +710,7 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 		var waiting, projectApproved bool
 		if err := rows.Scan(&t.ID, &t.App, &projectID, &t.ProjectTitle, &t.Kind, &t.PlanPath, &t.Title, &t.Prompt, &t.Status, &t.PrevStatus, &holdUntil, &t.OrchestratorNeeded,
 			&t.OrchestratorError, &t.RunnerMachine, &t.WorktreePath, &t.Branch, &t.TmuxSession,
-			&t.Summary, &t.Error, &created, &started, &completed, &t.ApprovalStatus, &t.ApprovalNote, &approved, &waiting, &projectApproved); err != nil {
+			&t.Summary, &t.Error, &created, &started, &completed, &t.ApprovalStatus, &t.ApprovalNote, &approved, &waiting, &projectApproved, &t.Revision); err != nil {
 			return nil, err
 		}
 		if projectID.Valid {

@@ -1,0 +1,97 @@
+package store
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+
+	"claudio/internal/model"
+)
+
+// A task's revision counts the changes a user could have been looking at: its title, its
+// prompt, its status (holds and releases left out, they do not change what is shown) and the
+// edges into it. A client sends back the revision it had on screen, and a write made from an
+// older one is refused instead of applied to a state nobody looked at. title_rev and prompt_rev
+// are the revisions at which each text last changed, so an edit of one field never conflicts
+// with an edit of the other. See docs/concurrency/design.md.
+//
+// Triggers bump it for texts and edges, so every writer is covered, the orchestrator's passes
+// included. SetStatus (fire.go) bumps it for the status.
+const revisionTriggers = `
+CREATE TRIGGER IF NOT EXISTS tasks_rev_title AFTER UPDATE OF title ON tasks WHEN NEW.title IS NOT OLD.title
+BEGIN UPDATE tasks SET revision=revision+1, title_rev=revision+1 WHERE id=NEW.id; END;
+CREATE TRIGGER IF NOT EXISTS tasks_rev_prompt AFTER UPDATE OF prompt ON tasks WHEN NEW.prompt IS NOT OLD.prompt
+BEGIN UPDATE tasks SET revision=revision+1, prompt_rev=revision+1 WHERE id=NEW.id; END;
+CREATE TRIGGER IF NOT EXISTS task_deps_rev_add AFTER INSERT ON task_dependencies
+BEGIN UPDATE tasks SET revision=revision+1 WHERE id=NEW.task_id; END;
+CREATE TRIGGER IF NOT EXISTS task_deps_rev_del AFTER DELETE ON task_dependencies
+BEGIN UPDATE tasks SET revision=revision+1 WHERE id=OLD.task_id; END;
+`
+
+// ErrStale is returned for a write that names a revision the task has moved past. It is a
+// *StaleError.
+var ErrStale = errors.New("task changed since it was read")
+
+// ErrNotEditable is returned by EditTask for a new title or prompt on a task that has started.
+var ErrNotEditable = errors.New("task cannot be edited")
+
+// StaleError is a write refused because the task changed after the caller read it.
+type StaleError struct {
+	Fields []string // the edited texts that changed: "title", "prompt"; empty for a trigger or a delete
+}
+
+func (e *StaleError) Error() string {
+	if len(e.Fields) == 0 {
+		return "this task changed on another device; check it and try again"
+	}
+	return fmt.Sprintf("the %s changed on another device after you opened this task", strings.Join(e.Fields, " and "))
+}
+
+func (e *StaleError) Is(target error) bool { return target == ErrStale }
+
+// checkRevision refuses expected when it is set and is not the task's revision. 0 is a client
+// that sends none.
+func checkRevision(t model.Task, expected int64) error {
+	if expected > 0 && expected != t.Revision {
+		return &StaleError{}
+	}
+	return nil
+}
+
+// EditTask is a user's PATCH: UpdateTask plus the checks that need the same transaction. A new
+// text on a task that has started is ErrNotEditable. With BaseRevision set, a text that someone
+// else changed after that revision is not overwritten (ErrStale), unless it already equals the
+// one sent.
+func (s *Store) EditTask(id int64, req model.UpdateTaskRequest) (model.Task, error) {
+	var out model.Task
+	err := s.inTx(func(tx *Store) error {
+		cur, err := tx.GetTask(id)
+		if err != nil {
+			return err
+		}
+		newTitle := req.Title != nil && strings.TrimSpace(*req.Title) != cur.Title
+		newPrompt := req.Prompt != nil && strings.TrimSpace(*req.Prompt) != cur.Prompt
+		if (newTitle || newPrompt) && !cur.Holdable {
+			return ErrNotEditable
+		}
+		if req.BaseRevision > 0 {
+			var titleRev, promptRev int64
+			if err := tx.db.QueryRow(`SELECT title_rev, prompt_rev FROM tasks WHERE id=?`, id).Scan(&titleRev, &promptRev); err != nil {
+				return err
+			}
+			var fields []string
+			if newTitle && titleRev > req.BaseRevision {
+				fields = append(fields, "title")
+			}
+			if newPrompt && promptRev > req.BaseRevision {
+				fields = append(fields, "prompt")
+			}
+			if len(fields) > 0 {
+				return &StaleError{Fields: fields}
+			}
+		}
+		out, err = tx.updateTask(id, req)
+		return err
+	})
+	return out, err
+}

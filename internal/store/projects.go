@@ -126,7 +126,7 @@ func (s *Store) ApproveProject(id int64) (model.ApproveProjectResult, error) {
 			return err
 		}
 		// A held draft is not queued while the user edits it; its release queues it.
-		if _, err := tx.db.Exec(`UPDATE tasks SET prev_status='queued'
+		if _, err := tx.db.Exec(`UPDATE tasks SET prev_status='queued', revision=revision+1
 			WHERE project_id=? AND status='on_hold' AND prev_status='draft'`, id); err != nil {
 			return err
 		}
