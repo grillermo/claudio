@@ -28,8 +28,9 @@ review the documents they write, from an inbox in your pocket.
    and queued on their own.
 4. **The runner launches agents.** `claudio-runner` takes each ready task, creates a git
    worktree on a `claudio/task-<id>` branch, and starts an agent (Claude Code or agy) in its
-   own detached tmux session. Plan tasks run on **Opus**, execute tasks on **Sonnet** by
-   default. A server-side cap limits how many agents run at once.
+   own detached tmux session. Plan tasks run on **Opus**, execute tasks and other tasks that
+   carry out a written plan on **Sonnet** by default. A server-side cap
+   limits how many agents run at once.
 5. **Agents ask, you answer.** When an agent needs a decision, it calls `ask_question`. The
    card lands in your Inbox, your phone buzzes, and the agent waits, for hours if it has to,
    until you answer in the app or in its terminal.
@@ -139,7 +140,9 @@ any Mac (`--download` installs the published release instead). See the
 - **Claude Code or agy** for each task: `-agent-cmd agent` picks the one with the most
   headroom, or you pin everything to one of them.
 - **Per-kind models and effort**: plan tasks on Opus and execute tasks on Sonnet by default
-  (Claude Code aliases; `sonnet` is Sonnet 5.6 from Claude Code 2.1.357).
+  (Claude Code aliases; `sonnet` is Sonnet 5.6 from Claude Code 2.1.357). A plain task also
+  uses the execute model and effort when it has a `plan_path` or its prompt opens by saying to
+  implement or execute a file in `docs/superpowers/plans/`.
   Flags, environment variables, and the phone's Settings all override them. Model lists are
   discovered from the installed CLIs, and a model Claude refuses falls back with a warning.
 - **Test gate**: an executable `.claudio/check` in the app must pass before a branch merges.
@@ -367,7 +370,7 @@ the tools with their arguments, example prompts and troubleshooting are in
 | `APNS_KEY_PATH`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_TOPIC` | server | Push notifications (off without the first three; set the topic to your bundle id) |
 | `CLAUDIO_SLOTS` | runner | Per-runner cap on running tasks (0 leaves it to the server) |
 | `CLAUDIO_AGENT_CMD` | runner | `agent`, `agy` or `clauto` |
-| `CLAUDIO_PLAN_MODEL`, `CLAUDIO_EXECUTE_MODEL` | runner | Claude model per task kind (defaults `opus`, `sonnet`) |
+| `CLAUDIO_PLAN_MODEL`, `CLAUDIO_EXECUTE_MODEL` | runner | Claude model per task kind (defaults `opus`, `sonnet`); the execute one also covers plain tasks that carry out a plan |
 | `CLAUDIO_PLAN_EFFORT`, `CLAUDIO_EXECUTE_EFFORT` | runner | Claude effort per task kind |
 | `CLAUDIO_AGY_TASK_MODEL`, `CLAUDIO_AGY_PLAN_MODEL`, `CLAUDIO_AGY_EXECUTE_MODEL` | runner | agy models |
 | `CLAUDIO_AGY_PLAN_EFFORT`, `CLAUDIO_AGY_EXECUTE_EFFORT` | runner | agy effort per task kind |
