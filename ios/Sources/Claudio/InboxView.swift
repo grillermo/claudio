@@ -481,12 +481,12 @@ struct OpenInboxList: View {
         }
     }
 
-    /// Approves the project's drafts listed under Drafts; one shown under its open questions
-    /// instead is left. The store then refetches the tasks, so the cluster leaves Drafts. A failure
+    /// Approves every draft of the project the Inbox holds, also one listed under its open
+    /// questions; the store then refetches the tasks, so the whole cluster leaves Drafts. A failure
     /// shows in the notice banner. Does nothing while the project's approval is already running.
     private func approveProject(_ projectID: Int64, app: String) {
         guard approvingProjects.insert(projectID).inserted else { return }
-        let shown = sections.drafts.draftTaskIDs(inProject: projectID)
+        let shown = store.tasks.draftTaskIDs(inProject: projectID)
         Task {
             defer { approvingProjects.remove(projectID) }
             do {
