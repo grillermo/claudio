@@ -44,8 +44,13 @@ final class AppQuickActionSceneDelegate: NSObject, UIWindowSceneDelegate {
 
     private func perform(_ action: AppQuickAction) {
         guard let url = action.url(infoDictionary: Bundle.main.infoDictionary) else { return }
+        // No second alert from the automatic prompt while this one is up.
+        UpdateInstaller.quickActionInstalling = true
         UIApplication.shared.open(url) { opened in
-            guard opened, action == .installLatest else { return }
+            guard opened, action == .installLatest else {
+                UpdateInstaller.quickActionInstalling = false
+                return
+            }
             Self.exitForInstall()
         }
     }

@@ -86,6 +86,7 @@ struct TaskDetailsView: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .statusToolbar()
+        .unsentInput(busy || title != lastSyncedTitle || prompt != lastSyncedPrompt)
         .onAppear { syncFields() }
         .onChange(of: task) { syncFields() }
         .onChange(of: task?.status, initial: true) {

@@ -1,38 +1,59 @@
 import Foundation
 
-/// Decides when the app should quit after the user taps Install on the update banner.
+/// Decides when the app should quit after it opened the install link of an update.
 ///
-/// Tapping Install opens the `itms-services` link, and iOS shows its own "Install Claudio?"
-/// alert. While that alert is up the scene is `.inactive`. If the user cancels, the scene
-/// returns to `.active` and the app keeps running. If the user confirms, iOS sends the app to
-/// the background to show the download on the Home Screen; the app then quits so iOS can
-/// replace it.
+/// Opening the `itms-services` link makes iOS show its own "Install Claudio?" alert, during
+/// which the scene is `.inactive`. iOS does not replace an app that stays in the foreground,
+/// and it does not tell the app whether the user tapped Install or Cancel: either way the scene
+/// may just become `.active` again. So once the alert closes, a short countdown runs, and the
+/// app quits at its end unless the user taps Keep open. Leaving to the background after the
+/// link opened quits right away.
 ///
-/// `.inactive` alone is not enough to quit: it also means the alert is still on screen, and
-/// quitting then would take the decision away from the user. Only leaving to the background
-/// after a successful open counts as a confirmation.
+/// The alert still being up (`.inactive`) never quits: the decision is the user's. Nor does
+/// anything while the user is busy (`tick(busy:)`, `exitBlocked`): the countdown starts over
+/// once they are done.
 public struct UpdateInstallFlow: Equatable, Sendable {
+    /// Seconds (ticks) between the alert closing and the app quitting.
+    public static let countdownSeconds = 3
+
     public enum Event: Equatable, Sendable {
-        /// The user tapped Install on the banner.
+        /// The install link is being opened, by the banner's button or by the app.
         case tapped
         /// The open call for the install link finished.
         case openCompleted(success: Bool)
+        /// The link opened long ago and no alert ever showed up.
+        case alertTimedOut
         /// The scene went `.inactive` (the system alert is showing).
         case sceneInactive
-        /// The scene went to `.background` (the alert was confirmed).
+        /// The scene went to `.background`.
         case sceneBackground
-        /// The scene became `.active` again (the alert was cancelled, or the user came back).
+        /// The scene became `.active` again (the alert closed, or the user came back).
         case sceneActive
+        /// A second of the countdown passed; `busy` when quitting now would lose something.
+        case tick(busy: Bool)
+        /// The user tapped Keep open.
+        case keepOpen
+        /// The app was about to quit but the user is in the middle of something.
+        case exitBlocked
+    }
+
+    /// What the scene did between the tap and the open call's report.
+    public enum SceneSinceTap: Equatable, Sendable {
+        case unchanged, alertShowing, alertClosed, background
     }
 
     public enum State: Equatable, Sendable {
-        /// Nothing in progress: no tap, or the last attempt was cancelled or failed.
+        /// Nothing in progress.
         case idle
-        /// Install was tapped; the open call has not reported back yet.
-        case tapped(leftForeground: Bool)
-        /// The install link opened; waiting for the user to answer the system alert.
+        /// The link is being opened; the open call has not reported back yet.
+        case tapped(SceneSinceTap)
+        /// The link opened; the system alert is not up yet (iOS fetches the manifest first).
         case openSucceeded
-        /// The link opened and the app then went to the background: the install was confirmed.
+        /// The link opened and the scene is inactive: the alert is up.
+        case alertShowing
+        /// The alert closed: quitting in `remaining` seconds. `held` while the user is busy.
+        case countingDown(remaining: Int, held: Bool)
+        /// The app should quit now.
         case confirmed
     }
 
@@ -47,33 +68,55 @@ public struct UpdateInstallFlow: Equatable, Sendable {
         return flow.shouldTerminate
     }
 
-    /// True only once the install link opened and the app then left the foreground.
     public var shouldTerminate: Bool { state == .confirmed }
 
     public mutating func handle(_ event: Event) {
         switch (state, event) {
         case (_, .tapped):
-            state = .tapped(leftForeground: false)
-
-        case (.tapped(let left), .openCompleted(let success)):
-            if !success {
-                state = .idle
-            } else {
-                state = left ? .confirmed : .openSucceeded
-            }
-
-        case (.tapped, .sceneBackground):
-            state = .tapped(leftForeground: true)
-        case (.openSucceeded, .sceneBackground):
-            state = .confirmed
-
-        case (_, .sceneActive):
-            // Back in the foreground: the alert was cancelled (or the user returned), so stay.
+            state = .tapped(.unchanged)
+        case (_, .keepOpen):
             state = .idle
 
+        case (.tapped, .openCompleted(success: false)):
+            state = .idle
+        case (.tapped(let scene), .openCompleted(success: true)):
+            switch scene {
+            case .unchanged: state = .openSucceeded
+            case .alertShowing: state = .alertShowing
+            case .alertClosed: state = Self.fullCountdown
+            case .background: state = .confirmed
+            }
+        case (.tapped, .sceneInactive):
+            state = .tapped(.alertShowing)
+        case (.tapped, .sceneBackground):
+            state = .tapped(.background)
+        case (.tapped(.alertShowing), .sceneActive), (.tapped(.background), .sceneActive):
+            state = .tapped(.alertClosed)
+
+        case (.openSucceeded, .alertTimedOut):
+            state = .idle
+
+        // Inactive during the countdown: an alert (or Control Center) is over the app again.
+        case (.openSucceeded, .sceneInactive), (.countingDown, .sceneInactive):
+            state = .alertShowing
+        case (.openSucceeded, .sceneBackground), (.alertShowing, .sceneBackground),
+             (.countingDown, .sceneBackground):
+            state = .confirmed
+        // `confirmed` too: the user came back before the app was gone.
+        case (.alertShowing, .sceneActive), (.confirmed, .sceneActive):
+            state = Self.fullCountdown
+
+        case (.countingDown, .tick(busy: true)), (.confirmed, .exitBlocked):
+            state = .countingDown(remaining: Self.countdownSeconds, held: true)
+        case (.countingDown(_, held: true), .tick(busy: false)):
+            state = Self.fullCountdown
+        case (.countingDown(let remaining, held: false), .tick(busy: false)):
+            state = remaining > 1 ? .countingDown(remaining: remaining - 1, held: false) : .confirmed
+
         default:
-            // `.sceneInactive` just means the alert is up; stale open results are ignored.
             break
         }
     }
+
+    private static let fullCountdown = State.countingDown(remaining: countdownSeconds, held: false)
 }

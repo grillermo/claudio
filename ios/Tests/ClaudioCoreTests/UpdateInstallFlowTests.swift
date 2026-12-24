@@ -32,18 +32,82 @@ struct UpdateInstallFlowTests {
         ]))
     }
 
-    @Test
-    func cancelledAlertKeepsAppRunning() {
+    private func flow(_ events: [UpdateInstallFlow.Event]) -> UpdateInstallFlow {
         var flow = UpdateInstallFlow()
-        for event: UpdateInstallFlow.Event in [.tapped, .openCompleted(success: true), .sceneInactive, .sceneActive] {
+        for event in events { flow.handle(event) }
+        return flow
+    }
+
+    private let alertClosed: [UpdateInstallFlow.Event] = [
+        .tapped, .openCompleted(success: true), .sceneInactive, .sceneActive,
+    ]
+
+    @Test
+    func closedAlertCountsDownThenTerminates() {
+        var flow = flow(alertClosed)
+        #expect(flow.state == .countingDown(remaining: 3, held: false))
+        flow.handle(.tick(busy: false))
+        #expect(flow.state == .countingDown(remaining: 2, held: false))
+        flow.handle(.tick(busy: false))
+        #expect(!flow.shouldTerminate)
+        flow.handle(.tick(busy: false))
+        #expect(flow.shouldTerminate)
+    }
+
+    @Test
+    func alertClosedBeforeOpenReportsCountsDown() {
+        #expect(flow([.tapped, .sceneInactive, .sceneActive, .openCompleted(success: true)]).state
+            == .countingDown(remaining: 3, held: false))
+    }
+
+    @Test
+    func keepOpenStopsTheCountdownForGood() {
+        var flow = flow(alertClosed + [.tick(busy: false), .keepOpen])
+        #expect(flow.state == .idle)
+        // Leaving the app later, without a new install, must not quit it.
+        for event: UpdateInstallFlow.Event in [.tick(busy: false), .sceneInactive, .sceneBackground] {
             flow.handle(event)
         }
+        #expect(!flow.shouldTerminate)
+        #expect(self.flow(alertClosed + [.sceneBackground, .keepOpen]).state == .idle)
+    }
+
+    @Test
+    func busyUserHoldsTheCountdownAndRestartsIt() {
+        var flow = flow(alertClosed + [.tick(busy: false), .tick(busy: false), .tick(busy: true)])
+        #expect(flow.state == .countingDown(remaining: 3, held: true))
+        flow.handle(.tick(busy: true))
+        #expect(flow.state == .countingDown(remaining: 3, held: true))
+        flow.handle(.tick(busy: false))
+        #expect(flow.state == .countingDown(remaining: 3, held: false))
+    }
+
+    @Test
+    func blockedExitGoesBackToAHeldCountdown() {
+        #expect(flow([.tapped, .openCompleted(success: true), .sceneBackground, .exitBlocked]).state
+            == .countingDown(remaining: 3, held: true))
+        #expect(flow([.exitBlocked]).state == .idle)
+    }
+
+    @Test
+    func leavingDuringTheCountdownTerminates() {
+        #expect(UpdateInstallFlow.shouldTerminate(after: alertClosed + [.sceneBackground]))
+        #expect(flow(alertClosed + [.sceneInactive]).state == .alertShowing)
+    }
+
+    @Test
+    func returningBeforeTheExitCountsDownAgain() {
+        #expect(flow([.tapped, .openCompleted(success: true), .sceneBackground, .sceneActive]).state
+            == .countingDown(remaining: 3, held: false))
+    }
+
+    @Test
+    func alertThatNeverShowsEndsTheFlow() {
+        var flow = flow([.tapped, .openCompleted(success: true), .sceneActive])
+        #expect(flow.state == .openSucceeded)
+        flow.handle(.alertTimedOut)
         #expect(flow.state == .idle)
-        #expect(!flow.shouldTerminate)
-        // Leaving the app later, without a new tap, must not quit it.
-        flow.handle(.sceneInactive)
-        flow.handle(.sceneBackground)
-        #expect(!flow.shouldTerminate)
+        #expect(self.flow(alertClosed + [.alertTimedOut]).state == .countingDown(remaining: 3, held: false))
     }
 
     @Test
@@ -63,9 +127,9 @@ struct UpdateInstallFlowTests {
     }
 
     @Test
-    func retryAfterCancelTerminatesOnConfirm() {
+    func retryAfterKeepOpenTerminatesOnConfirm() {
         #expect(UpdateInstallFlow.shouldTerminate(after: [
-            .tapped, .openCompleted(success: true), .sceneInactive, .sceneActive,
+            .tapped, .openCompleted(success: true), .sceneInactive, .sceneActive, .keepOpen,
             .tapped, .openCompleted(success: true), .sceneInactive, .sceneBackground,
         ]))
     }
@@ -75,11 +139,11 @@ struct UpdateInstallFlowTests {
         var flow = UpdateInstallFlow()
         #expect(flow.state == .idle)
         flow.handle(.tapped)
-        #expect(flow.state == .tapped(leftForeground: false))
+        #expect(flow.state == .tapped(.unchanged))
         flow.handle(.openCompleted(success: true))
         #expect(flow.state == .openSucceeded)
         flow.handle(.sceneInactive)
-        #expect(flow.state == .openSucceeded)
+        #expect(flow.state == .alertShowing)
         flow.handle(.sceneBackground)
         #expect(flow.state == .confirmed)
     }
