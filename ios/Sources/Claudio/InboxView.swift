@@ -109,6 +109,7 @@ struct InboxView: View {
         }
         .onChange(of: scenePhase) {
             updateInstaller.scenePhaseChanged(scenePhase)
+            if scenePhase != .active { store.flushViewed() }
             if scenePhase == .active {
                 Task { await updateChecker.checkIfNeeded() }
                 Task {
@@ -523,8 +524,9 @@ struct CompletedTasksView: View {
                 CompletedTaskRow(
                     task: task,
                     projectTitle: store.projectTitle(for: task),
-                    seen: store.isSeen(task.id),
-                    kindTag: tagged ? .tasks : nil
+                    state: store.completedRowState(task),
+                    kindTag: tagged ? .tasks : nil,
+                    onViewed: { store.markViewed(task.id) }
                 )
             }
             .id(item.id)
@@ -639,10 +641,18 @@ struct CompletedRetryRow: View {
 struct CompletedTaskRow: View {
     var task: ClaudioTask
     var projectTitle: String?
-    /// Already opened on this phone: drawn slightly muted, nothing else changes.
-    var seen = false
+    /// Unseen rows show an accent dot; opened rows are drawn slightly muted.
+    var state: CompletedRowState = .unopened
     /// The kind tag the mixed All list shows; nil elsewhere.
     var kindTag: CompletedFilter?
+    /// Called once an unseen row has stayed on screen for ViewedTasks.dwell.
+    var onViewed: () -> Void = {}
+
+    /// True from the moment this row is marked viewed until its dot has faded out, so the
+    /// saved state can change at once while the dot lingers.
+    @State private var holdingDot = false
+
+    private var dotVisible: Bool { state.showsDot || holdingDot }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -665,7 +675,31 @@ struct CompletedTaskRow: View {
             }
         }
         .padding(.vertical, 2)
-        .opacity(seen ? 0.65 : 1)
+        // The unseen dot sits in the row's leading margin, level with the title, like Mail.
+        .overlay(alignment: .topLeading) {
+            Circle()
+                .fill(.tint)
+                .frame(width: 8, height: 8)
+                .offset(x: -14, y: 8)
+                .opacity(dotVisible ? 1 : 0)
+                .accessibilityHidden(true)
+        }
+        .opacity(state.opacity)
+        .accessibilityValue(state.accessibilityValue ?? "")
+        // Counts the row as viewed after it stays on screen for the dwell; leaving the screen
+        // cancels it, so rows flicked past keep their dot. The state is saved at once, the dot
+        // stays a moment and then fades slowly.
+        .task(id: task.id) {
+            guard state == .unseen else { return }
+            do { try await Task.sleep(for: ViewedTasks.dwell) } catch { return }
+            holdingDot = true
+            onViewed()
+            do { try await Task.sleep(for: ViewedTasks.dotHold) } catch {
+                holdingDot = false
+                return
+            }
+            withAnimation(.easeOut(duration: 1.2)) { holdingDot = false }
+        }
     }
 }
 
