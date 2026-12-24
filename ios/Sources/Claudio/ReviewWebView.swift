@@ -136,5 +136,6 @@ struct ReviewScreen: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        .statusToolbar()
     }
 }
