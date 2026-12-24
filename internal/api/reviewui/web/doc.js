@@ -27,21 +27,28 @@
   };
 
   // Every non-GET carries Content-Type: application/json (the server's CSRF rule, spec section 12).
+  const API_TIMEOUT_MS = 60000; // every call is a small JSON request
   RV.api = async function (method, path, body) {
     const init = { method, credentials: 'same-origin', headers: {} };
     if (method !== 'GET') init.headers['Content-Type'] = 'application/json';
     if (body !== undefined) init.body = JSON.stringify(body);
+    // A stalled request must not keep the composer locked.
+    if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) init.signal = AbortSignal.timeout(API_TIMEOUT_MS);
+    const failed = { ok: false, status: 0, data: { error: 'Network error' } };
     let res;
+    let raw;
     try {
       res = await fetch(path, init);
+      raw = await res.text(); // a body can be cut off after the status line
     } catch (e) {
-      return { ok: false, status: 0, data: { error: 'Network error' } };
+      return failed;
     }
-    const raw = await res.text();
     let data = null;
     if (raw) {
       try { data = JSON.parse(raw); } catch (e) { data = null; }
     }
+    // A success other than 204 carries JSON. Anything else (a login page) is not the server's.
+    if (res.ok && res.status !== 204 && data === null) return failed;
     return { ok: res.ok, status: res.status, data };
   };
 
@@ -130,6 +137,7 @@
     if (RV.state.diffOn) RV.renderDiff();
     else RV.renderDoc();
     RV.renderPanel();
+    if (RV.renderUnsent) RV.renderUnsent();
     if (RV.find) RV.find.refresh(); // web/findbar.js: search the new text nodes again
   };
 })();

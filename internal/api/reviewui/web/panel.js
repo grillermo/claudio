@@ -25,6 +25,7 @@
   RV.renderHeader = function () {
     const r = RV.state.review;
     const p = pill(r);
+    const summaryOpen = !!$('#head details[open]'); // a redraw (web/main.js polls) keeps it open
     document.title = r.title;
     const links = [];
     if (r.previous_review_id) links.push(el('a', { href: '/r/' + r.previous_review_id + RV.search(), text: '← v' + (r.version - 1) }));
@@ -45,7 +46,7 @@
       el('h1', { text: r.title }),
       el('div', { class: 'meta' }, [r.app + (r.machine ? ' · ' + r.machine : ''), r.path].filter(Boolean).join(' · '),
         r.path ? RV.copyButton(() => r.path, { what: 'path', cls: 'copy-link' }) : null, links),
-      r.summary ? el('details', { class: 'summary' }, el('summary', { text: 'What to review' }), el('p', { text: r.summary }), copyOf(r.summary, 'what to review')) : null,
+      r.summary ? el('details', { class: 'summary', open: summaryOpen }, el('summary', { text: 'What to review' }), el('p', { text: r.summary }), copyOf(r.summary, 'what to review')) : null,
     );
   };
 
@@ -101,6 +102,8 @@
     );
   }
 
+  const composerOpen = () => { const box = $('#composer'); return !!box && !box.hidden; };
+
   RV.renderDrawer = function () {
     if (!$('#ann-list')) buildDrawer();
     const list = sorted();
@@ -115,7 +118,12 @@
         el('div', { class: 'ann-actions' }, open ? [
           el('button', {
             type: 'button', class: 'linkish', text: 'Edit',
-            onclick: (e) => { e.stopPropagation(); RV.editAnnotation(a, a.body); },
+            onclick: (e) => {
+              e.stopPropagation();
+              // Editing would replace what the open composer holds.
+              if (composerOpen()) { RV.toast('Save or discard your comment first.'); return; }
+              RV.editAnnotation(a, a.body);
+            },
           }),
           el('button', {
             type: 'button', class: 'linkish', text: 'Remove',
@@ -297,6 +305,8 @@
     requestAnimationFrame(setFooterHeight);
   };
 
+  RV.deciding = () => busy;
+
   function setBusy(on) {
     busy = on;
     renderMenu();
@@ -318,6 +328,12 @@
       setBusy(false);
       if (!RV.isOpen()) return;
     }
+    // A decision clears the drafts: a comment not saved yet would go with them.
+    if (composerOpen() || RV.state.orphanEditor) {
+      disarmReject();
+      RV.toast(composerOpen() ? 'Save or discard your comment first.' : 'Discard the unsaved comment at the top of the page first.');
+      return;
+    }
     const r = RV.state.review;
     const note = $('#note').value.trim();
     const n = RV.state.annotations.length;
@@ -331,16 +347,32 @@
     if (decision === 'rejected' && !rejectArmed) { armReject(); return; }
     disarmReject();
     setBusy(true);
-    const res = await RV.api('POST', `/api/reviews/${r.id}/decision`, { decision, note, source: RV.state.source });
+    const res = await RV.api('POST', `/api/reviews/${r.id}/decision`, {
+      decision, note, source: RV.state.source,
+      seen: RV.state.annotations.map((a) => ({ id: a.id, updated_at: a.updated_at })),
+    });
     setBusy(false);
+    if (res.status === 409 && res.data && res.data.code === 'stale') {
+      RV.adopt(res.data.review); // comments this page had not shown: read them, then decide
+      RV.refresh();
+      RV.toast('The comments changed on another device. Check them, then decide again.');
+      return;
+    }
     if ((res.ok || res.status === 409) && res.data && res.data.id) {
       const { blocks, annotations, content, ...rest } = res.data; // keep what the page already holds
       RV.state.review = { ...RV.state.review, ...rest };
-      RV.state.drafts.clear(r.id); // decided: the note, scroll and composer draft are done with
-      if (res.ok) {
+      // Already decided with exactly this: an earlier try got through and its reply was lost.
+      // The server stores an approval with feedback as approved_with_note.
+      const kind = (d) => (d === 'approved_with_note' ? 'approved' : d);
+      if (res.ok || (kind(res.data.decision) === kind(decision) && (res.data.note || '') === note)) {
+        RV.state.drafts.clear(r.id, { keepAside: true }); // sent: note, scroll and composer draft are done with
+        const typed = $('#note').value; // typed while it was on its way: not sent, so kept
+        if (typed.trim() !== note) RV.state.drafts.saveNote(r.id, { text: typed, open: false });
         tellNative(RV.state.review);
       } else {
-        RV.toast('This review was already decided.');
+        // A composer opened meanwhile: hide it, its text stays in the drafts for the unsent box.
+        if (composerOpen()) { $('#composer').hidden = true; $('#composer').replaceChildren(); }
+        RV.toast('This review was already decided. Your decision was not sent.');
       }
       RV.refresh();
       return;

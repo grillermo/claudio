@@ -349,3 +349,15 @@ func TestGetReviewErrors(t *testing.T) {
 		t.Errorf("a 404 must reach the agent, got failed=%v %q", failed, text)
 	}
 }
+
+// R2: comments the user made on the replaced version reach the agent that replaced it.
+func TestCreateReviewPassesOnUndeliveredComments(t *testing.T) {
+	h := newReviewHarness(t)
+	h.answer = func(req model.PostReviewRequest) (int, any) {
+		return 201, model.Review{ID: 43, Version: 2, Status: model.ReviewStatusOpen, UndeliveredFeedback: "Rename the table."}
+	}
+	out, err := createReview(context.Background(), h.client, CreateReviewInput{ReviewID: 42, Content: "# v2", ChangeSummary: "x"})
+	if err != nil || !strings.Contains(out.Message, "Rename the table.") {
+		t.Fatalf("%+v, %v", out, err)
+	}
+}

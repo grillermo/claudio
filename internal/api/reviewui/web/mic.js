@@ -194,7 +194,7 @@
 
   function start() {
     const t = pickTarget();
-    if (!t) return;
+    if (!t || t.readOnly) return; // read-only: a comment being sent
     target = t;
     session += 1;
     snapshot = t.value;

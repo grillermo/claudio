@@ -75,6 +75,9 @@ type Review struct {
 	Content          string             `json:"content,omitempty"`
 	Blocks           []ReviewBlock      `json:"blocks,omitempty"`
 	Annotations      []ReviewAnnotation `json:"annotations,omitempty"`
+	// UndeliveredFeedback is set only in the answer to publishing a new version over one that was
+	// still open: the comments the user had made on it, which no revision task ever got.
+	UndeliveredFeedback string `json:"undelivered_feedback,omitempty"`
 }
 
 // ReviewBlock is one top-level markdown block of a rendered review (filled by internal/review).
@@ -140,6 +143,24 @@ type AnnotationInput struct {
 	LineEnd     int    `json:"line_end"`
 	Body        string `json:"body,omitempty"`
 	Source      string `json:"source"`
+	// ClientKey is an id the page makes for this annotation and sends again when it retries, so a
+	// lost reply does not save it twice. Optional.
+	ClientKey string `json:"client_key,omitempty"`
+}
+
+// AnnotationUpdate is the body of PATCH /api/reviews/{id}/annotations/{aid}. With
+// ExpectedUpdatedAt (the updated_at the edit started from), a body someone else changed since is
+// not overwritten. Older pages send none: last write wins.
+type AnnotationUpdate struct {
+	Body              string     `json:"body"`
+	ExpectedUpdatedAt *time.Time `json:"expected_updated_at,omitempty"`
+}
+
+// AnnotationConflict is the 409 body of a stale AnnotationUpdate: the annotation as it is now.
+type AnnotationConflict struct {
+	Error      string           `json:"error"`
+	Code       string           `json:"code"` // ConflictStale
+	Annotation ReviewAnnotation `json:"annotation"`
 }
 
 // ReviewDecision is the body of POST /api/reviews/{id}/decision.
@@ -147,9 +168,26 @@ type ReviewDecision struct {
 	Decision string `json:"decision"` // ReviewDecision*
 	Note     string `json:"note,omitempty"`
 	Source   string `json:"source"` // ReviewSource*
-	// ApprovalNote is what is stored in tasks.approval_note (the note plus the formatted
-	// annotations, built by the caller). Empty means "use Note".
-	ApprovalNote string `json:"-"`
+	// Seen are the comments the page showed when the user decided. When the review has others by
+	// then, the decision is refused (409, code "stale") so the user can read them first. Older
+	// pages send none and skip the check.
+	Seen *[]SeenAnnotation `json:"seen,omitempty"`
+	// ApprovalNote builds what is stored in tasks.approval_note from the review as it is inside
+	// the decision's transaction (the note plus the formatted annotations). nil means "use Note".
+	ApprovalNote func(Review, ReviewDecision) string `json:"-"`
+}
+
+// SeenAnnotation names one version of an annotation.
+type SeenAnnotation struct {
+	ID        int64     `json:"id"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// ReviewConflict is the 409 body of a decision made without having seen every comment.
+type ReviewConflict struct {
+	Error  string `json:"error"`
+	Code   string `json:"code"` // ConflictStale
+	Review Review `json:"review"`
 }
 
 // PostReviewRequest is the body of POST /api/reviews, sent by claudio-proxy and the claudio CLI.

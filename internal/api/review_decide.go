@@ -1,11 +1,13 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 
 	"claudio/internal/model"
+	"claudio/internal/store"
 )
 
 // revisionProject returns the project a revision task should join: the originating task's
@@ -56,10 +58,12 @@ func (s *Server) decideReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Approving stores the note plus the annotations on the task; rejecting stores the note only.
-	if d.Decision == model.ReviewDecisionApproved || d.Decision == model.ReviewDecisionApprovedWithNote {
-		if d.Note != "" || len(before.Annotations) > 0 {
-			d.ApprovalNote = feedbackFor(before, d.Decision, d.Note)
+	// Built inside the decision's transaction, so a comment saved a moment ago is in it.
+	d.ApprovalNote = func(r model.Review, d model.ReviewDecision) string {
+		if d.Decision == model.ReviewDecisionRejected || (d.Note == "" && len(r.Annotations) == 0) {
+			return d.Note
 		}
+		return feedbackFor(r, d.Decision, d.Note)
 	}
 	project := s.revisionProject(before)
 	revision := func(frozen model.Review) (model.CreateTaskRequest, error) {
@@ -72,6 +76,17 @@ func (s *Server) decideReview(w http.ResponseWriter, r *http.Request) {
 		}, nil
 	}
 	decided, err := s.Store.DecideReview(id, d, revision)
+	if errors.Is(err, store.ErrStale) {
+		// The page redraws from this answer, so it needs the rendered blocks.
+		full, err := s.fullReview(id)
+		if err != nil {
+			reviewErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusConflict, model.ReviewConflict{Error: "the comments changed on another device",
+			Code: model.ConflictStale, Review: full})
+		return
+	}
 	if err != nil {
 		if decided.ID != 0 { // ErrReviewNotOpen: the stored review travels with the 409
 			writeJSON(w, http.StatusConflict, s.withURL(brief(decided)))

@@ -239,7 +239,7 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if p.Content == body.Content {
-			writeJSON(w, 200, s.withURL(brief(p)))
+			s.writeRepeatedPublish(w, p)
 			return
 		}
 		prev = &p
@@ -266,12 +266,14 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !created {
-		writeJSON(w, 200, s.withURL(brief(rev)))
+		s.writeRepeatedPublish(w, rev)
 		return
 	}
+	answer := s.withURL(brief(rev))
 	if prev != nil {
 		if old, err := s.Store.GetReview(prev.ID); err == nil {
 			s.publishReview("review.updated", old)
+			answer.UndeliveredFeedback = undeliveredFeedback(old)
 		}
 	}
 	s.publishReview("review.created", rev)
@@ -285,7 +287,31 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 		event = model.ReviewEventRevised
 	}
 	s.notifyReview(rev, event)
-	writeJSON(w, 201, s.withURL(brief(rev)))
+	writeJSON(w, 201, answer)
+}
+
+// undeliveredFeedback is the comments on a replaced version that was still open: they never
+// went to a revision task, so the agent that replaced it gets them.
+func undeliveredFeedback(old model.Review) string {
+	if old.Status != model.ReviewStatusSuperseded || old.Decision != "" || len(old.Annotations) == 0 {
+		return ""
+	}
+	return feedbackFor(old, model.ReviewDecisionChangesRequested, "")
+}
+
+// writeRepeatedPublish answers a publish that made nothing new. It may be the retry of one whose
+// reply was lost, so the comments on the replaced version go with it again.
+func (s *Server) writeRepeatedPublish(w http.ResponseWriter, rev model.Review) {
+	answer := s.withURL(brief(rev))
+	if rev.PreviousReviewID != nil {
+		old, err := s.Store.GetReview(*rev.PreviousReviewID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) { // pruned: nothing left to hand over
+			reviewErr(w, err)
+			return
+		}
+		answer.UndeliveredFeedback = undeliveredFeedback(old)
+	}
+	writeJSON(w, 200, answer)
 }
 
 func (s *Server) addAnnotation(w http.ResponseWriter, r *http.Request) {
@@ -297,12 +323,23 @@ func (s *Server) addAnnotation(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	a, err := s.Store.AddAnnotation(id, in)
+	a, created, err := s.Store.AddAnnotationOnce(id, in)
+	if errors.Is(err, store.ErrKeyReused) {
+		// The first try was saved but its reply was lost, and the text was changed before this
+		// one: the new text is an edit of that annotation. A further repeat changes nothing.
+		if a.Body == in.Body {
+			err = nil
+		} else if a, err = s.Store.UpdateAnnotation(a.ID, in.Body); err == nil {
+			s.Hub.Publish(model.Event{Type: "review.annotation.updated", ReviewAnnotation: &a})
+		}
+	}
 	if err != nil {
 		reviewErr(w, err)
 		return
 	}
-	s.Hub.Publish(model.Event{Type: "review.annotation.created", ReviewAnnotation: &a})
+	if created {
+		s.Hub.Publish(model.Event{Type: "review.annotation.created", ReviewAnnotation: &a})
+	}
 	writeJSON(w, 201, a)
 }
 
@@ -336,13 +373,16 @@ func (s *Server) patchAnnotation(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var body struct {
-		Body string `json:"body"`
-	}
+	var body model.AnnotationUpdate
 	if !readJSON(w, r, &body) {
 		return
 	}
-	a, err := s.Store.UpdateAnnotation(found.ID, body.Body)
+	a, err := s.Store.UpdateAnnotationFrom(found.ID, body)
+	if errors.Is(err, store.ErrStale) {
+		writeJSON(w, 409, model.AnnotationConflict{Error: "this comment was changed on another device",
+			Code: model.ConflictStale, Annotation: a})
+		return
+	}
 	if err != nil {
 		reviewErr(w, err)
 		return

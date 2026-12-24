@@ -86,7 +86,7 @@ test('the composer draft keeps its text, its anchor and what it edits', () => {
   const kept = D.create(s, clock());
   const anchor = { start_block: 'b1', end_block: 'b1', start_offset: 3, end_offset: 9, quote: 'lorem' };
   kept.saveEditor(7, { kind: 'comment', anchor, text: 'too vague', edit: null, caret: 9 });
-  assert.deepEqual(kept.loadEditor(7), { kind: 'comment', anchor, text: 'too vague', edit: null, caret: 9 });
+  assert.deepEqual(kept.loadEditor(7), { kind: 'comment', anchor, text: 'too vague', edit: null, caret: 9, base: null, key: null });
   kept.saveEditor(7, { kind: 'deletion', anchor, text: '', edit: 12, caret: 0 });
   assert.equal(kept.loadEditor(7).edit, 12);
   kept.saveEditor(7, null);
