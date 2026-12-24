@@ -52,3 +52,25 @@ func TestAStaleCommentEditAnswers409WithTheOtherText(t *testing.T) {
 		t.Fatalf("Mac, after seeing it: %d", code)
 	}
 }
+
+// R5: the reply to the reworded retry is lost too, and Save is tapped once more.
+func TestRepeatingARewordedRetryChangesNothing(t *testing.T) {
+	e := newReviewEnv(t)
+	now := time.Now()
+	e.st.Now = func() time.Time { now = now.Add(time.Second); return now }
+	rev, _ := openReview(t, e, nil)
+	path := "/api/reviews/" + itoa(rev.ID) + "/annotations"
+	body := commentBody()
+	body["client_key"] = "k1"
+	if code := e.call(t, "POST", path, body, nil); code != 201 {
+		t.Fatalf("first: %d", code)
+	}
+	body["body"] = "reworded before the retry"
+	var reworded, again model.ReviewAnnotation
+	if code := e.call(t, "POST", path, body, &reworded); code != 201 {
+		t.Fatalf("reworded: %d", code)
+	}
+	if code := e.call(t, "POST", path, body, &again); code != 201 || !again.UpdatedAt.Equal(reworded.UpdatedAt) {
+		t.Fatalf("again: %d, updated_at %v, want %v", code, again.UpdatedAt, reworded.UpdatedAt)
+	}
+}

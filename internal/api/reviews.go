@@ -300,8 +300,10 @@ func (s *Server) addAnnotation(w http.ResponseWriter, r *http.Request) {
 	a, created, err := s.Store.AddAnnotationOnce(id, in)
 	if errors.Is(err, store.ErrKeyReused) {
 		// The first try was saved but its reply was lost, and the text was changed before this
-		// one: the new text is an edit of that annotation.
-		if a, err = s.Store.UpdateAnnotation(a.ID, in.Body); err == nil {
+		// one: the new text is an edit of that annotation. A further repeat changes nothing.
+		if a.Body == in.Body {
+			err = nil
+		} else if a, err = s.Store.UpdateAnnotation(a.ID, in.Body); err == nil {
 			s.Hub.Publish(model.Event{Type: "review.annotation.updated", ReviewAnnotation: &a})
 		}
 	}
