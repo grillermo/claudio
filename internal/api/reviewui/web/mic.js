@@ -7,8 +7,8 @@
 // this recording's words away, and slide off the button before letting go to keep recording.
 //
 // The target is the comment box or the note, whichever has focus; with neither, the comments
-// panel opens with the note focused. Words go at the END of the field and fire an input event,
-// so the draft memory (web/drafts.js) and the summary keep up.
+// panel opens with the note focused. The field is read-only while recording; words go at its END
+// and fire an input event, so the draft memory (web/drafts.js) and the summary keep up.
 //
 // Messages to the app (ClaudioCore ReviewMicMessage), each with this recording's `session`:
 //   mic.start {text}   mic.text {text} (the user typed)   mic.stop   mic.cancel
@@ -23,6 +23,7 @@
   let session = 0;
   let target = null; // the textarea being dictated into
   let snapshot = ''; // its text when this recording started, put back on cancel
+  let wasReadOnly = false; // the target's readOnly before recording made it read-only
   let writing = false; // an input event of our own write, not typing
   let press = null; // the finger on the button: { id, t0, inside, timer }
   let pressEndedAt = -1e9; // the click after a handled press is not a second tap
@@ -197,6 +198,8 @@
     target = t;
     session += 1;
     snapshot = t.value;
+    wasReadOnly = t.readOnly;
+    t.readOnly = true;
     phase = 'starting';
     t.addEventListener('input', onTyped);
     post({ type: 'mic.start', session, text: t.value });
@@ -220,7 +223,10 @@
   }
 
   function end() {
-    if (target) target.removeEventListener('input', onTyped);
+    if (target) {
+      target.removeEventListener('input', onTyped);
+      target.readOnly = wasReadOnly;
+    }
     target = null;
     phase = 'idle';
     render();

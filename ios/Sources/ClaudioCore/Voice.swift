@@ -30,7 +30,7 @@ public struct PickAppRequest: Codable, Hashable, Sendable {
     }
 }
 
-/// The text a voice screen sends: what the user typed while recording, then what was said.
+/// The text a voice screen sends: what the user typed, then what was said.
 public enum VoicePrompt {
     public static let maxCharacters = 4000
 
@@ -366,7 +366,7 @@ public enum VoiceAppAutoPick {
 
 /// Pause and Resume in the voice New Task sheet. Pause stops the microphone and the live stream
 /// but keeps everything said, so the user can type the rest; Resume dictates again on top of
-/// the field's text (the merge buffer keeps the typed edits). While paused, Send, Return and
+/// the field's text, typed edits included. While paused, Send, Return and
 /// Cmd+Return send the field as it is, with no recording.
 public enum VoiceListening {
     /// Where the sheet's listening is.

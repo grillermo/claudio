@@ -87,9 +87,9 @@ import ClaudioCore
     /// The review page's field is written through (base, next) pairs: every one keeps the text
     /// that was there before dictation as its prefix, so speech only ever goes at the end.
     @Test func dictationIntoThePageOnlyAppendsAfterTheDraft() {
-        var appender = LiveDictationAppender()
         var transcript = MemaLiveTranscript()
         let draft = "Looks good, but"
+        var appender = LiveDictationAppender(base: draft)
         var field = draft
         let events: [MemaStreamEvent] = [
             .partial(segment: 0, text: "rename"),
@@ -99,12 +99,12 @@ import ClaudioCore
         ]
         for event in events {
             transcript.apply(event)
-            let next = appender.merge(transcript, into: field)
+            let next = appender.merge(transcript)
             #expect(next.hasPrefix(draft))
             field = next
         }
         #expect(field == "Looks good, but Rename the flag. and add a test")
-        field = appender.finish(merging: "Rename the flag. and add a test", into: field)
+        field = appender.finish(merging: "Rename the flag. and add a test")
         #expect(field == "Looks good, but Rename the flag. and add a test")
     }
 }

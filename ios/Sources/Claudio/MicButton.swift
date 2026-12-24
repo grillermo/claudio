@@ -2,9 +2,11 @@ import ClaudioCore
 import SwiftUI
 
 /// A small mic for a text field: tap to record, tap again to stop. What is said is written into
-/// the field live, always at its end whatever the caret does, and the field stays editable meanwhile.
+/// the field live, after the text it held when recording started; `isRecording` is true from
+/// the tap until the last words are in, so the field can be read-only meanwhile.
 struct MicButton: View {
     @Binding var text: String
+    @Binding var isRecording: Bool
 
     private enum Phase { case idle, recording, finishing }
 
@@ -32,24 +34,32 @@ struct MicButton: View {
         } message: {
             Text(error ?? "")
         }
-        .onDisappear { dictation.cancel() }
+        .onDisappear {
+            dictation.cancel()
+            isRecording = false
+        }
     }
 
     private func tap() {
         switch phase {
         case .idle:
+            isRecording = true
             Task {
                 do {
                     try await dictation.start(into: $text) { await store.appFolders() }
                     phase = .recording
                 } catch {
+                    isRecording = false
                     self.error = error.localizedDescription
                 }
             }
         case .recording:
             phase = .finishing
             Task {
-                defer { phase = .idle }
+                defer {
+                    phase = .idle
+                    isRecording = false
+                }
                 do {
                     text = try await dictation.finish()
                 } catch {
@@ -63,11 +73,21 @@ struct MicButton: View {
 }
 
 extension View {
-    /// Puts a MicButton at the trailing edge of a text field, writing into `text`.
+    /// Puts a MicButton at the trailing edge of a text field, writing into `text`. The field is
+    /// read-only while the mic records.
     func dictation(_ text: Binding<String>) -> some View {
+        modifier(DictationField(text: text))
+    }
+}
+
+private struct DictationField: ViewModifier {
+    @Binding var text: String
+    @State private var isRecording = false
+
+    func body(content: Content) -> some View {
         HStack(alignment: .firstTextBaseline) {
-            self
-            MicButton(text: text)
+            content.disabled(isRecording)
+            MicButton(text: $text, isRecording: $isRecording)
         }
     }
 }
