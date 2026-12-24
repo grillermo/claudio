@@ -80,18 +80,18 @@ struct ReviewWebView {
             guard let parsed = ReviewBridgeMessage(body: message.body) else { return }
             switch parsed {
             case .mic(let message): dictation.handle(message)
-            case .micState(let state): mic.state = state
+            case .micState(let state): mic.show(state)
             case .decided: onMessage(parsed)
             }
         }
 
         /// Another page (a link to another version, a reload): no mic until it asks for one.
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-            mic.state = .hidden
+            mic.show(.hidden)
         }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-            mic.state = .hidden
+            mic.show(.hidden)
         }
 
         func webView(
@@ -175,6 +175,6 @@ struct ReviewScreen: View {
     }
 
     @ViewBuilder private var micButton: some View {
-        if mic.state != .hidden { ReviewMicButton(mic: mic) }
+        if mic.isShown { ReviewMicButton(mic: mic) }
     }
 }

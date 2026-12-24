@@ -50,6 +50,14 @@ import ClaudioCore
         #expect(ReviewBridgeMessage(body: ["type": "mic.cancel", "session": 4] as [String: Any]) == .mic(.cancel(session: 4)))
     }
 
+    /// WebKit hands numbers over as NSNumber, and on Apple platforms NSNumber 0 and 1 also pass
+    /// for a Bool: the page's first recording is session 1.
+    @Test func theFirstSessionIsANumberNotABool() {
+        #expect(ReviewBridgeMessage(body: ["type": "mic.stop", "session": NSNumber(value: 1)] as [String: Any]) == .mic(.stop(session: 1)))
+        #expect(ReviewBridgeMessage(body: ["type": "mic.stop", "session": NSNumber(value: 1.0)] as [String: Any]) == .mic(.stop(session: 1)))
+        #expect(ReviewBridgeMessage(body: ["type": "mic.stop", "session": NSNumber(value: true)] as [String: Any]) == nil)
+    }
+
     @Test func malformedMicMessagesAreIgnored() {
         #expect(ReviewBridgeMessage(body: ["type": "mic.start"] as [String: Any]) == nil)
         #expect(ReviewBridgeMessage(body: ["type": "mic.stop", "session": "3"] as [String: Any]) == nil)

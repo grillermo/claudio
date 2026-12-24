@@ -62,7 +62,10 @@ public enum ReviewMicMessage: Equatable, Sendable {
 
     /// JS numbers arrive as NSNumber (Int or Double); a bool or a fraction is not a session.
     private static func int(_ value: Any?) -> Int? {
-        if value is Bool { return nil }
+        // Not `value is Bool`: that is also true of an NSNumber holding 0 or 1, and sessions start
+        // at 1. A boolean from WebKit is an NSNumber too, told apart by its Objective-C type.
+        guard let value, type(of: value) != Bool.self else { return nil }
+        if let number = value as? NSNumber, String(cString: number.objCType) == "c" { return nil }
         if let i = value as? Int { return i }
         if let d = value as? Double, d.rounded() == d, abs(d) < 1e15 { return Int(d) }
         return nil

@@ -62,9 +62,21 @@
   };
 
   let toastTimer = 0;
+  // With the keyboard up, iOS pans the page: the top of what is on screen (where review.css puts
+  // the toast then) is this far below the top that `position: fixed` counts from.
+  const viewport = window.visualViewport;
+  function placeToast() {
+    if (viewport) RV.$('#toast').style.setProperty('--view-top', viewport.offsetTop + 'px');
+  }
+  if (viewport) {
+    viewport.addEventListener('scroll', placeToast);
+    viewport.addEventListener('resize', placeToast);
+  }
+
   RV.toast = function (msg) {
     const t = RV.$('#toast');
     t.textContent = msg;
+    placeToast();
     t.hidden = false;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { t.hidden = true; }, 3500);

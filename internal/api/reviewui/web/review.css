@@ -104,7 +104,7 @@ mark.hl.pulse { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* composer: bottom sheet */
 #composer { position: fixed; z-index: 30; left: 0; right: 0; bottom: 0; background: var(--bg); border-top: 1px solid var(--line); box-shadow: 0 -8px 30px rgba(0,0,0,.25); padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); max-width: 640px; margin: 0 auto; border-radius: 14px 14px 0 0; }
 /* the comment box and the keyboard take the bottom: show toasts (dictation failed, …) on top */
-body:has(#composer:not([hidden])) #toast { bottom: auto; top: calc(12px + env(safe-area-inset-top)); }
+body:has(#composer:not([hidden])) #toast { bottom: auto; top: calc(12px + env(safe-area-inset-top) + var(--view-top, 0px)); }
 .cmp-title { font-weight: 600; margin-bottom: 6px; }
 .cmp-quote { margin: 0 0 8px; padding-left: 10px; border-left: 3px solid var(--line); color: var(--muted); font-size: 14px; max-height: 5.5em; overflow: hidden; }
 .cmp-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
@@ -131,7 +131,7 @@ body:has(#composer:not([hidden])) #toast { bottom: auto; top: calc(12px + env(sa
   #drawer { display: none; position: fixed; z-index: 25; left: 0; right: 0; bottom: calc(var(--footer-h)); max-height: 55vh; overflow: auto; background: var(--bg); border-top: 1px solid var(--line); padding: 12px 16px; box-shadow: 0 -8px 30px rgba(0,0,0,.25); }
   #drawer.open { display: block; }
   /* the open sheet fills the bottom half: show toasts (e.g. "Add a note first.") above it */
-  body:has(#drawer.open) #toast { bottom: auto; top: calc(12px + env(safe-area-inset-top)); }
+  body:has(#drawer.open) #toast { bottom: auto; top: calc(12px + env(safe-area-inset-top) + var(--view-top, 0px)); }
 }
 
 /* decision footer: one bar of the comments summary button (count, latest quote, note dot; opens

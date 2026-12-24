@@ -35,6 +35,12 @@ token, number, model name, filter box, the New Task voice field) goes in
 `dictation-allowlist.txt` with the reason instead. `scripts/check-dictation`, run by
 `.claudio/check`, fails on any field that is in neither. See `docs/dictation-audit.md`.
 
+The review page's fields are web text boxes, so their mic is `ReviewMicButton` in the navigation
+bar (the window's toolbar on the Mac), where the comment box and the keyboard never cover it. The
+page (`internal/api/reviewui/web/mic.js`) decides the target field and what a press means, and tells
+the app what to show (`mic.state`). The app announces the button with `window.claudioNativeMic`;
+an app that doesn't, one from before it, gets a mic in the page's footer instead.
+
 Text written by an agent must be copyable: show it with `CopyableMarkdownView`, or put `CopyChips`
 under it. Never put a copy button inside another button. See `docs/copy-audit.md`.
 

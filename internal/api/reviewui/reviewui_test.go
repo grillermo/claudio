@@ -429,6 +429,10 @@ func TestReviewMic(t *testing.T) {
 	if !strings.Contains(css, "body:has(#composer:not([hidden])) #toast {") {
 		t.Error("review.css must keep toasts above the comment box and the keyboard")
 	}
+	// iOS pans the page under the keyboard; doc.js says how far, or the toast is off screen.
+	if !strings.Contains(read("web/doc.js"), "setProperty('--view-top'") || strings.Count(css, "var(--view-top, 0px)") != 2 {
+		t.Error("toasts at the top must follow the visual viewport (--view-top)")
+	}
 	m := regexp.MustCompile(`(?m)^#decide \.mic-btn \{([^}]*)\}`).FindStringSubmatch(css)
 	if m == nil {
 		t.Fatal("review.css has no #decide .mic-btn rule")
