@@ -24,42 +24,91 @@ public enum StatsDay {
     }
 }
 
+/// UTC times to the second in RFC 3339 form ("2026-12-24T06:00:00Z"): the keys `GET /api/stats`
+/// uses for `group_by=hour`, and an exact `from`/`to`.
+public enum StatsInstant {
+    public static func string(from date: Date) -> String {
+        date.formatted(.iso8601)
+    }
+
+    /// Nil for anything but the exact form `string(from:)` writes (a day, model or agent key).
+    public static func date(from key: String) -> Date? {
+        guard let date = try? Date(key, strategy: .iso8601), string(from: date) == key else { return nil }
+        return date
+    }
+}
+
 /// The range picker of the Statistics screen.
 public enum StatsRange: String, CaseIterable, Hashable, Sendable {
-    case week, month, all
+    case sixHours, eightHours, week, month, all
+
+    /// How far back a range reaches: exact hours, or whole UTC days.
+    private enum Span {
+        case hours(Int), days(Int), open
+    }
+
+    private var span: Span {
+        switch self {
+        case .sixHours: .hours(6)
+        case .eightHours: .hours(8)
+        case .week: .days(7)
+        case .month: .days(30)
+        case .all: .open
+        }
+    }
 
     public var title: String {
-        switch self {
-        case .week: "7 d"
-        case .month: "30 d"
-        case .all: "All"
+        switch span {
+        case .hours(let n): "\(n) h"
+        case .days(let n): "\(n) d"
+        case .open: "All"
         }
     }
 
-    public var days: Int? {
-        switch self {
-        case .week: 7
-        case .month: 30
-        case .all: nil
+    /// The `from` value: the exact UTC time that many hours before `now`, or the UTC day that many
+    /// days before it; nil for All.
+    public func from(now: Date) -> String? {
+        switch span {
+        case .hours(let n): StatsInstant.string(from: now.addingTimeInterval(-Double(n) * 3600))
+        case .days(let n): StatsDay.string(from: now.addingTimeInterval(-Double(n) * 86_400))
+        case .open: nil
         }
     }
 
-    /// The `from` value: the UTC day `days` before `now`; nil for All.
-    public func fromDay(now: Date) -> String? {
-        guard let days else { return nil }
-        return StatsDay.string(from: now.addingTimeInterval(-Double(days) * 86_400))
+    /// The per-model series behind the chart: hours, days, or weeks when the range is All.
+    public var chartGroupBy: StatsGroupBy {
+        switch span {
+        case .hours: .hour
+        case .days: .day
+        case .open: .week
+        }
     }
-
-    /// The per-model series behind the chart: days, or weeks when the range is All.
-    public var chartGroupBy: StatsGroupBy { self == .all ? .week : .day }
 
     /// The calendar unit one bar spans.
-    public var chartUnit: Calendar.Component { self == .all ? .weekOfYear : .day }
+    public var chartUnit: Calendar.Component {
+        switch span {
+        case .hours: .hour
+        case .days: .day
+        case .open: .weekOfYear
+        }
+    }
+
+    /// What one bar spans, for the "Tokens per …" caption.
+    public var chartUnitName: String { chartGroupBy.rawValue }
+
+    /// The whole hours an hour range touches, so hours without runs keep their place on the axis;
+    /// nil for the other ranges, whose axis fits the data.
+    public func chartDomain(now: Date) -> ClosedRange<Date>? {
+        guard case .hours(let n) = span else { return nil }
+        let hour = 3600.0
+        let current = (now.timeIntervalSince1970 / hour).rounded(.down) * hour
+        return Date(timeIntervalSince1970: current - Double(n) * hour)...Date(timeIntervalSince1970: current + hour)
+    }
 }
 
 /// `group_by` of `GET /api/stats`.
 public enum StatsGroupBy: String, Hashable, Sendable {
-    case day, week, model, agent, app
+    case hour, day, week, model, agent, app
 }
 
 /// `metric` of `GET /api/stats/top`.
@@ -133,7 +182,7 @@ public struct StatsFilters: Hashable, Sendable {
     /// `from`, `app`, `project_id`, `agent`, `model` for the ones that are set.
     public func queryItems(now: Date) -> [URLQueryItem] {
         var items: [URLQueryItem] = []
-        if let from = range.fromDay(now: now) { items.append(URLQueryItem(name: "from", value: from)) }
+        if let from = range.from(now: now) { items.append(URLQueryItem(name: "from", value: from)) }
         if let app { items.append(URLQueryItem(name: "app", value: app)) }
         if let projectID { items.append(URLQueryItem(name: "project_id", value: String(projectID))) }
         if let agent { items.append(URLQueryItem(name: "agent", value: agent)) }

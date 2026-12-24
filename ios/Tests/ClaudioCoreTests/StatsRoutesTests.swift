@@ -34,3 +34,13 @@ private let now = ISO8601DateFormatter().date(from: "2026-12-23T12:00:00Z")!
     let url = APIRoutes.statsTasks(base, filters: StatsFilters(range: .all), search: "  ", limit: 200, offset: 0, now: now)
     #expect(url.absoluteString == "http://192.168.1.1:4610/api/stats/tasks?limit=200&offset=0")
 }
+
+@Test func statsRoutesSendTheSameExactFromForAnHourRange() {
+    let base = URL(string: "http://h:1")!
+    let now = ISO8601DateFormatter().date(from: "2026-12-24T12:34:56Z")!
+    let f = StatsFilters(range: .sixHours)
+    let from = "from=2026-12-24T06%3A34%3A56Z"
+    #expect(APIRoutes.stats(base, filters: f, groupBy: .hour, now: now).absoluteString == "http://h:1/api/stats?\(from)&group_by=hour")
+    #expect(APIRoutes.statsTop(base, filters: f, metric: .cost, limit: 5, now: now).absoluteString == "http://h:1/api/stats/top?\(from)&metric=cost&limit=5")
+    #expect(APIRoutes.statsTasks(base, filters: f, search: nil, limit: 5, offset: 0, now: now).absoluteString == "http://h:1/api/stats/tasks?\(from)&limit=5&offset=0")
+}

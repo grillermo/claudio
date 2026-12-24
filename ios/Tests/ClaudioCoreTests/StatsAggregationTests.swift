@@ -21,6 +21,16 @@ private func day(_ key: String) -> Date { StatsDay.date(from: key)! }
     #expect(cost.map(\.value) == [2, 1, 0])
 }
 
+@Test func statsAggStacksHourKeys() {
+    let opus = StatsSeries(model: "claude-opus-5-5", groups: [
+        StatsGroup(key: "2026-12-24T07:00:00Z", inputTokens: 7),
+        StatsGroup(key: "2026-12-24T06:00:00Z", inputTokens: 6),
+    ])
+    let points = StatsAggregation.stackedPoints(series: [opus], metric: .tokens)
+    #expect(points.map(\.value) == [6, 7])
+    #expect(points.map(\.day) == [day("2026-12-24").addingTimeInterval(6 * 3600), day("2026-12-24").addingTimeInterval(7 * 3600)])
+}
+
 @Test func statsAggAgentSharesSplitByTokens() {
     let groups = [
         StatsGroup(key: "agy", tasks: 2, inputTokens: 100),

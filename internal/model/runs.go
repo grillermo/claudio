@@ -22,6 +22,7 @@ const (
 
 // Values of StatsFilter.GroupBy.
 const (
+	GroupByHour  = "hour"
 	GroupByDay   = "day"
 	GroupByWeek  = "week"
 	GroupByModel = "model"
@@ -30,7 +31,7 @@ const (
 )
 
 // GroupBys are the GroupBy values GET /api/stats takes; "" means totals only.
-var GroupBys = []string{GroupByDay, GroupByWeek, GroupByModel, GroupByAgent, GroupByApp}
+var GroupBys = []string{GroupByHour, GroupByDay, GroupByWeek, GroupByModel, GroupByAgent, GroupByApp}
 
 // Values of the metric of GET /api/stats/top.
 const (

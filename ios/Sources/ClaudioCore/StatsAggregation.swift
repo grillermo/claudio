@@ -10,7 +10,7 @@ extension StatsGroup {
     }
 }
 
-/// The per-day (or per-week) rows of one model, from `GET /api/stats?group_by=day&model=<id>`.
+/// The per-day (or per-hour, per-week) rows of one model, from `GET /api/stats?group_by=day&model=<id>`.
 public struct StatsSeries: Hashable, Sendable {
     public var model: String
     public var groups: [StatsGroup]
@@ -23,6 +23,7 @@ public struct StatsSeries: Hashable, Sendable {
 
 /// One bar segment of the stacked chart.
 public struct StatsChartPoint: Hashable, Sendable, Identifiable {
+    /// When the bar starts: a UTC day, the Monday of a week, or an hour.
     public var day: Date
     public var model: String
     public var value: Double
@@ -87,13 +88,13 @@ public struct KPITile: Hashable, Sendable, Identifiable {
 
 /// Pure shaping of stats responses into what the Statistics screen draws.
 public enum StatsAggregation {
-    /// Every series' rows as bar segments, oldest day first, models in name order within a day.
-    /// Rows whose key is not a UTC day are skipped.
+    /// Every series' rows as bar segments, oldest first, models in name order within a bar.
+    /// Rows whose key is not a UTC day or hour are skipped.
     public static func stackedPoints(series: [StatsSeries], metric: StatsMetric) -> [StatsChartPoint] {
         var points: [StatsChartPoint] = []
         for s in series {
             for group in s.groups {
-                guard let key = group.key, let day = StatsDay.date(from: key) else { continue }
+                guard let key = group.key, let day = StatsDay.date(from: key) ?? StatsInstant.date(from: key) else { continue }
                 points.append(StatsChartPoint(day: day, model: s.model, value: group.value(for: metric)))
             }
         }

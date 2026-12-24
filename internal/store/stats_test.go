@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -70,6 +71,7 @@ func TestStatsGroupBy(t *testing.T) {
 		want    []string
 	}{
 		{model.GroupByDay, []string{"2026-12-20", "2026-12-21"}},
+		{model.GroupByHour, []string{"2026-12-20T10:00:00Z", "2026-12-21T09:00:00Z"}},
 		{model.GroupByWeek, []string{"2026-12-14", "2026-12-21"}}, // the 20th is a Sunday: its week starts Mon the 14th
 		{model.GroupByAgent, []string{"agy", "claude"}},           // most tokens first
 		{model.GroupByApp, []string{"claudio", "daisolar"}},
@@ -90,6 +92,42 @@ func TestStatsGroupBy(t *testing.T) {
 	}
 	if neon := got.Groups[0]; neon.CostUSD != nil {
 		t.Fatalf("neon cost: %v, want nil (unknown)", *neon.CostUSD)
+	}
+}
+
+// Runs of one hour share a key whatever their minute, hours are oldest first even when a later
+// one has more tokens, and From cuts inside an hour.
+func TestStatsGroupByHour(t *testing.T) {
+	s, _ := newStore(t)
+	at := func(h, m int) time.Time { return time.Date(2026, 12, 24, h, m, 0, 0, time.UTC) }
+	for i, start := range []time.Time{at(8, 0), at(6, 59), at(6, 0), at(5, 30)} {
+		task := queuedTask(t, s, "claudio")
+		usage := opusUsage()
+		usage.InputTokens = int64(1000 * (4 - i)) // the latest hour is the biggest
+		if _, err := s.UpsertTaskRuns(task.ID, []model.TaskRun{claudeRun(fmt.Sprintf("h%d", i), start, usage)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		from  time.Time
+		want  []string
+		tasks []int
+	}{
+		{time.Time{}, []string{"2026-12-24T05:00:00Z", "2026-12-24T06:00:00Z", "2026-12-24T08:00:00Z"}, []int{1, 2, 1}},
+		{at(6, 30), []string{"2026-12-24T06:00:00Z", "2026-12-24T08:00:00Z"}, []int{1, 1}},
+		{at(9, 0), []string{}, []int{}},
+	} {
+		got, err := s.Stats(model.StatsFilter{GroupBy: model.GroupByHour, From: c.from})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tasks := []int{}
+		for _, g := range got.Groups {
+			tasks = append(tasks, g.Tasks)
+		}
+		if !equalStrings(keys(got.Groups), c.want) || !slices.Equal(tasks, c.tasks) {
+			t.Errorf("from %v: keys %v tasks %v, want %v %v", c.from, keys(got.Groups), tasks, c.want, c.tasks)
+		}
 	}
 }
 
