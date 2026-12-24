@@ -26,6 +26,10 @@ struct MacRootView: View {
             .task { await updateChecker.checkIfNeeded() }
             .onAppear { MacRouter.shared.openWindow = openWindow }
             .onChange(of: MacRouter.shared.pending, initial: true) { applyPendingRoute() }
+            // Switching back from another app does not change the scene phase on the Mac.
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                Task { try? await store.refresh() }
+            }
             .onChange(of: scenePhase) {
                 guard scenePhase == .active else { return }
                 Task { await updateChecker.checkIfNeeded() }

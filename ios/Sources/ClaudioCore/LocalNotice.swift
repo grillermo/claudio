@@ -35,6 +35,14 @@ public struct LocalNotice: Hashable, Sendable {
         }
     }
 
+    /// The notices for what arrived while the connection was down: every open question and review
+    /// in the lists just fetched whose card is not one the app already had.
+    public static func missed(questions: [Question], reviews: [Review], known: Set<PushRoute>, appIsActive: Bool) -> [LocalNotice] {
+        let events = questions.map { ServerEvent(type: "question.created", question: $0) }
+            + reviews.filter { $0.status == .open }.map { ServerEvent(type: "review.created", review: $0) }
+        return events.compactMap { notice(for: $0, appIsActive: appIsActive) }.filter { !known.contains($0.route) }
+    }
+
     private static func title(app: String, _ detail: String) -> String {
         let detail = detail.trimmingCharacters(in: .whitespacesAndNewlines)
         return detail.isEmpty ? app : "\(app) · \(detail)"

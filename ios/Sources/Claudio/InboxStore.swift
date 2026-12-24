@@ -56,11 +56,14 @@ final class InboxStore {
 
     @ObservationIgnored private var appSyncTask: Task<Void, Never>?
     @ObservationIgnored private var appsGen: UInt64 = 0
-    /// Drops the questions and reviews of a refresh that ends after a newer one was applied.
+    /// Drops the questions of a refresh that ends after a newer one was applied.
     @ObservationIgnored private var cardsOrder = FetchOrder()
     @ObservationIgnored private var changesDuringFetch = ChangesDuringFetch<CardChange>()
     /// Reviews have their own order: their fetch can fail on its own, and syncApps then retries it.
     @ObservationIgnored private var reviewsOrder = FetchOrder()
+    /// False until the first list of each kind arrives: what is in those is not news.
+    @ObservationIgnored private var questionsLoaded = false
+    @ObservationIgnored private var reviewsLoaded = false
     @ObservationIgnored private var tasksGen: UInt64 = 0
     /// Bumped by a first-page reload, so a page that was in flight is dropped.
     @ObservationIgnored private var completedGen: UInt64 = 0
@@ -359,6 +362,8 @@ final class InboxStore {
                 try await refresh()
                 guard !Task.isCancelled else { return }
                 connected = true
+                // Its rows may have been deleted or renamed meanwhile.
+                if completedSearch.isActive { await reloadCompletedSearch() }
                 return
             } catch {
                 guard !Task.isCancelled else { return }
@@ -405,13 +410,17 @@ final class InboxStore {
         let missed = changesDuringFetch.end(fetch)
         let showCards = cardsOrder.accept(cardsFetch) // else newer lists are on screen
         if showCards {
+            #if os(macOS)
+            if questionsLoaded { notifyMissed(questions: openList) }
+            #endif
+            questionsLoaded = true
             open = openList
             answered = answeredList
         }
         var showReviews = false
         if let reviewList {
             showReviews = reviewsOrder.accept(reviewsFetch)
-            if showReviews { reviews = reviewList }
+            if showReviews { showFetched(reviewList) }
         } else {
             reviewsOrder.fail(reviewsFetch)
             scheduleAppSync()
@@ -804,7 +813,7 @@ final class InboxStore {
         if let retry {
             if let reviewList {
                 if reviewsOrder.accept(retry.reviews) {
-                    reviews = reviewList
+                    showFetched(reviewList)
                     for change in missed where change.isReview { apply(change) }
                     syncBadge()
                 }
@@ -820,6 +829,24 @@ final class InboxStore {
         }
         return list != nil && taskList != nil && gotGraphs && !reviewsOrder.needsRetry
     }
+
+    /// Replaces the reviews with a fetched list.
+    private func showFetched(_ list: [Review]) {
+        #if os(macOS)
+        if reviewsLoaded { notifyMissed(reviews: list) }
+        #endif
+        reviewsLoaded = true
+        reviews = list
+    }
+
+    #if os(macOS)
+    /// Notifies about the cards of a fetched list that the app does not have yet, so it is
+    /// called before the list replaces the one on screen.
+    private func notifyMissed(questions: [Question] = [], reviews fetched: [Review] = []) {
+        let known = Set((open + answered).map { PushRoute.question($0.id) } + reviews.map { .review($0.id) })
+        MacNotifier.shared.postMissed(questions: questions, reviews: fetched, known: known)
+    }
+    #endif
 
     /// Fetches the graphs of `apps` at once; false when one failed.
     private func fetchGraphs(_ apps: [String]) async -> Bool {

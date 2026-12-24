@@ -32,6 +32,16 @@ final class MacNotifier: NSObject, UNUserNotificationCenterDelegate {
 
     func handle(_ event: ServerEvent) {
         guard let notice = LocalNotice.notice(for: event, appIsActive: NSApp.isActive) else { return }
+        post(notice)
+    }
+
+    /// What arrived while the connection was down.
+    func postMissed(questions: [Question], reviews: [Review], known: Set<PushRoute>) {
+        LocalNotice.missed(questions: questions, reviews: reviews, known: known, appIsActive: NSApp.isActive)
+            .forEach(post)
+    }
+
+    private func post(_ notice: LocalNotice) {
         let content = UNMutableNotificationContent()
         content.title = notice.title
         content.body = notice.body

@@ -146,7 +146,8 @@ struct InboxView: View {
             }
         }
         #if canImport(UIKit)
-        .task(id: PushManager.shared.pendingRoute) {
+        // Again on reconnecting: a push tapped while offline opens once the server answers.
+        .task(id: PendingPushKey(route: PushManager.shared.pendingRoute, connected: store.connected)) {
             await openPendingPush()
         }
         #endif
@@ -241,6 +242,13 @@ struct InboxView: View {
     }
 
     #if canImport(UIKit)
+    private struct PendingPushKey: Equatable {
+        var route: PushRoute?
+        var connected: Bool
+    }
+
+    /// Opens the tapped push. When its item is not here and the server cannot be reached, the
+    /// route stays pending.
     private func openPendingPush() async {
         guard let route = PushManager.shared.pendingRoute else { return }
         var question: Question?
@@ -248,17 +256,17 @@ struct InboxView: View {
         switch route {
         case .question(let id):
             if !store.open.contains(where: { $0.id == id }) && !store.answered.contains(where: { $0.id == id }) {
-                try? await store.refresh()
+                do { try await store.refresh() } catch { return }
             }
             question = store.open.first(where: { $0.id == id }) ?? store.answered.first(where: { $0.id == id })
         case .review(let id):
             if store.review(id: id) == nil {
-                try? await store.refresh()
+                do { try await store.refresh() } catch { return }
             }
             review = store.review(id: id)
         case .taskDetail(let id):
             if !store.tasks.contains(where: { $0.id == id }) {
-                try? await store.refresh()
+                do { try await store.refresh() } catch { return }
             }
         }
         guard !Task.isCancelled else { return }
