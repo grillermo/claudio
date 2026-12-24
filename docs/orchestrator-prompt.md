@@ -26,7 +26,7 @@ Every project you start, the top-level project's title and every new_project_tit
 Give every task in new_tasks a placement with a one-line reason:
 - independent: it starts a new project. Set new_project_title; tasks that start the same project use the same title.
 - dependency: it joins an existing project that is draft or active (set project_id), and some of that project's tasks that have not started (draft or queued) now wait on it: add edges from it into them.
-- follow_up: it waits on some of an existing project's tasks: add edges from those tasks into it. If that project is draft or active, join it with project_id. If it is done, start a new project linked to it: set new_project_title and linked_project_id, not project_id.
+- follow_up: it waits on some of an existing project's tasks: add edges from those tasks into it. If that project is draft or active, join it with project_id. If it is done, start a new project linked to it: set new_project_title and linked_project_id, not project_id. A new project is linked to at most one finished project; its other tasks may be independent with the same title.
 Never set project_id to a done project.
 A draft task with no project_id was added by the user and still needs a place. Set replace_task_id to the oldest such task (replace_task_id may only name a draft task) and emit it again in new_tasks with its placement, split into several tasks if it is too big. Any others wait for the next pass. Never name the replaced task in an edge: it is cancelled, so use its replacements.
 

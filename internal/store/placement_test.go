@@ -647,20 +647,40 @@ func TestASpecThatFollowsUpAFinishedProjectIsLinkedToIt(t *testing.T) {
 func TestSharedTitleNeedsOneLink(t *testing.T) {
 	f := newPlacementFixture(t)
 	other := f.shipping.ID
-	for name, pls := range map[string][2]model.Placement{
-		"two links": {
-			{Mode: model.PlacementFollowUp, NewProjectTitle: "X", LinkedProjectID: &f.finished.ID},
-			{Mode: model.PlacementFollowUp, NewProjectTitle: "X", LinkedProjectID: &other}},
-		"independent and follow-up": {
-			{Mode: model.PlacementIndependent, NewProjectTitle: "X"},
-			{Mode: model.PlacementFollowUp, NewProjectTitle: "X", LinkedProjectID: &f.finished.ID}},
-	} {
-		_, err := f.s.ApplySuggestions("claudio", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
-			{ClientID: "a", Title: "A", Prompt: "a", Placement: &pls[0]},
-			{ClientID: "b", Title: "B", Prompt: "b", Placement: &pls[1]},
-		}})
-		if !errors.Is(err, ErrInvalidTask) {
-			t.Errorf("%s: want ErrInvalidTask, got %v", name, err)
+	_, err := f.s.ApplySuggestions("claudio", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+		{ClientID: "a", Title: "A", Prompt: "a", Placement: &model.Placement{Mode: model.PlacementFollowUp, NewProjectTitle: "X", LinkedProjectID: &f.finished.ID, Reason: "r"}},
+		{ClientID: "b", Title: "B", Prompt: "b", Placement: &model.Placement{Mode: model.PlacementFollowUp, NewProjectTitle: "X", LinkedProjectID: &other, Reason: "r"}},
+	}})
+	if !errors.Is(err, ErrInvalidTask) {
+		t.Errorf("two links: want ErrInvalidTask, got %v", err)
+	}
+}
+
+// A follow-up split into several tasks: the orchestrator links the first one to the finished
+// project and places the rest as independent under the same title (task #518's pass). In either
+// order they share one project, linked to the finished one.
+func TestSharedTitleWithOneLinkedTaskTakesItsLink(t *testing.T) {
+	for name, first := range map[string]bool{"follow-up first": true, "independent first": false} {
+		f := newPlacementFixture(t)
+		follow := model.SuggestedTask{ClientID: "plan-1", Title: "Plan", Prompt: "p",
+			Placement: &model.Placement{Mode: model.PlacementFollowUp, NewProjectTitle: "X", LinkedProjectID: &f.finished.ID, Reason: "r"}}
+		indep := model.SuggestedTask{ClientID: "exec-1", Title: "Exec", Prompt: "e",
+			Placement: &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "X", Reason: "same project"}}
+		tasks := []model.SuggestedTask{indep, follow}
+		if first {
+			tasks = []model.SuggestedTask{follow, indep}
+		}
+		res, err := f.s.ApplySuggestions("claudio", model.SuggestionsRequest{NewTasks: tasks})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(res.Projects) != 1 || res.Projects[0].LinkedProjectID == nil || *res.Projects[0].LinkedProjectID != f.finished.ID {
+			t.Fatalf("%s: projects %+v", name, res.Projects)
+		}
+		for _, tk := range res.Tasks {
+			if tk.ProjectID == nil || *tk.ProjectID != res.Projects[0].ID {
+				t.Fatalf("%s: task %q is in project %v, want %d", name, tk.Title, tk.ProjectID, res.Projects[0].ID)
+			}
 		}
 	}
 }
