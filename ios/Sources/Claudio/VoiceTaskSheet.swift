@@ -16,14 +16,18 @@ struct VoiceTaskSheet: View {
     /// The task this one follows up; nil for a plain New Task.
     var origin: NewTaskOrigin?
     var onCreated: (ClaudioTask) -> Void
+    /// Cancel's extra step where `dismiss()` does nothing: the Mac's floating New Task panel
+    /// (NewTaskPanel) closes itself here. Nil in sheets.
+    var onCancel: (() -> Void)?
 
     init(followUpTo: ClaudioTask? = nil, onCreated: @escaping (ClaudioTask) -> Void) {
         self.init(origin: followUpTo.map(NewTaskOrigin.followUp), onCreated: onCreated)
     }
 
-    init(origin: NewTaskOrigin?, onCreated: @escaping (ClaudioTask) -> Void) {
+    init(origin: NewTaskOrigin?, onCancel: (() -> Void)? = nil, onCreated: @escaping (ClaudioTask) -> Void) {
         self.origin = origin
         self.onCreated = onCreated
+        self.onCancel = onCancel
         let preselected = origin?.preselectedApp
         _selectedApp = State(initialValue: preselected)
         _autoPick = State(initialValue: VoiceAppAutoPick.State(preselectedApp: preselected))
@@ -528,6 +532,7 @@ struct VoiceTaskSheet: View {
     private func cancel() {
         dictation.cancel()
         dismiss()
+        onCancel?()
     }
 
     private func send() {
