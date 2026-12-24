@@ -26,6 +26,8 @@ final class StatisticsModel {
     var searchText = ""
 
     private(set) var phase: Phase = .loading
+    /// True once a first load finished, so the chips stay up while a later reload runs.
+    private(set) var hasLoadedOnce = false
     private(set) var totals = StatsGroup.empty
     private(set) var agentShares: [AgentShare] = []
     private(set) var modelRows: [StatsGroup] = []
@@ -100,6 +102,7 @@ final class StatisticsModel {
             projects = appProjects
             projectsApp = filters.app
             phase = .loaded
+            hasLoadedOnce = true
         } catch is CancellationError {
             return
         } catch let urlError as URLError where urlError.code == .cancelled {
