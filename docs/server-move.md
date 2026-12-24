@@ -29,8 +29,8 @@ Facts found on 2026-12-24:
   loopback, LAN and Tailscale addresses.
 - **Where the URL is configured:** nowhere but the built-in defaults. `CLAUDIO_URL` is not in
   the shell files or in the Claude and agy MCP entries of the Mac Mini, immunemac or the PC, and
-  agents-configs does not set it. macaliada has no Claudio; mactastic was not checked (it does
-  not resolve from the PC). Not readable from here: the server's own `.env`, and the URL saved
+  agents-configs does not set it. macaliada and mactastic have no Claudio. Not
+  readable from here: the server's own `.env`, and the URL saved
   in the phone app.
 
 ## Between the merge and the cutover
