@@ -135,10 +135,11 @@ func (s *Store) addTaskColumns() error {
 		return err
 	}
 	for _, c := range []struct{ name, def string }{
-		{"revision", "INTEGER NOT NULL DEFAULT 1"}, // this and the next two: see revision.go
+		{"revision", "INTEGER NOT NULL DEFAULT 1"}, // this and the next three: see revision.go
 		{"title_rev", "INTEGER NOT NULL DEFAULT 1"},
 		{"prompt_rev", "INTEGER NOT NULL DEFAULT 1"},
-		{"edited_at", "INTEGER NOT NULL DEFAULT 0"}, // Unix ms of the user's last title or prompt edit
+		{"app_rev", "INTEGER NOT NULL DEFAULT 1"},
+		{"edited_at", "INTEGER NOT NULL DEFAULT 0"}, // Unix ms of the user's last title, prompt or app edit
 		{"project_id", "INTEGER"},
 		{"kind", "TEXT NOT NULL DEFAULT 'task'"},
 		{"plan_path", "TEXT NOT NULL DEFAULT ''"},
@@ -267,8 +268,9 @@ func (s *Store) insertTaskWithStatus(req model.CreateTaskRequest, needsOrchestra
 	if req.App == "" || req.Prompt == "" {
 		return model.Task{}, fmt.Errorf("%w: app and prompt required", ErrInvalidTask)
 	}
-	if apppicker.IsNewApp(req.App) { // "new-app" and "new app" are the same hard-coded entry
-		req.App = apppicker.NewAppName
+	var err error
+	if req.App, err = normalizeApp(req.App); err != nil {
+		return model.Task{}, err
 	}
 	if req.Title == "" {
 		req.Title = defaultTitle(req.Prompt)
@@ -321,6 +323,19 @@ func (s *Store) insertTaskWithStatus(req model.CreateTaskRequest, needsOrchestra
 	}
 	id, _ := res.LastInsertId()
 	return s.GetTask(id)
+}
+
+// normalizeApp is how a task's app is stored: trimmed, not empty, and with every spelling of the
+// New App entry ("new-app", "new app") as the one the app list shows.
+func normalizeApp(app string) (string, error) {
+	app = strings.TrimSpace(app)
+	if app == "" {
+		return "", fmt.Errorf("%w: app required", ErrInvalidTask)
+	}
+	if apppicker.IsNewApp(app) {
+		return apppicker.NewAppName, nil
+	}
+	return app, nil
 }
 
 // RenameTaskApp moves a New App task to the app the runner just created for it (a folder
@@ -1139,25 +1154,29 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 		return p.res, err
 	}
 	// A held draft is being edited in the app, and one edited since the job was claimed was read
-	// with its old text: its replacement cannot be applied. The draft waits for another pass.
+	// with its old text: its replacement cannot be applied. The draft waits for another pass. One
+	// moved to another app since the claim belongs to that app's passes now.
 	heldSkipped := false
 	if req.ReplaceTaskID != nil && len(req.NewTasks) > 0 {
-		if t, err := s.GetTask(*req.ReplaceTaskID); err == nil && t.App == app {
+		if t, err := s.GetTask(*req.ReplaceTaskID); err == nil {
 			edited, err := s.editedDuring(t.ID, job)
 			if err != nil {
 				return p.res, err
 			}
-			if edited || t.Status == model.TaskStatusOnHold {
-				if err := s.awaitPass(t.ID); err != nil {
-					return p.res, err
+			here := t.App == app
+			if edited || (here && t.Status == model.TaskStatusOnHold) {
+				if here {
+					if err := s.awaitPass(t.ID); err != nil {
+						return p.res, err
+					}
 				}
 				// A document's new tasks mix its own with the draft's replacement and cannot be
 				// told apart, so none is applied and the same job runs again.
 				if job.DocumentPath != "" {
 					return p.res, s.requeueJob(job.ID)
 				}
-				// Otherwise they are all the replacement: they are dropped, and settleDrafts or
-				// the draft's release queues the next pass.
+				// Otherwise they are all the replacement: they are dropped, and settleDrafts,
+				// the draft's release or its move queues the next pass.
 				req.NewTasks, heldSkipped = nil, true
 			}
 		}

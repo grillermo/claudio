@@ -13,7 +13,9 @@ import (
 // edges into it. A client sends back the revision it had on screen, and a write made from an
 // older one is refused instead of applied to a state nobody looked at. title_rev and prompt_rev
 // are the revisions at which each text last changed, so an edit of one field never conflicts
-// with an edit of the other. See docs/concurrency/design.md.
+// with an edit of the other. app_rev is the same for the app a user moved the task to (moveapp.go
+// bumps both; the runner's RenameTaskApp does not, so its claim stays valid). See
+// docs/concurrency/design.md.
 //
 // Triggers bump it for texts and edges, so every writer is covered, the orchestrator's passes
 // included. SetStatus (fire.go) bumps it for the status. Three places bump it for a held
@@ -41,7 +43,7 @@ var ErrNotEditable = errors.New("task cannot be edited")
 
 // StaleError is a write refused because the task changed after the caller read it.
 type StaleError struct {
-	Fields []string   // the edited texts that changed: "title", "prompt"; empty for a trigger or a delete
+	Fields []string   // the edited fields that changed: "title", "prompt", "app"; empty for a trigger or a delete
 	Task   model.Task // the task as the refusing transaction read it
 }
 
@@ -63,7 +65,7 @@ func checkRevision(t model.Task, expected int64) error {
 	return nil
 }
 
-// editedDuring reports whether a user edited the task's texts after job was claimed, so the
+// editedDuring reports whether a user edited the task's texts, or moved it to another app, after job was claimed, so the
 // pass worked from the old ones. A pass without a job (an old runner) is never told so.
 func (s *Store) editedDuring(id int64, job model.OrchestrateJob) (bool, error) {
 	if job.ClaimedAt == nil {
@@ -74,12 +76,20 @@ func (s *Store) editedDuring(id int64, job model.OrchestrateJob) (bool, error) {
 	return edited, err
 }
 
-// EditTask is a user's PATCH: UpdateTask plus the checks that need the same transaction. A new
+// EditTask is EditTaskEffects for a caller that needs only the task.
+func (s *Store) EditTask(id int64, req model.UpdateTaskRequest) (model.Task, error) {
+	out, _, err := s.EditTaskEffects(id, req)
+	return out, err
+}
+
+// EditTaskEffects is a user's PATCH: UpdateTask plus the checks that need the same transaction. A new
 // text on a task that has started is ErrNotEditable. With BaseRevision set, a text that someone
 // else changed after that revision is not overwritten (ErrStale), unless it already equals the
-// one sent.
-func (s *Store) EditTask(id int64, req model.UpdateTaskRequest) (model.Task, error) {
+// one sent. A new app moves the task (moveUnplaced), or is ErrAppLocked when the task is not an
+// unplaced draft. It also returns what the move changed besides the task.
+func (s *Store) EditTaskEffects(id int64, req model.UpdateTaskRequest) (model.Task, MoveEffects, error) {
 	var out model.Task
+	var effects MoveEffects
 	err := s.inTx(func(tx *Store) error {
 		cur, err := tx.GetTask(id)
 		if err != nil {
@@ -90,9 +100,19 @@ func (s *Store) EditTask(id int64, req model.UpdateTaskRequest) (model.Task, err
 		if (newTitle || newPrompt) && !cur.Holdable {
 			return ErrNotEditable
 		}
+		app := cur.App
+		if req.App != nil {
+			if app, err = normalizeApp(*req.App); err != nil {
+				return err
+			}
+		}
+		newApp := app != cur.App
+		if newApp && !cur.Unplaced() {
+			return ErrAppLocked
+		}
 		if req.BaseRevision > 0 {
-			var titleRev, promptRev int64
-			if err := tx.db.QueryRow(`SELECT title_rev, prompt_rev FROM tasks WHERE id=?`, id).Scan(&titleRev, &promptRev); err != nil {
+			var titleRev, promptRev, appRev int64
+			if err := tx.db.QueryRow(`SELECT title_rev, prompt_rev, app_rev FROM tasks WHERE id=?`, id).Scan(&titleRev, &promptRev, &appRev); err != nil {
 				return err
 			}
 			var fields []string
@@ -102,17 +122,29 @@ func (s *Store) EditTask(id int64, req model.UpdateTaskRequest) (model.Task, err
 			if newPrompt && promptRev > req.BaseRevision {
 				fields = append(fields, "prompt")
 			}
+			if newApp && appRev > req.BaseRevision {
+				fields = append(fields, "app")
+			}
 			if len(fields) > 0 {
 				return &StaleError{Fields: fields, Task: cur}
 			}
 		}
-		if newTitle || newPrompt {
+		// A move counts as an edit: a pass that read the task before it leaves the task alone.
+		if newTitle || newPrompt || newApp {
 			if _, err := tx.db.Exec(`UPDATE tasks SET edited_at=? WHERE id=?`, tx.Now().UnixMilli(), id); err != nil {
+				return err
+			}
+		}
+		if newApp {
+			if effects, err = tx.moveUnplaced(cur, app); err != nil {
 				return err
 			}
 		}
 		out, err = tx.updateTask(id, req)
 		return err
 	})
-	return out, err
+	if err != nil {
+		return model.Task{}, MoveEffects{}, err
+	}
+	return out, effects, nil
 }
