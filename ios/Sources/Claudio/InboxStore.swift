@@ -68,6 +68,7 @@ final class InboxStore {
         tasks = []
         graphs = [:]
         loadedTasks = [:]
+        deletedQuestions = []
         tasksGen &+= 1
         completedGen &+= 1
         completed = CompletedFeed()
@@ -79,6 +80,8 @@ final class InboxStore {
 
     /// The latest published iOS version, as the server announced it (app.version events).
     private(set) var publishedIOSVersion: String?
+    /// Questions deleted while the app runs, so a screen still showing one can say so.
+    private(set) var deletedQuestions: Set<Int64> = []
     /// Tasks fetched one by one because no list has them (cancelled ones), kept current by events.
     private(set) var loadedTasks: [Int64: ClaudioTask] = [:]
     /// Bumped by View › Reconnect to Server (Mac); whoever runs `run()` restarts it on a change,
@@ -177,6 +180,9 @@ final class InboxStore {
 
     /// Task edits typed and not saved, kept until they are saved or discarded.
     var keptEdits: DraftBox<TaskEdit> { DraftBox("unsavedTaskEdits", server: serverURL) }
+
+    /// Answers chosen or typed and not sent.
+    var keptAnswers: DraftBox<AnswerDraft> { DraftBox("unsentAnswers", server: serverURL) }
 
     /// Loads one task that no list has. False when it does not exist any more; throws when the
     /// server could not tell (unreachable, or too old to give one task).
@@ -525,11 +531,19 @@ final class InboxStore {
     }
 
     func send(_ draft: AnswerDraft, for question: Question) async throws -> AnswerResult {
-        let result = try await client.answer(question.id, draft.answer(for: question))
-        switch result {
-        case .saved(let q), .alreadyAnswered(let q): receive(.question(q))
+        let server = serverURL
+        do {
+            let result = try await client.answer(question.id, draft.answer(for: question))
+            switch result {
+            case .saved(let q), .alreadyAnswered(let q):
+                if server == serverURL { receive(.question(q)) }
+            }
+            return result
+        } catch let error as APIError where error.statusCode == 404 {
+            // Deleted while this app was not listening: the screen keeps the text to copy.
+            if server == serverURL { receive(.questionDeleted(question.id)) }
+            throw error
         }
-        return result
     }
 
     /// Deletes an answered question, drops its card, and refreshes the lists.
@@ -540,7 +554,14 @@ final class InboxStore {
     }
 
     func deleteQuestion(_ q: Question) async throws {
-        try await client.deleteQuestion(q.id)
+        let server = serverURL
+        do {
+            try await client.deleteQuestion(q.id)
+        } catch let error as APIError where error.statusCode == 404 {
+            // Already deleted on another device.
+        }
+        // The id means another question on another server.
+        guard server == serverURL else { return }
         receive(.questionDeleted(q.id))
         scheduleAppSync()
         try? await refresh()
@@ -566,7 +587,9 @@ final class InboxStore {
     private func apply(_ change: CardChange) {
         switch change {
         case .question(let q): show(q)
-        case .questionDeleted(let id): remove(questionID: id)
+        case .questionDeleted(let id):
+            deletedQuestions.insert(id)
+            remove(questionID: id)
         case .review(let r, let deleted): reviews = ReviewGrouping.apply(r, deleted: deleted, to: reviews)
         }
     }
