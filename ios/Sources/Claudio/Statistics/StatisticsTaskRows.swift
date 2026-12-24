@@ -1,0 +1,92 @@
+import SwiftUI
+import ClaudioCore
+
+/// A task row of the leaderboard or the task search: title, where it lives, one headline number,
+/// and the context bar. A tap opens the task's run page.
+struct StatsTaskRow: View {
+    var task: StatsTaskRef
+    var stats: RunStats
+    var trailing: String
+
+    var body: some View {
+        NavigationLink {
+            TaskRunView(task: task)
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(task.title).font(.subheadline).lineLimit(2)
+                    Spacer(minLength: 8)
+                    Text(trailing).font(.subheadline.weight(.semibold)).monospacedDigit()
+                }
+                Text([task.app, task.projectTitle].compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary)
+                ContextBar(peak: stats.peakContextTokens, window: stats.contextWindow)
+                Text(StatsFormat.contextLabel(peak: stats.peakContextTokens, window: stats.contextWindow))
+                    .font(.caption2).foregroundStyle(.secondary).monospacedDigit()
+            }
+            .padding(.vertical, 2)
+        }
+    }
+}
+
+extension StatsTopMetric {
+    /// The number a leaderboard row shows for this metric.
+    func value(of stats: RunStats) -> String {
+        switch self {
+        case .cost: StatsFormat.cost(stats.costUsd)
+        case .tokens: StatsFormat.tokens(stats.totalTokens)
+        case .output: StatsFormat.tokens(stats.outputTokens)
+        case .peakContext: StatsFormat.tokens(stats.peakContextTokens)
+        case .duration: StatsFormat.duration(milliseconds: stats.durationMs)
+        }
+    }
+}
+
+/// The leaderboard (option C): the top 20 tasks for a metric.
+struct LeaderboardSection: View {
+    @Environment(InboxStore.self) private var store
+    @Bindable var model: StatisticsModel
+
+    var body: some View {
+        Section {
+            Picker("Rank by", selection: $model.topMetric) {
+                ForEach(StatsTopMetric.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.menu)
+            .onChange(of: model.topMetric) { Task { await model.reloadTop(store) } }
+            if model.top.isEmpty {
+                Text("No finished tasks with runs in this range.").foregroundStyle(.secondary)
+            }
+            ForEach(model.top) { row in
+                StatsTaskRow(task: row.task, stats: row.runStats, trailing: model.topMetric.value(of: row.runStats))
+            }
+        } header: {
+            Text(model.topMetric.leaderboardTitle)
+        }
+    }
+}
+
+/// The task search (option B): finished tasks with their cost and context, newest first.
+struct TaskSearchSection: View {
+    @Environment(InboxStore.self) private var store
+    var model: StatisticsModel
+
+    var body: some View {
+        Section {
+            if model.tasks.isEmpty {
+                Text(model.searchText.isEmpty ? "No finished tasks with runs." : "No task matches.")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(model.tasks) { row in
+                StatsTaskRow(task: row.task, stats: row.runStats, trailing: StatsFormat.cost(row.runStats.costUsd))
+            }
+            if model.hasMoreTasks {
+                Button("Load more (\(model.tasks.count) of \(model.tasksTotal))") {
+                    Task { await model.loadMoreTasks(store) }
+                }
+            }
+        } header: {
+            Text("Tasks")
+        }
+    }
+}
