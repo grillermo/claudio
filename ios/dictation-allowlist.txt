@@ -3,7 +3,7 @@
 # Format: <path under ios/Sources>: <exact text from the field's line>   # why
 # See docs/dictation-audit.md.
 
-Claudio/VoiceTaskSheet.swift: TextField(placeholder, text: $text   # New Task: the sheet is itself the voice flow
+Claudio/VoiceTaskSheet.swift: TextField(placeholder(for: segment)   # New Task: the sheet is itself the voice flow
 Claudio/VoiceTaskSheet.swift: TextField("Filter apps", text: $appQuery)   # app dropdown filter: a few letters
 Claudio/VoiceTaskSheet.swift: TextField("Filter apps", text: $filter)   # "Which app?" chooser filter
 Claudio/SettingsView.swift: TextField("Server URL"   # URL
