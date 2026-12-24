@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net/http"
@@ -12,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"claudio/internal/lifecycle"
 	"claudio/internal/model"
+	"claudio/internal/store"
 )
 
 // claimRunner is a runner against url whose tmux only records its arguments.
@@ -123,5 +126,144 @@ func TestAnUnclaimedAgentIsStoppedWhenTheServerStaysAway(t *testing.T) {
 	}
 	if !killed() {
 		t.Fatal("the agent keeps running although the server never heard of it")
+	}
+}
+
+// claimProxy forwards to the API at target. The reply of the first claim is lost, after
+// committed (if set) has run. get, when it returns true, has answered a GET itself, and
+// rewrite changes the body of later replies.
+type claimProxy struct {
+	target    string
+	committed func()
+	get       func(w http.ResponseWriter) bool
+	rewrite   func([]byte) []byte
+	posts     atomic.Int32
+}
+
+func (p *claimProxy) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	if req.Method == http.MethodGet && p.get != nil && p.get(w) {
+		return
+	}
+	out, _ := http.NewRequest(req.Method, p.target+req.URL.Path, req.Body)
+	out.Header, out.ContentLength = req.Header, req.ContentLength
+	resp, err := http.DefaultClient.Do(out)
+	if err != nil {
+		panic(http.ErrAbortHandler)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if req.Method == http.MethodPost && p.posts.Add(1) == 1 {
+		if p.committed != nil {
+			p.committed()
+		}
+		panic(http.ErrAbortHandler)
+	}
+	if p.rewrite != nil {
+		body = p.rewrite(body)
+	}
+	w.WriteHeader(resp.StatusCode)
+	w.Write(body)
+}
+
+func queuedTask(t *testing.T, st *store.Store) model.Task {
+	t.Helper()
+	task, err := st.CreateTask(model.CreateTaskRequest{App: "demo", Prompt: "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued := model.TaskStatusQueued
+	task, err = st.UpdateTask(task.ID, model.UpdateTaskRequest{Status: &queued})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return task
+}
+
+// claimThrough claims a queued task through p and reports what happened to its agent.
+func claimThrough(t *testing.T, ctx context.Context, st *store.Store, p *claimProxy) (slots int, killed bool) {
+	t.Helper()
+	task := queuedTask(t, st)
+	srv := httptest.NewServer(p)
+	t.Cleanup(srv.Close)
+	r, wasKilled := claimRunner(t, srv.URL)
+	if err := r.claimLaunched(ctx, task, launched{Session: "s1"}, "/w", "b"); err != nil {
+		t.Fatal(err)
+	}
+	return r.ActiveSlots(), wasKilled()
+}
+
+func unavailable(w http.ResponseWriter) bool {
+	w.WriteHeader(http.StatusBadGateway)
+	return true
+}
+
+// The 409 to a repeated claim carries the task, so a failing GET does not matter.
+func TestARepeatedClaimNeedsNoLookup(t *testing.T) {
+	st, ts := newTestAPI(t)
+	slots, killed := claimThrough(t, context.Background(), st, &claimProxy{target: ts.URL, get: unavailable})
+	if killed || slots != 1 {
+		t.Fatalf("killed %v, slots %d; want the claimed agent kept", killed, slots)
+	}
+}
+
+// An older server's 409 has no task: it is looked up, and a failed lookup is tried again.
+func TestAFailedLookupOfARepeatedClaimIsRetried(t *testing.T) {
+	st, ts := newTestAPI(t)
+	var gets atomic.Int32
+	slots, killed := claimThrough(t, context.Background(), st, &claimProxy{
+		target: ts.URL,
+		get:    func(w http.ResponseWriter) bool { return gets.Add(1) == 1 && unavailable(w) },
+		rewrite: func(b []byte) []byte {
+			if bytes.Contains(b, []byte(`"error"`)) {
+				return []byte(`{"error":"refused"}`)
+			}
+			return b
+		},
+	})
+	if killed || slots != 1 || gets.Load() != 2 {
+		t.Fatalf("killed %v, slots %d, lookups %d; want the agent kept after a second lookup", killed, slots, gets.Load())
+	}
+}
+
+// The runner is told to stop while its claim, already committed, is in flight.
+func TestAClaimCommittedBeforeShutdownKeepsItsAgent(t *testing.T) {
+	st, ts := newTestAPI(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	slots, killed := claimThrough(t, ctx, st, &claimProxy{target: ts.URL, committed: cancel})
+	if killed || slots != 1 {
+		t.Fatalf("killed %v, slots %d; want the claimed agent kept", killed, slots)
+	}
+}
+
+func TestARefusedClaimStopsTheAgentDuringShutdown(t *testing.T) {
+	_, ts := newTestAPI(t)
+	r, killed := claimRunner(t, ts.URL)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := r.claimLaunched(ctx, model.Task{ID: 999}, launched{Session: "s1"}, "/w", "b"); err != nil {
+		t.Fatal(err)
+	}
+	if !killed() {
+		t.Fatal("the refused agent keeps running")
+	}
+}
+
+// The agent finished before the runner could repeat its claim: it is ours, but needs no slot.
+func TestARepeatedClaimOfACompletingTaskKeepsTheAgentWithoutASlot(t *testing.T) {
+	st, ts := newTestAPI(t)
+	complete := func() {
+		tasks, err := NewClient(ts.URL, nil).ListRunningTasks(context.Background(), "pc")
+		if err != nil || len(tasks) != 1 {
+			t.Errorf("running: %+v, %v", tasks, err)
+			return
+		}
+		if _, err := st.Fire(tasks[0].ID, lifecycle.Complete, store.FireOpts{Args: lifecycle.Args{Summary: "done"}}); err != nil {
+			t.Error(err)
+		}
+	}
+	slots, killed := claimThrough(t, context.Background(), st, &claimProxy{target: ts.URL, committed: complete})
+	if killed || slots != 0 {
+		t.Fatalf("killed %v, slots %d; want the agent left alone and no slot", killed, slots)
 	}
 }

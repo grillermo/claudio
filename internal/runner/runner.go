@@ -327,12 +327,22 @@ func (r *Runner) handleRun(ctx context.Context, task model.Task, upTasks []model
 // defaultClaimRetry spaces the attempts to claim a task whose agent already runs.
 var defaultClaimRetry = []time.Duration{time.Second, 3 * time.Second, 10 * time.Second}
 
+// claimTimeout bounds each request and kill made for a claim.
+const claimTimeout = 10 * time.Second
+
+// detached is ctx for one step of a claim: a runner that is shutting down must still learn
+// whether its claim landed, and still stop an agent that was refused.
+func detached(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), claimTimeout)
+}
+
 // claimLaunched claims the task for the agent just started. The claim names the revision the
 // prompt came from, so a task edited, held, deleted or taken since is refused, and the session
 // is killed: an edited task is handed out again with its new prompt. When the server cannot be
 // reached the claim is repeated: its reply may be all that was lost, so a refusal then counts as
-// claimed if the task already runs in this session. An agent whose claim never
-// got through is killed too, so none works on a task the server may hand out again.
+// claimed if the task already has this session. An agent whose claim never got through is killed
+// too, so none works on a task the server may hand out again. Cancelling ctx only cuts the waits
+// between attempts short.
 func (r *Runner) claimLaunched(ctx context.Context, task model.Task, l launched, wtPath, branch string) error {
 	req := model.TransitionRequest{
 		Actor:            actorRunner,
@@ -349,23 +359,42 @@ func (r *Runner) claimLaunched(ctx context.Context, task model.Task, l launched,
 	if waits == nil {
 		waits = defaultClaimRetry
 	}
+	stop := func() {
+		kctx, cancel := detached(ctx)
+		defer cancel()
+		r.tmuxKillSession(kctx, l.Session)
+	}
 	for attempt := 0; ; attempt++ {
-		_, err := r.Client.Fire(ctx, task.ID, triggerClaim, req)
+		actx, cancel := detached(ctx)
+		claimed, err := r.Client.Fire(actx, task.ID, triggerClaim, req)
+		cancel()
+		// Only a repeated claim can be refused because of an earlier one of ours.
+		var conflict *ConflictError
+		if attempt > 0 && errors.As(err, &conflict) {
+			t, lerr := r.taskOfConflict(ctx, task.ID, conflict)
+			switch {
+			case lerr != nil:
+				err = lerr // ErrNotFound: deleted. Anything else: unreachable, try again.
+			case r.claimedBy(t, l.Session):
+				claimed, err = t, nil
+			}
+		}
 		switch {
-		case err == nil, attempt > 0 && errors.Is(err, ErrConflict) && r.claimedBy(ctx, task.ID, l.Session):
-			r.mu.Lock()
-			r.active[task.ID] = l.Session
-			r.mu.Unlock()
+		case err == nil:
+			// A task that has moved on since (completing, say) keeps its agent but needs no slot.
+			// An older server may answer a claim without the task's status.
+			if claimed.Status == model.TaskStatusRunning || claimed.Status == "" {
+				r.mu.Lock()
+				r.active[task.ID] = l.Session
+				r.mu.Unlock()
+			}
 			return nil
 		case errors.Is(err, ErrConflict), errors.Is(err, ErrNotFound):
 			log.Printf("task #%d: claim refused, stopping its agent: %v", task.ID, err)
-			r.tmuxKillSession(ctx, l.Session)
+			stop()
 			return nil
 		case attempt >= len(waits):
-			// Not ctx: the runner may be shutting down, and the session must still go.
-			kctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			defer cancel()
-			r.tmuxKillSession(kctx, l.Session)
+			stop()
 			return fmt.Errorf("claim task #%d: %w", task.ID, err)
 		}
 		select {
@@ -376,10 +405,25 @@ func (r *Runner) claimLaunched(ctx context.Context, task model.Task, l launched,
 	}
 }
 
-// claimedBy reports whether the server has the task running in this runner's session.
-func (r *Runner) claimedBy(ctx context.Context, id int64, session string) bool {
-	t, err := r.Client.Task(ctx, id)
-	return err == nil && t.Status == model.TaskStatusRunning && t.RunnerMachine == r.Machine && t.TmuxSession == session
+// taskOfConflict is the task a refused claim was about: the one in the reply, or, from a server
+// that sends none, the one it has now.
+func (r *Runner) taskOfConflict(ctx context.Context, id int64, c *ConflictError) (model.Task, error) {
+	if c.Task != nil {
+		return *c.Task, nil
+	}
+	lctx, cancel := detached(ctx)
+	defer cancel()
+	return r.Client.Task(lctx, id)
+}
+
+// claimedBy reports whether t was claimed for this runner's session, whatever it has done since.
+// A task that is still waiting to start was not, even if an earlier attempt left those fields.
+func (r *Runner) claimedBy(t model.Task, session string) bool {
+	switch t.Status {
+	case model.TaskStatusDraft, model.TaskStatusQueued, model.TaskStatusOnHold:
+		return false
+	}
+	return t.RunnerMachine == r.Machine && t.TmuxSession == session
 }
 
 // failLaunch tells the server the task never started (queued -> needs_review) and returns cause.
