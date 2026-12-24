@@ -8,6 +8,8 @@ struct MacSettingsView: View {
             tab("Server", "server.rack") { ServerSection() }
             tab("Agents", "person.3") { AgentsSection() }
             tab("Models", "cpu") { ModelsSection() }
+            NavigationStack { StatisticsView() }
+                .tabItem { Label("Statistics", systemImage: "chart.bar.xaxis") }
             tab("Voice", "mic") { VoiceInputSection() }
             tab("Notifications", "bell") { MacNotificationsSection() }
             tab("General", "keyboard") { HotKeySection() }

@@ -1,0 +1,36 @@
+import Foundation
+import Testing
+import ClaudioCore
+
+private let base = URL(string: "http://192.168.1.1:4610")!
+private let now = ISO8601DateFormatter().date(from: "2026-12-23T12:00:00Z")!
+
+@Test func statsRunsRoute() {
+    #expect(APIRoutes.taskRuns(base, id: 521).absoluteString == "http://192.168.1.1:4610/api/tasks/521/runs")
+}
+
+@Test func statsRouteCarriesFiltersThenGroupBy() {
+    let f = StatsFilters(range: .week, app: "claudio", projectID: 3, agent: "claude", model: "claude-opus-5-5")
+    let url = APIRoutes.stats(base, filters: f, groupBy: .day, now: now)
+    #expect(url.absoluteString == "http://192.168.1.1:4610/api/stats?from=2026-12-16&app=claudio&project_id=3&agent=claude&model=claude-opus-5-5&group_by=day")
+}
+
+@Test func statsRouteWithoutFiltersHasNoQuery() {
+    let url = APIRoutes.stats(base, filters: StatsFilters(range: .all), groupBy: nil, now: now)
+    #expect(url.absoluteString == "http://192.168.1.1:4610/api/stats")
+}
+
+@Test func statsTopRoute() {
+    let url = APIRoutes.statsTop(base, filters: StatsFilters(range: .month), metric: .peakContext, limit: 20, now: now)
+    #expect(url.absoluteString == "http://192.168.1.1:4610/api/stats/top?from=2026-11-23&metric=peak_context&limit=20")
+}
+
+@Test func statsTasksRouteEncodesTheSearchText() {
+    let url = APIRoutes.statsTasks(base, filters: StatsFilters(range: .all, app: "my app"), search: "a b+c&d", limit: 50, offset: 100, now: now)
+    #expect(url.absoluteString == "http://192.168.1.1:4610/api/stats/tasks?app=my%20app&q=a%20b%2Bc%26d&limit=50&offset=100")
+}
+
+@Test func statsTasksRouteOmitsABlankSearch() {
+    let url = APIRoutes.statsTasks(base, filters: StatsFilters(range: .all), search: "  ", limit: 200, offset: 0, now: now)
+    #expect(url.absoluteString == "http://192.168.1.1:4610/api/stats/tasks?limit=200&offset=0")
+}
