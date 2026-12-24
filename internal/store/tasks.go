@@ -609,12 +609,18 @@ func (s *Store) wouldCycle(taskID, depID int64) (bool, error) {
 }
 
 // DeleteTask removes a task, its dependency edges, and clears any question.task_id references.
-func (s *Store) DeleteTask(id int64) (model.Task, error) { return s.DeleteTaskAt(id, 0) }
+func (s *Store) DeleteTask(id int64) (model.Task, error) {
+	task, _, err := s.DeleteTaskAt(id, 0)
+	return task, err
+}
 
 // DeleteTaskAt is DeleteTask for a caller that saw the task at revision expected: a task that
-// has moved past it is kept (ErrStale). 0 skips the check.
-func (s *Store) DeleteTaskAt(id, expected int64) (model.Task, error) {
+// has moved past it is kept (ErrStale). 0 skips the check. It also returns the queued tasks that
+// waited for an unfinished task: they go back to draft, so none starts without that work until
+// the user approves it again.
+func (s *Store) DeleteTaskAt(id, expected int64) (model.Task, []model.Task, error) {
 	var task model.Task
+	var demoted []model.Task
 	err := s.inTx(func(tx *Store) error {
 		var err error
 		if task, err = tx.GetTask(id); err != nil {
@@ -623,12 +629,55 @@ func (s *Store) DeleteTaskAt(id, expected int64) (model.Task, error) {
 		if err := checkRevision(task, expected); err != nil {
 			return err
 		}
-		return tx.deleteTask(task)
+		waiting, err := tx.queuedDependents(task)
+		if err != nil {
+			return err
+		}
+		if err := tx.deleteTask(task); err != nil {
+			return err
+		}
+		demoted, err = tx.demote(waiting)
+		return err
 	})
 	if err != nil {
-		return model.Task{}, err
+		return model.Task{}, nil, err
 	}
-	return task, nil
+	return task, demoted, nil
+}
+
+// queuedDependents are the approved tasks that wait on task and would lose its work if it were
+// deleted. A done task's work is already there. The deploy task of the same project only waits
+// for whatever is left in it, as after a cancel.
+func (s *Store) queuedDependents(task model.Task) ([]model.Task, error) {
+	if task.Status == model.TaskStatusDone {
+		return nil, nil
+	}
+	return s.queryTasks(`WHERE t.id IN (SELECT task_id FROM task_dependencies WHERE dep_kind='task' AND dep_id=?)
+		AND (t.status='queued' OR (t.status='on_hold' AND t.prev_status='queued'))
+		AND NOT (t.kind='deploy' AND t.project_id IS ?)
+		ORDER BY t.id ASC`, task.ID, task.ProjectID)
+}
+
+// demote moves approved tasks back to draft and returns them. One that is held for editing
+// stays held and becomes a draft on release. It must run inside inTx.
+func (s *Store) demote(ts []model.Task) ([]model.Task, error) {
+	var out []model.Task
+	for _, t := range ts {
+		var err error
+		if t.Status == model.TaskStatusOnHold {
+			_, err = s.db.Exec(`UPDATE tasks SET prev_status='draft', revision=revision+1 WHERE id=?`, t.ID)
+		} else {
+			_, err = s.fire(t.ID, lifecycle.MoveToDraft, FireOpts{Actor: lifecycle.ActorSystem})
+		}
+		if err != nil {
+			return nil, err
+		}
+		if t, err = s.GetTask(t.ID); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, nil
 }
 
 // deleteTask does the work of DeleteTaskAt. It must run inside inTx.

@@ -158,3 +158,18 @@ func TestARefusedTriggerFromAnOldRevisionIsNotStale(t *testing.T) {
 		t.Fatalf("task changed: before %+v, after %+v", before, after)
 	}
 }
+
+func TestDeleteAnnouncesTheDependentsItDrafted(t *testing.T) {
+	srv, st, h := newCappedServer(t, 4)
+	x, y := readyTask(t, st, "claudio"), readyTask(t, st, "claudio")
+	if _, err := st.AddDependency(y.ID, model.AddDependencyRequest{DepKind: "task", DepID: x.ID}); err != nil {
+		t.Fatal(err)
+	}
+	events, stop := h.Subscribe()
+	defer stop()
+	doReq(t, http.MethodDelete, fmt.Sprintf("%s/api/tasks/%d", srv.URL, x.ID), nil).Body.Close()
+	first, second := <-events, <-events
+	if first.Type != "task.deleted" || second.Type != "task.updated" || second.Task.ID != y.ID || second.Task.Status != model.TaskStatusDraft {
+		t.Fatalf("events: %+v, %+v", first, second)
+	}
+}

@@ -114,7 +114,7 @@ func TestAStaleTriggerOrDeleteCarriesTheTask(t *testing.T) {
 			_, err := s.Fire(task.ID, lifecycle.Approve, FireOpts{ExpectedRevision: old})
 			return err
 		},
-		"delete": func() error { _, err := s.DeleteTaskAt(task.ID, old); return err },
+		"delete": func() error { _, _, err := s.DeleteTaskAt(task.ID, old); return err },
 	}
 	for name, write := range writes {
 		var stale *StaleError

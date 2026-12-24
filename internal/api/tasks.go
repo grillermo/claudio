@@ -240,7 +240,7 @@ func (s *Server) deleteTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	task, err := s.Store.DeleteTaskAt(id, expected)
+	task, demoted, err := s.Store.DeleteTaskAt(id, expected)
 	switch {
 	case errors.Is(err, store.ErrStale):
 		s.writeStale(w, id, err)
@@ -250,6 +250,9 @@ func (s *Server) deleteTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 	default:
 		s.Hub.Publish(model.Event{Type: "task.deleted", Task: &task})
+		for i := range demoted {
+			s.Hub.Publish(model.Event{Type: "task.updated", Task: &demoted[i]})
+		}
 		w.WriteHeader(204)
 	}
 }
