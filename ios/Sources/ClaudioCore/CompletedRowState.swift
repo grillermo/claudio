@@ -3,7 +3,7 @@ import Foundation
 /// How a completed task row reads in the Completed list:
 /// - `unseen`: never on screen long enough to count; the row shows an accent dot.
 /// - `unopened`: was in view but its details were never opened; drawn as a plain row.
-/// - `opened`: details opened on this phone; drawn a little muted.
+/// - `opened`: details opened on any device; drawn a little muted.
 public enum CompletedRowState: Equatable, Sendable {
     case unseen, unopened, opened
 
@@ -33,8 +33,8 @@ public enum CompletedRowState: Equatable, Sendable {
     }
 }
 
-/// The completed tasks whose rows have been on screen long enough to count as seen, kept on
-/// this phone only (UserDefaults) in the same oldest-first, capped form as `SeenTasks`.
+/// The completed tasks whose rows have been on screen long enough to count as seen, kept in
+/// UserDefaults and shared through TaskViews, in the same oldest-first, capped form as `SeenTasks`.
 public enum ViewedTasks {
     /// The UserDefaults key holding the encoded ids.
     public static let storageKey = "viewedCompletedTaskIDs"

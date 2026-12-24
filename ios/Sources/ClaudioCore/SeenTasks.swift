@@ -1,7 +1,7 @@
 import Foundation
 
-/// The completed tasks the user has opened on this phone, so the Completed list can draw
-/// them a little muted. Kept only on the device (UserDefaults), oldest first, capped so the
+/// The completed tasks the user has opened, on this device or another (TaskViews), so the Completed list can draw
+/// them a little muted. Kept in UserDefaults, oldest first, capped so the
 /// list cannot grow forever.
 public enum SeenTasks {
     /// The UserDefaults key holding the encoded ids.

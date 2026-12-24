@@ -17,7 +17,7 @@ final class InboxStore {
     var completed = CompletedFeed()
     /// The Completed tab's search: its query and ranked results, apart from `completed`.
     var completedSearch = CompletedSearchState()
-    /// Done tasks whose details were opened on this phone; the Completed list mutes them.
+    /// Done tasks whose details were opened on any device; the Completed list mutes them.
     private(set) var seenTaskIDs: Set<Int64> = []
     /// Done tasks whose Completed row stayed on screen for the dwell; they lose the unseen dot.
     private(set) var viewedTaskIDs: Set<Int64> = []
@@ -71,6 +71,8 @@ final class InboxStore {
         graphs = [:]
         loadedTasks = [:]
         deletedQuestions = []
+        // Not for the new server; the full sync sends this device's marks anyway.
+        viewedUnsent = []
         tasksGen &+= 1
         completedGen &+= 1
         completed = CompletedFeed()
@@ -114,6 +116,8 @@ final class InboxStore {
     @ObservationIgnored private var seenOrder: [Int64] = []
     /// viewedTaskIDs oldest first, as stored in UserDefaults.
     @ObservationIgnored private var viewedOrder: [Int64] = []
+    /// Rows viewed since the last flush, for the server.
+    @ObservationIgnored private var viewedUnsent: [Int64] = []
     /// The pending UserDefaults write of viewedOrder; rows scrolled past in a burst share one.
     @ObservationIgnored private var viewedFlush: Task<Void, Never>?
     @ObservationIgnored private var graphOrder: [String: FetchOrder] = [:]
@@ -141,12 +145,50 @@ final class InboxStore {
         }
     }
 
-    /// Remembers that the user opened this done task's details, on this phone only.
+    /// This device's marks, as the server takes them.
+    private var views: TaskViews {
+        TaskViews(viewed: viewedOrder, opened: seenOrder,
+                  baseline: completedStatesBaseline.map { Int64($0.timeIntervalSince1970) })
+    }
+
+    /// Adds the marks other devices made, and keeps them for the next launch.
+    private func merge(_ others: TaskViews) {
+        let merged = views.merging(others)
+        guard merged != views else { return }
+        viewedOrder = merged.viewed
+        viewedTaskIDs = Set(viewedOrder)
+        seenOrder = merged.opened
+        seenTaskIDs = Set(seenOrder)
+        let defaults = UserDefaults.standard
+        defaults.set(ViewedTasks.encode(viewedOrder), forKey: ViewedTasks.storageKey)
+        defaults.set(SeenTasks.encode(seenOrder), forKey: SeenTasks.storageKey)
+        if let baseline = merged.baseline {
+            let date = Date(timeIntervalSince1970: TimeInterval(baseline))
+            completedStatesBaseline = date
+            defaults.set(ViewedTasks.encodeBaseline(date), forKey: ViewedTasks.baselineKey)
+        }
+    }
+
+    /// Merges both ways with the server. A failure waits for the next connection.
+    private func syncViews() async {
+        let server = serverURL
+        let c = client
+        // Another server's task ids mean other tasks, so a reply that outlived a switch is dropped.
+        guard let theirs = try? await c.taskViews(), server == serverURL else { return }
+        merge(theirs)
+        let missing = views.missing(from: theirs)
+        if !missing.isEmpty { try? await c.addTaskViews(missing) }
+    }
+
+    /// Remembers that the user opened this done task's details.
     func markSeen(_ id: Int64) {
         guard seenOrder.last != id else { return }
         seenOrder = SeenTasks.marking(id, in: seenOrder)
         seenTaskIDs = Set(seenOrder)
         UserDefaults.standard.set(SeenTasks.encode(seenOrder), forKey: SeenTasks.storageKey)
+        // The server the id belongs to, also if the user switches before the request starts.
+        let c = client
+        Task { try? await c.addTaskViews(TaskViews(opened: [id])) }
     }
 
     func isSeen(_ id: Int64) -> Bool { SeenTasks.isSeen(id, in: seenTaskIDs) }
@@ -157,6 +199,7 @@ final class InboxStore {
         guard !viewedTaskIDs.contains(id) else { return }
         viewedOrder = ViewedTasks.marking(id, in: viewedOrder)
         viewedTaskIDs = Set(viewedOrder)
+        viewedUnsent.append(id)
         guard viewedFlush == nil else { return }
         viewedFlush = Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
@@ -169,6 +212,11 @@ final class InboxStore {
         viewedFlush?.cancel()
         viewedFlush = nil
         UserDefaults.standard.set(ViewedTasks.encode(viewedOrder), forKey: ViewedTasks.storageKey)
+        guard !viewedUnsent.isEmpty else { return }
+        let ids = viewedUnsent
+        viewedUnsent = []
+        let c = client
+        Task { try? await c.addTaskViews(TaskViews(viewed: ids)) }
     }
 
     /// The Completed row state of a done task: unseen, unopened or opened.
@@ -424,6 +472,7 @@ final class InboxStore {
                 try await refresh()
                 guard !Task.isCancelled else { return }
                 connected = true
+                await syncViews()
                 // Its rows may have been deleted or renamed meanwhile.
                 if completedSearch.isActive { await reloadCompletedSearch() }
                 return
@@ -619,6 +668,7 @@ final class InboxStore {
         } else if let q = event.question {
             receive(.question(q))
         }
+        if let v = event.taskViews { merge(v) }
         if let t = event.task {
             if loadedTasks[t.id] != nil { loadedTasks[t.id] = event.type == "task.deleted" ? nil : t }
             completed = CompletedPaging.apply(event: t, deleted: event.type == "task.deleted", to: completed)
