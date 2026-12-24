@@ -8,7 +8,6 @@ import SwiftUI
 final class MacWindowModel {
     var state = MacWindowState()
     var showingNewTask = false
-    var showingSettings = false
     /// The ⌘K command palette (CommandPaletteView) over the window.
     var showingPalette = false
 

@@ -65,6 +65,7 @@ final class ClaudioMacAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         runStore()
+        MacNotifier.shared.start()
         GlobalHotKey.shared.onPress = { [weak self] in
             guard let self else { return }
             NewTaskPanel.shared.showFromMenuBar(store: self.store)
@@ -105,14 +106,21 @@ struct ClaudioApp: App {
     #endif
     #if os(macOS)
     @NSApplicationDelegateAdaptor(ClaudioMacAppDelegate.self) private var macDelegate
+    /// Shared by the window's update banner and Claudio › Check for Updates….
+    @State private var updateChecker = UpdateChecker()
     #endif
 
     var body: some Scene {
         #if os(macOS)
-        // ClaudioRootView draws MacRootView (the split view) here. Every window shares the
-        // delegate's store with the menu bar item; the hotkey panel is an NSPanel (NewTaskPanel).
-        WindowGroup("Claudio", id: "main") { ClaudioRootView(store: macDelegate.store) }
-            .defaultSize(width: 1180, height: 760)
+        // ClaudioRootView draws MacRootView (the split view) here. Every window and the Settings
+        // window share the delegate's store with the menu bar item; the hotkey panel is an
+        // NSPanel (NewTaskPanel).
+        WindowGroup("Claudio", id: "main") {
+            ClaudioRootView(store: macDelegate.store).environment(updateChecker)
+        }
+        .defaultSize(width: 1180, height: 760)
+        .commands { MacUpdateCommands(updateChecker: updateChecker, store: macDelegate.store) }
+        Settings { MacSettingsView().environment(macDelegate.store) }
         MenuBarExtra {
             MenuBarContent().environment(macDelegate.store)
         } label: {

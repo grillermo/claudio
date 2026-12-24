@@ -8,9 +8,11 @@ struct MacRootView: View {
     @Environment(InboxStore.self) private var store
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
+    @Environment(\.openSettings) private var openSettings
     @Environment(\.openWindow) private var openWindow
     @State private var window = MacWindowModel()
-    @State private var updateChecker = UpdateChecker()
+    @Environment(UpdateChecker.self) private var updateChecker
+    @State private var installingUpdate = false
 
     var body: some View {
         splitView
@@ -18,19 +20,6 @@ struct MacRootView: View {
             .toolbar { toolbar }
             .overlay(alignment: .top) { palette }
             .newTaskSheet(isPresented: $window.showingNewTask) { window.showCreated($0, store: store) }
-            // A sheet until the Settings scene exists (plan Task 12).
-            .sheet(isPresented: $window.showingSettings) {
-                NavigationStack {
-                    SettingsView()
-                        .toolbar {
-                            ToolbarItem(placement: .confirmationAction) {
-                                Button("Done") { window.showingSettings = false }
-                            }
-                        }
-                }
-                .frame(minWidth: 460, minHeight: 520)
-                .environment(store)
-            }
             .task { await updateChecker.checkIfNeeded() }
             .onAppear { MacRouter.shared.openWindow = openWindow }
             .onChange(of: MacRouter.shared.pending, initial: true) { applyPendingRoute() }
@@ -39,6 +28,36 @@ struct MacRootView: View {
                 Task { await updateChecker.checkIfNeeded() }
                 Task { try? await store.refresh() }
             }
+    }
+
+    /// Downloads, verifies and installs the release, then relaunches (MacUpdateInstaller).
+    private func installUpdate(fallback url: URL) {
+        guard let manifest = updateChecker.macManifest else {
+            openURL(url)
+            return
+        }
+        guard !installingUpdate else { return }
+        installingUpdate = true
+        store.notice = "Downloading Claudio \(manifest.version)…"
+        Task {
+            do {
+                try await MacUpdateInstaller.install(manifest)
+            } catch {
+                installingUpdate = false
+                store.notice = "Couldn't install the update: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// A clicked notification: the same destination an iOS push tap resolves to.
+    private func openNotification(_ route: PushRoute) {
+        var question: Question?
+        if case .question(let id) = route {
+            question = store.open.first { $0.id == id } ?? store.answered.first { $0.id == id }
+        }
+        var review: Review?
+        if case .review(let id) = route { review = store.review(id: id) }
+        window.state.open(PushDestination.resolve(route, question: question, review: review))
     }
 
     @ViewBuilder private var splitView: some View {
@@ -102,7 +121,7 @@ struct MacRootView: View {
     @ViewBuilder private var banners: some View {
         VStack(spacing: 0) {
             if let version = updateChecker.availableVersion, let url = updateChecker.installURL {
-                UpdateBannerView(version: version, onInstall: { openURL(url) }, onDismiss: { updateChecker.dismiss() })
+                UpdateBannerView(version: version, onInstall: { installUpdate(fallback: url) }, onDismiss: { updateChecker.dismiss() })
             }
             if let notice = store.notice {
                 NoticeBannerView(message: notice) { if store.notice == notice { store.notice = nil } }
@@ -124,7 +143,8 @@ struct MacRootView: View {
         }
     }
 
-    /// A question picked in the menu bar item, or a task made in the hotkey panel.
+    /// A question picked in the menu bar item, a task made in the hotkey panel, or a clicked
+    /// notification.
     private func applyPendingRoute() {
         guard let route = MacRouter.shared.pending else { return }
         MacRouter.shared.pending = nil
@@ -132,6 +152,7 @@ struct MacRootView: View {
         switch route {
         case .question(let q): window.state.open(question: q)
         case .created(let task): window.showCreated(task, store: store)
+        case .notification(let route): openNotification(route)
         }
     }
 
@@ -141,7 +162,7 @@ struct MacRootView: View {
         case .inbox: window.state.sidebar = .inbox
         case .completed: window.state.sidebar = .completed
         case .queue: window.state.sidebar = .queue
-        case .settings: window.showingSettings = true
+        case .settings: openSettings()
         case .refresh: Task { try? await store.refresh() }
         }
     }
@@ -156,7 +177,7 @@ struct MacRootView: View {
             Button("New Task", systemImage: "plus") { window.showingNewTask = true }
         }
         ToolbarItem(placement: .primaryAction) {
-            MoreMenu(onSettings: { window.showingSettings = true })
+            MoreMenu(onSettings: { openSettings() })
         }
     }
 }

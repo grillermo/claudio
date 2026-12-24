@@ -4,12 +4,15 @@ import ClaudioCore
 import Observation
 import SwiftUI
 
-/// Where something outside the main window (the menu bar item, the hotkey panel) wants the
+/// Where something outside the main window (the menu bar item, the hotkey panel, a
+/// notification) wants the
 /// window to go. MacRootView applies the pending route and clears it.
 enum MacRoute: Hashable, Sendable {
     case question(Question)
     /// A task just created from the floating panel: its app's graph, like ⌘N.
     case created(ClaudioTask)
+    /// A clicked local notification (MacNotifier).
+    case notification(PushRoute)
 }
 
 @MainActor @Observable
