@@ -15,6 +15,7 @@ struct MacRootView: View {
         splitView
             .safeAreaInset(edge: .top, spacing: 0) { banners }
             .toolbar { toolbar }
+            .overlay(alignment: .top) { palette }
             .newTaskSheet(isPresented: $window.showingNewTask) { window.showCreated($0, store: store) }
             // A sheet until the Settings scene exists (plan Task 12).
             .sheet(isPresented: $window.showingSettings) {
@@ -106,7 +107,37 @@ struct MacRootView: View {
         }
     }
 
+    /// ⌘K. Clicking outside closes it; a query left in it stays the Completed list's search.
+    @ViewBuilder private var palette: some View {
+        if window.showingPalette {
+            ZStack(alignment: .top) {
+                Color.black.opacity(0.12)
+                    .ignoresSafeArea()
+                    .onTapGesture { window.showingPalette = false }
+                CommandPaletteView(window: window, run: runCommand)
+                    .padding(.top, 60)
+                    .shadow(radius: 20)
+            }
+        }
+    }
+
+    private func runCommand(_ command: PaletteCommand) {
+        switch command {
+        case .newTask: window.showingNewTask = true
+        case .inbox: window.state.sidebar = .inbox
+        case .completed: window.state.sidebar = .completed
+        case .queue: window.state.sidebar = .queue
+        case .settings: window.showingSettings = true
+        case .refresh: Task { try? await store.refresh() }
+        }
+    }
+
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            Button("Search", systemImage: "magnifyingglass") { window.showingPalette.toggle() }
+                .keyboardShortcut("k", modifiers: .command)
+                .help("Search or run a command (⌘K)")
+        }
         ToolbarItem(placement: .primaryAction) {
             Button("New Task", systemImage: "plus") { window.showingNewTask = true }
         }
