@@ -48,6 +48,40 @@ import ClaudioCore
     #expect(d.canSend)
 }
 
+@Test func singleChoiceTapSendsWithNoteAndText() {
+    var d = AnswerDraft()
+    d.selected = ["Red"]
+    d.note = "n"
+    d.text = "t"
+    var expected = d
+    expected.selected = ["Blue"]
+    #expect(d.tapping("Blue", multiSelect: false, sending: false, dictating: false) == .send(expected))
+}
+
+@Test func retapAfterFailedSendRetries() {
+    var d = AnswerDraft()
+    d.selected = ["Red"]
+    #expect(d.tapping("Red", multiSelect: false, sending: false, dictating: false) == .send(d))
+}
+
+@Test func multipleChoiceTapOnlyToggles() {
+    var one = AnswerDraft()
+    one.selected = ["Red"]
+    var two = AnswerDraft()
+    two.selected = ["Red", "Blue"]
+    #expect(one.tapping("Blue", multiSelect: true, sending: false, dictating: false) == .select(two))
+    #expect(two.tapping("Blue", multiSelect: true, sending: false, dictating: false) == .select(one))
+    #expect(one.tapping("Blue", multiSelect: true, sending: false, dictating: true) == .select(two))
+}
+
+@Test(arguments: [false, true]) func tapWhileSendingIsIgnored(multiSelect: Bool) {
+    #expect(AnswerDraft().tapping("Red", multiSelect: multiSelect, sending: true, dictating: false) == .ignore)
+}
+
+@Test func singleChoiceTapWaitsForDictation() {
+    #expect(AnswerDraft().tapping("Red", multiSelect: false, sending: false, dictating: true) == .ignore)
+}
+
 @Test func encodesAnswerSnakeCase() throws {
     let data = try JSON.encoder.encode(Answer(selected: ["A"], note: nil, text: nil, source: "app"))
     let s = String(decoding: data, as: UTF8.self)
