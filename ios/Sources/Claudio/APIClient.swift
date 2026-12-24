@@ -100,6 +100,23 @@ struct APIClient: Sendable {
         return try JSON.decoder.decode([ClaudioTask].self, from: data)
     }
 
+    /// The done tasks seen on any device; nil from a server that does not keep them.
+    func taskViews() async throws -> TaskViews? {
+        let (data, response) = try await URLSession.shared.data(from: baseURL.appending(path: "api/task-views"))
+        if (response as? HTTPURLResponse)?.statusCode == 404 { return nil }
+        try check(response, data)
+        return try JSON.decoder.decode(TaskViews.self, from: data)
+    }
+
+    func addTaskViews(_ views: TaskViews) async throws {
+        var req = URLRequest(url: baseURL.appending(path: "api/task-views"))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSON.encoder.encode(views)
+        let (data, response) = try await send(req)
+        try check(response, data)
+    }
+
     /// One task in any status, also cancelled; an APIError with status 404 when it was deleted.
     func task(_ id: Int64) async throws -> ClaudioTask {
         let (data, response) = try await URLSession.shared.data(from: baseURL.appending(path: "api/tasks/\(id)"))

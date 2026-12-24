@@ -1,10 +1,10 @@
 import Foundation
 
-/// The completed tasks the user has opened on this phone, so the Completed list can draw
-/// them a little muted. Kept only on the device (UserDefaults), oldest first, capped so the
+/// The completed tasks the user has opened, on this device or another (TaskViews), so the Completed list can draw
+/// them a little muted. Kept in UserDefaults per server, oldest first, capped so the
 /// list cannot grow forever.
 public enum SeenTasks {
-    /// The UserDefaults key holding the encoded ids.
+    /// The name the encoded ids are stored under, per server (PerServerKey).
     public static let storageKey = "seenCompletedTaskIDs"
 
     /// How many ids are kept; the oldest seen ones drop off first.
