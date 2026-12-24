@@ -13,7 +13,7 @@ import (
 // edges into it. A client sends back the revision it had on screen, and a write made from an
 // older one is refused instead of applied to a state nobody looked at. title_rev and prompt_rev
 // are the revisions at which each text last changed, so an edit of one field never conflicts
-// with an edit of the other. app_rev is the same for the app a user moved the task to (moveapp.go
+// with an edit of the other. app_rev is the same for the app a user, or a pass the user agreed with, moved the task to (moveapp.go
 // bumps both; the runner's RenameTaskApp does not, so its claim stays valid). See
 // docs/concurrency/design.md.
 //

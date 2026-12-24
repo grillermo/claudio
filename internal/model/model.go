@@ -300,6 +300,7 @@ type Task struct {
 	WaitingForAnswer   bool       `json:"waiting_for_answer"`
 	OrchestratorNeeded bool       `json:"orchestrator_needed"`
 	OrchestratorError  string     `json:"orchestrator_error,omitempty"`
+	AppConfirmed       bool       `json:"app_confirmed,omitempty"` // the user settled its app: it was moved, or kept when a pass asked. No pass asks or moves it again
 	RunnerMachine      string     `json:"runner_machine,omitempty"`
 	WorktreePath       string     `json:"worktree_path,omitempty"`
 	Branch             string     `json:"branch,omitempty"`
@@ -770,7 +771,21 @@ type SuggestionsRequest struct {
 	NewTasks      []SuggestedTask   `json:"new_tasks,omitempty"`
 	Edges         []SuggestedEdge   `json:"edges,omitempty"`
 	Titles        map[int64]string  `json:"titles,omitempty"`
-	Error         string            `json:"error,omitempty"`
+	// MoveTasks are unplaced drafts the user agreed belong to another app, and KeepAppTaskIDs the
+	// ones the user chose to keep in this app when asked.
+	MoveTasks      []SuggestedMove `json:"move_tasks,omitempty"`
+	KeepAppTaskIDs []int64         `json:"keep_app_task_ids,omitempty"`
+	Error          string          `json:"error,omitempty"`
+}
+
+// SuggestedMove moves an unplaced draft to another app, whose next pass places it.
+type SuggestedMove struct {
+	TaskID int64  `json:"task_id"`
+	App    string `json:"app"`
+	Reason string `json:"reason"`
+	// Revision is the task's revision in the graph the pass read. The runner fills it in, and the
+	// server leaves alone a task that changed since.
+	Revision int64 `json:"revision,omitempty"`
 }
 
 // ApproveProjectResult is the response of POST /api/projects/{id}/approve: the project as it
@@ -796,6 +811,10 @@ type SuggestionsResult struct {
 	Tasks        []Task        `json:"tasks"`
 	Dependencies []Dependency  `json:"dependencies"`
 	SkippedEdges []SkippedEdge `json:"skipped_edges"`
+	// MovedTasks are the drafts now in another app, and RemovedDependencies the edges that would
+	// have crossed apps.
+	MovedTasks          []Task       `json:"moved_tasks,omitempty"`
+	RemovedDependencies []Dependency `json:"removed_dependencies,omitempty"`
 }
 
 // SkippedEdge is an edge the server did not add, and why. from_id and to_id are the resolved

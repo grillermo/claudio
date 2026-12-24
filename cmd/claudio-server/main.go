@@ -56,6 +56,7 @@ func main() {
 	}
 	home, _ := os.UserHomeDir()
 	picker := apppicker.FromEnv(os.Getenv, home)
+	st.AppFolders = picker.Folders
 	if picker.APIKey == "" {
 		log.Printf("app picker disabled (JEV_API_KEY not set); apps from %s", picker.Root)
 	}

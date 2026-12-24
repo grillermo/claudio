@@ -41,6 +41,9 @@ type Store struct {
 	db   querier // the database, or the open transaction in the Store that inTx hands out
 	pool *sql.DB // nil in the Store that inTx hands out
 	Now  func() time.Time
+	// AppFolders lists the apps an orchestrator pass may move a draft to (apppicker's Folders).
+	// Without it no pass can move one.
+	AppFolders func() ([]string, error)
 }
 
 // querier is what store methods need to talk to SQLite: the database, or a transaction.
@@ -73,7 +76,7 @@ func (s *Store) inTx(fn func(tx *Store) error) error {
 		return err
 	}
 	defer tx.Rollback()
-	if err := fn(&Store{db: tx, Now: s.Now}); err != nil {
+	if err := fn(&Store{db: tx, Now: s.Now, AppFolders: s.AppFolders}); err != nil {
 		return err
 	}
 	return tx.Commit()

@@ -24,6 +24,8 @@ type MoveEffects struct {
 // draft. So the edges whose other end is not in the new app are removed now, where the user can
 // see it. As when a task is deleted, an approved task that waited for the draft goes back to
 // draft, so it does not start without that work.
+//
+// The app is settled from then on (app_confirmed): no pass moves the draft again.
 func (s *Store) moveUnplaced(cur model.Task, app string) (MoveEffects, error) {
 	var out MoveEffects
 	edges, err := s.edgesOf(cur.ID)
@@ -34,7 +36,7 @@ func (s *Store) moveUnplaced(cur model.Task, app string) (MoveEffects, error) {
 	if err != nil {
 		return out, err
 	}
-	if _, err := s.db.Exec(`UPDATE tasks SET app=?, revision=revision+1, app_rev=revision+1 WHERE id=?`, app, cur.ID); err != nil {
+	if _, err := s.db.Exec(`UPDATE tasks SET app=?, app_confirmed=1, revision=revision+1, app_rev=revision+1 WHERE id=?`, app, cur.ID); err != nil {
 		return out, err
 	}
 	var dependents []int64

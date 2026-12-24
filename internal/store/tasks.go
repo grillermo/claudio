@@ -142,7 +142,8 @@ func (s *Store) addTaskColumns() error {
 		{"title_rev", "INTEGER NOT NULL DEFAULT 1"},
 		{"prompt_rev", "INTEGER NOT NULL DEFAULT 1"},
 		{"app_rev", "INTEGER NOT NULL DEFAULT 1"},
-		{"edited_at", "INTEGER NOT NULL DEFAULT 0"}, // Unix ms of the user's last title, prompt or app edit
+		{"edited_at", "INTEGER NOT NULL DEFAULT 0"},     // Unix ms of the user's last title, prompt or app edit
+		{"app_confirmed", "INTEGER NOT NULL DEFAULT 0"}, // model.Task.AppConfirmed
 		{"project_id", "INTEGER"},
 		{"kind", "TEXT NOT NULL DEFAULT 'task'"},
 		{"plan_path", "TEXT NOT NULL DEFAULT ''"},
@@ -789,7 +790,7 @@ func (s *Store) DeleteDependency(id int64) (model.Dependency, error) {
 }
 
 func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
-	rows, err := s.db.Query(`SELECT t.id, t.revision, t.app, t.project_id, COALESCE(tp.title, ''), t.kind, t.plan_path, t.title, t.prompt, t.status, t.prev_status, t.hold_until, t.orchestrator_needed,
+	rows, err := s.db.Query(`SELECT t.id, t.revision, t.app, t.project_id, COALESCE(tp.title, ''), t.kind, t.plan_path, t.title, t.prompt, t.status, t.prev_status, t.hold_until, t.orchestrator_needed, t.app_confirmed,
 		t.orchestrator_error, t.runner_machine, t.worktree_path, t.branch, t.tmux_session,
 		t.summary, t.error, t.created_at, t.started_at, t.completed_at,
 		t.approval_status, t.approval_note, t.approved_at, t.agent, t.model, t.model_observed,
@@ -806,7 +807,7 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 		var created int64
 		var projectID, started, completed, holdUntil, approved sql.NullInt64
 		var waiting, projectApproved bool
-		if err := rows.Scan(&t.ID, &t.Revision, &t.App, &projectID, &t.ProjectTitle, &t.Kind, &t.PlanPath, &t.Title, &t.Prompt, &t.Status, &t.PrevStatus, &holdUntil, &t.OrchestratorNeeded,
+		if err := rows.Scan(&t.ID, &t.Revision, &t.App, &projectID, &t.ProjectTitle, &t.Kind, &t.PlanPath, &t.Title, &t.Prompt, &t.Status, &t.PrevStatus, &holdUntil, &t.OrchestratorNeeded, &t.AppConfirmed,
 			&t.OrchestratorError, &t.RunnerMachine, &t.WorktreePath, &t.Branch, &t.TmuxSession,
 			&t.Summary, &t.Error, &created, &started, &completed, &t.ApprovalStatus, &t.ApprovalNote, &approved,
 			&t.Agent, &t.ModelRequested, &t.ModelObserved, &waiting, &projectApproved); err != nil {
@@ -1156,6 +1157,10 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 	if err != nil {
 		return p.res, err
 	}
+	// Before the rest: a document's job that runs again must not ask about these drafts again.
+	if err := p.applyMoves(req, job); err != nil {
+		return p.res, err
+	}
 	// A held draft is being edited in the app, and one edited since the job was claimed was read
 	// with its old text: its replacement cannot be applied. The draft waits for another pass. One
 	// moved to another app since the claim belongs to that app's passes now.
@@ -1265,8 +1270,8 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 	// draft that had no project (placedOne) keeps the others waiting: replacing a draft that
 	// already had a project, or placing nothing, settles them, so passes end.
 	placedOne := p.replaced != nil && p.replaced.ProjectID == nil && p.replaced.OrchestratorNeeded && len(p.joined) > 0
-	// Skipping a held draft placed nothing, so the app's other unplaced drafts wait too.
-	keepWaiting := job.AttachesDocument() || placedOne || heldSkipped
+	// Skipping a held draft, or moving one, placed nothing, so the app's other unplaced drafts wait too.
+	keepWaiting := job.AttachesDocument() || placedOne || heldSkipped || len(req.MoveTasks) > 0
 	if err := s.settleDrafts(app, job, "", keepWaiting); err != nil {
 		return p.res, err
 	}

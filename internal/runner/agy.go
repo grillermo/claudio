@@ -66,6 +66,7 @@ MCP server's ask_question tool whenever there are two or more reasonable, compet
 the user to choose between (2-4 options with the recommended one first, batching related
 questions, with a 2-4 sentence summary for phone answers). Proceed without asking when one option
 is clearly best or the choice is trivial or easily reversed, and never ask the same thing twice.
+Always ask before you move a draft to another app (move_tasks), even when one app is clearly right.
 An approved spec attached to the job is already the go-ahead: turn it into plans without asking
 to confirm that step. So is an approved plan or plan index: create the tasks that implement it, one
 per plan that has none yet, without writing the plans again and without asking whether to proceed.
