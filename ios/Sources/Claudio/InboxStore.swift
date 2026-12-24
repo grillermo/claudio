@@ -655,17 +655,29 @@ final class InboxStore {
         }
     }
 
-    func updateTask(_ id: Int64, app: String, title: String? = nil, prompt: String? = nil) async throws {
-        _ = try await client.updateTask(id, UpdateTaskRequest(title: title, prompt: prompt))
-        await refreshApp(app)
+    @discardableResult
+    func updateTask(_ id: Int64, app: String, _ update: UpdateTaskRequest) async throws -> ClaudioTask {
+        try await change(app) { try await self.client.updateTask(id, update) }
     }
 
-    /// Fires a trigger and swaps in the server's task. A refused trigger (409) still swaps in
-    /// the task the server sent, then rethrows so the screen shows the server's message.
+    /// Fires a trigger on `task` as it is on screen: the server refuses when it changed since.
     @discardableResult
-    func fire(_ id: Int64, trigger: String, app: String) async throws -> ClaudioTask {
+    func fire(_ trigger: String, on task: ClaudioTask, holder: String? = nil) async throws -> ClaudioTask {
+        let body = TransitionRequest(expectedRevision: task.revision, holder: holder)
+        return try await change(task.app) { try await self.client.fire(task.id, trigger: trigger, body) }
+    }
+
+    /// Holds or releases a task for one editor, whatever changed on it meanwhile.
+    func fireHold(_ trigger: String, _ id: Int64, app: String, holder: String) async throws {
+        try await change(app) { try await self.client.fire(id, trigger: trigger, TransitionRequest(holder: holder)) }
+    }
+
+    /// Runs a request that changes a task and swaps in the server's copy. A refusal (409) also
+    /// swaps in the task the server sent, then rethrows so the screen shows the server's message.
+    @discardableResult
+    private func change(_ app: String, _ request: () async throws -> ClaudioTask) async throws -> ClaudioTask {
         do {
-            let task = try await client.fire(id, trigger: trigger)
+            let task = try await request()
             replaceLocal(task)
             await refreshApp(app)
             return task
@@ -685,9 +697,16 @@ final class InboxStore {
         tasks[index] = task
     }
 
-    func deleteTask(_ id: Int64, app: String) async throws {
-        try await client.deleteTask(id)
-        await refreshApp(app)
+    /// Deletes `task` as it is on screen; refused when it changed since (it started, say).
+    func deleteTask(_ task: ClaudioTask) async throws {
+        do {
+            try await client.deleteTask(task.id, expectedRevision: task.revision)
+        } catch let error as APIError {
+            if let current = error.task { replaceLocal(current) }
+            await refreshApp(task.app)
+            throw error
+        }
+        await refreshApp(task.app)
     }
 
     func addDependency(taskId: Int64, app: String, depKind: String, depId: Int64, reason: String? = nil) async throws {
@@ -713,8 +732,9 @@ final class InboxStore {
         await refreshApp(app)
     }
 
-    func approveProject(_ id: Int64, app: String) async throws {
-        try await client.approveProject(id)
+    /// Approves the project's drafts that were on screen.
+    func approveProject(_ id: Int64, app: String, taskIDs: [Int64]) async throws {
+        try await client.approveProject(id, taskIDs: taskIDs)
         await refreshApp(app)
     }
 

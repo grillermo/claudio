@@ -161,6 +161,19 @@ public enum TaskDetails {
         edge.toKind == "task" && edge.toId > 0 ? edge.toId : nil
     }
 
+    /// What the delete confirmation says. Tasks that wait on this one are named, because without
+    /// it they could start: the server moves the queued ones back to draft.
+    public static func deleteMessage(for task: ClaudioTask, in graph: AppGraph?) -> String {
+        let first = deleteStopsAgent(task)
+            ? "This stops the agent and kills its tmux session. Its worktree and branch are kept."
+            : "This removes the task and its dependency links."
+        let waiting = task.status == "done" ? 0 : dependents(ofTask: task.id, in: graph).count
+        guard waiting > 0 else { return first }
+        return first + (waiting == 1
+            ? " One task depends on it; if it is queued, it goes back to draft."
+            : " \(waiting) tasks depend on it; the queued ones go back to draft.")
+    }
+
     /// Deleting a task whose agent is live also stops it: the runner kills its tmux session.
     public static func deleteStopsAgent(_ task: ClaudioTask) -> Bool {
         !(task.tmuxSession ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && task.status != "done"

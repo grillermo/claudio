@@ -3,9 +3,15 @@ import Foundation
 /// The body of POST .../transitions/{trigger}.
 public struct TransitionRequest: Codable, Hashable, Sendable {
     public var actor: String
+    /// The revision of the task on screen: 409 when it changed since. nil skips the check.
+    public var expectedRevision: Int64?
+    /// Which open editor holds or releases the task; every editor has its own hold.
+    public var holder: String?
 
-    public init(actor: String = "user") {
+    public init(actor: String = "user", expectedRevision: Int64? = nil, holder: String? = nil) {
         self.actor = actor
+        self.expectedRevision = expectedRevision
+        self.holder = holder
     }
 }
 

@@ -38,6 +38,8 @@ struct GraphView: View {
     /// The task node flashed after it was brought into view.
     @State private var highlightedTaskID: Int64?
 
+    /// The task whose delete, picked in a node's menu, waits for confirmation.
+    @State private var deletingTask: ClaudioTask?
     @State private var selectedTask: TaskSelection?
     /// A follow-up task created from the task details sheet, handed to onCreated once the sheet is gone.
     @State private var createdFollowUp: ClaudioTask?
@@ -316,6 +318,16 @@ struct GraphView: View {
             }
             .sheetScreens()
         }
+        .confirmationDialog(
+            deletingTask.map { "Delete task #\($0.id)?" } ?? "",
+            isPresented: Binding(get: { deletingTask != nil }, set: { if !$0 { deletingTask = nil } }),
+            titleVisibility: .visible,
+            presenting: deletingTask
+        ) { task in
+            Button("Delete", role: .destructive) { Task { await deleteTask(task) } }
+        } message: { task in
+            Text(TaskDetails.deleteMessage(for: task, in: graph))
+        }
         .sheet(item: $selectedEdge) { edge in
             EdgeDetailSheet(app: app, positionedEdge: edge, graph: graph)
         }
@@ -538,17 +550,18 @@ struct GraphView: View {
         ]) { a, _ in a })
     }
 
-    private func approveHandler(for taskID: Int64) -> (@MainActor () -> Void)? {
+    private func approveHandler(for task: ClaudioTask) -> (@MainActor () -> Void)? {
         guard connectingForTaskID == nil else { return nil }
         return {
-            Task { await approveTask(taskID) }
+            Task { await approveTask(task) }
         }
     }
 
     private func projectApproveHandler(for projectID: Int64) -> (@MainActor () -> Void)? {
         guard connectingForTaskID == nil else { return nil }
+        let shown = graph.draftTaskIDs(inProject: projectID)
         return {
-            Task { await approveProject(projectID) }
+            Task { await approveProject(projectID, taskIDs: shown) }
         }
     }
 
@@ -561,7 +574,7 @@ struct GraphView: View {
                 isSelected: selectedTask?.id == task.id || connectingForTaskID == task.id,
                 isConnectTarget: connectingForTaskID != nil && connectingForTaskID != task.id,
                 isHighlighted: highlightedTaskID == task.id,
-                onApprove: approveHandler(for: task.id)
+                onApprove: approveHandler(for: task)
             )
             .onTapGesture {
                 handleNodeTap(kind: "task", id: task.id, question: nil)
@@ -576,7 +589,7 @@ struct GraphView: View {
                 #endif
                 CopySessionMenuItem(task: task)
                 Button(role: .destructive) {
-                    Task { await deleteTask(task.id) }
+                    deletingTask = task
                 } label: {
                     Label("Delete", systemImage: "trash")
                 }
@@ -666,31 +679,31 @@ struct GraphView: View {
         }
     }
 
-    private func approveTask(_ taskID: Int64) async {
+    private func approveTask(_ task: ClaudioTask) async {
         do {
-            try await store.fire(taskID, trigger: "approve", app: app)
+            try await store.fire(TaskDisplay.approveTrigger, on: task)
         } catch {
             errorAlert = error.localizedDescription
         }
     }
 
-    private func approveProject(_ projectID: Int64) async {
+    private func approveProject(_ projectID: Int64, taskIDs: [Int64]) async {
         do {
-            try await store.approveProject(projectID, app: app)
+            try await store.approveProject(projectID, app: app, taskIDs: taskIDs)
         } catch {
             errorAlert = error.localizedDescription
         }
     }
 
-    private func deleteTask(_ taskID: Int64) async {
-        if connectingForTaskID == taskID {
+    private func deleteTask(_ task: ClaudioTask) async {
+        if connectingForTaskID == task.id {
             connectingForTaskID = nil
         }
-        if selectedTask?.id == taskID {
+        if selectedTask?.id == task.id {
             selectedTask = nil
         }
         do {
-            try await store.deleteTask(taskID, app: app)
+            try await store.deleteTask(task)
         } catch {
             errorAlert = error.localizedDescription
         }

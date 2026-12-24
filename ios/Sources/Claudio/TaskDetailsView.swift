@@ -36,7 +36,11 @@ struct TaskDetailsView: View {
     @State private var saving = false
     @State private var errorMessage: String?
     @State private var confirmingDelete = false
+    /// The action waiting for the user's confirmation.
+    @State private var confirmingAction: TaskAction?
     @State private var showingFollowUp = false
+    /// Names this editor's hold on the server.
+    @State private var holder = UUID().uuidString
     /// Which editable field has the keyboard; focusing one starts an edit session.
     @FocusState private var focusedField: EditField?
     /// A field's mic is recording into it; the field gives up its focus meanwhile.
@@ -338,9 +342,20 @@ struct TaskDetailsView: View {
             Section("Actions") {
                 ForEach(actions) { action in
                     Button(TaskStatusText.label(action.trigger), role: action.isDestructive ? .destructive : nil) {
-                        fire(action.trigger, on: task)
+                        if action.confirm == nil { fire(action.trigger, on: task) } else { confirmingAction = action }
                     }
                     .disabled(busy)
+                    .confirmationDialog(
+                        "\(TaskStatusText.label(action.trigger)) task #\(task.id)?",
+                        isPresented: Binding(get: { confirmingAction == action }, set: { if !$0 { confirmingAction = nil } }),
+                        titleVisibility: .visible
+                    ) {
+                        Button(TaskStatusText.label(action.trigger), role: action.isDestructive ? .destructive : nil) {
+                            fire(action.trigger, on: task)
+                        }
+                    } message: {
+                        Text(action.confirm ?? "")
+                    }
                 }
             }
         }
@@ -349,7 +364,7 @@ struct TaskDetailsView: View {
     private func fire(_ trigger: String, on task: ClaudioTask) {
         Task {
             await runAction {
-                try await store.fire(task.id, trigger: trigger, app: task.app)
+                try await store.fire(trigger, on: task, holder: holder)
                 // The transition ended any hold on the server; stop refreshing it.
                 endEditing(release: false)
             }
@@ -502,7 +517,7 @@ struct TaskDetailsView: View {
                 Button("Delete", role: .destructive) {
                     Task {
                         await runAction {
-                            try await store.deleteTask(task.id, app: task.app)
+                            try await store.deleteTask(task)
                             endEditing(release: false)
                             dismiss()
                             onDelete(task.id)
@@ -510,9 +525,7 @@ struct TaskDetailsView: View {
                     }
                 }
             } message: {
-                Text(stopsAgent
-                    ? "This stops the agent and kills its tmux session. Its worktree and branch are kept."
-                    : "This removes the task and its dependency links.")
+                Text(TaskDetails.deleteMessage(for: task, in: graph))
             }
         } footer: {
             if stopsAgent {
@@ -553,7 +566,7 @@ struct TaskDetailsView: View {
         saving = true
         defer { saving = false }
         await runAction {
-            try await store.updateTask(task.id, app: task.app, title: trimmedTitle, prompt: trimmedPrompt)
+            try await store.updateTask(task.id, app: task.app, UpdateTaskRequest(title: trimmedTitle, prompt: trimmedPrompt))
             title = trimmedTitle
             prompt = trimmedPrompt
             lastSyncedTitle = trimmedTitle
@@ -593,7 +606,7 @@ struct TaskDetailsView: View {
     /// session and turns the fields read-only.
     private func hold(_ id: Int64) async -> Bool {
         do {
-            try await store.fire(id, trigger: "hold", app: app ?? task?.app ?? "")
+            try await store.fireHold("hold", id, app: app ?? task?.app ?? "", holder: holder)
             return true
         } catch let error as APIError where error.statusCode == 409 {
             guard !Task.isCancelled else { return false }
@@ -621,7 +634,7 @@ struct TaskDetailsView: View {
         guard release, let id = loadedTaskID else { return }
         Task {
             do {
-                try await store.fire(id, trigger: "release", app: app ?? task?.app ?? "")
+                try await store.fireHold("release", id, app: app ?? task?.app ?? "", holder: holder)
             } catch {
                 holdLog.error("release task \(id) failed: \(error.localizedDescription)")
             }

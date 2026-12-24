@@ -14,13 +14,16 @@ public struct TaskAction: Codable, Hashable, Sendable, Identifiable {
     public var trigger: String
     /// "default" or "destructive".
     public var style: String
+    /// What to ask before firing, when the server wants the user to confirm.
+    public var confirm: String?
 
     public var id: String { trigger }
     public var isDestructive: Bool { style == "destructive" }
 
-    public init(trigger: String, style: String = "default") {
+    public init(trigger: String, style: String = "default", confirm: String? = nil) {
         self.trigger = trigger
         self.style = style
+        self.confirm = confirm
     }
 }
 
@@ -396,6 +399,13 @@ public struct UpdateTaskRequest: Codable, Hashable, Sendable {
     }
 }
 
+/// The body of POST /api/projects/{id}/approve: only the drafts the user saw.
+public struct ApproveProjectRequest: Codable, Hashable, Sendable {
+    public var taskIds: [Int64]
+
+    public init(taskIds: [Int64]) { self.taskIds = taskIds }
+}
+
 public struct AddDependencyRequest: Codable, Hashable, Sendable {
     public var depKind: String
     public var depId: Int64
@@ -410,15 +420,18 @@ public struct AddDependencyRequest: Codable, Hashable, Sendable {
     }
 }
 
+extension Sequence where Element == ClaudioTask {
+    /// Ids of a project's draft tasks in this list, as AppGraph.draftTaskIDs(inProject:).
+    public func draftTaskIDs(inProject projectID: Int64) -> [Int64] {
+        filter { $0.projectId == projectID && $0.displayStatus == "draft" }.map(\.id)
+    }
+}
+
 extension AppGraph {
     /// Ids of a project's draft tasks: the ones approving the project queues. A draft on hold
     /// while it is edited counts (the server queues it when the hold ends).
     public func draftTaskIDs(inProject projectID: Int64) -> [Int64] {
-        nodes.compactMap { node in
-            guard let task = node.task, task.projectId == projectID,
-                  task.displayStatus == "draft" else { return nil }
-            return task.id
-        }
+        nodes.compactMap(\.task).draftTaskIDs(inProject: projectID)
     }
 }
 

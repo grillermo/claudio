@@ -118,11 +118,11 @@ struct APIClient: Sendable {
     /// Fires a trigger on a task (POST api/tasks/{id}/transitions/{trigger}) and returns the task
     /// as the server holds it afterwards. Throws an APIError with the server's message and,
     /// for a 409, the task as it stands.
-    func fire(_ id: Int64, trigger: String) async throws -> ClaudioTask {
+    func fire(_ id: Int64, trigger: String, _ body: TransitionRequest) async throws -> ClaudioTask {
         var req = URLRequest(url: APIRoutes.transition(baseURL, id: id, trigger: trigger))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try JSON.encoder.encode(TransitionRequest())
+        req.httpBody = try JSON.encoder.encode(body)
         let (data, response) = try await send(req)
         try check(response, data)
         return try JSON.decoder.decode(ClaudioTask.self, from: data)
@@ -136,8 +136,8 @@ struct APIClient: Sendable {
         try check(response, data)
     }
 
-    func deleteTask(_ id: Int64) async throws {
-        var req = URLRequest(url: baseURL.appending(path: "api/tasks/\(id)"))
+    func deleteTask(_ id: Int64, expectedRevision: Int64?) async throws {
+        var req = URLRequest(url: APIRoutes.deleteTask(baseURL, id: id, expectedRevision: expectedRevision))
         req.httpMethod = "DELETE"
         let (data, response) = try await send(req)
         try check(response, data)
@@ -154,10 +154,12 @@ struct APIClient: Sendable {
         try check(response, data)
     }
 
-    /// Approves every draft task of a project.
-    func approveProject(_ id: Int64) async throws {
+    /// Queues the project's drafts in `taskIDs`; a server from before task_ids queues them all.
+    func approveProject(_ id: Int64, taskIDs: [Int64]) async throws {
         var req = URLRequest(url: APIRoutes.approveProject(baseURL, id: id))
         req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSON.encoder.encode(ApproveProjectRequest(taskIds: taskIDs))
         let (data, response) = try await send(req)
         try check(response, data)
     }
