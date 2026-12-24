@@ -115,6 +115,45 @@ Comments show highlighted, deletions struck through in red. Each annotation is s
 server the moment you create it, so you can close the app or switch to a desktop browser and pick
 up where you left off. Annotations can only be added while the review is open.
 
+## Questions with options
+
+A document can ask you to choose. Put each question in a fenced block: `radio` takes one option,
+`checkbox` takes any number.
+
+````markdown
+```radio
+Where do we keep the finished exports?
+- Local disk (recommended)
+  No new service to run.
+- An S3 bucket
+```
+
+```checkbox
+Which formats ship first?
+- CSV
+- PDF
+- JSON
+```
+````
+
+Rules for whoever writes the document (agents get them in the `create_review` tool description):
+
+- The lines before the list are the question. Each list item is an option; an indented line
+  continues the option above it. Both take inline markdown (bold, code, links).
+- A block needs a question and at least two options, or it shows as plain code.
+- One question per block, at the top level of the document, not inside a list or a quote.
+- Nothing is preselected. Say which option is recommended in its text.
+- A plain `- [ ]` list is still just a list, so plans can keep using it for steps.
+
+On the page, tap an option to pick it; tap a chosen radio option again to clear it. Picks are saved
+as you make them, like comments, and the footer counts them ("2 of 3 answered"). They are sent
+with your decision, and picks alone are enough for **Send feedback**: the revision task gets every
+question with all its options, the chosen ones as `[x]`, and "Not answered" under the ones you
+skipped. An approval stores the same text in the task's `approval_note` (and so counts as
+**Approve with note**). **Reject** sends only the note. A new version starts with no picks.
+
+Try it: [examples/sample-doc-with-questions.md](examples/sample-doc-with-questions.md).
+
 ## The four decisions
 
 The bar at the bottom has **Note** (opens a general note sent with your decision), then
@@ -123,9 +162,9 @@ second one gets "This review was already decided."
 
 | Decision | Needs | Review becomes | What happens |
 |---|---|---|---|
-| **Approve** | nothing | decided | The originating task gets `approval_status = approved`; a `draft` task moves to `queued`. If you left a note or any annotation, it is stored as **Approve with note** instead, so nothing is lost. |
-| **Approve with note** | a note or at least one annotation | decided | Same as Approve, and the note plus your annotations are saved as the task's `approval_note`. |
-| **Send feedback** | a note or at least one annotation | revising | A revision task "Revise <title> (vN+1)" is created already **queued** (no orchestrator step) in the same app and, if the originating task's project is not done, the same project. Its prompt holds your comments, deletions and note. |
+| **Approve** | nothing | decided | The originating task gets `approval_status = approved`; a `draft` task moves to `queued`. If you left a note, an annotation or an answer, it is stored as **Approve with note** instead, so nothing is lost. |
+| **Approve with note** | a note, an annotation or an answer | decided | Same as Approve, and the note plus your answers and annotations are saved as the task's `approval_note`. |
+| **Send feedback** | a note, an annotation or an answer | revising | A revision task "Revise <title> (vN+1)" is created already **queued** (no orchestrator step) in the same app and, if the originating task's project is not done, the same project. Its prompt holds your answers, comments, deletions and note. |
 | **Reject** | two taps ("Tap again to reject") | decided | The task gets `approval_status = rejected` with your note. No revision task. |
 
 Without a linked task, the decision is still stored on the review; there is just no task to
@@ -156,7 +195,7 @@ On version 2 and later, the page shows a **Changes in vN** banner with the chang
 **Show diff vs vN-1** button. The JSON diff is at `GET /api/reviews/{id}/diff`.
 
 Agents read a review's state with the `get_review` MCP tool (`review_id`). It returns the review
-(status, decision, note, annotations) and `feedback`, the same markdown a revision task gets.
+(status, decision, note, annotations, answers) and `feedback`, the same markdown a revision task gets.
 With `include_content` it also returns the text of the document as you reviewed it.
 It returns at once; use it after a resume or while revising, never in a polling loop.
 

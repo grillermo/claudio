@@ -78,6 +78,15 @@ CREATE TABLE IF NOT EXISTS review_annotations (
 	updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS review_annotations_review ON review_annotations(review_id);
+
+CREATE TABLE IF NOT EXISTS review_answers (
+	review_id INTEGER NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+	block TEXT NOT NULL,
+	selected TEXT NOT NULL,
+	source TEXT NOT NULL,
+	updated_at INTEGER NOT NULL,
+	PRIMARY KEY (review_id, block)
+);
 `
 
 // migrateReviews creates the review tables. Safe to run on every Open.
@@ -258,7 +267,7 @@ func (s *Store) queryReviews(where string, args ...any) ([]model.Review, error) 
 	return out, rows.Err()
 }
 
-// GetReview returns one review with its Content and Annotations (document order), or ErrNotFound.
+// GetReview returns one review with its Content, Annotations (document order) and Answers, or ErrNotFound.
 func (s *Store) GetReview(id int64) (model.Review, error) {
 	rs, err := s.queryReviews(`WHERE r.id=?`, id)
 	if err != nil {
@@ -272,6 +281,9 @@ func (s *Store) GetReview(id int64) (model.Review, error) {
 		return model.Review{}, err
 	}
 	if r.Annotations, err = s.ListAnnotations(id); err != nil {
+		return model.Review{}, err
+	}
+	if r.Answers, err = s.ListAnswers(id); err != nil {
 		return model.Review{}, err
 	}
 	return r, nil

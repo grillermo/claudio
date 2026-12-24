@@ -140,6 +140,12 @@ the `review.Feedback` text), the docked action bar above iOS's own callout, no C
 console. `go test ./internal/review/... ./internal/api/reviewui/...` covers the Go side and, when
 Node is installed, the anchor math.
 
+Question blocks (2026-12-24, headless Chromium at 390×844, `./dev-review -doc
+docs/examples/sample-doc-with-questions.md`, `/r/3?client=ios`): picking, switching and clearing a
+radio, picking two checkboxes, the "2 of 3 answered" count, the picks still there after a reload,
+no sideways scroll, and Send feedback with picks alone, after which the inputs were disabled and
+the dev server printed the picks as `[x]`. Not yet tried on a phone.
+
 Comments summary button and panel (2026-12-23, desktop Chrome emulating a 390×844 phone, then
 1280×800, `./dev-review -doc docs/examples/sample-doc-for-dropdown-review.md`, `/r/3?client=ios`):
 the footer is the summary button (count, latest quote, a dot once a note is typed) plus Decide,

@@ -216,12 +216,14 @@
   function renderSummary() {
     const b = $('#comments-open');
     if (!b) return;
-    const s = C.summary(RV.state.annotations, $('#note').value);
+    const s = C.summary(RV.state.annotations, $('#note').value, RV.questionCount());
     $('.cs-count', b).textContent = s.label;
     $('.cs-preview', b).textContent = s.preview || (s.hasNote ? 'Note written' : 'Tap to add a note');
     $('.note-dot', b).hidden = !s.hasNote;
     b.setAttribute('aria-label', s.label + (s.hasNote ? ', note written' : '') + '. Show comments and the note');
   }
+
+  RV.renderSummary = renderSummary; // web/questions.js: an answer changes the count
 
   // A speech bubble, built with DOM calls (no inline SVG markup or styles under the CSP).
   function commentIcon() {
@@ -337,10 +339,12 @@
     }
     const r = RV.state.review;
     const note = $('#note').value.trim();
-    const n = RV.state.annotations.length;
+    const questions = RV.questionCount();
+    const n = RV.state.annotations.length + questions.answered;
     if ((decision === 'approved_with_note' || decision === 'changes_requested') && !note && n === 0) {
       RV.focusNote();
-      RV.toast(decision === 'changes_requested' ? 'Add a note, or select text to comment on, first.' : 'Add a note first.');
+      RV.toast(questions.total ? 'Answer a question, add a note or comment on some text first.'
+        : decision === 'changes_requested' ? 'Add a note, or select text to comment on, first.' : 'Add a note first.');
       return;
     }
     // Reject takes two taps on its menu item, because alert/confirm do nothing inside a bare
@@ -348,6 +352,9 @@
     if (decision === 'rejected' && !rejectArmed) { armReject(); return; }
     disarmReject();
     setBusy(true);
+    // A pick still being saved must reach the server first, or the decision goes without it.
+    // When one failed it was undone and a toast said so: let the user look before deciding.
+    if (!await RV.answersSaved() || !RV.isOpen()) { setBusy(false); return; }
     const res = await RV.api('POST', `/api/reviews/${r.id}/decision`, {
       decision, note, source: RV.state.source,
       seen: RV.state.annotations.map((a) => ({ id: a.id, updated_at: a.updated_at })),

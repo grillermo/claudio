@@ -12,7 +12,7 @@ import (
 // DecideReview records the user's decision on an open review. First decision wins: on a review
 // that is no longer open it returns the stored review and ErrReviewNotOpen.
 //
-//   - approved / approved_with_note: status decided. Approved with a note or any annotation is
+//   - approved / approved_with_note: status decided. Approved with a note, an annotation or an answer is
 //     stored as approved_with_note (spec D7). The linked task gets approval_status='approved',
 //     approval_note and approved_at; a draft task becomes queued.
 //     When the review's path is a spec (docs/superpowers/specs/*-design.md), an orchestrator job
@@ -20,7 +20,7 @@ import (
 //     approved plan or plan index (PlanDocuments), unless live tasks implement its plans, and for
 //     any other approved document, whose pass decides what comes next.
 //   - rejected: status decided; the linked task gets approval_status='rejected' and the note.
-//   - changes_requested: needs a note or an annotation and a non-nil revision callback. Status
+//   - changes_requested: needs a note, an annotation or an answer, and a non-nil revision callback. Status
 //     becomes revising and a queued revision task is created in the same transaction from the
 //     request revision returns (it sees the frozen review, annotations included; App defaults
 //     to the review's). Its id is stored in revision_task_id. An error from revision rolls
@@ -48,7 +48,7 @@ func (s *Store) DecideReview(id int64, d model.ReviewDecision, revision func(mod
 			return ErrStale
 		}
 		d.Note = strings.TrimSpace(d.Note)
-		hasFeedback := d.Note != "" || len(r.Annotations) > 0
+		hasFeedback := d.Note != "" || len(r.Annotations) > 0 || len(r.Answers) > 0
 		bad := func(format string, args ...any) error {
 			return fmt.Errorf("%w: "+format, append([]any{ErrInvalidReview}, args...)...)
 		}
@@ -66,12 +66,12 @@ func (s *Store) DecideReview(id int64, d model.ReviewDecision, revision func(mod
 			}
 		case model.ReviewDecisionApprovedWithNote:
 			if !hasFeedback {
-				return bad("approve with note needs a note or an annotation")
+				return bad("approve with note needs a note, an annotation or an answer")
 			}
 		case model.ReviewDecisionRejected:
 		case model.ReviewDecisionChangesRequested:
 			if !hasFeedback {
-				return bad("send feedback needs a note or an annotation")
+				return bad("send feedback needs a note, an annotation or an answer")
 			}
 			if revision == nil {
 				return bad("no revision task builder given")

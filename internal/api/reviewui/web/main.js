@@ -58,6 +58,7 @@
       $('#composer').hidden = true;
       $('#composer').replaceChildren();
     }
+    RV.adoptAnswers(r.answers || []);
   }
   RV.adopt = adopt;
 
@@ -103,28 +104,31 @@
   // Another device may have annotated or decided: look again when the page comes back, when the
   // network does, and every POLL_MS while it is on screen. Not while drawing the page again
   // would get in the way: a comment being typed, a passage selected, dictation writing to a
-  // field, or a decision on its way.
+  // field, an answer being saved, or a decision on its way.
   const POLL_MS = 15000;
   const selecting = () => { const s = window.getSelection(); return !!s && !s.isCollapsed; };
   const busy = () => document.hidden || !RV.state.review || RV.state.diffOn || !$('#composer').hidden
     || selecting() || !!(RV.mic && RV.mic.active()) || !!(RV.deciding && RV.deciding())
+    || RV.answersPending()
     || !!$('#decide-menu [aria-expanded="true"]'); // the Decide menu: the tap counts what was seen
   // What a redraw would change. By id: the server lists comments in document order, the page
   // appends the ones made here.
-  const sig = (r, annotations) => JSON.stringify([r.status, r.decision, [...(annotations || [])].sort((a, b) => a.id - b.id)]);
-  const shown = () => sig(RV.state.review, RV.state.annotations);
+  const comments = (list) => JSON.stringify([...(list || [])].sort((a, b) => a.id - b.id));
+  const picks = (list) => JSON.stringify((list || []).map((a) => [a.block, a.selected]).sort());
+  const sig = (r, annotations, answers) => JSON.stringify([r.status, r.decision, comments(annotations), picks(answers)]);
+  const shown = () => sig(RV.state.review, RV.state.annotations, RV.state.answers);
   async function pull(opts) {
     if (busy()) return;
     const before = shown();
     const r = await fetchReview(opts);
     // A change made here while the request was out is newer than this answer.
     if (!r || busy() || shown() !== before) return;
-    if (sig(r, r.annotations) !== before) {
-      const comments = (list) => sig({}, list);
-      const news = comments(r.annotations) !== comments(RV.state.annotations);
+    if (sig(r, r.annotations, r.answers) !== before) {
+      const news = comments(r.annotations) !== comments(RV.state.annotations) ? 'Comments'
+        : picks(r.answers) !== picks(RV.state.answers) ? 'Answers' : '';
       adopt(r);
       RV.refresh();
-      if (news) RV.toast('Comments changed on another device.');
+      if (news) RV.toast(news + ' changed on another device.');
     }
   }
   document.addEventListener('visibilitychange', () => {

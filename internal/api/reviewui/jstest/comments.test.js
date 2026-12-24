@@ -43,4 +43,7 @@ test('summary', () => {
   assert.deepEqual(C.summary([], ''), { count: 0, label: 'No comments yet', preview: '', hasNote: false });
   assert.deepEqual(C.summary([ann(1, 'b1', 0)], '  '), { count: 1, label: '1 comment', preview: '“q1”', hasNote: false });
   assert.equal(C.summary(undefined, 'hi').hasNote, true);
+  assert.equal(C.summary([], '', { total: 0, answered: 0 }).label, 'No comments yet');
+  assert.equal(C.summary([], '', { total: 3, answered: 1 }).label, '1 of 3 answered');
+  assert.equal(C.summary([ann(1, 'b1', 0)], '', { total: 3, answered: 1 }).label, '1 comment · 1 of 3 answered');
 });

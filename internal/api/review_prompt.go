@@ -20,10 +20,12 @@ func toFeedbackAnnotations(in []model.ReviewAnnotation) []review.Annotation {
 }
 
 // feedbackFor is the markdown handed to agents and stored as a task's approval_note: the
-// general note, then every annotation in document order (review.Feedback).
+// general note, the answers to its questions, then every annotation in document order (review.Feedback).
 func feedbackFor(r model.Review, decision, note string) string {
+	// Render has already accepted this content when the page showed it; it cannot fail here.
+	answers, _ := review.Answers(r.Content, r.AnswerPicks())
 	return review.Feedback(review.FeedbackInput{
-		Path: r.Path, Version: r.Version, Decision: decision, Note: note,
+		Path: r.Path, Version: r.Version, Decision: decision, Note: note, Answers: answers,
 		Annotations: toFeedbackAnnotations(r.Annotations),
 	})
 }
@@ -59,6 +61,9 @@ func revisionPrompt(r model.Review) string {
 	}
 	b.WriteString("What to do:\n\n")
 	b.WriteString("1. Revise the document so that it addresses every item of feedback below and the general note.\n")
+	if len(r.Answers) > 0 {
+		b.WriteString("   Treat a checked option as the reviewer's decision: write it into the document and remove that question's `radio` or `checkbox` block. Leave a question marked \"Not answered\" in place unless other feedback settles it.\n")
+	}
 	if r.Path != "" {
 		fmt.Fprintf(&b, "2. Commit the revised file on this worktree branch; do not merge and do not push.\n")
 		fmt.Fprintf(&b, "3. Call the `create_review` tool with review_id: %d, path: %q, a summary of the document and a concise change_summary of what you changed.\n", r.ID, r.Path)

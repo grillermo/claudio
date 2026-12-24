@@ -7,6 +7,7 @@ import (
 	"mime"
 	"net/http"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -26,6 +27,7 @@ func (s *Server) mountReviews(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/reviews/{id}/annotations", jsonOnly(s.addAnnotation))
 	mux.HandleFunc("PATCH /api/reviews/{id}/annotations/{aid}", jsonOnly(s.patchAnnotation))
 	mux.HandleFunc("DELETE /api/reviews/{id}/annotations/{aid}", s.deleteAnnotation)
+	mux.HandleFunc("PUT /api/reviews/{id}/answers/{block}", jsonOnly(s.putAnswer))
 	mux.HandleFunc("POST /api/reviews/{id}/decision", jsonOnly(s.decideReview))
 	mux.HandleFunc("DELETE /api/reviews/{id}", s.deleteReview)
 }
@@ -290,10 +292,10 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 201, answer)
 }
 
-// undeliveredFeedback is the comments on a replaced version that was still open: they never
+// undeliveredFeedback is the comments and answers on a replaced version that was still open: they never
 // went to a revision task, so the agent that replaced it gets them.
 func undeliveredFeedback(old model.Review) string {
-	if old.Status != model.ReviewStatusSuperseded || old.Decision != "" || len(old.Annotations) == 0 {
+	if old.Status != model.ReviewStatusSuperseded || old.Decision != "" || len(old.Annotations)+len(old.Answers) == 0 {
 		return ""
 	}
 	return feedbackFor(old, model.ReviewDecisionChangesRequested, "")
@@ -402,6 +404,45 @@ func (s *Server) deleteAnnotation(w http.ResponseWriter, r *http.Request) {
 	}
 	s.Hub.Publish(model.Event{Type: "review.annotation.deleted", ReviewAnnotation: &found})
 	w.WriteHeader(204)
+}
+
+// putAnswer saves what the user picked in one question block; an empty selection clears it.
+// The options are checked against the document, which never changes within a version.
+func (s *Server) putAnswer(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var in model.AnswerInput
+	if !readJSON(w, r, &in) {
+		return
+	}
+	rev, err := s.Store.GetReview(id)
+	if err != nil {
+		reviewErr(w, err)
+		return
+	}
+	qs, err := review.Questions(rev.Content)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	block := r.PathValue("block")
+	i := slices.IndexFunc(qs, func(q review.Question) bool { return q.Block == block })
+	if i < 0 {
+		writeErr(w, 404, "no such question")
+		return
+	}
+	if err := qs[i].CheckAnswer(in.Selected); err != nil {
+		writeErr(w, 422, err.Error())
+		return
+	}
+	a, err := s.Store.SetAnswer(id, block, in)
+	if err != nil {
+		reviewErr(w, err)
+		return
+	}
+	writeJSON(w, 200, a)
 }
 
 // deleteReview removes a decided or superseded review (409 while open or revising).

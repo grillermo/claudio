@@ -213,7 +213,7 @@ func TestCLIReviewPrintsUndeliveredComments(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "review #10 v2 (open)\n" + srv.URL + "/r/10\n" +
-		"The user had already commented on the previous version. These comments reached nobody else, so handle them now and publish another version if they change the document:\n\nRename the table.\n"
+		"The user had already commented on or answered questions in the previous version. This feedback reached nobody else, so handle it now and publish another version if it changes the document:\n\nRename the table.\n"
 	if out.String() != want {
 		t.Fatalf("output = %q, want %q", out.String(), want)
 	}

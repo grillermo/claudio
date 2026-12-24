@@ -50,18 +50,25 @@
     return a.kind === 'deletion' ? 'Delete ' + quote : quote;
   }
 
-  // Everything the summary button shows.
-  function summary(annotations, note) {
+  // '1 of 3 answered', or '' for a document without questions.
+  function answeredLabel(q) {
+    return q && q.total > 0 ? q.answered + ' of ' + q.total + ' answered' : '';
+  }
+
+  // Everything the summary button shows. questions: {total, answered}, when the document has any.
+  function summary(annotations, note, questions) {
     const list = annotations || [];
+    const answered = answeredLabel(questions);
     return {
       count: list.length,
-      label: countLabel(list.length),
+      label: !answered ? countLabel(list.length)
+        : list.length ? countLabel(list.length) + ' · ' + answered : answered,
       preview: preview(list),
       hasNote: !!(note && String(note).trim()),
     };
   }
 
-  const api = { ordered, countLabel, truncate, latest, preview, summary };
+  const api = { ordered, countLabel, truncate, latest, preview, answeredLabel, summary };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.RVComments = api;
 })();

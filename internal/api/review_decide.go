@@ -58,10 +58,10 @@ func (s *Server) decideReview(w http.ResponseWriter, r *http.Request) {
 		reviewErr(w, err)
 		return
 	}
-	// Approving stores the note plus the annotations on the task; rejecting stores the note only.
-	// Built inside the decision's transaction, so a comment saved a moment ago is in it.
+	// Approving stores the note plus the answers and annotations on the task; rejecting stores the
+	// note only. Built inside the decision's transaction, so one saved a moment ago is in it.
 	d.ApprovalNote = func(r model.Review, d model.ReviewDecision) string {
-		if d.Decision == model.ReviewDecisionRejected || (d.Note == "" && len(r.Annotations) == 0) {
+		if d.Decision == model.ReviewDecisionRejected || (d.Note == "" && len(r.Annotations) == 0 && len(r.Answers) == 0) {
 			return d.Note
 		}
 		return feedbackFor(r, d.Decision, d.Note)
