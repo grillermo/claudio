@@ -19,10 +19,10 @@ import (
 const fixSchema = `
 CREATE TABLE IF NOT EXISTS task_fixes (
 	id          INTEGER PRIMARY KEY,
-	task_id     INTEGER NOT NULL,        -- the task whose merge failed
+	task_id     INTEGER NOT NULL,        -- the task to fix; for FixKindManual not always a failed merge
 	fix_task_id INTEGER NOT NULL UNIQUE, -- the task created to fix it
 	kind        TEXT NOT NULL,           -- FixKindMergeConflict or FixKindManual
-	depth       INTEGER NOT NULL,        -- 1 fixes an ordinary task, 2 fixes a fix task
+	depth       INTEGER NOT NULL,        -- 1 fixes an ordinary task, 2 a fix task; always 1 for FixKindManual
 	created_at  INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS task_fixes_task ON task_fixes(task_id);
