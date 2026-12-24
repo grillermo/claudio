@@ -54,6 +54,8 @@ public enum MarkdownText {
         var blocks: [Block] = []
         var paragraph: [String] = []
         var i = 0
+        /// Under a list item, where a fence may be indented by four spaces or more.
+        var inList = false
 
         func flushParagraph() {
             if !paragraph.isEmpty {
@@ -72,8 +74,11 @@ public enum MarkdownText {
                 continue
             }
 
-            if let fence = fenceMarker(line) {
+            if leadingSpaces(line) == 0, listItem(line) == nil { inList = false }
+
+            if let fence = fenceMarker(line, inList: inList) {
                 flushParagraph()
+                let indent = leadingSpaces(line)
                 let info = trimmed.dropFirst(fence.count).trimmingCharacters(in: .whitespaces)
                 var code: [String] = []
                 i += 1
@@ -83,7 +88,7 @@ public enum MarkdownText {
                         i += 1
                         break
                     }
-                    code.append(lines[i])
+                    code.append(droppingIndent(lines[i], upTo: indent))
                     i += 1
                 }
                 blocks.append(.code(language: info.isEmpty ? nil : info, code: code.joined(separator: "\n")))
@@ -133,12 +138,13 @@ public enum MarkdownText {
                     quoted.append(String(rest))
                     i += 1
                 }
-                blocks.append(.quote(quoted.joined(separator: "\n")))
+                blocks += quoteBlocks(quoted)
                 continue
             }
 
             if let item = listItem(line) {
                 flushParagraph()
+                inList = true
                 var text = item.text
                 i += 1
                 // Indented lines right after an item continue it.
@@ -146,7 +152,7 @@ public enum MarkdownText {
                     let next = lines[i]
                     let nextTrimmed = next.trimmingCharacters(in: .whitespaces)
                     guard !nextTrimmed.isEmpty, leadingSpaces(next) > item.spaces,
-                          listItem(next) == nil, fenceMarker(next) == nil else { break }
+                          listItem(next) == nil, fenceMarker(next, inList: true) == nil else { break }
                     text += "\n" + nextTrimmed
                     i += 1
                 }
@@ -161,6 +167,52 @@ public enum MarkdownText {
         return blocks
     }
 
+    /// A quote's lines as quotes, with its fenced code as code blocks of their own.
+    private static func quoteBlocks(_ lines: [String]) -> [Block] {
+        guard lines.contains(where: { fenceMarker($0) != nil }) else {
+            return [.quote(lines.joined(separator: "\n"))]
+        }
+        var out: [Block] = []
+        var text: [String] = []
+        func flush() {
+            if text.contains(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) {
+                out.append(.quote(text.joined(separator: "\n")))
+            }
+            text = []
+        }
+        var i = 0
+        while i < lines.count {
+            guard let fence = fenceMarker(lines[i]) else {
+                text.append(lines[i])
+                i += 1
+                continue
+            }
+            flush()
+            // From the fence to its end (or the quote's), parsed as usual.
+            var end = i + 1
+            while end < lines.count {
+                let inner = lines[end].trimmingCharacters(in: .whitespaces)
+                end += 1
+                if inner.hasPrefix(fence), inner.allSatisfy({ $0 == fence.first }) { break }
+            }
+            out += blocks(lines[i..<end].joined(separator: "\n"))
+            i = end
+        }
+        flush()
+        return out
+    }
+
+    /// The line without the indentation it shares with its opening fence.
+    private static func droppingIndent(_ line: String, upTo indent: Int) -> String {
+        var rest = Substring(line)
+        var dropped = 0
+        while dropped < indent, let ch = rest.first, ch == " " || ch == "\t" {
+            dropped += ch == "\t" ? 4 : 1
+            rest = rest.dropFirst()
+        }
+        return String(rest)
+    }
+
     private static func leadingSpaces(_ line: String) -> Int {
         var count = 0
         for ch in line {
@@ -170,8 +222,8 @@ public enum MarkdownText {
     }
 
     /// "```" or "~~~" (or longer) when the line opens a fenced code block.
-    private static func fenceMarker(_ line: String) -> String? {
-        guard leadingSpaces(line) < 4 else { return nil }
+    private static func fenceMarker(_ line: String, inList: Bool = false) -> String? {
+        guard inList || leadingSpaces(line) < 4 else { return nil }
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         for ch: Character in ["`", "~"] {
             let run = trimmed.prefix { $0 == ch }
@@ -269,27 +321,58 @@ public enum MarkdownText {
         return (marker, spaces, rest.trimmingCharacters(in: .whitespaces))
     }
 
-    // MARK: Bare URLs
+    // MARK: Inline text
+
+    /// A piece of a block's inline Markdown. `raw` is the source it came from.
+    enum InlineToken: Hashable {
+        case text(String)
+        /// Inline code; `content` is what it shows.
+        case code(raw: String, content: String)
+        /// `<…>` without spaces: an autolink or an HTML tag.
+        case angle(raw: String, content: String)
+        /// `[label](target)`.
+        case link(raw: String, label: String, target: String)
+        /// A bare http(s) or mailto URL, without trailing punctuation.
+        case url(String)
+    }
 
     /// The inline Markdown with every bare http(s) or mailto URL wrapped as an autolink
     /// (`<https://…>`), so the parser makes it a link. URLs already in a link (`[t](url)`,
     /// `<url>`) or in inline code are left alone, as is trailing punctuation.
     public static func linkified(_ source: String) -> String {
+        inlineTokens(source).map { token in
+            switch token {
+            case let .text(raw), let .code(raw, _), let .angle(raw, _), let .link(raw, _, _): raw
+            case let .url(url): "<" + url + ">"
+            }
+        }.joined()
+    }
+
+    static func inlineTokens(_ source: String) -> [InlineToken] {
         let chars = Array(source)
-        var out = ""
+        var tokens: [InlineToken] = []
+        var text = ""
         var i = 0
+
+        func add(_ token: InlineToken) {
+            if !text.isEmpty { tokens.append(.text(text)) }
+            text = ""
+            tokens.append(token)
+        }
+
         while i < chars.count {
             let ch = chars[i]
 
-            // Inline code: copy through the matching backtick run.
+            // Inline code: through the matching backtick run.
             if ch == "`" {
                 var run = 0
                 while i + run < chars.count, chars[i + run] == "`" { run += 1 }
                 if let close = closingBackticks(chars, from: i + run, count: run) {
-                    out += String(chars[i..<(close + run)])
+                    let content = codeSpanContent(String(chars[(i + run)..<close]))
+                    add(.code(raw: String(chars[i..<(close + run)]), content: content))
                     i = close + run
                 } else {
-                    out += String(chars[i..<(i + run)])
+                    text += String(chars[i..<(i + run)])
                     i += run
                 }
                 continue
@@ -297,37 +380,61 @@ public enum MarkdownText {
 
             // Backslash escape: keep the pair as is.
             if ch == "\\", i + 1 < chars.count {
-                out.append(ch)
-                out.append(chars[i + 1])
+                text.append(ch)
+                text.append(chars[i + 1])
                 i += 2
                 continue
             }
 
-            // An autolink or inline HTML: copy through ">".
+            // An autolink or inline HTML: through ">".
             if ch == "<", let close = chars[(i + 1)...].firstIndex(of: ">"),
                !chars[(i + 1)..<close].contains(where: { $0 == " " || $0 == "\n" || $0 == "<" }) {
-                out += String(chars[i...close])
+                add(.angle(raw: String(chars[i...close]), content: String(chars[(i + 1)..<close])))
                 i = close + 1
                 continue
             }
 
-            // A Markdown link or image: copy `[text](target)` whole.
-            if ch == "[", let end = inlineLinkEnd(chars, from: i) {
-                out += String(chars[i..<end])
-                i = end
+            // A Markdown link or image: `[text](target)` whole.
+            if ch == "[", let link = inlineLink(chars, from: i) {
+                add(.link(
+                    raw: String(chars[i..<link.end]),
+                    label: String(chars[(i + 1)..<link.closeBracket]),
+                    target: linkTarget(String(chars[(link.closeBracket + 2)..<(link.end - 1)]))
+                ))
+                i = link.end
                 continue
             }
 
             if let length = bareURLLength(chars, at: i) {
-                out += "<" + String(chars[i..<(i + length)]) + ">"
+                add(.url(String(chars[i..<(i + length)])))
                 i += length
                 continue
             }
 
-            out.append(ch)
+            text.append(ch)
             i += 1
         }
-        return out
+        if !text.isEmpty { tokens.append(.text(text)) }
+        return tokens
+    }
+
+    /// What a code span shows (CommonMark): line breaks are spaces, and one space of padding
+    /// on both sides is dropped.
+    private static func codeSpanContent(_ inner: String) -> String {
+        let line = inner.replacingOccurrences(of: "\n", with: " ")
+        guard line.count > 2, line.hasPrefix(" "), line.hasSuffix(" "), line.contains(where: { $0 != " " }) else { return line }
+        return String(line.dropFirst().dropLast())
+    }
+
+    /// The URL inside a link's parentheses, without its `<>`, title and backslash escapes.
+    private static func linkTarget(_ inner: String) -> String {
+        let trimmed = inner.trimmingCharacters(in: .whitespacesAndNewlines)
+        let url = if trimmed.hasPrefix("<"), let close = trimmed.firstIndex(of: ">") {
+            String(trimmed[trimmed.index(after: trimmed.startIndex)..<close])
+        } else {
+            String(trimmed.prefix { !$0.isWhitespace })
+        }
+        return url.replacingOccurrences(of: #"\\([!-/:-@\[-`{-~])"#, with: "$1", options: .regularExpression)
     }
 
     private static func closingBackticks(_ chars: [Character], from start: Int, count: Int) -> Int? {
@@ -345,8 +452,9 @@ public enum MarkdownText {
         return nil
     }
 
-    /// The index just past `[text](target)` starting at `start`, or nil when it is not one.
-    private static func inlineLinkEnd(_ chars: [Character], from start: Int) -> Int? {
+    /// `[text](target)` starting at `start`: where its "]" is and the index just past it, or nil
+    /// when it is not one.
+    private static func inlineLink(_ chars: [Character], from start: Int) -> (closeBracket: Int, end: Int)? {
         var depth = 0
         var j = start
         var closeBracket: Int?
@@ -370,7 +478,7 @@ public enum MarkdownText {
             if c == "(" { parens += 1 }
             if c == ")" {
                 parens -= 1
-                if parens == 0 { return j + 1 }
+                if parens == 0 { return (close, j + 1) }
             }
             if c == "\n" { return nil }
             j += 1
