@@ -314,7 +314,7 @@ func (r *Runner) handleRun(ctx context.Context, task model.Task, upTasks []model
 		return r.failLaunch(ctx, task.ID, err)
 	}
 	prompt := ComposeTaskPrompt(task, upTasks, upQs)
-	l, err := r.launchTaskInfo(ctx, wtPath, branch, task.ID, task.Kind, prompt)
+	l, err := r.launchTaskInfo(ctx, wtPath, branch, task.ID, modelKind(task), prompt)
 	if err != nil {
 		return r.failLaunch(ctx, task.ID, err)
 	}
@@ -418,6 +418,7 @@ func (r *Runner) launchTask(ctx context.Context, worktreePath, branch string, ta
 }
 
 // launchTaskInfo is launchTask plus the agent, model and effort the task was launched with.
+// taskKind only picks the model and effort; handleRun passes modelKind(task).
 func (r *Runner) launchTaskInfo(ctx context.Context, worktreePath, branch string, taskID int64, taskKind, prompt string) (launched, error) {
 	var overrides model.ModelSettings
 	if r.Client != nil {

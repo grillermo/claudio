@@ -46,8 +46,8 @@ func main() {
 	modelsTTL := flag.Duration("models-ttl", 5*time.Minute, "how long the discovered agent model lists are cached before they are fetched and published again")
 	planModel := flag.String("plan-model", envDefault("CLAUDIO_PLAN_MODEL", runner.DefaultPlanModel), "Claude --model for plan tasks (empty disables override); env CLAUDIO_PLAN_MODEL")
 	planEffort := flag.String("plan-effort", envDefault("CLAUDIO_PLAN_EFFORT", ""), "Claude --effort for plan tasks (low|medium|high|xhigh|max; empty omits --effort); env CLAUDIO_PLAN_EFFORT")
-	executeModel := flag.String("execute-model", envDefault("CLAUDIO_EXECUTE_MODEL", runner.DefaultExecuteModel), "Claude --model for execute tasks (empty disables override); env CLAUDIO_EXECUTE_MODEL")
-	executeEffort := flag.String("execute-effort", envDefault("CLAUDIO_EXECUTE_EFFORT", ""), "Claude --effort for execute tasks (low|medium|high|xhigh|max; empty omits --effort); env CLAUDIO_EXECUTE_EFFORT")
+	executeModel := flag.String("execute-model", envDefault("CLAUDIO_EXECUTE_MODEL", runner.DefaultExecuteModel), "Claude --model for execute tasks and tasks that carry out a plan (empty disables override); env CLAUDIO_EXECUTE_MODEL")
+	executeEffort := flag.String("execute-effort", envDefault("CLAUDIO_EXECUTE_EFFORT", ""), "Claude --effort for execute tasks and tasks that carry out a plan (low|medium|high|xhigh|max; empty omits --effort); env CLAUDIO_EXECUTE_EFFORT")
 	agyBin := flag.String("agy", "agy", "path to the agy binary (the real one, not the zsh wrapper)")
 	claudeConfigDirs := flag.String("claude-config-dirs",
 		envDefault("CLAUDIO_CLAUDE_CONFIG_DIRS", "~/.claude,~/.local/share/claude-swap/sessions/*"),
@@ -57,8 +57,8 @@ func main() {
 	agyTaskModel := flag.String("agy-task-model", envDefault("CLAUDIO_AGY_TASK_MODEL", ""), "agy --model for tasks (empty = agy's own default); env CLAUDIO_AGY_TASK_MODEL")
 	agyPlanModel := flag.String("agy-plan-model", envDefault("CLAUDIO_AGY_PLAN_MODEL", ""), "agy --model for plan tasks (empty falls back to -agy-task-model); env CLAUDIO_AGY_PLAN_MODEL")
 	agyPlanEffort := flag.String("agy-plan-effort", envDefault("CLAUDIO_AGY_PLAN_EFFORT", ""), "agy --effort for plan tasks (none|low|medium|high|xhigh|max; empty omits --effort); env CLAUDIO_AGY_PLAN_EFFORT")
-	agyExecuteModel := flag.String("agy-execute-model", envDefault("CLAUDIO_AGY_EXECUTE_MODEL", ""), "agy --model for execute tasks (empty falls back to -agy-task-model); env CLAUDIO_AGY_EXECUTE_MODEL")
-	agyExecuteEffort := flag.String("agy-execute-effort", envDefault("CLAUDIO_AGY_EXECUTE_EFFORT", ""), "agy --effort for execute tasks (none|low|medium|high|xhigh|max; empty omits --effort); env CLAUDIO_AGY_EXECUTE_EFFORT")
+	agyExecuteModel := flag.String("agy-execute-model", envDefault("CLAUDIO_AGY_EXECUTE_MODEL", ""), "agy --model for execute tasks and tasks that carry out a plan (empty falls back to -agy-task-model); env CLAUDIO_AGY_EXECUTE_MODEL")
+	agyExecuteEffort := flag.String("agy-execute-effort", envDefault("CLAUDIO_AGY_EXECUTE_EFFORT", ""), "agy --effort for execute tasks and tasks that carry out a plan (none|low|medium|high|xhigh|max; empty omits --effort); env CLAUDIO_AGY_EXECUTE_EFFORT")
 	pickerBin := flag.String("agent-picker", filepath.Join(home, "c", "claude-menu", "claude-menu"), "claude-menu picker that -agent-cmd agent asks for the agent with the most headroom")
 	geminiConfig := flag.String("agy-config", filepath.Join(home, ".gemini", "config"), "agy's global config dir, where the runner installs its orchestrator agent")
 	modelName := flag.String("orchestrator-model", "sonnet", "model passed to clauto -p")
