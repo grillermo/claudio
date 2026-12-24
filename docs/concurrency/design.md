@@ -19,7 +19,7 @@ to them.
 
 | Write | How a conflict is prevented |
 |---|---|
-| Task title and prompt | `base_revision`, checked per field |
+| Task title, prompt and app | `base_revision`, checked per field |
 | Task actions, delete | `expected_revision` for the whole task |
 | Approve project | The ids of the drafts on screen |
 | Hold and release | One lease per open editor |
@@ -32,17 +32,17 @@ to them.
 ## 1. Task revision
 
 Each task has a `revision` number. It goes up when something the user can see and act on changes:
-title, prompt, status, or a dependency added or removed. Holding and releasing do not change it,
+title, prompt, app (moved by the user), status, or a dependency added or removed. Holding and releasing do not change it,
 or two editors would constantly invalidate each other. SQL triggers raise it for texts and links,
 so no writer can forget; the state machine raises it for the status.
 
-Two more columns remember at which revision the title and the prompt last changed.
+Three more columns remember at which revision the title, the prompt and the app last changed.
 
 ## 2. Conditional writes
 
 | Request | New, optional | Refused when |
 |---|---|---|
-| `PATCH /api/tasks/{id}` | `base_revision` | a text sent here was changed after that revision |
+| `PATCH /api/tasks/{id}` | `base_revision` | a text or app sent here was changed after that revision |
 | `POST /api/tasks/{id}/transitions/{trigger}` | `expected_revision` | the task is at another revision |
 | `DELETE /api/tasks/{id}` | `?expected_revision=` | the same |
 | `POST /api/projects/{id}/approve` | `task_ids` | never; other drafts stay drafts and are counted in `left` |
@@ -71,7 +71,7 @@ without the work it needed. The dialog says so.
 - The runner claims the **revision it was handed**. If the task was edited, held or deleted in
   between, the claim is refused and the runner kills the session it just started. The task is
   handed out again with the new text. A claim lost to the network is retried, then checked.
-- An orchestrator pass leaves alone a draft the user edited after the pass read it. That draft
+- An orchestrator pass leaves alone a draft the user edited, or moved to another app, after the pass read it. That draft
   waits for the next pass.
 
 ## 4. Creating things once

@@ -880,3 +880,17 @@ func TestCheckSuggestionsRejectsANewProjectWithTwoLinks(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+// A pass that names a draft the user has open must reach the server, which keeps the draft
+// waiting: failing it here would mark every other draft of the app as failed.
+func TestCheckSuggestionsLetsAHeldDraftThrough(t *testing.T) {
+	held := model.Task{ID: 7, App: "claudio", Status: model.TaskStatusOnHold, PrevStatus: model.TaskStatusDraft, OrchestratorNeeded: true}
+	graph := model.AppGraph{App: "claudio", Nodes: []model.GraphNode{{Kind: "task", ID: 7, Task: &held}}}
+	if err := CheckSuggestions(model.SuggestionsRequest{ReplaceTaskID: ptr(7)}, graph); err != nil {
+		t.Fatal(err)
+	}
+	held.PrevStatus = model.TaskStatusQueued
+	if err := CheckSuggestions(model.SuggestionsRequest{ReplaceTaskID: ptr(7)}, graph); err == nil {
+		t.Fatal("a held queued task is not a draft")
+	}
+}

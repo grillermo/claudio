@@ -722,7 +722,7 @@ func (p *pass) moveOrphanedEdges() error {
 
 // edgesOf returns the edges into and out of a task.
 func (s *Store) edgesOf(taskID int64) ([]model.Dependency, error) {
-	rows, err := s.db.Query(`SELECT id, task_id, dep_kind, dep_id, source, reason FROM task_dependencies
+	rows, err := s.db.Query(`SELECT id, task_id, dep_kind, dep_id, source, reason, created_at FROM task_dependencies
 		WHERE task_id=? OR (dep_kind='task' AND dep_id=?) ORDER BY id ASC`, taskID, taskID)
 	if err != nil {
 		return nil, err
@@ -731,9 +731,11 @@ func (s *Store) edgesOf(taskID int64) ([]model.Dependency, error) {
 	var out []model.Dependency
 	for rows.Next() {
 		var d model.Dependency
-		if err := rows.Scan(&d.ID, &d.TaskID, &d.DepKind, &d.DepID, &d.Source, &d.Reason); err != nil {
+		var created int64
+		if err := rows.Scan(&d.ID, &d.TaskID, &d.DepKind, &d.DepID, &d.Source, &d.Reason, &created); err != nil {
 			return nil, err
 		}
+		d.CreatedAt = time.UnixMilli(created)
 		out = append(out, d)
 	}
 	return out, rows.Err()

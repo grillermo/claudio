@@ -258,7 +258,8 @@ func (s *Store) FinishOrchestrateJob(id int64, errText string) (model.Orchestrat
 }
 
 // RetryOrchestrateJob puts a failed job back in the queue. The failure had marked its app's
-// drafts as done with the orchestrator, with the error; they wait for it again.
+// drafts as done with the orchestrator, with the error; they wait for it again. So does one
+// that is on hold: its release then queues a pass.
 func (s *Store) RetryOrchestrateJob(id int64) (model.OrchestrateJob, error) {
 	job, err := s.GetOrchestrateJob(id)
 	if err != nil {
@@ -285,7 +286,7 @@ func (s *Store) RetryOrchestrateJob(id int64) (model.OrchestrateJob, error) {
 		return current, ErrJobNotFailed
 	}
 	if _, err := tx.Exec(`UPDATE tasks SET orchestrator_needed=1, orchestrator_error=''
-		WHERE app=? AND status='draft' AND orchestrator_error != ''`, job.App); err != nil {
+		WHERE app=? AND (status='draft' OR (status='on_hold' AND prev_status='draft')) AND orchestrator_error != ''`, job.App); err != nil {
 		return model.OrchestrateJob{}, err
 	}
 	if err := tx.Commit(); err != nil {

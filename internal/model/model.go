@@ -396,12 +396,16 @@ type TransitionConflict struct {
 	Status    string   `json:"status"`
 	Permitted []string `json:"permitted"`
 	Task      *Task    `json:"task,omitempty"`
-	Code      string   `json:"code,omitempty"`   // ConflictStale, or empty for a refused trigger
-	Fields    []string `json:"fields,omitempty"` // stale edit: the texts that changed, "title" and "prompt"
+	Code      string   `json:"code,omitempty"`   // ConflictStale, ConflictAppLocked, or empty for a refused trigger
+	Fields    []string `json:"fields,omitempty"` // stale edit: what changed, of "title", "prompt" and "app"
 }
 
 // ConflictStale is TransitionConflict.Code when the task changed after the client read it.
 const ConflictStale = "stale"
+
+// ConflictAppLocked is TransitionConflict.Code when a PATCH names another app for a task that is
+// not a draft waiting for the orchestrator to place it.
+const ConflictAppLocked = "app_locked"
 
 // The other values of TransitionConflict.Code, from POST /api/tasks. Task is then the one that
 // explains the refusal: the task already created, the open fix, or the task with no problem left.
@@ -610,12 +614,22 @@ type UpdateProjectRequest struct {
 	Status   *string `json:"status,omitempty"`
 }
 
+// Unplaced reports whether the task is a draft, held or not, that still waits for an orchestrator
+// pass to place it in a project. The app shows it as "Not placed yet"; only then can its app change.
+func (t Task) Unplaced() bool {
+	return t.OrchestratorNeeded && t.ProjectID == nil &&
+		(t.Status == TaskStatusDraft || (t.Status == TaskStatusOnHold && t.PrevStatus == TaskStatusDraft))
+}
+
 // UpdateTaskRequest is the body of PATCH /api/tasks/{id}.
 type UpdateTaskRequest struct {
 	Title  *string `json:"title,omitempty"`
 	Prompt *string `json:"prompt,omitempty"`
 	Status *string `json:"status,omitempty"`
-	// BaseRevision is the task's revision the edit started from. With it, a text someone else
+	// App moves a draft the orchestrator has not placed yet (Task.Unplaced) to another app. In
+	// any other state a different app is refused (409, code "app_locked").
+	App *string `json:"app,omitempty"`
+	// BaseRevision is the task's revision the edit started from. With it, a text or app someone else
 	// changed since is not overwritten (409, code "stale"). 0 (older clients): last write wins.
 	BaseRevision int64 `json:"base_revision,omitempty"`
 }
