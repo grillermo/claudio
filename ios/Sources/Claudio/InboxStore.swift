@@ -42,6 +42,10 @@ final class InboxStore {
     /// How many screens show the orchestrator queue. Events refetch it only while one does.
     @ObservationIgnored var queueWatchers = 0
     var connected = false
+    /// The settings as last saved on any device, from settings.updated; nil until one arrives.
+    private(set) var savedModelSettings: ModelSettings?
+    private(set) var savedAvailableModels: AvailableModels?
+    private(set) var savedAgentSettings: AgentSettings?
     var lastError: String?
     /// A short, non-blocking message shown in a banner over the tabs until dismissed or it times out.
     var notice: String?
@@ -529,6 +533,9 @@ final class InboxStore {
         if let version = event.iosVersion, version != publishedIOSVersion {
             publishedIOSVersion = version
         }
+        if let s = event.settings { savedModelSettings = s }
+        if let m = event.availableModels { savedAvailableModels = m }
+        if let a = event.agentSettings { savedAgentSettings = a }
         if let r = event.review {
             receive(.review(r, deleted: ReviewGrouping.isDeletion(event)))
             syncBadge()

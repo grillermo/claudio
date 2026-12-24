@@ -172,6 +172,13 @@ struct ModelsSection: View {
             Text("Leave a field empty to use the runner's default. Changes apply to the next launched task.")
         }
         .task(id: store.serverURL) { await reload() }
+        // Saved on another device while this is open, or while the connection was down.
+        .onChange(of: store.savedModelSettings) { if let s = store.savedModelSettings { follow(s) } }
+        .onChange(of: store.savedAvailableModels) { if let m = store.savedAvailableModels { available = m } }
+        .task(id: store.connected) {
+            guard store.connected, case .loaded = load, let s = try? await store.modelSettings() else { return }
+            follow(s)
+        }
     }
 
     @ViewBuilder private var fields: some View {
@@ -256,6 +263,13 @@ struct ModelsSection: View {
         }
     }
 
+    private func follow(_ saved: ModelSettings) {
+        guard case .loaded = load, !saving, saved != original else { return }
+        edited = ModelSettingsEdit.following(edited, from: original, to: saved)
+        original = saved
+        message = "Changed on another device."
+    }
+
     private func save() async {
         message = nil
         saveError = nil
@@ -320,6 +334,12 @@ struct AgentsSection: View {
             Text("The server enforces this limit. Running agents keep running; a change applies to the next launch.")
         }
         .task(id: store.serverURL) { await reload() }
+        // Saved on another device while this is open, or while the connection was down.
+        .onChange(of: store.savedAgentSettings) { if let s = store.savedAgentSettings { follow(s) } }
+        .task(id: store.connected) {
+            guard store.connected, case .loaded = load, let s = try? await store.agentSettings() else { return }
+            follow(s)
+        }
     }
 
     @ViewBuilder private var fields: some View {
@@ -357,6 +377,13 @@ struct AgentsSection: View {
         } catch {
             load = .failed("Couldn't load the agent limit: \(error.localizedDescription)")
         }
+    }
+
+    private func follow(_ saved: AgentSettings) {
+        guard case .loaded = load, !saving, saved != settings else { return }
+        value = AgentSettingsEdit.following(value, from: settings, to: saved)
+        settings = saved
+        message = "Changed on another device."
     }
 
     private func apply(_ s: AgentSettings) {
