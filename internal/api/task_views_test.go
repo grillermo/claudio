@@ -43,3 +43,32 @@ func TestTaskViewsMergeAcrossDevices(t *testing.T) {
 		t.Fatalf("a deleted task keeps its mark: %+v, %v", v, err)
 	}
 }
+
+// The other devices decode the event, and Swift cannot decode a null list.
+func TestTaskViewsAreCleanedBeforePublishing(t *testing.T) {
+	e := newReviewEnv(t)
+	events := e.events()
+	for _, body := range []map[string]any{{"opened": []int64{4}}, {"viewed": []int64{4}, "baseline": -5}} {
+		if code := e.call(t, "POST", "/api/task-views", body, nil); code != 204 {
+			t.Fatalf("post: %d", code)
+		}
+	}
+	many := make([]int64, 2001)
+	for _, v := range []model.TaskViews{{Viewed: many}, {Opened: many}} {
+		if code := e.call(t, "POST", "/api/task-views", v, nil); code != 400 {
+			t.Fatalf("too many ids: %d", code)
+		}
+	}
+	if code := e.call(t, "POST", "/api/task-views", model.TaskViews{Viewed: many[:2000], Opened: many[:2000]}, nil); code != 204 {
+		t.Fatalf("at the limit: %d", code)
+	}
+	evs := events()
+	if len(evs) != 3 {
+		t.Fatalf("events: %+v", evs)
+	}
+	for _, ev := range evs {
+		if v := ev.TaskViews; v.Viewed == nil || v.Opened == nil || v.Baseline < 0 {
+			t.Fatalf("%+v", v)
+		}
+	}
+}
