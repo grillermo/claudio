@@ -9,8 +9,18 @@ public struct ClaudioRootView: View {
     @State private var store: InboxStore
 
     public init() {
+        _store = State(initialValue: Self.makeStore())
+    }
+
+    /// For an app that shares the store with other scenes (the Mac Settings window).
+    init(store: InboxStore) {
+        _store = State(initialValue: store)
+    }
+
+    /// A store for the saved server URL, or the default one.
+    static func makeStore() -> InboxStore {
         let saved = UserDefaults.standard.string(forKey: "serverURL") ?? Self.defaultServerURLString
-        _store = State(initialValue: InboxStore(serverURL: Self.validatedURL(saved) ?? Self.defaultServerURL))
+        return InboxStore(serverURL: Self.validatedURL(saved) ?? Self.defaultServerURL)
     }
 
     #if canImport(UIKit)

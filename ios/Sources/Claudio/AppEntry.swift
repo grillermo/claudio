@@ -59,13 +59,18 @@ struct ClaudioApp: App {
     #if canImport(UIKit)
     @UIApplicationDelegateAdaptor(ClaudioAppDelegate.self) private var appDelegate
     #endif
+    #if os(macOS)
+    /// One store for every scene: the window and the Settings window show the same server.
+    @State private var store = ClaudioRootView.makeStore()
+    #endif
 
     var body: some Scene {
         #if os(macOS)
         // ClaudioRootView draws MacRootView (the split view) here. Settings, the menu bar item
         // and the hotkey panel are added as their own scenes.
-        WindowGroup("Claudio", id: "main") { ClaudioRootView() }
+        WindowGroup("Claudio", id: "main") { ClaudioRootView(store: store) }
             .defaultSize(width: 1180, height: 760)
+        Settings { MacSettingsView().environment(store) }
         #else
         WindowGroup { ClaudioRootView() }
         #endif

@@ -8,6 +8,7 @@ struct MacRootView: View {
     @Environment(InboxStore.self) private var store
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
+    @Environment(\.openSettings) private var openSettings
     @State private var window = MacWindowModel()
     @State private var updateChecker = UpdateChecker()
 
@@ -16,19 +17,6 @@ struct MacRootView: View {
             .safeAreaInset(edge: .top, spacing: 0) { banners }
             .toolbar { toolbar }
             .newTaskSheet(isPresented: $window.showingNewTask) { window.showCreated($0, store: store) }
-            // A sheet until the Settings scene exists (plan Task 12).
-            .sheet(isPresented: $window.showingSettings) {
-                NavigationStack {
-                    SettingsView()
-                        .toolbar {
-                            ToolbarItem(placement: .confirmationAction) {
-                                Button("Done") { window.showingSettings = false }
-                            }
-                        }
-                }
-                .frame(minWidth: 460, minHeight: 520)
-                .environment(store)
-            }
             .task { await updateChecker.checkIfNeeded() }
             .onChange(of: scenePhase) {
                 guard scenePhase == .active else { return }
@@ -111,7 +99,7 @@ struct MacRootView: View {
             Button("New Task", systemImage: "plus") { window.showingNewTask = true }
         }
         ToolbarItem(placement: .primaryAction) {
-            MoreMenu(onSettings: { window.showingSettings = true })
+            MoreMenu(onSettings: { openSettings() })
         }
     }
 }

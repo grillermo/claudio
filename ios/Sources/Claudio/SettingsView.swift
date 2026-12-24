@@ -6,23 +6,11 @@ import UserNotifications
 #endif
 
 struct SettingsView: View {
-    @AppStorage("serverURL") private var serverURL = "http://192.168.1.1:4610"
     @Environment(InboxStore.self) private var store
 
     var body: some View {
         Form {
-            Section("Server") {
-                TextField("Server URL", text: $serverURL)
-                    .autocorrectionDisabled()
-                    #if os(iOS)
-                    .textInputAutocapitalization(.never)
-                    .keyboardType(.URL)
-                    #endif
-                LabeledContent("Status", value: store.connected ? "Connected" : "Disconnected")
-                if let e = store.lastError {
-                    Text(e).font(.caption).foregroundStyle(.red)
-                }
-            }
+            ServerSection()
             AgentsSection()
             ModelsSection()
             VoiceInputSection()
@@ -81,8 +69,30 @@ struct SettingsView: View {
     #endif
 }
 
+/// The claudio-server address and whether the live connection is up. Shared with the Mac
+/// Settings window.
+struct ServerSection: View {
+    @AppStorage("serverURL") private var serverURL = "http://192.168.1.1:4610"
+    @Environment(InboxStore.self) private var store
+
+    var body: some View {
+        Section("Server") {
+            TextField("Server URL", text: $serverURL)
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                .keyboardType(.URL)
+                #endif
+            LabeledContent("Status", value: store.connected ? "Connected" : "Disconnected")
+            if let e = store.lastError {
+                Text(e).font(.caption).foregroundStyle(.red)
+            }
+        }
+    }
+}
+
 /// mema, the speech-to-text server every mic in the app uploads to.
-private struct VoiceInputSection: View {
+struct VoiceInputSection: View {
     @AppStorage(MemaSettings.urlKey) private var url = ""
     @State private var token = MemaSettings.token
     @State private var testResult: String?
@@ -129,7 +139,7 @@ private struct VoiceInputSection: View {
 }
 
 /// The model and effort the runner launches tasks with, stored on the server.
-private struct ModelsSection: View {
+struct ModelsSection: View {
     @Environment(InboxStore.self) private var store
 
     private enum Load { case loading, loaded, unsupported, failed(String) }
@@ -278,7 +288,7 @@ private struct ModelsSection: View {
 }
 
 /// How many agents the server runs at once (max_agents), stored on the server.
-private struct AgentsSection: View {
+struct AgentsSection: View {
     @Environment(InboxStore.self) private var store
 
     private enum Load { case loading, loaded, unsupported, failed(String) }
@@ -378,7 +388,7 @@ private struct AgentsSection: View {
 }
 
 /// Debug logging to claudio-runner's DevLog receiver (docs/devlog.md). Empty means off.
-private struct DevLogSection: View {
+struct DevLogSection: View {
     @AppStorage(DevLogEndpoint.settingKey) private var devLogURL = ""
     @State private var endpoint: URL? = DevLog.endpoint
 
