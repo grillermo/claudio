@@ -646,16 +646,11 @@ final class InboxStore {
         scheduleAppSync()
     }
 
-    func createTask(app: String, title: String?, prompt: String) async throws -> ClaudioTask {
-        let t = try await client.createTask(CreateTaskRequest(app: app, title: title, prompt: prompt))
-        await refreshApp(app)
-        return t
-    }
-
     /// Creates a task from a New Task, Follow-up or Fix problem sheet and remembers its app as
     /// the next New Task's default. The sheets share this so they create tasks the same way.
     func createTaskFromSheet(_ request: CreateTaskRequest) async throws -> ClaudioTask {
-        let task = try await createTask(app: request.app, title: request.title, prompt: request.prompt)
+        let task = try await client.createTask(request)
+        await refreshApp(request.app)
         rememberNewTaskApp(request.app)
         return task
     }
