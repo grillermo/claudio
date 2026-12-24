@@ -70,6 +70,17 @@ class MacBuilderTest < Minitest::Test
     assert_equal %w[minor --yes], argv
   end
 
+  # Over SSH without a UTF-8 locale, ARGV arrives as ASCII-8BIT; a "⌘" in a note then broke
+  # clean_notes' UTF-8 regexp.
+  def test_take_option_reads_binary_argv_as_utf8
+    argv = ["--note", "⌘K palette".b, "--summary=Mac ⌃⌥".b]
+    notes = Release.take_option(argv, "--note")
+    summary = Release.take_option(argv, "--summary").last
+    assert_equal ["⌘K palette"], Release.clean_notes(notes)
+    assert_equal "Mac ⌃⌥", summary
+    assert_equal Encoding::UTF_8, summary.encoding
+  end
+
   def test_clean_notes_splits_and_strips_bullets
     assert_equal %w[one two three], Release.clean_notes(["- one\n* two", "  • three ", ""])
   end

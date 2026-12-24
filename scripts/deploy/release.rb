@@ -33,6 +33,8 @@ module Release
 
   # Repeatable "--flag value" / "--flag=value" options, pulled out of argv so the version
   # argument stays positional wherever it sits.
+  # Values come back as UTF-8: over SSH without a UTF-8 locale ARGV is ASCII-8BIT, and a "⌘"
+  # in a note would then break the UTF-8 regexps that clean them.
   def take_option(argv, *names)
     values = []
     i = 0
@@ -41,9 +43,9 @@ module Release
       if names.include?(arg)
         value = argv[i + 1]
         IpaBuilder.die("#{arg} needs a value") if value.nil? || value.start_with?("--")
-        values << value
+        values << utf8(value)
         argv.slice!(i, 2)
-      elsif (eq = arg.match(/\A(--[a-z-]+)=(.*)\z/m)) && names.include?(eq[1])
+      elsif (eq = utf8(arg).match(/\A(--[a-z-]+)=(.*)\z/m)) && names.include?(eq[1])
         values << eq[2]
         argv.slice!(i, 1)
       else
@@ -51,6 +53,10 @@ module Release
       end
     end
     values
+  end
+
+  def utf8(str)
+    str.dup.force_encoding(Encoding::UTF_8)
   end
 
   # --note values as bullets: multi-line values split, leading "-", "*" or "•" dropped.
