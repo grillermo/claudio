@@ -72,7 +72,7 @@ struct SettingsView: View {
 /// The claudio-server address and whether the live connection is up. Shared with the Mac
 /// Settings window.
 struct ServerSection: View {
-    @AppStorage("serverURL") private var serverURL = "http://192.168.1.1:4610"
+    @AppStorage(ServerAddress.settingKey) private var serverURL = ServerAddress.defaultURLString
     @Environment(InboxStore.self) private var store
 
     var body: some View {

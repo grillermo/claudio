@@ -19,12 +19,12 @@
 
 | Repo / Host | Role |
 |---|---|
-| `~/c/claudio` | Monorepo: `claudio-server` (Go, Mac Mini `:4610`, SQLite `data/claudio.db`, WebSocket `/ws`), `claudio-proxy` (stdio MCP), `claudio` CLI, `claudio-runner` (M6), and `ios/` Swift package + XcodeGen app |
+| `~/c/claudio` | Monorepo: `claudio-server` (Go, PC `:4610`, SQLite `data/claudio.db`, WebSocket `/ws`), `claudio-proxy` (stdio MCP), `claudio` CLI, `claudio-runner` (M6), and `ios/` Swift package + XcodeGen app |
 | `~/c/claude-menu` | `clauto` / `clauton` wrapper (`claude-menu.zsh` + Go account picker `claude-menu` + `cswap`) |
 | `~/c/agents-configs` | Global MCP registration, `AskUserQuestion` deny, and superpowers skills (`skills/writing-plans/SKILL.md`, `skills/brainstorming/SKILL.md`) |
-| `~/c/server` | Mac Mini Caddy LAN door (`http://192.168.1.1:4610`), `after-reboot.sh`, `backup-sqlite.list` |
-| **Mac Mini** (`192.168.1.1`) | Runs `claudio-server` in tmux session `claudio` via `./serve` (deployed automatically by `git-sync` → `./activate`) |
-| **PC** (Linux, Swift 6.4.2 + `xtool`) | Primary dev machine, Go tests, `CLAUDIO_CORE_ONLY=1 swift test`, `ios/build.sh` iOS build check, and default `claudio-runner` host |
+| `~/c/server` | PC boot script `after-reboot.linux.sh` (starts the server and the runner), `backup-databases.linux.sh`, Cloudflare routes |
+| **Mac Mini** (`192.168.1.1`) | Ran `claudio-server` until the move to the PC ([`server-move.md`](server-move.md)) |
+| **PC** (`192.168.1.3`, Linux, Swift 6.4.2 + `xtool`) | Primary dev machine, Go tests, `CLAUDIO_CORE_ONLY=1 swift test`, `ios/build.sh` iOS build check, default `claudio-runner` host, and home of `claudio-server` (`http://192.168.1.3:4610`, tmux session `claudio` via `./serve`; run `./activate` after merging server changes here) |
 | **immunemac** (macOS, Xcode 27) | Builds & signs ad-hoc iOS OTA releases (`./deploy`) and the native macOS app (M4) |
 
 ---
@@ -183,6 +183,7 @@ Execute wave by wave (tasks in the same wave can run in parallel in isolated wor
 - [x] **Approved plans start their implementation (task #646):** approving a review of a plan (`docs/superpowers/plans/*.md`) or of a document that links to such plans queues one orchestrator job per review (`PlanDocuments` in `internal/store/review_plan.go`), unless every plan already has a live `execute` or `task` task with its `plan_path`; the pass creates one `task` per unimplemented plan plus the deploy task, and a project with more than two plans still waits for the usual project approval.
 - [x] **Running task's model (task #673, not deployed yet):** every 30 s the runner reads the model each live session's latest main-thread call used (`internal/runner/livemodel.go`, `internal/usage/live.go`) and reports a change with `PUT /api/tasks/{id}/model`; the task JSON gains `agent`, `model_requested` and `model_observed`, and the details of a running task show a Model row (`TaskDetails.runningModel`).
 - [x] **Plan work runs on the execute model (task #688):** a kind `task` task with a `plan_path`, or whose prompt opens by saying to implement or execute a file in `docs/superpowers/plans/`, launches with the execute model and effort on Claude and agy (`modelKind` in `internal/runner/modelkind.go`); the stored kind stays `task`.
+- [ ] **Server on the PC (task #676 prepared it, the cutover is task #677):** `claudio-server` and `claudio-mcp` move from the Mac Mini to the PC, `http://192.168.1.3:4610`; steps and rollback in [`server-move.md`](server-move.md).
 
 ---
 
@@ -249,6 +250,6 @@ cd ~/c/claudio/ios && source ~/.local/share/swiftly/env.sh && CLAUDIO_CORE_ONLY=
 # iOS build check on Linux (PC)
 ~/c/claudio/ios/build.sh
 
-# Live Mac Mini health & apps check
-curl -s http://192.168.1.1:4610/health && curl -s http://192.168.1.1:4610/api/apps
+# Live server health & apps check (PC)
+curl -s http://192.168.1.3:4610/health && curl -s http://192.168.1.3:4610/api/apps
 ```

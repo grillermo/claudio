@@ -15,6 +15,7 @@ import (
 
 	"claudio/internal/model"
 	"claudio/internal/proxy"
+	"claudio/internal/serverurl"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -27,15 +28,11 @@ func main() {
 		host, _ := os.Hostname()
 		machine = strings.ToLower(strings.Split(host, ".")[0])
 	}
-	baseURL := os.Getenv("CLAUDIO_URL")
-	if baseURL == "" {
-		baseURL = "http://192.168.1.1:4610"
-	}
 	id := make([]byte, 8)
 	rand.Read(id)
 
 	c := &proxy.Client{
-		BaseURL:    strings.TrimRight(baseURL, "/"),
+		BaseURL:    serverurl.Resolve(os.Getenv("CLAUDIO_URL")),
 		HTTP:       &http.Client{Timeout: 90 * time.Second}, // above the server's 60 s long-poll
 		Session:    model.Session{ID: hex.EncodeToString(id), Machine: machine, Cwd: cwd},
 		MaxBackoff: 30 * time.Second,

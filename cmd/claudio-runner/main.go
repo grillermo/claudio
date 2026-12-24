@@ -17,14 +17,11 @@ import (
 
 	"claudio/internal/devlog"
 	"claudio/internal/runner"
+	"claudio/internal/serverurl"
 	"claudio/internal/usage"
 )
 
 func main() {
-	defaultURL := os.Getenv("CLAUDIO_URL")
-	if defaultURL == "" {
-		defaultURL = "http://192.168.1.1:4610"
-	}
 	defaultSlots := 0 // the server caps running agents (CLAUDIO_MAX_AGENTS)
 	if s := os.Getenv("CLAUDIO_SLOTS"); s != "" {
 		if n, err := strconv.Atoi(s); err == nil && n > 0 {
@@ -34,7 +31,7 @@ func main() {
 	home, _ := os.UserHomeDir()
 	host, _ := os.Hostname()
 
-	serverURL := flag.String("url", defaultURL, "claudio-server base URL")
+	serverURL := flag.String("url", os.Getenv("CLAUDIO_URL"), "claudio-server base URL (empty = "+serverurl.Default+"); env CLAUDIO_URL")
 	slots := flag.Int("slots", defaultSlots, "soft cap on this runner's running tasks (0 = only the server's CLAUDIO_MAX_AGENTS)")
 	appsDir := appsDirFlag(flag.CommandLine, os.Getenv, home)
 	machine := flag.String("machine", host, "runner machine name")
@@ -71,6 +68,7 @@ func main() {
 	devlogFile := flag.String("devlog-file", cmp.Or(os.Getenv("CLAUDIO_DEVLOG_FILE"), devlog.DefaultFile(home)),
 		"JSON-lines file the DevLog records are appended to (rotated to <file>.1 at 32 MiB); env CLAUDIO_DEVLOG_FILE")
 	flag.Parse()
+	*serverURL = serverurl.Resolve(*serverURL)
 
 	agent, err := runner.ParseAgentCmd(*agentCmd)
 	if err != nil {

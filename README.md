@@ -241,7 +241,8 @@ CLAUDIO_PUBLIC_URL=http://<server-host>:4610 ./bin/claudio-server -addr 0.0.0.0:
 ```
 
 It listens on `127.0.0.1:4610` unless you pass `-addr`. The API has no authentication: keep
-it on a private network or VPN. Check it with:
+it on a private network or VPN. It answers `403` to peers outside the local network and
+Tailscale's range, and to requests that came through a Cloudflare tunnel. Check it with:
 
 ```bash
 curl -s http://<server-host>:4610/health
@@ -251,7 +252,12 @@ curl -s http://<server-host>:4610/health
 (`pnpm install --frozen-lockfile` and `pnpm build`, stopping on failure), builds the server,
 loads `.env` and runs the server in
 the tmux session `claudio`, but it needs `serve-in-place.sh` from a separate server
-repository, so outside that setup run the binary as above.
+repository, so outside that setup run the binary as above. `./serve --no-build` restarts the
+last build. The author's server runs on the PC at `http://192.168.1.3:4610`;
+[docs/server-move.md](docs/server-move.md) covers its move there from the Mac Mini.
+
+git-sync runs `./activate`, which restarts the server, only on machines that receive a commit.
+After merging server changes on the server's own machine, run `./activate` there yourself.
 
 ### 3. Register the MCP proxy with your agents
 
@@ -362,7 +368,7 @@ the tools with their arguments, example prompts and troubleshooting are in
 
 | Variable | Read by | Meaning |
 |---|---|---|
-| `CLAUDIO_URL` | runner, proxy, `claudio` CLI, `claudio-mcp` | Server base URL (`claudio-mcp` defaults to the LAN door `http://192.168.1.1:4610`) |
+| `CLAUDIO_URL` | runner, proxy, `claudio` CLI, `claudio-mcp` | Server base URL. Unset, it is the PC, `http://192.168.1.3:4610`, or the Mac Mini while only that one answers (`internal/serverurl`) |
 | `CLAUDIO_PUBLIC_URL` | server | Base URL used in document review links (`/r/{id}`) |
 | `CLAUDIO_IOS_MANIFEST_URL` | server | OTA manifest `./deploy` publishes, e.g. `https://<files-host>/files/claudio-manifest.plist`. The server polls it every 15 s and sends its version to the apps over the WebSocket as `{"type":"app.version","ios_version":"0.47.0"}`: on connect, with each 30 s heartbeat, and as soon as it changes (off when unset) |
 | `CLAUDIO_MAX_AGENTS` | server | Agent cap when the `max_agents` setting is unset (default 4) |
