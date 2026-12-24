@@ -49,10 +49,13 @@ public enum CopyableText {
         var seen: Set<String> = []
         return MarkdownText.blocks(source).flatMap(snippets(in:)).filter { snippet in
             (includingCode || snippet.kind != .code)
-                && !snippet.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && !isBlank(snippet.text)
                 && seen.insert(snippet.text).inserted
         }
     }
+
+    /// Whether there is nothing to copy.
+    public static func isBlank(_ text: String) -> Bool { text.allSatisfy(\.isWhitespace) }
 
     /// A question option as text to copy: its label, then its description.
     public static func text(for option: Option) -> String {

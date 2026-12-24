@@ -19,6 +19,9 @@
     return { text: r.status === 'open' ? 'Open' : r.status, cls: 'open' };
   }
 
+  // Copy button for a text around the document (web/copybtn.js), or nothing without text.
+  const copyOf = (text, what) => (text ? RV.copyButton(() => text, { label: 'Copy', what }) : null);
+
   RV.renderHeader = function () {
     const r = RV.state.review;
     const p = pill(r);
@@ -40,8 +43,9 @@
           text: 'Comments (' + RV.state.annotations.length + ')',
         })),
       el('h1', { text: r.title }),
-      el('div', { class: 'meta' }, [r.app + (r.machine ? ' · ' + r.machine : ''), r.path].filter(Boolean).join(' · '), links),
-      r.summary ? el('details', { class: 'summary' }, el('summary', { text: 'What to review' }), el('p', { text: r.summary })) : null,
+      el('div', { class: 'meta' }, [r.app + (r.machine ? ' · ' + r.machine : ''), r.path].filter(Boolean).join(' · '),
+        r.path ? RV.copyButton(() => r.path, { what: 'path', cls: 'copy-link' }) : null, links),
+      r.summary ? el('details', { class: 'summary' }, el('summary', { text: 'What to review' }), el('p', { text: r.summary }), copyOf(r.summary, 'what to review')) : null,
     );
   };
 
@@ -53,6 +57,7 @@
         el('strong', { text: 'Changes in v' + r.version }),
         r.diff_summary ? el('span', { text: ' · ' + r.diff_summary }) : null,
         r.change_summary ? el('p', { text: r.change_summary }) : null,
+        copyOf(r.change_summary, 'changes'),
         r.previous_review_id
           ? el('button', { type: 'button', onclick: RV.toggleDiff, text: RV.state.diffOn ? 'Show document' : 'Show diff vs v' + (r.version - 1) })
           : null));
@@ -69,7 +74,8 @@
       items.push(el('div', { class: 'banner' },
         el('strong', { text: DECISION_TEXT[r.decision] || 'Decided' }),
         r.decided_source ? el('span', { text: ' · from ' + r.decided_source }) : null,
-        r.note ? el('p', { text: r.note }) : null));
+        r.note ? el('p', { text: r.note }) : null,
+        copyOf(r.note, 'note')));
     }
     $('#banners').replaceChildren(...items);
   };
@@ -106,7 +112,7 @@
         el('div', { class: 'ann-kind', text: a.kind === 'deletion' ? 'Delete' : 'Comment' }),
         el('blockquote', { text: RV.anchor.clip(a.quote, 140) }),
         a.body ? el('p', { class: 'ann-body', text: a.body }) : null,
-        open ? el('div', { class: 'ann-actions' },
+        el('div', { class: 'ann-actions' }, open ? [
           el('button', {
             type: 'button', class: 'linkish', text: 'Edit',
             onclick: (e) => { e.stopPropagation(); RV.editAnnotation(a, a.body); },
@@ -114,7 +120,7 @@
           el('button', {
             type: 'button', class: 'linkish', text: 'Remove',
             onclick: (e) => { e.stopPropagation(); RV.deleteAnnotation(a.id); },
-          })) : null)),
+          })] : [], copyOf(window.RVCopy.annotationText(a), a.body ? 'comment' : 'quoted text')))),
     );
   };
 

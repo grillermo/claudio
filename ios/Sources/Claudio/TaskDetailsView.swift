@@ -131,6 +131,7 @@ struct TaskDetailsView: View {
                     MarkdownTextView(source: summary)
                         .textSelection(.enabled)
                         .copyOnTap(CopyOnTap.text(for: summary, field: .summary, editable: false), linkAware: true)
+                    CopyChips(source: summary, all: summary)
                 }
             }
             if layout.showsRuntime {
@@ -222,6 +223,7 @@ struct TaskDetailsView: View {
                     .font(.caption)
                     .foregroundStyle(.orange)
                     .copyOnTap(CopyOnTap.text(for: orchErr, field: .orchestratorError, editable: false))
+                CopyChips(source: orchErr, includesCode: true, all: orchErr)
             }
         }
     }
@@ -283,6 +285,7 @@ struct TaskDetailsView: View {
                     MarkdownTextView(source: task.prompt, font: .body)
                         .textSelection(.enabled)
                         .copyOnTap(CopyOnTap.text(for: task.prompt, field: .prompt, editable: editable), linkAware: true)
+                    CopyChips(source: task.prompt, all: task.prompt)
                 }
             }
         }
@@ -296,6 +299,7 @@ struct TaskDetailsView: View {
                     .foregroundStyle(.red)
                     .textSelection(.enabled)
                     .copyOnTap(CopyOnTap.text(for: err, field: .error, editable: false))
+                CopyChips(source: err, includesCode: true, all: err)
             }
             ForEach(TaskDetails.runtimeRows(for: task), id: \.field) { row in
                 if row.field == .tmux {

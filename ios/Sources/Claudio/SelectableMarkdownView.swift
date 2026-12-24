@@ -15,19 +15,23 @@ private typealias PlatformColor = UIColor
 /// SwiftUI's `.textSelection(.enabled)` only copies a whole `Text` on iOS, and MarkdownTextView
 /// has one `Text` per block. This is a single UITextView / NSTextView with every block of
 /// MarkdownText.blocks in one attributed string. Don't add `.copyOnTap`: it fights selecting.
+/// Each code block has a copy button over its top right corner (CodeCopyButton).
 @MainActor struct SelectableMarkdownView {
     var source: String
+    /// Paragraphs, lists and quotes in the headline font instead of the body one.
+    var prominent = false
 
     @MainActor final class Coordinator: NSObject {
         var openURL: OpenURLAction?
-        private var rendered: (source: String, size: DynamicTypeSize)?
+        private var rendered: (source: String, prominent: Bool, size: DynamicTypeSize)?
 
         /// Replaces the text only when it changed: setting it again would drop the selection.
-        fileprivate func render(_ source: String, size: DynamicTypeSize, into view: MarkdownPlatformTextView) {
-            if let rendered, rendered == (source, size) { return }
-            rendered = (source, size)
+        fileprivate func render(_ source: String, prominent: Bool, size: DynamicTypeSize, into view: MarkdownPlatformTextView) {
+            if let rendered, rendered == (source, prominent, size) { return }
+            rendered = (source, prominent, size)
             let blocks = MarkdownText.blocks(source)
-            view.markdownStorage.setAttributedString(MarkdownAttributedText.make(blocks))
+            view.markdownStorage.setAttributedString(MarkdownAttributedText.make(blocks, prominent: prominent))
+            view.resetCopyButtons()
             // Room for a code block's background at either end; between blocks the gap has it.
             let edges = [blocks.first, blocks.last].compactMap { $0 }
             let hasCodeEdge = edges.contains { if case .code = $0 { true } else { false } }
@@ -51,7 +55,7 @@ private typealias PlatformColor = UIColor
 
     private func update(_ view: MarkdownPlatformTextView, _ context: Context) {
         context.coordinator.openURL = context.environment.openURL
-        context.coordinator.render(source, size: context.environment.dynamicTypeSize, into: view)
+        context.coordinator.render(source, prominent: prominent, size: context.environment.dynamicTypeSize, into: view)
     }
 
     private func size(_ proposal: ProposedViewSize, _ view: MarkdownPlatformTextView) -> CGSize? {
@@ -91,6 +95,17 @@ extension SelectableMarkdownView.Coordinator: NSTextViewDelegate {
 final class MarkdownPlatformTextView: NSTextView {
     /// NSTextView does not own the storage of a stack built by hand.
     private(set) var markdownStorage = NSTextStorage()
+    fileprivate var copyButtons: [CodeCopyButton] = []
+
+    override func layout() {
+        super.layout()
+        placeCopyButtons()
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        needsLayout = true
+    }
 
     static func make() -> MarkdownPlatformTextView {
         let (storage, container) = makeTextContainer()
@@ -136,6 +151,12 @@ extension SelectableMarkdownView.Coordinator: UITextViewDelegate {
 
 final class MarkdownPlatformTextView: UITextView {
     private(set) var markdownStorage = NSTextStorage()
+    fileprivate var copyButtons: [CodeCopyButton] = []
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        placeCopyButtons()
+    }
 
     static func make() -> MarkdownPlatformTextView {
         let (storage, container) = makeTextContainer()
@@ -159,6 +180,157 @@ final class MarkdownPlatformTextView: UITextView {
     }
 }
 #endif
+
+// MARK: Copy buttons
+
+extension NSAttributedString.Key {
+    /// On a code block's text: what its copy button copies.
+    fileprivate static let codeToCopy = NSAttributedString.Key("claudio.codeToCopy")
+}
+
+extension MarkdownPlatformTextView {
+    /// One button per code block of the new text; layout places them.
+    fileprivate func resetCopyButtons() {
+        copyButtons.forEach { $0.removeFromSuperview() }
+        copyButtons = []
+        let all = NSRange(location: 0, length: markdownStorage.length)
+        markdownStorage.enumerateAttribute(.codeToCopy, in: all) { value, range, _ in
+            guard let code = value as? String else { return }
+            let button = CodeCopyButton.make(code: code, range: range)
+            copyButtons.append(button)
+            addSubview(button)
+        }
+        #if os(macOS)
+        needsLayout = true
+        #else
+        setNeedsLayout()
+        #endif
+    }
+
+    /// Puts each button in the top right corner of its block's background, over the room the
+    /// text leaves there (CodeCopyButton.width).
+    fileprivate func placeCopyButtons() {
+        guard !copyButtons.isEmpty, let layout = markdownStorage.layoutManagers.first,
+              let container = layout.textContainers.first else { return }
+        #if os(macOS)
+        let origin = textContainerOrigin
+        #else
+        let origin = CGPoint(x: textContainerInset.left, y: textContainerInset.top)
+        #endif
+        for button in copyButtons {
+            let glyphs = layout.glyphRange(forCharacterRange: button.range, actualCharacterRange: nil)
+            guard glyphs.length > 0 else { continue }
+            // Its first line; the used rect leaves out the gap above the block.
+            let line = layout.lineFragmentUsedRect(forGlyphAt: glyphs.location, effectiveRange: nil)
+            let size = CGSize(width: button.shownWidth, height: line.height + 2 * MarkdownText.codePadding)
+            let frame = CGRect(
+                x: origin.x + container.size.width - size.width,
+                y: origin.y + line.minY - MarkdownText.codePadding,
+                width: size.width, height: size.height
+            )
+            if button.frame != frame { button.frame = frame }
+        }
+    }
+}
+
+#if os(macOS)
+private typealias PlatformButton = NSButton
+#else
+private typealias PlatformButton = UIButton
+#endif
+
+/// A code block's copy button: an icon that reads "Copied" for a moment after a copy, like
+/// CopyButton's badge. Native, because it lives inside the text view.
+private final class CodeCopyButton: PlatformButton {
+    /// The room the code leaves for the button.
+    static let width: CGFloat = 40
+    private static let copiedWidth: CGFloat = 92
+
+    private(set) var range = NSRange()
+    private var code = ""
+    private var showsCopied = false
+    private var reset: Task<Void, Never>?
+
+    var shownWidth: CGFloat { showsCopied ? Self.copiedWidth : Self.width }
+
+    static func make(code: String, range: NSRange) -> CodeCopyButton {
+        let button = CodeCopyButton(frame: .zero)
+        button.code = code
+        button.range = range
+        #if os(macOS)
+        button.isBordered = false
+        button.target = button
+        button.action = #selector(copyCode)
+        button.toolTip = "Copy code"
+        button.setAccessibilityLabel("Copy code")
+        #else
+        button.addTarget(button, action: #selector(copyCode), for: .touchUpInside)
+        button.accessibilityLabel = "Copy code"
+        #endif
+        button.show()
+        return button
+    }
+
+    #if os(iOS)
+    /// A finger needs more height than one line of code has.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        bounds.insetBy(dx: 0, dy: min(0, (bounds.height - 44) / 2)).contains(point)
+    }
+    #endif
+
+    @objc private func copyCode() {
+        Pasteboard.copy(code)
+        #if os(iOS)
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        #endif
+        setCopied(true)
+        reset?.cancel()
+        reset = Task { [weak self] in
+            try? await Task.sleep(for: copiedBadgeDuration)
+            guard !Task.isCancelled else { return }
+            self?.setCopied(false)
+        }
+    }
+
+    private func setCopied(_ copied: Bool) {
+        showsCopied = copied
+        show()
+        #if os(macOS)
+        superview?.needsLayout = true
+        #else
+        superview?.setNeedsLayout()
+        #endif
+    }
+
+    private func show() {
+        let symbol = showsCopied ? "checkmark" : "doc.on.doc"
+        #if os(macOS)
+        image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        title = showsCopied ? "Copied" : ""
+        imagePosition = showsCopied ? .imageLeading : .imageOnly
+        font = .preferredFont(forTextStyle: .caption1)
+        contentTintColor = .controlAccentColor
+        wantsLayer = true
+        layer?.cornerRadius = 6
+        layer?.backgroundColor = showsCopied ? NSColor.windowBackgroundColor.cgColor : nil
+        #else
+        var look = UIButton.Configuration.plain()
+        look.image = UIImage(systemName: symbol)
+        look.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .footnote)
+        look.imagePadding = 4
+        look.contentInsets = .zero
+        if showsCopied {
+            // Over the code it covers while it is wider.
+            look.background.backgroundColor = .secondarySystemBackground
+            look.background.cornerRadius = 6
+            look.attributedTitle = AttributedString(
+                "Copied", attributes: AttributeContainer([.font: UIFont.preferredFont(forTextStyle: .caption1)])
+            )
+        }
+        configuration = look
+        #endif
+    }
+}
 
 // MARK: Drawing
 
@@ -221,19 +393,19 @@ private final class MarkdownLayoutManager: NSLayoutManager {
     static let maxTableCharacters = 36
     #endif
 
-    static func make(_ blocks: [MarkdownText.Block]) -> NSAttributedString {
+    static func make(_ blocks: [MarkdownText.Block], prominent: Bool) -> NSAttributedString {
         let out = NSMutableAttributedString()
         var previous: MarkdownText.Block?
         for block in blocks {
             if previous != nil { out.append(NSAttributedString(string: "\n")) }
-            append(block, gap: MarkdownText.gap(above: block, after: previous), to: out)
+            append(block, gap: MarkdownText.gap(above: block, after: previous), prominent: prominent, to: out)
             previous = block
         }
         return out
     }
 
-    private static func append(_ block: MarkdownText.Block, gap: CGFloat, to out: NSMutableAttributedString) {
-        let body = PlatformFont.preferredFont(forTextStyle: .body)
+    private static func append(_ block: MarkdownText.Block, gap: CGFloat, prominent: Bool, to out: NSMutableAttributedString) {
+        let body = PlatformFont.preferredFont(forTextStyle: prominent ? .headline : .body)
         switch block {
         case let .heading(level, text):
             add(inline(text, font: headingFont(level)), gap: gap, to: out)
@@ -251,15 +423,19 @@ private final class MarkdownLayoutManager: NSLayoutManager {
         case let .code(_, code):
             let size = PlatformFont.preferredFont(forTextStyle: .callout).pointSize
             // A space keeps the line, and its background, of an empty block.
-            let text = NSAttributedString(string: code.isEmpty ? " " : code, attributes: [
+            let text = NSMutableAttributedString(string: code.isEmpty ? " " : code, attributes: [
                 .font: PlatformFont.monospacedSystemFont(ofSize: size, weight: .regular),
                 .foregroundColor: PlatformColor.primaryText,
                 MarkdownDecoration.key: MarkdownDecoration.code.rawValue,
             ])
+            let copyable = !CopyableText.isBlank(code)
+            if copyable {
+                text.addAttribute(.codeToCopy, value: code, range: NSRange(location: 0, length: text.length))
+            }
             add(text, gap: gap, to: out) { style, _ in
                 style.firstLineHeadIndent = 8
                 style.headIndent = 8
-                style.tailIndent = -8
+                style.tailIndent = copyable ? -CodeCopyButton.width : -8
             }
         case let .quote(text):
             let quote = NSMutableAttributedString(attributedString: inline(text, font: body, color: .secondaryText))
