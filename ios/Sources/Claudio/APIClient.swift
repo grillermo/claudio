@@ -38,7 +38,7 @@ struct APIClient: Sendable {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSON.encoder.encode(answer)
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await send(req)
         if (response as? HTTPURLResponse)?.statusCode == 409 {
             return .alreadyAnswered(try JSON.decoder.decode(Question.self, from: data))
         }
@@ -51,7 +51,7 @@ struct APIClient: Sendable {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSON.encoder.encode(registration)
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await send(req)
         try check(response, data)
     }
 
@@ -87,7 +87,7 @@ struct APIClient: Sendable {
     func deleteReview(_ id: Int64) async throws {
         var req = URLRequest(url: APIRoutes.review(baseURL, id: id))
         req.httpMethod = "DELETE"
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await send(req)
         try check(response, data)
     }
 
@@ -123,7 +123,7 @@ struct APIClient: Sendable {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSON.encoder.encode(TransitionRequest())
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await send(req)
         try check(response, data)
         return try JSON.decoder.decode(ClaudioTask.self, from: data)
     }
@@ -132,14 +132,14 @@ struct APIClient: Sendable {
     func deleteQuestion(_ id: Int64) async throws {
         var req = URLRequest(url: APIRoutes.question(baseURL, id: id))
         req.httpMethod = "DELETE"
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await send(req)
         try check(response, data)
     }
 
     func deleteTask(_ id: Int64) async throws {
         var req = URLRequest(url: baseURL.appending(path: "api/tasks/\(id)"))
         req.httpMethod = "DELETE"
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await send(req)
         try check(response, data)
     }
 
@@ -150,7 +150,7 @@ struct APIClient: Sendable {
     func deleteDependency(_ id: Int64) async throws {
         var req = URLRequest(url: baseURL.appending(path: "api/dependencies/\(id)"))
         req.httpMethod = "DELETE"
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await send(req)
         try check(response, data)
     }
 
@@ -158,7 +158,7 @@ struct APIClient: Sendable {
     func approveProject(_ id: Int64) async throws {
         var req = URLRequest(url: APIRoutes.approveProject(baseURL, id: id))
         req.httpMethod = "POST"
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await send(req)
         try check(response, data)
     }
 
@@ -173,7 +173,7 @@ struct APIClient: Sendable {
     func retryOrchestrateJob(_ id: Int64) async throws -> OrchestrateJob {
         var req = URLRequest(url: APIRoutes.retryOrchestrateJob(baseURL, id: id))
         req.httpMethod = "POST"
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await send(req)
         if (response as? HTTPURLResponse)?.statusCode != 409 {
             try check(response, data)
         }
@@ -191,7 +191,7 @@ struct APIClient: Sendable {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSON.encoder.encode(PickAppRequest(text: text))
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await send(req)
         try check(response, data)
         return try JSON.decoder.decode(PickAppResult.self, from: data)
     }
@@ -223,7 +223,7 @@ struct APIClient: Sendable {
         req.httpMethod = "PUT"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSON.encoder.encode(update)
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await send(req)
         if let http = response as? HTTPURLResponse, ModelSettingsEdit.isMissingEndpoint(statusCode: http.statusCode) {
             throw APIError(message: "This server has no model settings. Update claudio-server.")
         }
@@ -247,7 +247,7 @@ struct APIClient: Sendable {
         req.httpMethod = "PUT"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSON.encoder.encode(update)
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await send(req)
         if let http = response as? HTTPURLResponse, ModelSettingsEdit.isMissingEndpoint(statusCode: http.statusCode) {
             throw APIError(message: "This server doesn't support the agent limit yet. Update claudio-server.")
         }
@@ -288,7 +288,7 @@ struct APIClient: Sendable {
         req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSON.encoder.encode(body)
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await send(req)
         try check(response, data)
         return try JSON.decoder.decode(Resp.self, from: data)
     }
@@ -326,6 +326,12 @@ struct APIClient: Sendable {
                 task.cancel(with: .goingAway, reason: nil)
             }
         }
+    }
+
+    /// Every request but the plain GETs goes through here, so an update never quits the app
+    /// (PendingWrites) before the server answered.
+    private func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        try await PendingWrites.shared.track { try await URLSession.shared.data(for: request) }
     }
 
     private func check(_ response: URLResponse, _ data: Data) throws {

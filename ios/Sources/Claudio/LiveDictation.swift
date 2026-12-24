@@ -13,6 +13,8 @@ import SwiftUI
 final class LiveDictation {
     let recorder = VoiceRecorder()
     private(set) var isRecording = false
+    /// True while `start` waits for the microphone.
+    @ObservationIgnored private(set) var isStarting = false
 
     @ObservationIgnored private var appender = LiveDictationAppender()
     @ObservationIgnored private var field: Binding<String>?
@@ -38,6 +40,11 @@ final class LiveDictation {
         onTranscript: @escaping @MainActor (MemaLiveTranscript) -> Void
     ) async throws {
         cancel()
+        isStarting = true
+        defer { isStarting = false }
+        #if os(iOS)
+        AppActivity.shared.add(self)
+        #endif
         let client = try MemaClient.configured()
         let promptTask = Task { Mema.vocabularyPrompt(apps: await vocabulary()) }
         self.promptTask = promptTask

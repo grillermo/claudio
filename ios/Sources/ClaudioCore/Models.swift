@@ -69,6 +69,8 @@ public struct ServerEvent: Codable, Sendable {
     public var review: Review?
     /// Set on review.annotation.*. The app ignores these: the web page owns annotations.
     public var reviewAnnotation: ReviewAnnotation?
+    /// Set on app.version: the latest published iOS version. Repeated on every heartbeat.
+    public var iosVersion: String?
 
     public init(
         type: String,
@@ -77,7 +79,8 @@ public struct ServerEvent: Codable, Sendable {
         dependency: TaskDependency? = nil,
         orchestrateJob: OrchestrateJob? = nil,
         review: Review? = nil,
-        reviewAnnotation: ReviewAnnotation? = nil
+        reviewAnnotation: ReviewAnnotation? = nil,
+        iosVersion: String? = nil
     ) {
         self.type = type
         self.question = question
@@ -86,6 +89,7 @@ public struct ServerEvent: Codable, Sendable {
         self.orchestrateJob = orchestrateJob
         self.review = review
         self.reviewAnnotation = reviewAnnotation
+        self.iosVersion = iosVersion
     }
 }
 

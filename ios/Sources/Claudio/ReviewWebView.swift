@@ -24,12 +24,18 @@ struct ReviewWebView {
     @MainActor func makeWebView(_ coordinator: Coordinator) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.userContentController.add(coordinator, name: Coordinator.handlerName)
+        #if os(iOS)
+        config.userContentController.addUserScript(ReviewPageActivity.countWritesScript)
+        #endif
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = coordinator
         view.uiDelegate = coordinator
         view.allowsBackForwardNavigationGestures = false
         coordinator.dictation.webView = view
         coordinator.dictation.vocabulary = vocabulary
+        #if os(iOS)
+        AppActivity.shared.add(reviewPage: view)
+        #endif
         view.load(URLRequest(url: APIRoutes.reviewPage(serverURL, id: reviewID)))
         return view
     }
@@ -42,6 +48,9 @@ struct ReviewWebView {
 
     @MainActor static func dismantle(_ view: WKWebView, coordinator: Coordinator) {
         coordinator.dictation.close()
+        #if os(iOS)
+        AppActivity.shared.remove(reviewPage: view)
+        #endif
         view.configuration.userContentController.removeScriptMessageHandler(forName: Coordinator.handlerName)
     }
 

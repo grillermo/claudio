@@ -91,7 +91,9 @@ flowchart LR
   and the four decisions.
 - **Push notifications** with deep links, and a Home Screen badge with the open question
   count.
-- **Update banner** when a newer over-the-air build is published.
+- **Updates itself** as far as iOS allows: when a newer over-the-air build is published, the
+  app opens iOS's install alert once you are idle (once per version), then closes after a 3 s
+  countdown so iOS can replace it. A banner with an **Install** button stays for later.
 - **Settings**: server URL, the **max agents** cap, **models and effort** for plan, execute
   and other tasks (per agent, picked from the models the runner discovered), voice input, and
   notifications.

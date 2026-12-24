@@ -51,6 +51,8 @@ final class InboxStore {
     /// A short, non-blocking message shown in a banner over the tabs until dismissed or it times out.
     var notice: String?
     var serverURL: URL
+    /// The latest published iOS version, as the server announced it (app.version events).
+    private(set) var publishedIOSVersion: String?
     /// Bumped by View › Reconnect to Server (Mac); whoever runs `run()` restarts it on a change,
     /// as for a new serverURL.
     private(set) var reconnectToken = 0
@@ -423,6 +425,10 @@ final class InboxStore {
         #if os(macOS)
         MacNotifier.shared.handle(event)
         #endif
+        // The same version comes with every heartbeat; only a change is news.
+        if let version = event.iosVersion, version != publishedIOSVersion {
+            publishedIOSVersion = version
+        }
         if let r = event.review {
             reviews = ReviewGrouping.apply(r, deleted: ReviewGrouping.isDeletion(event), to: reviews)
             #if canImport(UIKit)
