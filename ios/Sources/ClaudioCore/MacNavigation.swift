@@ -87,4 +87,10 @@ public struct MacWindowState: Hashable, Sendable {
         if inboxSelection == .review(id) { inboxSelection = nil }
         if completedSelection == .review(id) { completedSelection = nil }
     }
+
+    /// Task `id` was deleted from its details screen: leave that screen if it is the one shown.
+    public mutating func taskDeleted(_ id: Int64) {
+        if inboxSelection == .task(id) || inboxSelection == .taskDetail(id) { inboxSelection = nil }
+        if completedSelection == .taskDetail(id) { completedSelection = nil }
+    }
 }

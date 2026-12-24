@@ -100,3 +100,22 @@ private func q(_ id: Int64, task: Int64? = nil, status: String = "open") -> Ques
     w.reviewClosed(4)
     #expect(w.completedSelection == nil)
 }
+
+@Test func deletingTheShownTaskClearsItsSelection() {
+    var w = MacWindowState()
+    w.open(question: q(7, task: 3))
+    w.taskDeleted(3)
+    #expect(w.inboxSelection == nil)
+    w.open(taskID: 5, isDone: true)
+    w.taskDeleted(5)
+    #expect(w.completedSelection == nil)
+}
+
+@Test func deletingAnotherTaskKeepsTheSelection() {
+    var w = MacWindowState()
+    w.open(taskID: 6, isDone: false)
+    w.open(reviewID: 2, isDecided: true)
+    w.taskDeleted(9)
+    #expect(w.inboxSelection == .taskDetail(6))
+    #expect(w.completedSelection == .review(2))
+}
