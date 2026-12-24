@@ -198,3 +198,12 @@ func TestStatsPendingRoute(t *testing.T) {
 		}
 	}
 }
+
+func TestLegacyClaimRejectsUnknownAgent(t *testing.T) {
+	srv, st, _ := newCappedServer(t, 4)
+	task := readyTask(t, st, "claudio")
+	code, _ := legacy(t, srv.URL, task.ID, "claim", model.ClaimRequest{RunnerMachine: "pc", TmuxSession: "s", Agent: "gpt"})
+	if code != 422 {
+		t.Fatalf("legacy claim with agent gpt: %d, want 422", code)
+	}
+}
