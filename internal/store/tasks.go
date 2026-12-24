@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"claudio/internal/apppicker"
 	"claudio/internal/lifecycle"
 	"claudio/internal/model"
 )
@@ -244,6 +245,9 @@ func (s *Store) insertTaskWithStatus(req model.CreateTaskRequest, needsOrchestra
 	if req.App == "" || req.Prompt == "" {
 		return model.Task{}, fmt.Errorf("%w: app and prompt required", ErrInvalidTask)
 	}
+	if apppicker.IsNewApp(req.App) { // "new-app" and "new app" are the same hard-coded entry
+		req.App = apppicker.NewAppName
+	}
 	if req.Title == "" {
 		req.Title = defaultTitle(req.Prompt)
 	}
@@ -295,6 +299,73 @@ func (s *Store) insertTaskWithStatus(req model.CreateTaskRequest, needsOrchestra
 	}
 	id, _ := res.LastInsertId()
 	return s.GetTask(id)
+}
+
+// RenameTaskApp moves a New App task to the app the runner just created for it (a folder
+// name that ValidateAppName accepts). The task's project moves with it, and so do the
+// project's other New App tasks, so later work and the graph use the new app. Only the app
+// changes, never the status. It returns every task it moved, the given one first. Renaming
+// a task already in app is a no-op; a task in another app, or one that is done or cancelled,
+// is refused (ErrTransitionRefused).
+func (s *Store) RenameTaskApp(id int64, app string) ([]model.Task, error) {
+	app = strings.TrimSpace(app)
+	if err := apppicker.ValidateAppName(app); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidTask, err)
+	}
+	var moved []model.Task
+	err := s.inTx(func(tx *Store) error {
+		cur, err := tx.GetTask(id)
+		if err != nil {
+			return err
+		}
+		if cur.App == app {
+			moved = []model.Task{cur}
+			return nil
+		}
+		if cur.App != apppicker.NewAppName {
+			return fmt.Errorf("%w: task %d is in app %q, not %q", ErrTransitionRefused, id, cur.App, apppicker.NewAppName)
+		}
+		if cur.Status == model.TaskStatusDone || cur.Status == model.TaskStatusCancelled {
+			return fmt.Errorf("%w: task %d is %s", ErrTransitionRefused, id, cur.Status)
+		}
+		ids := []int64{id}
+		if cur.ProjectID != nil {
+			if _, err := tx.db.Exec(`UPDATE projects SET app=? WHERE id=? AND app=?`, app, *cur.ProjectID, apppicker.NewAppName); err != nil {
+				return err
+			}
+			rows, err := tx.db.Query(`SELECT id FROM tasks WHERE project_id=? AND app=? AND id!=? ORDER BY id`, *cur.ProjectID, apppicker.NewAppName, id)
+			if err != nil {
+				return err
+			}
+			for rows.Next() {
+				var other int64
+				if err := rows.Scan(&other); err != nil {
+					rows.Close()
+					return err
+				}
+				ids = append(ids, other)
+			}
+			rows.Close()
+			if err := rows.Err(); err != nil {
+				return err
+			}
+		}
+		for _, tid := range ids {
+			if _, err := tx.db.Exec(`UPDATE tasks SET app=? WHERE id=?`, app, tid); err != nil {
+				return err
+			}
+			t, err := tx.GetTask(tid)
+			if err != nil {
+				return err
+			}
+			moved = append(moved, t)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return moved, nil
 }
 
 func defaultTitle(prompt string) string {

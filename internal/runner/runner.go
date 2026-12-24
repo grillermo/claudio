@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"claudio/internal/apppicker"
 	"claudio/internal/model"
 )
 
@@ -86,6 +87,7 @@ type Runner struct {
 	AgyTaskModels AgyTaskModels // per-kind agy --model and --effort overrides (empty falls back to AgyTaskModel / omits --effort)
 	PickerBin     string        // claude-menu, asked "--auto --unattended --with-agy" in agent mode
 	TmuxBin       string
+	GhBin         string // GitHub CLI, for the private repo of a New App task; "gh" when empty
 	PollTimeoutS  int
 	CheckTimeout  time.Duration // limit for an app's .claudio/check; <= 0 means defaultCheckTimeout
 	ReapInterval  time.Duration // how often Run looks for stuck sessions; <= 0 never does
@@ -254,6 +256,15 @@ func (r *Runner) handleOrchestrate(ctx context.Context, job model.OrchestrateJob
 		return errors.Join(err, postErr)
 	}
 	repoDir := filepath.Join(r.AppsDir, job.App)
+	if apppicker.IsNewApp(job.App) {
+		// New App has no folder yet: the orchestrator places its tasks from an empty one.
+		tmp, err := os.MkdirTemp("", "claudio-new-app-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(tmp)
+		repoDir = tmp
+	}
 	octx, cancel := context.WithTimeout(ctx, orchestrateTimeout)
 	defer cancel()
 	suggestions, err := r.Orchestrator.Run(octx, repoDir, graph, job)
@@ -268,6 +279,15 @@ func (r *Runner) handleOrchestrate(ctx context.Context, job model.OrchestrateJob
 }
 
 func (r *Runner) handleRun(ctx context.Context, task model.Task, upTasks []model.Task, upQs []model.Question) error {
+	if apppicker.IsNewApp(task.App) {
+		// Not a folder yet: create ~/c/<name> and its private GitHub repo, move the task
+		// there, then run it like any other.
+		name, err := r.setUpNewApp(ctx, task)
+		if err != nil {
+			return r.failLaunch(ctx, task.ID, err)
+		}
+		task.App = name
+	}
 	repoDir := filepath.Join(r.AppsDir, task.App)
 	wtPath, branch, err := PrepareWorktree(ctx, repoDir, task.ID)
 	if err != nil {

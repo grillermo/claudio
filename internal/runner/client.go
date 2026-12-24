@@ -109,6 +109,14 @@ func (c *Client) Fire(ctx context.Context, id int64, trigger string, req model.T
 	return out, err
 }
 
+// RenameTaskApp moves a New App task (and its project) to the app folder the runner created
+// for it: POST /api/tasks/{id}/app.
+func (c *Client) RenameTaskApp(ctx context.Context, id int64, app string) (model.Task, error) {
+	var out model.Task
+	err := c.doJSON(ctx, http.MethodPost, fmt.Sprintf("/api/tasks/%d/app", id), map[string]string{"app": app}, &out)
+	return out, err
+}
+
 func (c *Client) doJSON(ctx context.Context, method, path string, body, out any) error {
 	var r io.Reader
 	if body != nil {

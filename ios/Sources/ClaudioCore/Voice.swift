@@ -247,6 +247,9 @@ public enum VoiceAppAutoPick {
     /// How long the text has to stay unchanged before it is (re)sent to the picker.
     public static let debounce: Duration = .milliseconds(700)
     public static let triggerWords: Set<String> = ["project", "app"]
+    /// The server's hard-coded app-list entry that creates a brand new app (folder and private
+    /// GitHub repo) instead of using an existing one.
+    public static let newAppName = "New App"
 
     /// Trims an app name, returning nil when it is nil or blank.
     public static func normalizedApp(_ app: String?) -> String? {
@@ -258,11 +261,12 @@ public enum VoiceAppAutoPick {
 
     /// The app the New Task sheet starts with: a follow-up keeps its completed task's app,
     /// otherwise the remembered app when it still exists in `folders`, otherwise nil (Automatic).
+    /// New App is never a default: each new app is asked for on purpose.
     public static func initialApp(remembered: String?, folders: [String], followUpApp: String?) -> String? {
         if let followUp = normalizedApp(followUpApp) {
             return followUp
         }
-        guard let remembered = normalizedApp(remembered), folders.contains(remembered) else {
+        guard let remembered = normalizedApp(remembered), remembered != newAppName, folders.contains(remembered) else {
             return nil
         }
         return remembered

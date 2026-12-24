@@ -16,6 +16,7 @@ import (
 
 	"claudio/internal/api"
 	"claudio/internal/hub"
+	"claudio/internal/apppicker"
 	"claudio/internal/model"
 	"claudio/internal/store"
 
@@ -535,6 +536,13 @@ func TestAddTask(t *testing.T) {
 	jobs, err := h.store.ListOrchestrateJobs()
 	if err != nil || len(jobs) == 0 || jobs[len(jobs)-1].App != "claudio" {
 		t.Fatalf("want an orchestrator pass queued for claudio, got %+v %v", jobs, err)
+	}
+
+	for _, app := range []string{"new-app", "New App"} {
+		h.call(t, "add_task", map[string]any{"app": app, "prompt": "a new app called recipes"}, &out)
+		if out.Task.App != apppicker.NewAppName {
+			t.Fatalf("add_task app %q: want %q, got %+v", app, apppicker.NewAppName, out.Task)
+		}
 	}
 
 	for _, project := range []string{"remote mcp server", fmt.Sprint(p.ID)} {

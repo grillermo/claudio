@@ -8,14 +8,16 @@ import AppKit
 #endif
 
 /// The review page (/r/{id}?client=ios) in a WKWebView. All review UI lives in that page;
-/// this view only hosts it, forwards its "claudio" messages and sends other links to the
-/// browser. It is a UIViewRepresentable on iOS (below) and an NSViewRepresentable on macOS
+/// this view only hosts it, forwards its "claudio" messages, records for its footer mic
+/// (`mic.*` messages, ReviewPageDictation) and sends other links to the browser. It is a UIViewRepresentable on iOS (below) and an NSViewRepresentable on macOS
 /// (Mac/ReviewWebView+Mac.swift); both call makeWebView, update and dismantle.
 struct ReviewWebView {
     var reviewID: Int64
     var serverURL: URL
     /// The page posted a message ReviewBridgeMessage understands, e.g. {type: "decided"}.
     var onMessage: (ReviewBridgeMessage) -> Void = { _ in }
+    /// App names for the footer mic's dictation, so mema expects them.
+    var vocabulary: @MainActor () async -> [String] = { [] }
 
     @MainActor func makeCoordinator() -> Coordinator { Coordinator(serverURL: serverURL, onMessage: onMessage) }
 
@@ -26,6 +28,8 @@ struct ReviewWebView {
         view.navigationDelegate = coordinator
         view.uiDelegate = coordinator
         view.allowsBackForwardNavigationGestures = false
+        coordinator.dictation.webView = view
+        coordinator.dictation.vocabulary = vocabulary
         view.load(URLRequest(url: APIRoutes.reviewPage(serverURL, id: reviewID)))
         return view
     }
@@ -33,9 +37,11 @@ struct ReviewWebView {
     @MainActor func update(_ coordinator: Coordinator) {
         coordinator.serverURL = serverURL
         coordinator.onMessage = onMessage
+        coordinator.dictation.vocabulary = vocabulary
     }
 
-    @MainActor static func dismantle(_ view: WKWebView) {
+    @MainActor static func dismantle(_ view: WKWebView, coordinator: Coordinator) {
+        coordinator.dictation.close()
         view.configuration.userContentController.removeScriptMessageHandler(forName: Coordinator.handlerName)
     }
 
@@ -44,6 +50,7 @@ struct ReviewWebView {
         static let handlerName = "claudio"
         var serverURL: URL
         var onMessage: (ReviewBridgeMessage) -> Void
+        let dictation = ReviewPageDictation()
 
         init(serverURL: URL, onMessage: @escaping (ReviewBridgeMessage) -> Void) {
             self.serverURL = serverURL
@@ -52,7 +59,11 @@ struct ReviewWebView {
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             guard let parsed = ReviewBridgeMessage(body: message.body) else { return }
-            onMessage(parsed)
+            if case .mic(let mic) = parsed {
+                dictation.handle(mic)
+            } else {
+                onMessage(parsed)
+            }
         }
 
         func webView(
@@ -89,7 +100,7 @@ struct ReviewWebView {
 extension ReviewWebView: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView { makeWebView(context.coordinator) }
     func updateUIView(_ view: WKWebView, context: Context) { update(context.coordinator) }
-    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) { dismantle(view) }
+    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) { dismantle(view, coordinator: coordinator) }
 }
 #endif
 
@@ -113,13 +124,13 @@ struct ReviewScreen: View {
     @State private var closeGate = ReviewCloseGate()
 
     var body: some View {
-        ReviewWebView(reviewID: reviewID, serverURL: store.serverURL) { message in
+        ReviewWebView(reviewID: reviewID, serverURL: store.serverURL, onMessage: { message in
             guard closeGate.shouldClose(for: message) else { return }
             Task {
                 try? await store.refresh()
                 if let onClose { onClose() } else { dismiss() }
             }
-        }
+        }, vocabulary: { await store.appFolders() })
         .ignoresSafeArea(edges: .bottom)
         .navigationTitle(store.review(id: reviewID)?.title ?? "Review")
         #if os(iOS)

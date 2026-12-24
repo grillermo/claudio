@@ -6,20 +6,53 @@ import (
 	"net/http"
 
 	"claudio/internal/apppicker"
+	"claudio/internal/model"
+	"claudio/internal/store"
 )
 
-// appFolders lists the app folders on this machine (~/c/<app>): the voice sheet sends them to
-// the speech-to-text model as vocabulary, and offers them when no app was picked.
+// appFolders lists the app folders on this machine (~/c/<app>), then the hard-coded New App
+// entry, which is always there: the voice sheet sends them to the speech-to-text model as
+// vocabulary, and offers them when no app was picked.
 func (s *Server) appFolders(w http.ResponseWriter, r *http.Request) {
-	folders := []string{}
+	folders := []string{apppicker.NewAppName}
 	if s.Picker != nil {
 		var err error
-		if folders, err = s.Picker.Folders(); err != nil {
+		if folders, err = s.Picker.Choices(); err != nil {
 			log.Printf("app-folders: %v", err)
-			folders = []string{}
 		}
 	}
 	writeJSON(w, 200, map[string][]string{"apps": folders})
+}
+
+// renameTaskApp serves POST /api/tasks/{id}/app: the runner moves a New App task (and its
+// project) to the app folder it just created. Only the app changes, never the status.
+func (s *Server) renameTaskApp(w http.ResponseWriter, r *http.Request) {
+	id, ok := taskID(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		App string `json:"app"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	moved, err := s.Store.RenameTaskApp(id, req.App)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeErr(w, 404, err.Error())
+	case errors.Is(err, store.ErrInvalidTask):
+		writeErr(w, 422, err.Error())
+	case errors.Is(err, store.ErrTransitionRefused):
+		writeErr(w, 409, err.Error())
+	case err != nil:
+		writeErr(w, 500, err.Error())
+	default:
+		for i := range moved {
+			s.Hub.Publish(model.Event{Type: "task.updated", Task: &moved[i]})
+		}
+		writeJSON(w, 200, moved[0])
+	}
 }
 
 // pickApp names the app a spoken request is about. No pick is a 200 with a reason, never an
