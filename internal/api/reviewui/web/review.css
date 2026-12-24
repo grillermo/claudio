@@ -137,6 +137,19 @@ mark.hl.pulse { outline: 2px solid var(--accent); outline-offset: 1px; }
 .cs-count, .cs-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cs-preview { font-size: 13px; color: var(--muted); }
 .note-dot { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+/* the mic (web/mic.js, in the app only): a square at the bar's start. touch-action and the callout
+   rules keep a hold a hold (no scrolling, magnifier or copy menu). Recording: red, pulsing; held
+   long enough to discard: solid red with an X; starting or finishing: a turning arc. */
+#decide .mic-btn { flex: 0 0 48px; width: 48px; padding: 0; display: flex; align-items: center; justify-content: center; color: var(--accent); cursor: pointer; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.mic-btn .ico { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.mic-btn .ico.filled { fill: currentColor; stroke: none; }
+#decide .mic-btn[data-state="recording"] { color: #fff; background: #d92d20; border-color: #d92d20; animation: mic-pulse 1.4s ease-out infinite; }
+#decide .mic-btn[data-state="arming"] { color: #fff; background: #8f1d14; border-color: #8f1d14; }
+#decide .mic-btn[data-state="starting"], #decide .mic-btn[data-state="finishing"] { color: var(--muted); }
+.mic-btn[data-state="starting"] .ico, .mic-btn[data-state="finishing"] .ico { animation: mic-spin .9s linear infinite; }
+@keyframes mic-pulse { 0% { box-shadow: 0 0 0 0 rgba(217, 45, 32, .55); } 70% { box-shadow: 0 0 0 9px rgba(217, 45, 32, 0); } 100% { box-shadow: 0 0 0 0 rgba(217, 45, 32, 0); } }
+@keyframes mic-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { #decide .mic-btn[data-state], #decide .mic-btn[data-state] .ico { animation: none; } }
 /* the menu itself: rendered in a portal on <body>, as wide as the Decide button but at least 220px
    (growing leftward over the summary, so "Approve with note" stays on one line), with large rows */
 .rv-menu { min-width: 220px; max-width: calc(100vw - 16px); padding: 6px; border-radius: 12px; box-shadow: 0 -8px 30px rgba(0,0,0,.25); }

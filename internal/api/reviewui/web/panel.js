@@ -172,7 +172,7 @@
   }
 
   // --- decision footer: built once so the note survives re-renders ---
-  // One bar: the comments summary button (count, latest quote, a dot when a note is written;
+  // One bar: the mic (in the app only, web/mic.js), the comments summary button (count, latest quote, a dot when a note is written;
   // it opens the panel above) and a Decide button that opens a Mantine menu of the decisions
   // (frontend/src/DecisionMenu.jsx, window.RVReact). Tapping a decision sends it right away.
   // The note's text is kept per review (RV.drafts, web/drafts.js).
@@ -258,6 +258,7 @@
     const box = $('#decide');
     box.replaceChildren(
       el('div', { class: 'row' },
+        RV.micButton ? RV.micButton() : null, // web/mic.js: inside the app only
         el('button', {
           type: 'button', id: 'comments-open', class: 'btn comments-btn',
           'aria-controls': 'drawer', 'aria-expanded': 'false', onclick: () => RV.togglePanel(),
@@ -279,6 +280,7 @@
   RV.renderDecide = function () {
     const box = $('#decide');
     box.hidden = !RV.isOpen();
+    if (box.hidden && RV.mic) RV.mic.halt(); // decided elsewhere: keep what was said, stop
     const id = RV.state.review.id;
     if (!box.hidden && noteRestoredFor !== id) {
       noteRestoredFor = id;
@@ -303,6 +305,13 @@
 
   RV.decide = async function (decision) {
     if (!RV.isOpen() || busy) return;
+    // Dictating: stop and wait for the last words, so the note sent is the whole note.
+    if (RV.mic && RV.mic.active()) {
+      setBusy(true);
+      await RV.mic.settle();
+      setBusy(false);
+      if (!RV.isOpen()) return;
+    }
     const r = RV.state.review;
     const note = $('#note').value.trim();
     const n = RV.state.annotations.length;
