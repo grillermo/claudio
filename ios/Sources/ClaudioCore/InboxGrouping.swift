@@ -63,6 +63,12 @@ public struct InboxSections: Hashable, Sendable {
 
     public var isEmpty: Bool { needsReview.isEmpty && taskGroups.isEmpty && taskless.isEmpty && running.isEmpty && drafts.isEmpty }
 
+    /// The title of the taskless questions section: "Other questions" when the Tasks section
+    /// is listed above it, else "Questions".
+    public static func tasklessTitle(hasTaskGroups: Bool) -> String {
+        hasTaskGroups ? "Other questions" : "Questions"
+    }
+
     /// Groups the open questions by task_id. Answered questions are dropped, so a task with
     /// no open question gets no group. Groups are ordered by their oldest open question, and
     /// questions inside each group and in the taskless list by id. Tasks that need review and
