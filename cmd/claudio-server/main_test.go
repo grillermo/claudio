@@ -1,8 +1,13 @@
 package main
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
+
+	"claudio/internal/lifecycle"
+	"claudio/internal/model"
+	"claudio/internal/store"
 )
 
 func TestMaxAgentsFromEnv(t *testing.T) {
@@ -49,5 +54,35 @@ func TestPruneLoopRunsImmediatelyAndStops(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("loop did not stop")
+	}
+}
+
+func TestBackfillConflictFixesAtStartIsIdempotent(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "c.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	task, err := st.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []lifecycle.Trigger{lifecycle.Approve, lifecycle.Claim, lifecycle.Complete} {
+		if _, err := st.Fire(task.ID, step, store.FireOpts{Args: lifecycle.Args{Claim: lifecycle.ClaimArgs{RunnerMachine: "pc", TmuxSession: "s"}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// merge_failed queues the fix itself; the backfill at each start must not add another.
+	if _, err := st.Fire(task.ID, lifecycle.MergeFailed, store.FireOpts{Args: lifecycle.Args{Error: "CONFLICT (content): Merge conflict in a.go"}}); err != nil {
+		t.Fatal(err)
+	}
+	fixes, _ := st.ListTaskFixes(task.ID)
+	if len(fixes) != 1 {
+		t.Fatalf("fixes %+v", fixes)
+	}
+	backfillConflictFixes(st)
+	backfillConflictFixes(st)
+	if fixes, _ = st.ListTaskFixes(task.ID); len(fixes) != 1 {
+		t.Fatalf("backfill duplicated the fix: %+v", fixes)
 	}
 }

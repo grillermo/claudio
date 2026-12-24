@@ -79,13 +79,18 @@ func (s *Server) transition(w http.ResponseWriter, r *http.Request) {
 }
 
 // fireTask fires one trigger and, when it went through, tells the app (task.updated, for
-// every trigger, the hold lease refresh included) and sends the push it calls for.
+// every trigger, the hold lease refresh included; task.created for a task the firing created,
+// the fix task of a merge conflict) and sends the push it calls for.
 func (s *Server) fireTask(id int64, t lifecycle.Trigger, o store.FireOpts) (model.Task, error) {
-	task, err := s.Store.Fire(id, t, o)
+	task, created, err := s.Store.FireCreated(id, t, o)
 	if err != nil {
 		return task, err
 	}
 	s.Hub.Publish(model.Event{Type: "task.updated", Task: &task})
+	for i := range created {
+		log.Printf("task %d: %s on a merge conflict; queued fix task %d", id, t, created[i].ID)
+		s.Hub.Publish(model.Event{Type: "task.created", Task: &created[i]})
+	}
 	s.notifyTrigger(t, task)
 	return task, nil
 }
