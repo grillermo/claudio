@@ -75,11 +75,12 @@ struct VoiceTaskSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 16) {
+                // The editor takes all the height the rest leaves; the App selector sits at the
+                // bottom, below the recording controls.
                 editor
-                appMenu
                 content
-                Spacer(minLength: 0)
                 bottom
+                appMenu
             }
             .padding()
             .background { commandReturnShortcut }
@@ -101,7 +102,11 @@ struct VoiceTaskSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.fraction(NewTaskLayout.sheetFraction), .large])
+        #if os(macOS)
+        .frame(minWidth: 480, idealWidth: NewTaskLayout.panelSize.width,
+               minHeight: 440, idealHeight: NewTaskLayout.panelSize.height)
+        #endif
         .interactiveDismissDisabled(isBusy)
         .task {
             if apps.isEmpty {
@@ -155,12 +160,19 @@ struct VoiceTaskSheet: View {
     private var editor: some View {
         TextField(placeholder, text: $text, axis: .vertical)
             .font(.title3)
-            .lineLimit(3...10)
+            .lineLimit(NewTaskLayout.editorLines)
             .focused($editorFocused)
             .submitLabel(.send)
             .disabled(!editable)
             .padding(12)
-            .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 12))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            // The box fills the height the sheet leaves; a tap in its empty space below the
+            // text still puts the caret in the field (the backdrop only gets taps the field misses).
+            .background {
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(.quaternary.opacity(0.5))
+                    .onTapGesture { if editable { editorFocused = true } }
+            }
             // A hardware keyboard's Return sends and Shift+Return types a line break. Cmd+Return
             // is taken here too, since the focused field can keep it from the sheet's shortcut;
             // both run commandReturn, which does nothing once a send has started.
@@ -205,7 +217,7 @@ struct VoiceTaskSheet: View {
                     Image(systemName: "chevron.up.chevron.down").font(.caption)
                 }
             }
-            .popover(isPresented: $appPickerOpen, arrowEdge: .top) {
+            .popover(isPresented: $appPickerOpen, arrowEdge: .bottom) {
                 appPicker.presentationCompactAdaptation(.popover)
             }
             .onChange(of: appPickerOpen) { _, open in
