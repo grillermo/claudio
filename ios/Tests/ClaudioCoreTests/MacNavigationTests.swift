@@ -1,0 +1,121 @@
+import Foundation
+import Testing
+import ClaudioCore
+
+@Test func sidebarFixedRowsComeFirstThenAppsInServerOrder() {
+    let apps = ["claudio", "lumen-notes"]
+    #expect(SidebarItem.rows(apps: apps) == [.inbox, .completed, .queue, .app("claudio"), .app("lumen-notes")])
+}
+
+@Test func commandDigitsPickTheFixedRows() {
+    #expect(SidebarItem.forShortcut(1) == .inbox)
+    #expect(SidebarItem.forShortcut(2) == .completed)
+    #expect(SidebarItem.forShortcut(3) == .queue)
+    #expect(SidebarItem.forShortcut(4) == nil)
+    #expect(SidebarItem.forShortcut(0) == nil)
+}
+
+@Test func appRowsAreTheOnlyOnesWithoutAListColumn() {
+    #expect(SidebarItem.inbox.hasListColumn)
+    #expect(SidebarItem.completed.hasListColumn)
+    #expect(SidebarItem.queue.hasListColumn == false)
+    #expect(SidebarItem.app("claudio").hasListColumn == false)
+}
+
+@Test func sidebarItemsHaveStableIDs() {
+    #expect(SidebarItem.app("x").id == "app:x")
+    #expect(SidebarItem.inbox.id == "inbox")
+}
+
+private func q(_ id: Int64, task: Int64? = nil, status: String = "open") -> Question {
+    Question(id: id, sessionId: "s\(id)", taskId: task, machine: "pc", cwd: "/c/claudio", app: "claudio",
+             question: "Q\(id)?", header: "H", options: [], multiSelect: false, summary: "",
+             attention: "silent", status: status, stale: false, answer: nil,
+             createdAt: Date(timeIntervalSince1970: Double(id)), answeredAt: nil)
+}
+
+@Test func theWindowStartsOnTheInboxWithNothingSelected() {
+    let w = MacWindowState()
+    #expect(w.sidebar == .inbox)
+    #expect(w.inboxSelection == nil && w.completedSelection == nil)
+}
+
+@Test func anOpenQuestionWithATaskOpensTheTaskInTheInbox() {
+    var w = MacWindowState()
+    w.open(question: q(7, task: 3))
+    #expect(w.sidebar == .inbox)
+    #expect(w.inboxSelection == .task(3))
+}
+
+@Test func anOpenQuestionWithoutATaskOpensItself() {
+    var w = MacWindowState()
+    w.open(question: q(7))
+    #expect(w.sidebar == .inbox)
+    #expect(w.inboxSelection == .question(q(7)))
+}
+
+@Test func anAnsweredQuestionOpensInCompleted() {
+    var w = MacWindowState()
+    w.open(question: q(7, status: "answered"))
+    #expect(w.sidebar == .completed)
+    #expect(w.completedSelection == .question(q(7, status: "answered")))
+}
+
+@Test func aDoneTaskOpensInCompletedAndAnOpenOneInTheInbox() {
+    var w = MacWindowState()
+    w.open(taskID: 5, isDone: true)
+    #expect(w.sidebar == .completed && w.completedSelection == .taskDetail(5))
+    w.open(taskID: 6, isDone: false)
+    #expect(w.sidebar == .inbox && w.inboxSelection == .taskDetail(6))
+    #expect(w.completedSelection == .taskDetail(5))
+}
+
+@Test func reviewsFollowTheirStatus() {
+    var w = MacWindowState()
+    w.open(reviewID: 9, isDecided: false)
+    #expect(w.sidebar == .inbox && w.inboxSelection == .review(9))
+    w.open(reviewID: 9, isDecided: true)
+    #expect(w.sidebar == .completed && w.completedSelection == .review(9))
+}
+
+@Test func showInGraphSelectsTheAppRow() {
+    var w = MacWindowState()
+    w.showGraph(app: "lumen-notes")
+    #expect(w.sidebar == .app("lumen-notes"))
+}
+
+@Test func closingAReviewClearsItsSelectionOnly() {
+    var w = MacWindowState()
+    w.open(reviewID: 9, isDecided: false)
+    w.reviewClosed(9)
+    #expect(w.inboxSelection == nil)
+    w.open(taskID: 1, isDone: false)
+    w.reviewClosed(9)
+    #expect(w.inboxSelection == .taskDetail(1))
+}
+
+@Test func closingAReviewAlsoClearsItInCompleted() {
+    var w = MacWindowState()
+    w.open(reviewID: 4, isDecided: true)
+    w.reviewClosed(4)
+    #expect(w.completedSelection == nil)
+}
+
+@Test func deletingTheShownTaskClearsItsSelection() {
+    var w = MacWindowState()
+    w.open(question: q(7, task: 3))
+    w.taskDeleted(3)
+    #expect(w.inboxSelection == nil)
+    w.open(taskID: 5, isDone: true)
+    w.taskDeleted(5)
+    #expect(w.completedSelection == nil)
+}
+
+@Test func deletingAnotherTaskKeepsTheSelection() {
+    var w = MacWindowState()
+    w.open(taskID: 6, isDone: false)
+    w.open(reviewID: 2, isDecided: true)
+    w.taskDeleted(9)
+    #expect(w.inboxSelection == .taskDetail(6))
+    #expect(w.completedSelection == .review(2))
+}

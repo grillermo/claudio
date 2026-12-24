@@ -1,0 +1,96 @@
+import Foundation
+
+/// A row in the Mac window's sidebar. Inbox, Completed and the Orchestrator Queue are fixed rows
+/// (⌘1–⌘3); every app from GET /api/apps follows, opening its graph.
+public enum SidebarItem: Hashable, Sendable, Identifiable {
+    case inbox, completed, queue
+    case app(String)
+
+    public var id: String {
+        switch self {
+        case .inbox: "inbox"
+        case .completed: "completed"
+        case .queue: "queue"
+        case .app(let name): "app:\(name)"
+        }
+    }
+
+    public static let fixed: [SidebarItem] = [.inbox, .completed, .queue]
+
+    public static func rows(apps: [String]) -> [SidebarItem] {
+        fixed + apps.map(SidebarItem.app)
+    }
+
+    /// ⌘1, ⌘2, ⌘3.
+    public static func forShortcut(_ digit: Int) -> SidebarItem? {
+        (1...fixed.count).contains(digit) ? fixed[digit - 1] : nil
+    }
+
+    /// Inbox and Completed show sidebar · list · detail; the queue and an app graph take the
+    /// list and detail columns together.
+    public var hasListColumn: Bool {
+        switch self {
+        case .inbox, .completed: true
+        case .queue, .app: false
+        }
+    }
+}
+
+/// What the Mac window shows: the sidebar row and, for Inbox and Completed, the selected row
+/// whose screen fills the detail column. Every way of opening something (a row click, a
+/// notification, the palette, Show in app graph, a created task) goes through here.
+public struct MacWindowState: Hashable, Sendable {
+    public var sidebar: SidebarItem = .inbox
+    public var inboxSelection: InboxRoute?
+    public var completedSelection: CompletedRoute?
+
+    public init() {}
+
+    /// An open question lands in the Inbox (on its task's screen when it has one); an answered
+    /// one in Completed.
+    public mutating func open(question: Question) {
+        if question.isOpen {
+            sidebar = .inbox
+            inboxSelection = question.taskId.map(InboxRoute.task) ?? .question(question)
+        } else {
+            sidebar = .completed
+            completedSelection = .question(question)
+        }
+    }
+
+    public mutating func open(taskID: Int64, isDone: Bool) {
+        if isDone {
+            sidebar = .completed
+            completedSelection = .taskDetail(taskID)
+        } else {
+            sidebar = .inbox
+            inboxSelection = .taskDetail(taskID)
+        }
+    }
+
+    public mutating func open(reviewID: Int64, isDecided: Bool) {
+        if isDecided {
+            sidebar = .completed
+            completedSelection = .review(reviewID)
+        } else {
+            sidebar = .inbox
+            inboxSelection = .review(reviewID)
+        }
+    }
+
+    public mutating func showGraph(app: String) {
+        sidebar = .app(app)
+    }
+
+    /// The review page reported a decision: leave its screen if it is the one shown.
+    public mutating func reviewClosed(_ id: Int64) {
+        if inboxSelection == .review(id) { inboxSelection = nil }
+        if completedSelection == .review(id) { completedSelection = nil }
+    }
+
+    /// Task `id` was deleted from its details screen: leave that screen if it is the one shown.
+    public mutating func taskDeleted(_ id: Int64) {
+        if inboxSelection == .task(id) || inboxSelection == .taskDetail(id) { inboxSelection = nil }
+        if completedSelection == .taskDetail(id) { completedSelection = nil }
+    }
+}
