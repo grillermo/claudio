@@ -74,7 +74,7 @@ func main() {
 	}
 	log.Printf("claudio-server listening on %s (agent cap: the max_agents setting, else CLAUDIO_MAX_AGENTS=%s, else %d; the orchestrator counts as one)", *addr, envCap, api.DefaultMaxAgents)
 	go pruneEvery(24*time.Hour, nil, st.PruneReviews)
-	log.Fatal(http.ListenAndServe(*addr, srv.Handler()))
+	log.Fatal(http.ListenAndServe(*addr, api.PrivateOnly(srv.Handler())))
 }
 
 // backfillConflictFixes queues a fix task for each task stuck in needs_review on a merge

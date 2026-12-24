@@ -49,5 +49,11 @@ struct CopyOnTapTests {
         #expect(CopyOnTap.field(for: .tmux) == .tmux)
         #expect(CopyOnTap.field(for: .worktree) == .worktree)
         #expect(CopyOnTap.field(for: .plan) == .plan)
+        #expect(CopyOnTap.field(for: .model) == .model)
+    }
+
+    @Test func modelCopiesUnlessItIsNotKnown() {
+        #expect(CopyOnTap.text(for: "claude-opus-5-5", field: .model, editable: false) == "claude-opus-5-5")
+        #expect(CopyOnTap.text(for: TaskDetails.unknownModel, field: .model, editable: false) == nil)
     }
 }

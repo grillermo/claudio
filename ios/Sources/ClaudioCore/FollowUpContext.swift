@@ -25,7 +25,7 @@ public enum FollowUpContext {
     public static let truncationMarker = "… [truncated]"
     public static let summaryNotAvailable = "summary not available yet"
 
-    /// Whether a task in `status` offers "Add follow-up task": every status but cancelled.
+    /// Whether a task in `status` offers "Add follow-up": every status but cancelled.
     public static func offersFollowUp(status: String) -> Bool {
         status != "cancelled"
     }

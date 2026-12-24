@@ -49,6 +49,12 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
     public var worktreePath: String?
     public var branch: String?
     public var tmuxSession: String?
+    /// The agent that runs it: "claude" or "agy".
+    public var agent: String?
+    /// The model the runner asked for, often an alias; nil for the agent's default.
+    public var modelRequested: String?
+    /// The model the session's latest call really used. Read both through TaskDetails.runningModel.
+    public var modelObserved: String?
     public var summary: String?
     public var error: String?
     public var createdAt: Date
@@ -85,6 +91,9 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         worktreePath: String? = nil,
         branch: String? = nil,
         tmuxSession: String? = nil,
+        agent: String? = nil,
+        modelRequested: String? = nil,
+        modelObserved: String? = nil,
         summary: String? = nil,
         error: String? = nil,
         createdAt: Date = .now,
@@ -113,6 +122,9 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         self.worktreePath = worktreePath
         self.branch = branch
         self.tmuxSession = tmuxSession
+        self.agent = agent
+        self.modelRequested = modelRequested
+        self.modelObserved = modelObserved
         self.summary = summary
         self.error = error
         self.createdAt = createdAt
@@ -137,6 +149,7 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         case waitingForAnswer, orchestratorNeeded, orchestratorError, runnerMachine, worktreePath
         case branch, tmuxSession, summary, error, createdAt, startedAt, completedAt
         case prevStatus, holdUntil, needsApproval, displayStatus, holdable, actions
+        case agent, modelRequested, modelObserved
     }
 
     public init(from decoder: Decoder) throws {
@@ -157,6 +170,9 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         worktreePath = try c.decodeIfPresent(String.self, forKey: .worktreePath)
         branch = try c.decodeIfPresent(String.self, forKey: .branch)
         tmuxSession = try c.decodeIfPresent(String.self, forKey: .tmuxSession)
+        agent = try c.decodeIfPresent(String.self, forKey: .agent)
+        modelRequested = try c.decodeIfPresent(String.self, forKey: .modelRequested)
+        modelObserved = try c.decodeIfPresent(String.self, forKey: .modelObserved)
         summary = try c.decodeIfPresent(String.self, forKey: .summary)
         error = try c.decodeIfPresent(String.self, forKey: .error)
         createdAt = try c.decode(Date.self, forKey: .createdAt)

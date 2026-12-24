@@ -135,9 +135,10 @@ func (s *Store) addTaskColumns() error {
 		{"approval_status", "TEXT NOT NULL DEFAULT ''"}, // '' | pending | approved | rejected (a review's verdict)
 		{"approval_note", "TEXT NOT NULL DEFAULT ''"},
 		{"approved_at", "INTEGER"},
-		{"agent", "TEXT NOT NULL DEFAULT ''"},  // claim: claude | agy
-		{"model", "TEXT NOT NULL DEFAULT ''"},  // claim: the --model the runner passed
-		{"effort", "TEXT NOT NULL DEFAULT ''"}, // claim: the effort the runner passed
+		{"agent", "TEXT NOT NULL DEFAULT ''"},          // claim: claude | agy
+		{"model", "TEXT NOT NULL DEFAULT ''"},          // claim: the --model the runner passed
+		{"effort", "TEXT NOT NULL DEFAULT ''"},         // claim: the effort the runner passed
+		{"model_observed", "TEXT NOT NULL DEFAULT ''"}, // the model the live session uses (ReportTaskModel)
 	} {
 		if cols[c.name] {
 			continue
@@ -758,7 +759,7 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 	rows, err := s.db.Query(`SELECT t.id, t.revision, t.app, t.project_id, COALESCE(tp.title, ''), t.kind, t.plan_path, t.title, t.prompt, t.status, t.prev_status, t.hold_until, t.orchestrator_needed,
 		t.orchestrator_error, t.runner_machine, t.worktree_path, t.branch, t.tmux_session,
 		t.summary, t.error, t.created_at, t.started_at, t.completed_at,
-		t.approval_status, t.approval_note, t.approved_at,
+		t.approval_status, t.approval_note, t.approved_at, t.agent, t.model, t.model_observed,
 		EXISTS(SELECT 1 FROM questions q WHERE q.task_id=t.id AND q.status='open'),
 		COALESCE(tp.approved, 0)
 		FROM tasks t LEFT JOIN projects tp ON tp.id=t.project_id `+where, args...)
@@ -774,7 +775,8 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 		var waiting, projectApproved bool
 		if err := rows.Scan(&t.ID, &t.Revision, &t.App, &projectID, &t.ProjectTitle, &t.Kind, &t.PlanPath, &t.Title, &t.Prompt, &t.Status, &t.PrevStatus, &holdUntil, &t.OrchestratorNeeded,
 			&t.OrchestratorError, &t.RunnerMachine, &t.WorktreePath, &t.Branch, &t.TmuxSession,
-			&t.Summary, &t.Error, &created, &started, &completed, &t.ApprovalStatus, &t.ApprovalNote, &approved, &waiting, &projectApproved); err != nil {
+			&t.Summary, &t.Error, &created, &started, &completed, &t.ApprovalStatus, &t.ApprovalNote, &approved,
+			&t.Agent, &t.ModelRequested, &t.ModelObserved, &waiting, &projectApproved); err != nil {
 			return nil, err
 		}
 		if projectID.Valid {
@@ -797,6 +799,29 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 		out = append(out, t)
 	}
 	return out, rows.Err()
+}
+
+// ReportTaskModel stores the model a running task's session is using now, apart from the
+// requested one, and says whether it changed. It returns ErrConflict when the task is not
+// running tmuxSession (it finished, or was claimed again).
+func (s *Store) ReportTaskModel(id int64, tmuxSession, mdl string) (task model.Task, changed bool, err error) {
+	err = s.inTx(func(tx *Store) error {
+		if task, err = tx.GetTask(id); err != nil {
+			return err
+		}
+		if task.Status != model.TaskStatusRunning || task.TmuxSession != tmuxSession {
+			return ErrConflict
+		}
+		if task.ModelObserved == mdl {
+			return nil
+		}
+		if _, err := tx.db.Exec(`UPDATE tasks SET model_observed=? WHERE id=?`, mdl, id); err != nil {
+			return err
+		}
+		task.ModelObserved, changed = mdl, true
+		return nil
+	})
+	return task, changed, err
 }
 
 // NextReadyTask returns the oldest queued task whose incoming task dependencies are all done

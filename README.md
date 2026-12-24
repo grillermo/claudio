@@ -28,8 +28,9 @@ review the documents they write, from an inbox in your pocket.
    and queued on their own.
 4. **The runner launches agents.** `claudio-runner` takes each ready task, creates a git
    worktree on a `claudio/task-<id>` branch, and starts an agent (Claude Code or agy) in its
-   own detached tmux session. Plan tasks run on **Opus**, execute tasks on **Sonnet** by
-   default. A server-side cap limits how many agents run at once.
+   own detached tmux session. Plan tasks run on **Opus**, execute tasks and other tasks that
+   carry out a written plan on **Sonnet** by default. A server-side cap
+   limits how many agents run at once.
 5. **Agents ask, you answer.** When an agent needs a decision, it calls `ask_question`. The
    card lands in your Inbox, your phone buzzes, and the agent waits, for hours if it has to,
    until you answer in the app or in its terminal.
@@ -69,7 +70,8 @@ flowchart LR
 - **Inbox** with **Next** and **Answered** sections: questions from agents and the
   orchestrator (single or multiple choice, or free text), grouped by task, with swipe to
   delete. Tasks in Next that will not run until you approve them (or their project) carry a
-  **Needs approval** tag.
+  **Needs approval** tag. Drafts of the same project are listed together under its name, with
+  one **Approve project** button.
 - **Completed** tab with **fuzzy search** (title, project, session, app, branch) and
   **infinite scroll** over every finished task.
 - **Apps** tab with each app's **graph**: every project drawn as a cluster, task cards with
@@ -80,9 +82,10 @@ flowchart LR
   retry.
 - **Task details** shared by the graph, the Inbox and the Completed tab: state, app, kind,
   timestamps, summary, runner machine and tmux session, plus editing, dependencies, Mark Done,
-  Delete and a floating *Show in app graph* button (only that task's project or linked tasks). A task you are editing is put **on hold**, so the runner
+  Delete and floating *Show in Graph* (only that task's project or linked tasks) and
+  *Add follow-up* buttons. A task you are editing is put **on hold**, so the runner
   doesn't start it under you.
-- **Add follow-up task** on any task but a cancelled one (the new task waits for the original
+- **Add follow-up** on any task but a cancelled one (the new task waits for the original
   to complete), and **Fix this problem** on a task that needs review or failed, each opening a New Task with the context filled in.
 - **Open in VVTerm** jumps into the agent's tmux session from the phone (through a Shortcut).
 - **Voice dictation** everywhere: New Task records as soon as it opens and transcribes live,
@@ -138,7 +141,9 @@ any Mac (`--download` installs the published release instead). See the
 - **Claude Code or agy** for each task: `-agent-cmd agent` picks the one with the most
   headroom, or you pin everything to one of them.
 - **Per-kind models and effort**: plan tasks on Opus and execute tasks on Sonnet by default
-  (Claude Code aliases; `sonnet` is Sonnet 5.6 from Claude Code 2.1.357).
+  (Claude Code aliases; `sonnet` is Sonnet 5.6 from Claude Code 2.1.357). A plain task also
+  uses the execute model and effort when it has a `plan_path` or its prompt opens by saying to
+  implement or execute a file in `docs/superpowers/plans/`.
   Flags, environment variables, and the phone's Settings all override them. Model lists are
   discovered from the installed CLIs, and a model Claude refuses falls back with a warning.
 - **Test gate**: an executable `.claudio/check` in the app must pass before a branch merges.
@@ -173,7 +178,7 @@ A remote MCP server for the Claude apps (claude.ai and the Claude iOS app, as a 
 connector), so a chat can check on tasks, find them, add them and approve them:
 `list_apps`, `list_projects`, `list_tasks`, `get_task`, `search_tasks` (the Completed tab's
 fuzzy search, over done and unfinished tasks), `add_task`, `add_follow_up_task` (the app's
-Add follow-up task button), `approve_task` and `approve_project`. It speaks streamable HTTP at `/mcp` behind a bearer token, and calls the
+Add follow-up button), `approve_task` and `approve_project`. It speaks streamable HTTP at `/mcp` behind a bearer token, and calls the
 server's API like any other client. See [Connect the Claude apps](#7-optional-connect-the-claude-apps).
 
 ## Installation
@@ -236,7 +241,8 @@ CLAUDIO_PUBLIC_URL=http://<server-host>:4610 ./bin/claudio-server -addr 0.0.0.0:
 ```
 
 It listens on `127.0.0.1:4610` unless you pass `-addr`. The API has no authentication: keep
-it on a private network or VPN. Check it with:
+it on a private network or VPN. It answers `403` to peers outside the local network and
+Tailscale's range, and to requests that came through a Cloudflare tunnel. Check it with:
 
 ```bash
 curl -s http://<server-host>:4610/health
@@ -246,7 +252,12 @@ curl -s http://<server-host>:4610/health
 (`pnpm install --frozen-lockfile` and `pnpm build`, stopping on failure), builds the server,
 loads `.env` and runs the server in
 the tmux session `claudio`, but it needs `serve-in-place.sh` from a separate server
-repository, so outside that setup run the binary as above.
+repository, so outside that setup run the binary as above. `./serve --no-build` restarts the
+last build. The author's server runs on the PC at `http://192.168.1.3:4610`;
+[docs/server-move.md](docs/server-move.md) covers its move there from the Mac Mini, on 2026-12-24, and how to roll back.
+
+git-sync runs `./activate`, which restarts the server, only on machines that receive a commit.
+After merging server changes on the server's own machine, run `./activate` there yourself.
 
 ### 3. Register the MCP proxy with your agents
 
@@ -357,7 +368,7 @@ the tools with their arguments, example prompts and troubleshooting are in
 
 | Variable | Read by | Meaning |
 |---|---|---|
-| `CLAUDIO_URL` | runner, proxy, `claudio` CLI, `claudio-mcp` | Server base URL (`claudio-mcp` defaults to the LAN door `http://192.168.1.1:4610`) |
+| `CLAUDIO_URL` | runner, proxy, `claudio` CLI, `claudio-mcp` | Server base URL. Unset, it is the PC, `http://192.168.1.3:4610`, or the Mac Mini while only that one answers (`internal/serverurl`) |
 | `CLAUDIO_PUBLIC_URL` | server | Base URL used in document review links (`/r/{id}`) |
 | `CLAUDIO_IOS_MANIFEST_URL` | server | OTA manifest `./deploy` publishes, e.g. `https://<files-host>/files/claudio-manifest.plist`. The server polls it every 15 s and sends its version to the apps over the WebSocket as `{"type":"app.version","ios_version":"0.47.0"}`: on connect, with each 30 s heartbeat, and as soon as it changes (off when unset) |
 | `CLAUDIO_MAX_AGENTS` | server | Agent cap when the `max_agents` setting is unset (default 4) |
@@ -366,7 +377,7 @@ the tools with their arguments, example prompts and troubleshooting are in
 | `APNS_KEY_PATH`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_TOPIC` | server | Push notifications (off without the first three; set the topic to your bundle id) |
 | `CLAUDIO_SLOTS` | runner | Per-runner cap on running tasks (0 leaves it to the server) |
 | `CLAUDIO_AGENT_CMD` | runner | `agent`, `agy` or `clauto` |
-| `CLAUDIO_PLAN_MODEL`, `CLAUDIO_EXECUTE_MODEL` | runner | Claude model per task kind (defaults `opus`, `sonnet`) |
+| `CLAUDIO_PLAN_MODEL`, `CLAUDIO_EXECUTE_MODEL` | runner | Claude model per task kind (defaults `opus`, `sonnet`); the execute one also covers plain tasks that carry out a plan |
 | `CLAUDIO_PLAN_EFFORT`, `CLAUDIO_EXECUTE_EFFORT` | runner | Claude effort per task kind |
 | `CLAUDIO_AGY_TASK_MODEL`, `CLAUDIO_AGY_PLAN_MODEL`, `CLAUDIO_AGY_EXECUTE_MODEL` | runner | agy models |
 | `CLAUDIO_AGY_PLAN_EFFORT`, `CLAUDIO_AGY_EXECUTE_EFFORT` | runner | agy effort per task kind |
@@ -378,7 +389,7 @@ the tools with their arguments, example prompts and troubleshooting are in
 Runner flags worth knowing: `-check-timeout` (10m), `-reap-interval` (5m), `-idle-timeout`
 (45m), `-orchestrator-model` (`sonnet`, the Claude Code alias), `-machine`, `-apps-dir`, `-claude-config-dirs` and
 `-agy-dir` (`CLAUDIO_AGY_DIR`, default `~/.gemini/antigravity-cli`, opened read-only: where the runner reads
-token usage for run statistics; a sweep every 10 minutes collects it for finished tasks that have none), and `-devlog-addr` /
+token usage for run statistics; a sweep every 10 minutes collects it for finished tasks that have none, and a check every 30 seconds reports the model each running task is using), and `-devlog-addr` /
 `-devlog-file` (`CLAUDIO_DEVLOG_ADDR`, `CLAUDIO_DEVLOG_FILE`; see [docs/devlog.md](docs/devlog.md)). Models, effort and the
 agent cap set from the phone's Settings override the flags and environment for the next launch.
 

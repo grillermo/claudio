@@ -19,6 +19,9 @@ type agyCall struct {
 	window    int64
 }
 
+// agyUnknownModel stands in for the model of a call that names none.
+const agyUnknownModel = "unknown"
+
 // decodeAgyCall returns false for a blob that does not decode or carries no usage message.
 func decodeAgyCall(blob []byte) (agyCall, bool) {
 	var c agyCall
@@ -49,7 +52,7 @@ func decodeAgyCall(blob []byte) (agyCall, bool) {
 			}
 		}
 	}
-	c.model = "unknown"
+	c.model = agyUnknownModel
 	if name, ok := fieldBytes(m, 19); ok && len(name) > 0 {
 		c.model = string(name)
 	}

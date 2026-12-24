@@ -1,10 +1,22 @@
 #!/usr/bin/env bash
 # (Re)start claudio-server in tmux session "claudio", in place, and return.
-# Run by ../server/after-reboot.sh at boot and by ./activate after git-sync
-# lands new code, on the Mac mini only. Caddy's LAN door http://192.168.1.1:4610
-# proxies to it (home LAN and the WARP tunnel; no public route).
+# Run by ../server/after-reboot.linux.sh at boot and by ./activate after git-sync
+# lands new code. The server's home is the PC, http://192.168.1.3:4610 (home LAN and
+# the tailnet, no public route); docs/server-move.md has the move from the Mac mini.
 # Stop it with: tmux kill-session -t claudio
+#
+#   ./serve             build the committed code on main, then (re)start
+#   ./serve --no-build  (re)start the binaries built last, whatever the checkout holds
+#
+# On a Mac it refuses, because two servers would mean two writable databases. To roll back to
+# the Mac mini, stop the one on the PC first, then: CLAUDIO_ROLLBACK=1 ./serve
 set -euo pipefail
+build=1
+case "${1:-}" in
+  "") ;;
+  --no-build) build=0 ;;
+  *) echo "usage: ./serve [--no-build]" >&2; exit 2 ;;
+esac
 APP_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$APP_DIR"
 # shellcheck disable=SC2034 # read by serve-in-place.sh
@@ -12,28 +24,48 @@ SESSION=claudio
 # shellcheck source=/dev/null
 . "$HOME/c/server/serve-in-place.sh"
 export PATH="/usr/local/go/bin:$PATH"
-serve_require_clean_main
 PORT=4610
 
-# The review page's React + Mantine bundle first: go:embed ships web/dist in the binary.
-scripts/build-reviewui
-if [ -n "$(git status --porcelain -- internal/api/reviewui/web/dist)" ]; then
-  echo "WARNING: the committed review UI build was stale; serving the fresh one. Commit internal/api/reviewui/web/dist."
+if [ "$(uname -s)" = Linux ]; then
+  # A rollback to the Mac mini renames .env, so that nothing here starts a second server.
+  if [ ! -f .env ]; then
+    echo "ERROR: no .env in $APP_DIR: the server is not set up here (docs/server-move.md). Not starting."
+    exit 1
+  fi
+  # Every interface, for the LAN and tailscale0. The API has no authentication: ufw admits
+  # only those two, and the server itself refuses any other peer (public IPv6 included) and
+  # whatever comes through a Cloudflare tunnel (api.PrivateOnly).
+  listen=0.0.0.0
+elif [ "${CLAUDIO_ROLLBACK:-}" != 1 ]; then
+  echo "ERROR: claudio-server runs on the PC, not here. To roll back: docs/server-move.md. Not starting."
+  exit 1
+else
+  listen=127.0.0.1 # on the Mac mini, Caddy owns 192.168.1.1:4610 and proxies here
 fi
 
-echo "==> go build"
-mkdir -p bin data
-go build -o bin/claudio-server ./cmd/claudio-server
-go build -o bin/claudio-mcp ./cmd/claudio-mcp
+if [ "$build" = 1 ]; then
+  serve_require_clean_main
+
+  # The review page's React + Mantine bundle first: go:embed ships web/dist in the binary.
+  scripts/build-reviewui
+  if [ -n "$(git status --porcelain -- internal/api/reviewui/web/dist)" ]; then
+    echo "WARNING: the committed review UI build was stale; serving the fresh one. Commit internal/api/reviewui/web/dist."
+  fi
+
+  echo "==> go build"
+  mkdir -p bin data
+  go build -o bin/claudio-server ./cmd/claudio-server
+  go build -o bin/claudio-mcp ./cmd/claudio-mcp
+fi
 
 serve_load_env
-serve_pane web "$PORT" "./bin/claudio-server -addr 127.0.0.1:$PORT -db data/claudio.db" /health
+serve_pane web "$PORT" "./bin/claudio-server -addr $listen:$PORT -db data/claudio.db" /health
 # The remote MCP server for Claude's custom connectors: the only thing the public tunnel
 # reaches (loopback only, bearer token from the dotenv file). /mcp answers 401 without it.
 if [ -n "${CLAUDIO_MCP_TOKEN:-}" ]; then
-  serve_pane mcp 4620 "./bin/claudio-mcp -addr 127.0.0.1:4620" /mcp
+  serve_pane mcp 4620 "env CLAUDIO_URL=http://127.0.0.1:$PORT ./bin/claudio-mcp -addr 127.0.0.1:4620" /mcp
 else
   echo "==> CLAUDIO_MCP_TOKEN unset: not starting claudio-mcp"
 fi
-serve_record_deploy
+[ "$build" = 0 ] || serve_record_deploy
 serve_attach

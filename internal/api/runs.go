@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"claudio/internal/model"
 	"claudio/internal/store"
@@ -90,4 +91,40 @@ func (s *Server) statsPending(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, ts)
+}
+
+// maxModelName bounds a reported model name.
+const maxModelName = 200
+
+// putTaskModel serves PUT /api/tasks/{id}/model for the runner: the model a running task's
+// session is using now. It answers the task and publishes task.updated only when the model
+// changed. 409 means the task is not running that tmux session (any more).
+func (s *Server) putTaskModel(w http.ResponseWriter, r *http.Request) {
+	id, ok := taskID(w, r)
+	if !ok {
+		return
+	}
+	var req model.ReportModelRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	mdl := strings.TrimSpace(req.Model)
+	if mdl == "" || len(mdl) > maxModelName || strings.ContainsFunc(mdl, func(c rune) bool { return unicode.IsSpace(c) || unicode.IsControl(c) }) {
+		writeErr(w, 422, "model must be a model name")
+		return
+	}
+	task, changed, err := s.Store.ReportTaskModel(id, req.TmuxSession, mdl)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeErr(w, 404, err.Error())
+	case errors.Is(err, store.ErrConflict):
+		writeErr(w, 409, "the task is not running that session")
+	case err != nil:
+		writeErr(w, 500, err.Error())
+	default:
+		if changed {
+			s.Hub.Publish(model.Event{Type: "task.updated", Task: &task})
+		}
+		writeJSON(w, 200, task)
+	}
 }

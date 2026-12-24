@@ -70,6 +70,21 @@ textarea { font: inherit; width: 100%; color: var(--fg); background: var(--bg); 
 .blk-body blockquote { margin: 0; padding-left: 12px; border-left: 3px solid var(--line); color: var(--muted); }
 .blk-body img { max-width: 100%; }
 
+/* copy buttons (web/copybtn.js). Inside a block they are icons only: no text, so annotation
+   offsets hold. The code's button sits outside the <pre>, which scrolls sideways under it. */
+.copy-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 32px; min-height: 32px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--accent); font-size: 13px; cursor: pointer; }
+.copy-btn .ico { width: 16px; height: 16px; }
+.copy-btn .ico-done, .copy-btn.copied .ico-copy { display: none; }
+.copy-btn.copied .ico-done { display: inline; }
+.copy-btn.copied { color: var(--good); border-color: var(--good); }
+.code-box { position: relative; }
+.code-box pre { padding-right: 52px; }
+.copy-btn.copy-code { position: absolute; top: 4px; right: 4px; width: 40px; padding: 0; }
+.copy-btn.copy-link { min-width: 28px; min-height: 24px; padding: 0 4px; margin-left: 2px; border: 0; background: none; vertical-align: middle; }
+code.copy-inline { cursor: pointer; background: var(--panel); border-radius: 4px; padding: 1px 4px; }
+@media (hover: hover) { code.copy-inline:hover { outline: 1px solid var(--accent); } }
+.copy-src { position: fixed; top: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; font-size: 16px; }
+
 /* highlights */
 mark.hl { color: inherit; border-radius: 2px; }
 mark.hl-comment { background: var(--hl-comment); }
@@ -161,7 +176,7 @@ mark.hl.pulse { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* diff view */
 .diff { font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .dl { display: flex; white-space: pre-wrap; word-break: break-word; padding: 0 8px; }
-.dl .sign { flex: 0 0 18px; color: var(--muted); }
+.dl .sign { flex: 0 0 18px; color: var(--muted); -webkit-user-select: none; user-select: none; } /* not copied with the line */
 .dl-add { background: var(--add-bg); }
 .dl-del { background: var(--del-bg); }
 .dl.skip { color: var(--muted); background: var(--panel); justify-content: center; }

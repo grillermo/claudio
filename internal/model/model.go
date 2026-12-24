@@ -302,6 +302,14 @@ type Task struct {
 	ApprovalStatus     string     `json:"approval_status,omitempty"` // TaskApproval*; set by a review decision
 	ApprovalNote       string     `json:"approval_note,omitempty"`
 	ApprovedAt         *time.Time `json:"approved_at,omitempty"`
+	// Which agent and model work on the task, for the details of a running one (task #673; no
+	// other run data belongs here, see decision D9 of the run statistics spec). ModelRequested
+	// is the --model the runner passed at claim, often an alias and empty for the agent's
+	// default. ModelObserved is what the session's latest call really used, as the runner last
+	// reported it (PUT /api/tasks/{id}/model); a new claim clears it.
+	Agent          string `json:"agent,omitempty"` // claude or agy
+	ModelRequested string `json:"model_requested,omitempty"`
+	ModelObserved  string `json:"model_observed,omitempty"`
 	// The fields below are read only: the server sets them every time it reads a task, from
 	// the lifecycle table (internal/lifecycle), so a client renders them and keeps no status
 	// rules of its own.
@@ -364,6 +372,13 @@ type TransitionRequest struct {
 	// ExpectedRevision is the revision the caller acted on; a task that has moved past it answers
 	// 409 with code "stale". 0 (older clients) skips the check.
 	ExpectedRevision int64 `json:"expected_revision,omitempty"`
+}
+
+// ReportModelRequest is the body of PUT /api/tasks/{id}/model: the model a running task's
+// session is using now. TmuxSession names the attempt, so a late report cannot land on the next.
+type ReportModelRequest struct {
+	Model       string `json:"model"`
+	TmuxSession string `json:"tmux_session"`
 }
 
 // TransitionActors are the values TransitionRequest.Actor may take.
@@ -624,6 +639,7 @@ type OrchestrateJob struct {
 	Error         string        `json:"error,omitempty"`
 	FinishedAt    *time.Time    `json:"finished_at,omitempty"`
 	SkippedEdges  []SkippedEdge `json:"skipped_edges,omitempty"` // suggested edges the server left out
+	ReviewID      *int64        `json:"review_id,omitempty"`     // the approved spec or plan review that queued it
 	CreatedAt     time.Time     `json:"created_at"`
 }
 

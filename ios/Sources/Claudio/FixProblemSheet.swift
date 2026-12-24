@@ -33,6 +33,8 @@ struct FixProblemSheet: View {
                                 .font(.callout.monospaced())
                                 .foregroundStyle(.red)
                                 .textSelection(.enabled)
+                            // The whole error: the text above is cut short.
+                            CopyChips(source: task.error ?? "", includesCode: true, all: task.error)
                         }
                     }
                 }

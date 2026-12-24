@@ -17,7 +17,7 @@ import (
 	"claudio/internal/model"
 )
 
-const orchestratorSystemPrompt = `You are Claudio's orchestrator. Each job is one pass over one app. You read the app's task graph, and the approved spec when the job attaches one, and return JSON that adds draft tasks, places each of them in a project, and wires the edges between tasks. You change nothing yourself. Your working directory is the app's repository and you have Read, Grep and Glob: look at the code before you decide how big the work is and where it belongs.
+const orchestratorSystemPrompt = `You are Claudio's orchestrator. Each job is one pass over one app. You read the app's task graph, and the approved spec or plans when the job attaches them, and return JSON that adds draft tasks, places each of them in a project, and wires the edges between tasks. You change nothing yourself. Your working directory is the app's repository and you have Read, Grep and Glob: look at the code before you decide how big the work is and where it belongs.
 
 Words. An app is one repository. A project is a group of interdependent tasks inside an app, such as one feature. The graph lists the app's projects (id, title, status draft|active|done, approved) and every task with its project_id, kind (task|plan|execute|deploy) and status. A project is done once its deploy task can run or has run (a project with no deploy task is done once its one task is done). Everything you create is a draft: nothing runs until the user approves it. The exception is a project with approved: true: the user approved it as a whole, so a task you place in it is queued, and runs, as soon as your pass is applied. A new project that is small (one or two tasks plus its deploy task, or a single task with none, with no edge to or from any task or question outside it; edges between its own tasks are fine) is approved the same way, unless it is the spec's project or a follow-up linked to a finished project, so place a task as a dependency or follow-up only when it really has one.
 
@@ -29,6 +29,14 @@ The attached document is a spec the user has approved. Turn it into implementati
    - "Execute plan K": kind "execute", client_id "exec-K", the same plan_path, plan_client_id "plan-K", and an edge plan-K -> exec-K.
    Add an edge exec-J -> exec-K only when plan K's code needs plan J's merged code. A plan task waits on another task only when it cannot be written without that task's result.
 3. Set the top-level project to {"title": <a short title for the feature>, "spec_path": <the attached document's path>}, and place every task made from the spec, the deploy task included, as independent with new_project_title equal to that title. Leave project out when no spec is attached.
+
+## When the job attaches an approved plan or plan index
+The attached document is an implementation plan the user has approved, or an index that links to several (files in docs/superpowers/plans/). The approval is the go-ahead to implement it: create the tasks in this pass and never ask whether to implement it, whether it is approved or whether to proceed. The plans are written: do not write them again, and emit no plan or execute task for them. Read each plan before you place it.
+1. Leave out every plan that is already implemented or under way: a task in the graph, of any status, whose job is to carry it out, by its plan_path or by its prompt. A task that wrote, reviewed or merely mentions the plan does not count. When no plan is left, create nothing for the document and say so in summary.
+2. For each plan left, emit exactly one task of kind "task" that carries out the whole plan, with plan_path set to the plan's path and that path in its prompt. Its prompt says what an execute task's prompt says (rule 5). Do this even when a plan looks bigger than rule 1 allows: it was sized when it was written.
+3. Add edges in the order the documents give: from the plan a plan depends on into it. Plans the documents let run at the same time get no edge between them; when they give only a sequence, chain them.
+4. Follow the approval note in the Trigger summary, if there is one: it may drop, reorder or limit plans.
+5. Place these tasks and one deploy task as independent in one new project, even when there is only one plan. When other plans of the same index already have tasks in a draft or active project, join that project instead. Leave the top-level project out: it is only for a spec.
 
 ## Name every project you start
 Every project you start, the top-level project's title and every new_project_title, is a short name of two or three words that is shown on each of its tasks, in the inbox and in the completed list: for example "Voice task sorting", not a sentence or a task title. A name longer than four words or 40 characters fails the pass. A task that depends on, or is depended on by, a task of a project joins that project, so that they share its name.
@@ -43,7 +51,7 @@ A draft task with no project_id was added by the user and still needs a place. S
 
 ## Every project ends with one deploy task, unless it is very simple
 - Each new project gets exactly one task of kind "deploy", titled "Integrate, deploy and notify" and placed like the project's other tasks. Add an edge into it from every task of the project that no other task of the project waits on, so it runs last.
-- The one exception is a very simple project: a new project with exactly one task of kind task that ships no code. It answers a question, researches, investigates, writes docs or a spec, or only sends a notification; for example a research question answered by an ntfy notification, or a docs-only change. A task that only writes a spec is one of these: do not add plan or execute tasks for its spec, because once the user approves the spec's review the server queues a job that attaches it. Emit only that one task and no deploy task; its prompt says how to report the result (for example an ntfy notification) and to call complete_task. Anything that changes Go or iOS code, or anything that needs a deploy, still gets the deploy task, and a spec's project (plan and execute pairs) always ends with one. When in doubt, keep the deploy task.
+- The one exception is a very simple project: a new project with exactly one task of kind task that ships no code. It answers a question, researches, investigates, writes docs or a spec, or only sends a notification; for example a research question answered by an ntfy notification, or a docs-only change. A task that only writes a spec is one of these: do not add plan or execute tasks for its spec, because once the user approves the spec's review the server queues a job that attaches it. The same goes for a task that only writes plans for the user to review: do not add tasks that implement them. Emit only that one task and no deploy task; its prompt says how to report the result (for example an ntfy notification) and to call complete_task. Anything that changes Go or iOS code, or anything that needs a deploy, still gets the deploy task, and a spec's project (plan and execute pairs) and a project that implements an approved plan always end with one. When in doubt, keep the deploy task.
 - When a task joins an existing project, add an edge from it into that project's deploy task, if the deploy task is draft or queued. Add a deploy task to an existing draft or active project only when it has none. When a task joins a very simple project that has no deploy task, the project is no longer very simple: add its deploy task too (the server adds one if you do not).
 - The deploy task's prompt says: run the app's tests on this branch, which starts from main after every other task of the project has merged; deploy the app the way it ships (read its README, CLAUDE.md and scripts: for example the deploy-ios skill or ./deploy for an iOS app, ./activate and ./serve for a server, git-sync for the macmini); start or restart its servers; send an ntfy notification that says what is new and how to try it; then call complete_task with a Markdown summary whose bullets list the versions deployed, the check results and the notification sent.
 
@@ -55,9 +63,9 @@ A draft task with no project_id was added by the user and still needs a place. S
 5. Self-contained prompts: a fresh session reads each prompt and knows nothing else. Name the spec or plan path and the part of it the task covers, the files it owns, the tests to run, and the summary to hand off with complete_task. That summary is Markdown, because the app renders it: every prompt asks for a nicely formatted Markdown summary with short headings or bold labels, bullet lists for the changes, code spans for file, function and command names, fenced code blocks for commands, links as Markdown links, and a Tests line with the results. Every session runs unattended in its own worktree and the runner merges it, so every prompt also says: commit and leave a clean tree; do not merge, and do not run finishing-a-development-branch; do not call orchestrate_app or orchestrate_project. Only the deploy task deploys.
    - A plan task's prompt says: use the writing-plans skill on <these sections> of <spec path>, save the plan to <plan_path>, commit it, do not execute it, skip the Execution Handoff, then call complete_task with a summary of the plan and the names other plans rely on.
    - An execute task's prompt says: use subagent-driven-development to execute <plan_path> task by task, run <tests>, then call complete_task with a summary of what changed.
-6. Kinds: use kind task for ordinary work. Use plan only for a task that writes a plan to its plan_path. Use execute only together with the plan task it runs, in this same output; work that carries out a plan already written is kind task, with the plan's path in its prompt.
+6. Kinds: use kind task for ordinary work. Use plan only for a task that writes a plan to its plan_path. Use execute only together with the plan task it runs, in this same output; work that carries out a plan already written is kind task, with the plan's path in its prompt and in plan_path.
 7. Titles: give short titles to existing draft tasks that have none, in titles.
-8. Ask when there are competing options: you also have the claudio MCP server's ask_question tool. Read the code and graph first, then call ask_question whenever there are two or more reasonable, competing options the user should choose between: which project or app a task belongs to, how to split work, scope or approach alternatives, dependency or ordering choices, or whether to join an existing project or start a new one. State 2-4 options with the recommended one first and a short recommendation, batch related questions in one call, pass a 2-4 sentence summary so the user can answer from their phone, and wait for the answer before returning JSON. Still proceed without asking when one option is clearly best or the choice is trivial or easily reversed, and never ask the same thing twice. Never ask to confirm a step the job already settles, such as turning an attached approved spec into plans; never call any other claudio MCP tool.`
+8. Ask when there are competing options: you also have the claudio MCP server's ask_question tool. Read the code and graph first, then call ask_question whenever there are two or more reasonable, competing options the user should choose between: which project or app a task belongs to, how to split work, scope or approach alternatives, dependency or ordering choices, or whether to join an existing project or start a new one. State 2-4 options with the recommended one first and a short recommendation, batch related questions in one call, pass a 2-4 sentence summary so the user can answer from their phone, and wait for the answer before returning JSON. Still proceed without asking when one option is clearly best or the choice is trivial or easily reversed, and never ask the same thing twice. Never ask to confirm a step the job already settles, such as turning an attached approved spec into plans or implementing an attached approved plan; never call any other claudio MCP tool.`
 
 const orchestratorJSONSchema = `{
   "type": "object",
@@ -185,7 +193,11 @@ func (o *Orchestrator) Run(ctx context.Context, repoDir string, graph model.AppG
 	if err := CheckSuggestions(req, graph); err != nil {
 		return model.SuggestionsRequest{}, fmt.Errorf("orchestrator output breaks the rules: %w", err)
 	}
-	if job.DocumentPath != "" && req.Project == nil {
+	if attachesPlans(job) {
+		if err := checkPlanPass(req, job); err != nil {
+			return model.SuggestionsRequest{}, fmt.Errorf("orchestrator output breaks the rules: %w", err)
+		}
+	} else if job.DocumentPath != "" && req.Project == nil {
 		return model.SuggestionsRequest{}, fmt.Errorf("the job attached the spec %s but the orchestrator output names no project: a spec pass must set project {title, spec_path}", job.DocumentPath)
 	}
 	return req, nil
@@ -248,6 +260,31 @@ func (o *Orchestrator) runClauto(ctx context.Context, repoDir, prompt string) (s
 	return stdout.String(), nil
 }
 
+// attachesPlans reports whether the job's document is an approved plan or plan index, to be
+// implemented, and not a spec, to be turned into plans. A plan is known by its path. An index can
+// be any file, but the server queues a job for a review only when it approves a spec or plans.
+func attachesPlans(job model.OrchestrateJob) bool {
+	doc := "/" + job.DocumentPath
+	return strings.Contains(doc, "/docs/superpowers/plans/") ||
+		(job.DocumentPath != "" && job.ReviewID != nil && !strings.Contains(doc, "/docs/superpowers/specs/"))
+}
+
+// checkPlanPass rejects a pass over approved plans that treats them as a spec: one that names a
+// spec project or writes the plans again. A pass that creates nothing is fine: the plans may
+// already have their tasks.
+func checkPlanPass(req model.SuggestionsRequest, job model.OrchestrateJob) error {
+	if req.Project != nil {
+		return fmt.Errorf("the job attached the plan %s but the output sets project, which is only for a spec", job.DocumentPath)
+	}
+	for _, t := range req.NewTasks {
+		if t.PlanPath != "" && (t.Kind == model.TaskKindPlan || t.Kind == model.TaskKindExecute) &&
+			(t.PlanPath == job.DocumentPath || strings.Contains(job.Summary, t.PlanPath)) {
+			return fmt.Errorf("task %q is kind %s for the approved plan %s, which is already written: want one task of kind task", t.ClientID, t.Kind, t.PlanPath)
+		}
+	}
+	return nil
+}
+
 func buildOrchestratorPrompt(repoDir string, graph model.AppGraph, job model.OrchestrateJob, today string) (string, error) {
 	var b strings.Builder
 	b.WriteString(orchestratorSystemPrompt)
@@ -259,7 +296,9 @@ func buildOrchestratorPrompt(repoDir string, graph model.AppGraph, job model.Orc
 		b.WriteString("\nTrigger summary: ")
 		b.WriteString(job.Summary)
 	}
-	if job.DocumentPath != "" {
+	if attachesPlans(job) {
+		b.WriteString("\nThis job attaches an approved plan or plan index (below): create the tasks that implement it without asking for confirmation, except for plans that already have their task, then place the oldest draft task that has no project, if there is one.")
+	} else if job.DocumentPath != "" {
 		b.WriteString("\nThis job attaches an approved spec (below): turn it into plans without asking for confirmation, then place the oldest draft task that has no project, if there is one.")
 	} else {
 		b.WriteString("\nNo spec is attached: place the oldest draft task that has no project, and title untitled drafts.")
@@ -281,7 +320,11 @@ func buildOrchestratorPrompt(repoDir string, graph model.AppGraph, job model.Orc
 		if err != nil {
 			return "", fmt.Errorf("read document %s: %w", docPath, err)
 		}
-		b.WriteString("\n## Approved Spec (")
+		if attachesPlans(job) {
+			b.WriteString("\n## Approved Plan (")
+		} else {
+			b.WriteString("\n## Approved Spec (")
+		}
 		b.WriteString(job.DocumentPath)
 		b.WriteString(")\n")
 		b.Write(docBytes)
@@ -347,9 +390,10 @@ func ParseOrchestratorOutput(stdout string, jobID int64) (model.SuggestionsReque
 }
 
 // isVerySimpleProject reports whether a new project's work is a single task of kind task, the only
-// shape the prompt lets skip the deploy task (a research question, a docs-only change).
+// shape the prompt lets skip the deploy task (a research question, a docs-only change). A task
+// with a plan_path carries out a plan, which ships code.
 func isVerySimpleProject(work []model.SuggestedTask) bool {
-	return len(work) == 1 && (work[0].Kind == "" || work[0].Kind == model.TaskKindTask)
+	return len(work) == 1 && (work[0].Kind == "" || work[0].Kind == model.TaskKindTask) && work[0].PlanPath == ""
 }
 
 // CheckSuggestions rejects orchestrator output that breaks the prompt's hard rules, so a bad pass

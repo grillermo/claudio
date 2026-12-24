@@ -139,7 +139,8 @@ func TestGetStatsTasks(t *testing.T) {
 	}
 }
 
-// Decision D9: the stats routes must not leak into the task views.
+// Decision D9: the stats routes must not leak into the task views (agent, model_requested and
+// model_observed are the exception made by task #673).
 func TestTaskListsAndDetailsStayFreeOfRunData(t *testing.T) {
 	base, a, _ := statsServer(t)
 	var list []map[string]any
@@ -147,7 +148,7 @@ func TestTaskListsAndDetailsStayFreeOfRunData(t *testing.T) {
 	var one map[string]any
 	getJSON(t, fmt.Sprintf("%s/api/tasks/%d", base, a.ID), &one)
 	for _, m := range append(list, one) {
-		for _, k := range []string{"agent", "model", "effort", "run_stats", "runs", "usage"} {
+		for _, k := range []string{"model", "effort", "run_stats", "runs", "usage"} {
 			if _, ok := m[k]; ok {
 				t.Errorf("task JSON has %q: %v", k, m)
 			}

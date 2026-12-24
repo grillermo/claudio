@@ -32,6 +32,8 @@ struct ErrorSection: View {
                 Label(message, systemImage: "exclamationmark.triangle.fill")
                     .font(.callout)
                     .foregroundStyle(.red)
+                    .textSelection(.enabled)
+                    .copyOnTap(CopyOnTap.text(for: message))
             }
         }
     }
@@ -98,6 +100,8 @@ struct EdgeDetailSheet: View {
                 if let reason = edge.reason, !reason.isEmpty {
                     Section("Reason") {
                         Text(reason)
+                            .textSelection(.enabled)
+                        CopyChips(source: reason, includesCode: true, all: reason)
                     }
                 }
 

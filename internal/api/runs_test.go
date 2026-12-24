@@ -29,7 +29,10 @@ func TestClaimTransitionStoresLaunchButTaskJSONDoesNotChange(t *testing.T) {
 	if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{"agent", "model", "effort", "run_stats", "runs"} {
+	if raw["agent"] != "claude" || raw["model_requested"] != "opus" {
+		t.Errorf("agent, model_requested = %v, %v; want claude, opus (task #673)", raw["agent"], raw["model_requested"])
+	}
+	for _, k := range []string{"model", "effort", "run_stats", "runs"} {
 		if _, ok := raw[k]; ok {
 			t.Errorf("GET /api/tasks/{id} gained %q (decision D9)", k)
 		}
