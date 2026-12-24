@@ -13,6 +13,8 @@ struct APIError: LocalizedError {
     var statusCode: Int? = nil
     /// The task as the server holds it, on a refused transition (409).
     var task: ClaudioTask? = nil
+    /// Why it was refused (TransitionRefusal.code).
+    var code = ""
     var errorDescription: String? { message }
 }
 
@@ -368,7 +370,7 @@ struct APIClient: Sendable {
         guard let http = response as? HTTPURLResponse else { throw APIError(message: "no HTTP response") }
         guard (200..<300).contains(http.statusCode) else {
             if http.statusCode == 409, let refusal = TransitionRefusal.decode(data) {
-                throw APIError(message: refusal.error, statusCode: 409, task: refusal.task)
+                throw APIError(message: refusal.error, statusCode: 409, task: refusal.task, code: refusal.code)
             }
             let body = String(data: data, encoding: .utf8) ?? ""
             throw APIError(message: "server \(http.statusCode): \(body)", statusCode: http.statusCode)

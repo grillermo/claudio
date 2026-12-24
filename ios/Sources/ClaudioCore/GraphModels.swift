@@ -380,11 +380,14 @@ public struct CreateTaskRequest: Codable, Hashable, Sendable {
     public var prompt: String
     /// Names this request, so sending it again after a lost reply is the same task (CreateOnce).
     public var clientKey: String?
+    /// The task this one fixes: 409 when it has an open fix task or nothing left to fix.
+    public var fixesTaskId: Int64?
 
-    public init(app: String, title: String? = nil, prompt: String) {
+    public init(app: String, title: String? = nil, prompt: String, fixesTaskId: Int64? = nil) {
         self.app = app
         self.title = title
         self.prompt = prompt
+        self.fixesTaskId = fixesTaskId
     }
 }
 
