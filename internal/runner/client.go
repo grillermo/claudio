@@ -150,3 +150,12 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body, out any)
 	}
 	return nil
 }
+
+// PutTaskRuns upserts a task's agent runs (PUT /api/tasks/{id}/runs). The server keys them by
+// (task, source_ref), so posting the same session again replaces it.
+func (c *Client) PutTaskRuns(ctx context.Context, taskID int64, runs []model.TaskRun) error {
+	body := struct {
+		Runs []model.TaskRun `json:"runs"`
+	}{Runs: runs}
+	return c.doJSON(ctx, http.MethodPut, fmt.Sprintf("/api/tasks/%d/runs", taskID), body, nil)
+}

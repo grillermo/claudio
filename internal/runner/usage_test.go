@@ -139,3 +139,25 @@ func TestHandleRunClaimCarriesAgentModelEffort(t *testing.T) {
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+func TestPutTaskRunsSendsTheRunsBody(t *testing.T) {
+	var gotMethod, gotPath string
+	var gotBody struct {
+		Runs []model.TaskRun `json:"runs"`
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod, gotPath = r.Method, r.URL.Path
+		json.NewDecoder(r.Body).Decode(&gotBody)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	c := NewClient(srv.URL, srv.Client())
+	err := c.PutTaskRuns(context.Background(), 12, []model.TaskRun{{Agent: "claude", SourceRef: "abc", Model: "claude-opus-5-5"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotMethod != http.MethodPut || gotPath != "/api/tasks/12/runs" || len(gotBody.Runs) != 1 || gotBody.Runs[0].SourceRef != "abc" {
+		t.Fatalf("got %s %s %+v", gotMethod, gotPath, gotBody)
+	}
+}
