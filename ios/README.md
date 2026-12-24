@@ -114,18 +114,41 @@ pinned name would serve the previous release and fail the checksum.
 Their shared plumbing is `scripts/deploy/release.rb`; its tests and the manifest's are
 `ruby scripts/deploy/mac_builder_test.rb`, run by `.claudio/check` where Ruby is installed.
 
-### Install on the other Macs
+### Install on a Mac (`scripts/install-mac`)
 
-Once per Mac; after that the update banner's **Install** downloads the zip, checks its SHA-256,
-swaps the bundle and relaunches.
+`scripts/install-mac` puts a fresh Claudio in `/Applications` on the Mac it runs on, in this
+order:
+
+1. **Build** `ClaudioMac` from this checkout: `xcodegen`, then a Release `xcodebuild archive`
+   signed with the team's Apple Development certificate. This is the same code `./deploy-mac`
+   uses (`MacBuilder.build_local` in `scripts/deploy/mac_builder.rb`), minus the version bump,
+   the zip and the publishing. It needs Xcode and `DEVELOPMENT_TEAM` in
+   `ios/Config/Local.xcconfig`. The manifest URL baked into the app comes from
+   `CLAUDIO_UPLOAD_BASE`, so the update banner still offers newer releases.
+2. **Delete the old app:** quit the running Claudio, check that `/Applications/Claudio.app` is
+   a real Claudio bundle (it refuses a symlink or another app), and move it aside.
+3. **Move** the new `Claudio.app` into `/Applications`. Only after that is the old bundle
+   deleted. If the swap fails, the old one is put back.
+4. **Open** it.
+
+The old app keeps running while the new one builds, so a failed build changes nothing.
 
 ```bash
-scripts/install-mac
+scripts/install-mac              # build this checkout and install it (the default)
+scripts/install-mac --download   # install the published release instead (no Xcode needed)
+scripts/install-mac --app PATH   # install an already built Claudio.app
+scripts/install-mac --no-open    # with any of the above: don't launch it
 ```
 
-It reads the manifest, downloads and verifies the zip, quits a running Claudio and replaces
-`/Applications/Claudio.app`. A curl download carries no quarantine flag, so Gatekeeper opens
-the un-notarized app without asking; the same zip downloaded in a browser would be refused.
+Building is the default because it needs nothing published and installs exactly the code you
+have checked out. `--download` suits a Mac without Xcode: it reads
+`claudio-mac-manifest.json`, downloads the zip and checks its SHA-256. A curl download has no
+quarantine flag, so Gatekeeper opens the un-notarized app without asking. The same zip
+downloaded in a browser would be refused. `./deploy-mac` installs on its own Mac through
+`scripts/install-mac --app`.
+
+After the first install, the update banner's **Install** button downloads newer releases,
+checks them, swaps the bundle and relaunches.
 
 ### Hotkey, menu bar and notifications
 

@@ -14,8 +14,9 @@
 #   4. commit the bump, tag claudio-mac-vX.Y.Z, and push
 #   5. install the new build into /Applications on this Mac and open it
 #
-# Other Macs install with scripts/install-mac; after that the app updates itself from the
-# banner.
+# Other Macs install with scripts/install-mac --download (or build their checkout with plain
+# scripts/install-mac); after that the app updates itself from the banner. The install step
+# here (5) is scripts/install-mac --app, so both swap the bundle the same way.
 #
 # Usage:
 #   ./deploy-mac                  # bump patch (0.1.0 -> 0.1.1)
@@ -175,4 +176,4 @@ M.install_locally(app) unless NO_INSTALL
 puts B.green("\n✓ Published #{APP_NAME} for Mac #{version}")
 puts "    Manifest: #{MANIFEST_URL}"
 puts "    Zip:      #{zip_url}"
-puts "\n    Other Macs: scripts/install-mac (once); the app's update banner does the rest."
+puts "\n    Other Macs: scripts/install-mac --download (once); the app's update banner does the rest."
