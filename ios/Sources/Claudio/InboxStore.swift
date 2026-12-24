@@ -19,6 +19,11 @@ final class InboxStore {
     var completedSearch = CompletedSearchState()
     /// Done tasks whose details were opened on this phone; the Completed list mutes them.
     private(set) var seenTaskIDs: Set<Int64> = []
+    /// Done tasks whose Completed row stayed on screen for the dwell; they lose the unseen dot.
+    private(set) var viewedTaskIDs: Set<Int64> = []
+    /// Tasks completed at or before this start as unopened (no dot): the first run of the
+    /// version that added row states, so old history is not all marked new.
+    private(set) var completedStatesBaseline: Date?
     var graphs: [String: AppGraph] = [:]
     /// Project titles by id, from loaded graphs and GET /api/apps/{app}/projects. Task rows
     /// use them to name a project's deploy task.
@@ -63,6 +68,10 @@ final class InboxStore {
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     /// seenTaskIDs in the order they were seen, oldest first, as stored in UserDefaults.
     @ObservationIgnored private var seenOrder: [Int64] = []
+    /// viewedTaskIDs oldest first, as stored in UserDefaults.
+    @ObservationIgnored private var viewedOrder: [Int64] = []
+    /// The pending UserDefaults write of viewedOrder; rows scrolled past in a burst share one.
+    @ObservationIgnored private var viewedFlush: Task<Void, Never>?
     @ObservationIgnored private var graphGen: [String: UInt64] = [:]
     @ObservationIgnored private var queueSyncTask: Task<Void, Never>?
     @ObservationIgnored private var queueGen: UInt64 = 0
@@ -75,6 +84,15 @@ final class InboxStore {
         self.serverURL = serverURL
         seenOrder = SeenTasks.decode(UserDefaults.standard.string(forKey: SeenTasks.storageKey))
         seenTaskIDs = Set(seenOrder)
+        viewedOrder = ViewedTasks.decode(UserDefaults.standard.string(forKey: ViewedTasks.storageKey))
+        viewedTaskIDs = Set(viewedOrder)
+        let baseline = ViewedTasks.baseline(
+            stored: UserDefaults.standard.object(forKey: ViewedTasks.baselineKey), now: Date()
+        )
+        completedStatesBaseline = baseline.date
+        if baseline.needsSave {
+            UserDefaults.standard.set(ViewedTasks.encodeBaseline(baseline.date), forKey: ViewedTasks.baselineKey)
+        }
     }
 
     /// Remembers that the user opened this done task's details, on this phone only.
@@ -86,6 +104,36 @@ final class InboxStore {
     }
 
     func isSeen(_ id: Int64) -> Bool { SeenTasks.isSeen(id, in: seenTaskIDs) }
+
+    /// Remembers that this done task's Completed row was on screen for the dwell. The set
+    /// changes right away; the UserDefaults write is batched (flushViewed).
+    func markViewed(_ id: Int64) {
+        guard !viewedTaskIDs.contains(id) else { return }
+        viewedOrder = ViewedTasks.marking(id, in: viewedOrder)
+        viewedTaskIDs = Set(viewedOrder)
+        guard viewedFlush == nil else { return }
+        viewedFlush = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            self?.flushViewed()
+        }
+    }
+
+    /// Writes the viewed ids now (also on going to the background) and drops a pending write.
+    func flushViewed() {
+        viewedFlush?.cancel()
+        viewedFlush = nil
+        UserDefaults.standard.set(ViewedTasks.encode(viewedOrder), forKey: ViewedTasks.storageKey)
+    }
+
+    /// The Completed row state of a done task: unseen, unopened or opened.
+    func completedRowState(_ task: ClaudioTask) -> CompletedRowState {
+        CompletedRowState.of(
+            opened: seenTaskIDs.contains(task.id),
+            viewed: viewedTaskIDs.contains(task.id),
+            baseline: completedStatesBaseline,
+            completedAt: task.completedAt
+        )
+    }
 
     private var client: APIClient { APIClient(baseURL: serverURL) }
 
