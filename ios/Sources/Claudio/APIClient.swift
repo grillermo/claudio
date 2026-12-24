@@ -255,6 +255,34 @@ struct APIClient: Sendable {
         return try JSON.decoder.decode(AgentSettings.self, from: data)
     }
 
+    /// The task's runs, oldest first. An older server without the route answers 404: no runs.
+    func taskRuns(_ id: Int64) async throws -> [TaskRun] {
+        try await getOptional([TaskRun].self, APIRoutes.taskRuns(baseURL, id: id)) ?? []
+    }
+
+    /// Aggregate statistics, or nil when the server is too old to have `/api/stats`.
+    func stats(_ filters: StatsFilters, groupBy: StatsGroupBy?, now: Date = Date()) async throws -> StatsResponse? {
+        try await getOptional(StatsResponse.self, APIRoutes.stats(baseURL, filters: filters, groupBy: groupBy, now: now))
+    }
+
+    /// The leaderboard for a metric, or nil on an older server.
+    func statsTop(_ filters: StatsFilters, metric: StatsTopMetric, limit: Int, now: Date = Date()) async throws -> [TopTask]? {
+        try await getOptional([TopTask].self, APIRoutes.statsTop(baseURL, filters: filters, metric: metric, limit: limit, now: now))
+    }
+
+    /// One page of finished tasks with their run stats, or nil on an older server.
+    func statsTasks(_ filters: StatsFilters, search: String?, limit: Int, offset: Int, now: Date = Date()) async throws -> StatsTasksPage? {
+        try await getOptional(StatsTasksPage.self, APIRoutes.statsTasks(baseURL, filters: filters, search: search, limit: limit, offset: offset, now: now))
+    }
+
+    /// GET and decode; nil on a 404 (the server does not have the route yet).
+    private func getOptional<T: Decodable>(_ type: T.Type, _ url: URL) async throws -> T? {
+        let (data, response) = try await URLSession.shared.data(from: url)
+        if let http = response as? HTTPURLResponse, http.statusCode == 404 { return nil }
+        try check(response, data)
+        return try JSON.decoder.decode(T.self, from: data)
+    }
+
     private func sendJSON<Body: Encodable, Resp: Decodable>(method: String, path: String, body: Body) async throws -> Resp {
         var req = URLRequest(url: baseURL.appending(path: path))
         req.httpMethod = method
