@@ -181,6 +181,7 @@ Execute wave by wave (tasks in the same wave can run in parallel in isolated wor
 - [x] **iOS version on the WebSocket, server half (task #613):** with `CLAUDIO_IOS_MANIFEST_URL` set, `claudio-server` polls the OTA manifest (`internal/iosversion`) and sends `app.version` events on connect, each heartbeat and each change; the iOS app does not react to them yet.
 - [x] **Sonnet 5.6 (task #664):** the orchestrator and execute tasks get it through the `sonnet` alias since the PC moved to Claude Code 2.1.357; `internal/usage` knows its context window and prices (see [`agent-model-lists.md`](agent-model-lists.md#which-model-an-alias-means)).
 - [x] **Approved plans start their implementation (task #646):** approving a review of a plan (`docs/superpowers/plans/*.md`) or of a document that links to such plans queues one orchestrator job per review (`PlanDocuments` in `internal/store/review_plan.go`), unless every plan already has a live `execute` or `task` task with its `plan_path`; the pass creates one `task` per unimplemented plan plus the deploy task, and a project with more than two plans still waits for the usual project approval.
+- [x] **Running task's model (task #673, not deployed yet):** every 30 s the runner reads the model each live session's latest main-thread call used (`internal/runner/livemodel.go`, `internal/usage/live.go`) and reports a change with `PUT /api/tasks/{id}/model`; the task JSON gains `agent`, `model_requested` and `model_observed`, and the details of a running task show a Model row (`TaskDetails.runningModel`).
 
 ---
 

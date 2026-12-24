@@ -55,9 +55,44 @@ private func question(id: Int64, taskId: Int64?, status: String = "open") -> Que
 
 @Test func runtimeRowsSkipEmptyValues() {
     let t = task(status: "running", runner: "pc", branch: " ", worktree: "/w", tmux: "claudio-1")
-    #expect(TaskDetails.runtimeRows(for: t).map(\.field) == [.runner, .worktree, .tmux])
+    #expect(TaskDetails.runtimeRows(for: t).map(\.field) == [.runner, .model, .worktree, .tmux])
     #expect(TaskDetails.runtimeRows(for: t).last?.value == "claudio-1")
     #expect(TaskDetails.runtimeRows(for: task(status: "draft")).isEmpty)
+}
+
+@Test func modelRowPrefersTheObservedModelThenTheRequestedOne() {
+    var t = task(status: "running", runner: "pc")
+    func model() -> TaskDetailsRow? { TaskDetails.runtimeRows(for: t).first { $0.field == .model } }
+    #expect(model()?.label == "Model")
+    #expect(model()?.value == "Not known yet")
+    t.modelRequested = "opusplan"
+    #expect(model()?.value == "opusplan")
+    t.modelObserved = "  "
+    #expect(model()?.value == "opusplan")
+    t.modelObserved = " claude-opus-5-5 "
+    #expect(model()?.value == "claude-opus-5-5")
+}
+
+@Test func modelRowShowsOnlyWhileTheTaskRuns() {
+    for status in ["draft", "queued", "on_hold", "completing", "needs_review", "done", "cancelled"] {
+        var t = task(status: status, runner: "pc")
+        t.modelRequested = "opus"
+        t.modelObserved = "claude-opus-5-5"
+        #expect(TaskDetails.runningModel(for: t) == nil, "status \(status)")
+        #expect(!TaskDetails.runtimeRows(for: t).contains { $0.field == .model }, "status \(status)")
+    }
+}
+
+@Test func taskDecodesTheModelFieldsAndWorksWithoutThem() throws {
+    let decoder = JSON.decoder
+    let base = #""id":1,"app":"a","prompt":"p","status":"running","created_at":"2026-12-24T10:00:00Z""#
+    let new = try decoder.decode(ClaudioTask.self, from: Data("{\(base),\"agent\":\"claude\",\"model_requested\":\"opus\",\"model_observed\":\"claude-opus-5-5\"}".utf8))
+    #expect(new.agent == "claude")
+    #expect(new.modelRequested == "opus")
+    #expect(new.modelObserved == "claude-opus-5-5")
+    let old = try decoder.decode(ClaudioTask.self, from: Data("{\(base)}".utf8))
+    #expect(old.agent == nil)
+    #expect(old.modelObserved == nil)
 }
 
 @Test func runtimeSectionShowsForMetadataErrorsAndReview() {
