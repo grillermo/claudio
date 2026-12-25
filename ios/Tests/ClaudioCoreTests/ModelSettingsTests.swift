@@ -156,6 +156,41 @@ import ClaudioCore
     ])
 }
 
+@Test func availableModelsDecodeClaudeLabelsAndPickerUsesThem() throws {
+    let json = """
+    {
+      "claude": ["default", "claude-opus-5-6", "claude-haiku-4-5-20251001"],
+      "claude_labels": {
+        "default": "Default (recommended)",
+        "claude-opus-5-6": "Opus 5.6"
+      },
+      "agy": [],
+      "efforts": {"claude": ["low", "medium"], "agy": []},
+      "sources": {"claude": "claude model-catalog"},
+      "fetched_at": "2026-12-25T15:00:00Z",
+      "model_warning": null
+    }
+    """
+    let a = try JSON.decoder.decode(AvailableModels.self, from: Data(json.utf8))
+    #expect(a.claudeLabels == [
+        "default": "Default (recommended)",
+        "claude-opus-5-6": "Opus 5.6",
+    ])
+
+    let opts = ModelPicker.modelOptions(
+        available: a.claude,
+        labels: a.claudeLabels,
+        current: "opusplan"
+    )
+    #expect(opts == [
+        ModelPickerOption(value: "", label: "Default (runner)"),
+        ModelPickerOption(value: "default", label: "Default (recommended)"),
+        ModelPickerOption(value: "claude-opus-5-6", label: "Opus 5.6"),
+        ModelPickerOption(value: "claude-haiku-4-5-20251001", label: "claude-haiku-4-5-20251001"),
+        ModelPickerOption(value: "opusplan", label: "opusplan (no longer available)", isStale: true),
+    ])
+}
+
 @Test func effortPickerOptionsUseAgentListAndFallback() {
     let claudeOpts = ModelPicker.effortOptions(available: ["low", "high"], current: "high")
     #expect(claudeOpts == [
