@@ -58,6 +58,11 @@ struct VoiceTaskSheet: View {
         case failed(String)
         /// Recording or transcription failed, or the text is unusable: Record Again.
         case recordError(String)
+
+        /// The case's name for the DevLog, without its message or app.
+        var logName: String {
+            String(String(describing: self).prefix { $0 != "(" })
+        }
     }
 
     @Environment(InboxStore.self) private var store
@@ -153,6 +158,8 @@ struct VoiceTaskSheet: View {
                minHeight: 440, idealHeight: NewTaskLayout.panelSize.height)
         #endif
         .interactiveDismissDisabled(isBusy)
+        .onAppear { log("voice.appear") }
+        .onChange(of: phase) { _, phase in log("voice.phase", ["phase": phase.logName]) }
         .task {
             if apps.isEmpty {
                 let cached = store.cachedAppFolders
@@ -172,6 +179,7 @@ struct VoiceTaskSheet: View {
             if !Task.isCancelled { skills = fetched }
         }
         .onDisappear {
+            log("voice.disappear")
             // The Mac panel's close button and Esc get here without Cancel.
             if !isCreating { sending?.cancel() }
             dictation.cancel()
@@ -254,8 +262,15 @@ struct VoiceTaskSheet: View {
         .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidBeginEditingNotification)) { note in
             if let field = note.object as? UITextView {
                 activeTextView.textView = field
+                log("field.editingBegan", [
+                    "fieldLength": String(field.text.utf16.count),
+                    "showsTail": String(field.text == segments.live?.text),
+                ])
                 holdDictation(showing: field.text)
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidEndEditingNotification)) { _ in
+            log("field.editingEnded")
         }
         #else
         .onReceive(NotificationCenter.default.publisher(for: NSTextView.didChangeSelectionNotification)) { note in
@@ -345,6 +360,10 @@ struct VoiceTaskSheet: View {
                 }
                 let caret = SkillAutocomplete.caretUTF16AfterEdit(old: old, new: typed)
                 segments.edit(id, to: typed)
+                log("field.typed", [
+                    "id": String(id), "oldLength": String(old.utf16.count),
+                    "newLength": String(typed.utf16.count), "caret": String(caret),
+                ])
                 skillCaret = (id, caret)
                 skillAutocompleteDismissed = false
                 syncHighlightedSkill()
@@ -412,6 +431,10 @@ struct VoiceTaskSheet: View {
         guard let active = activeSkillToken,
               let seg = segments.segments.first(where: { $0.id == active.segmentID }) else { return }
         let replacement = SkillAutocomplete.replacing(active.token, in: seg.text, with: skill)
+        log("field.replace", [
+            "reason": "skill", "id": String(active.segmentID), "oldLength": String(seg.text.utf16.count),
+            "newLength": String(replacement.text.utf16.count),
+        ])
         segments.edit(active.segmentID, to: replacement.text)
         skillCaret = (active.segmentID, replacement.caretUTF16)
         highlightedSkillID = nil
@@ -419,12 +442,18 @@ struct VoiceTaskSheet: View {
         focus(active.segmentID)
         Task { @MainActor in
             await Task.yield()
-            if !activeTextView.setCaretUTF16(replacement.caretUTF16, expectedText: replacement.text) {
+            if !moveCaret(to: replacement.caretUTF16, expectedText: replacement.text) {
                 DispatchQueue.main.async {
-                    _ = activeTextView.setCaretUTF16(replacement.caretUTF16, expectedText: replacement.text)
+                    _ = moveCaret(to: replacement.caretUTF16, expectedText: replacement.text)
                 }
             }
         }
+    }
+
+    private func moveCaret(to offset: Int, expectedText: String) -> Bool {
+        let set = activeTextView.setCaretUTF16(offset, expectedText: expectedText)
+        log("field.caret", ["offset": String(offset), "set": String(set)])
+        return set
     }
 
     @ViewBuilder
@@ -481,6 +510,10 @@ struct VoiceTaskSheet: View {
     /// field below the text being edited. Tapping the tail itself freezes it even when empty:
     /// the user is about to type there. Empty fields the caret left are dropped.
     private func focusChanged(to focused: Int?) {
+        let programmatic = focused != nil && focused == programmaticFocus
+        let wasHeld = segments.isHeld
+        log("field.focus", ["programmatic": String(programmatic)])
+        defer { log("field.focusDone", ["releasedHold": String(wasHeld)]) }
         if let focused, focused == programmaticFocus {
             programmaticFocus = nil
         } else if let focused, segments.isRecording {
@@ -502,18 +535,39 @@ struct VoiceTaskSheet: View {
     /// own task queue: the app locks up until iOS kills it. So speech waits for `focusChanged`,
     /// or for a moment when the focus turns out not to change.
     private func holdDictation(showing shown: String) {
-        guard segments.isRecording, !segments.isHeld else { return }
-        segments.hold(showing: shown)
+        guard let ticket = segments.hold(showing: shown) else { return }
+        log("speech.holdStarted")
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(500))
-            segments.release()
+            let outcome = segments.holdExpired(ticket, editing: activeTextView.editingText)
+            if outcome != .stale { log("speech.holdExpired", ["outcome": outcome.rawValue]) }
         }
     }
     #endif
 
+    /// A transcript update, logged by size only: whether it was held or written, and where.
+    private func applySpeech(_ transcript: MemaLiveTranscript) {
+        let held = segments.isHeld
+        let before = segments.live?.text
+        segments.apply(transcript)
+        guard held || segments.live?.text != before else { return }
+        log(held ? "speech.held" : "speech.written", ["words": String(transcript.wordCount)])
+    }
+
+    /// A DevLog record with the box's shape (never its words).
+    private func log(_ kind: String, _ extra: [String: String] = [:]) {
+        guard DevLog.isEnabled else { return }
+        var fields = segments.logFields(focused: focusedSegment).merging(extra) { _, new in new }
+        #if os(iOS)
+        fields["editing"] = String(activeTextView.editingText != nil)
+        #endif
+        DevLog.event(kind, fields)
+    }
+
     /// Puts the caret in segment `id` without counting it as a tap to edit.
     private func focus(_ id: Int?) {
         guard let id, focusedSegment != id, segments.segments.contains(where: { $0.id == id }) else { return }
+        log("field.programmaticFocus", ["to": String(id)])
         programmaticFocus = id
         focusedSegment = id
     }
@@ -778,7 +832,7 @@ struct VoiceTaskSheet: View {
                 let folders = await store.appFolders()
                 applyAppFolders(folders)
                 return folders
-            }, onTranscript: { segments.apply($0) })
+            }, onTranscript: { applySpeech($0) })
             phase = .recording
         } catch {
             segments.stopRecording()
@@ -790,7 +844,10 @@ struct VoiceTaskSheet: View {
     /// joins the user's text. Throws (leaving what was shown) when the transcript failed.
     private func finishDictation() async throws {
         do {
-            segments.finish(merging: try await dictation.finishSpoken())
+            let spoken = try await dictation.finishSpoken()
+            log("voice.finishing")
+            segments.finish(merging: spoken)
+            log("voice.finished")
         } catch {
             segments.stopRecording()
             throw error
@@ -801,6 +858,7 @@ struct VoiceTaskSheet: View {
     /// unless the user is already editing.
     private func pause() {
         guard VoiceListening.toggle(in: listening) == .pause else { return }
+        log("voice.pause")
         phase = .pausing
         Task {
             do {
@@ -818,6 +876,7 @@ struct VoiceTaskSheet: View {
     /// Dictates again below the text, typed edits included.
     private func resume() {
         guard VoiceListening.toggle(in: listening) == .resume else { return }
+        log("voice.resume")
         Task { await startRecording() }
     }
 
@@ -952,6 +1011,12 @@ final class NewTaskEscapeHandler {
 private final class ActiveTextViewBox {
     #if os(iOS)
     weak var textView: UITextView?
+
+    /// The text of the field with the caret, or nil when the last one edited no longer has it.
+    var editingText: String? {
+        guard let textView, textView.isFirstResponder else { return nil }
+        return textView.text
+    }
 
     func setCaretUTF16(_ offset: Int, expectedText: String) -> Bool {
         guard let tv = textView, tv.text == expectedText else { return false }

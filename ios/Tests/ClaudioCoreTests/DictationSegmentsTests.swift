@@ -100,7 +100,9 @@ struct DictationSegmentsTests {
         s.apply(transcript([], partial: "one two"))
         s.apply(transcript([], partial: "one two three"))
         s.hold(showing: "one two")
-        do { let r = s.finish(merging: "one two three"); #expect(r == "one two three") }
+        let tapped = s.live!.id
+        do { let r = s.finish(merging: "one two three"); #expect(r == "one two\nthree") }
+        #expect(s.frozen.first { $0.id == tapped }?.text == "one two")
     }
 
     @Test func holdingForAnotherFieldLeavesTheTailAsItIs() {
@@ -132,7 +134,7 @@ struct DictationSegmentsTests {
         s.apply(transcript([], partial: "one"))
         s.hold(showing: "one")
         s.apply(transcript([], partial: "one two"))
-        do { let r = s.finish(merging: "one two three"); #expect(r == "one two three") }
+        do { let r = s.finish(merging: "one two three"); #expect(r == "one\ntwo three") }
         s.startRecording()
         #expect(!s.isHeld)
         s.apply(transcript([], partial: "four"))
@@ -273,5 +275,79 @@ struct DictationSegmentsTests {
         s.apply(transcript(["  fix it  "]))
         s.freezeLive(force: true)
         #expect(VoicePrompt.validate(s.text) == .success("fix it"))
+    }
+
+    @Test func finishWhileHeldWithNothingNewAddsNoLine() {
+        var s = DictationSegments()
+        s.startRecording()
+        s.apply(transcript([], partial: "one"))
+        s.hold(showing: "one")
+        do { let r = s.finish(merging: "one"); #expect(r == "one") }
+        #expect(s.segments.count == 1)
+    }
+
+    @Test func anEarlierHoldsTimeoutDoesNotEndANewerOne() {
+        var s = DictationSegments(text: "typed")
+        s.startRecording()
+        let first = s.hold(showing: "typed")!
+        s.release()
+        let second = s.hold(showing: "")!
+        do { let r = s.holdExpired(first, editing: nil); #expect(r == .stale) }
+        #expect(s.isHeld)
+        do { let r = s.holdExpired(second, editing: nil); #expect(r == .released) }
+        #expect(!s.isHeld)
+    }
+
+    @Test func editingAgainWhileHeldRestartsTheTimeout() {
+        var s = DictationSegments()
+        s.startRecording()
+        let first = s.hold(showing: "a")!
+        let second = s.hold(showing: "b")!
+        do { let r = s.holdExpired(first, editing: nil); #expect(r == .stale) }
+        #expect(s.isHeld)
+        do { let r = s.holdExpired(second, editing: nil); #expect(r == .released) }
+    }
+
+    @Test func timeoutNeverWritesIntoATailStillBeingEdited() {
+        var s = DictationSegments()
+        s.startRecording()
+        s.apply(transcript([], partial: "fix the"))
+        let tapped = s.live!.id
+        let ticket = s.hold(showing: "fix the")!
+        s.apply(transcript([], partial: "fix the login"))
+        // No focus change was ever reported.
+        do { let r = s.holdExpired(ticket, editing: "fix the"); #expect(r == .froze) }
+        #expect(s.frozen.first { $0.id == tapped }?.text == "fix the")
+        #expect(s.live?.text == "login")
+    }
+
+    @Test func timeoutWhileEditingAnotherFieldCatchesTheTailUp() {
+        var s = DictationSegments(text: "typed")
+        s.startRecording()
+        s.apply(transcript([], partial: "one"))
+        let tail = s.live!.id
+        let ticket = s.hold(showing: "typed")!
+        s.apply(transcript([], partial: "one two"))
+        do { let r = s.holdExpired(ticket, editing: "typed"); #expect(r == .released) }
+        #expect(s.live?.id == tail)
+        #expect(s.live?.text == "one two")
+    }
+
+    @Test func nothingIsHeldWhenNotRecording() {
+        var s = DictationSegments()
+        #expect(s.hold(showing: "") == nil)
+    }
+
+    @Test func logFieldsCarryShapeAndNoText() {
+        var s = DictationSegments(text: "secret typed")
+        s.startRecording()
+        s.apply(transcript([], partial: "secret spoken"))
+        let fields = s.logFields(focused: s.live?.id)
+        #expect(fields == [
+            "live": "1", "liveLength": "13", "segments": "2", "held": "false",
+            "focused": "1", "focusedIsLive": "true", "focusedLength": "13",
+        ])
+        #expect(s.logFields(focused: nil)["focused"] == "nil")
+        #expect(!s.logFields(focused: 0).values.joined().contains("secret"))
     }
 }

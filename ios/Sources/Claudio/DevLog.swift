@@ -87,6 +87,7 @@ final class DevLogSink: @unchecked Sendable {
     private let queue = DispatchQueue(label: "claudio.devlog", qos: .utility)
     private var timer: DispatchSourceTimer?
     private var uploadsInFlight = 0
+    private var hangWatch: MainThreadHangWatch?
 
     init(endpoint: URL, infoDictionary: [String: Any]?) {
         self.endpoint = endpoint
@@ -94,6 +95,9 @@ final class DevLogSink: @unchecked Sendable {
         let number = infoDictionary?["CFBundleVersion"] as? String ?? "?"
         build = "\(version) (\(number))"
         startTimer()
+        hangWatch = MainThreadHangWatch { [weak self] kind, fields in
+            self?.append(kind: kind, fields: fields)
+        }
     }
 
     deinit {
@@ -161,6 +165,51 @@ final class DevLogSink: @unchecked Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = body
         URLSession.shared.dataTask(with: request).resume()
+    }
+}
+
+/// Watches the main thread from a background queue while the DevLog is on, and logs
+/// `hang.start`, `hang.still` and `hang.end` (HangMonitor). The records leave from the sink's own
+/// queue, so they arrive even when the main thread never comes back.
+private final class MainThreadHangWatch: @unchecked Sendable {
+    private static let interval: DispatchTimeInterval = .milliseconds(500)
+
+    private let queue = DispatchQueue(label: "claudio.hangwatch", qos: .userInitiated)
+    private let timer: DispatchSourceTimer
+    private let report: @Sendable (String, [String: String]) -> Void
+    /// Only touched on `queue`.
+    private var monitor = HangMonitor()
+    private let lock = NSLock()
+    private var lastPong = ProcessInfo.processInfo.systemUptime
+
+    init(report: @escaping @Sendable (String, [String: String]) -> Void) {
+        self.report = report
+        timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + Self.interval, repeating: Self.interval)
+        timer.setEventHandler { [weak self] in self?.tick() }
+        timer.resume()
+    }
+
+    deinit {
+        timer.cancel()
+    }
+
+    private func tick() {
+        lock.lock()
+        let pong = lastPong
+        lock.unlock()
+        switch monitor.tick(now: ProcessInfo.processInfo.systemUptime, lastPong: pong) {
+        case .began(let seconds): report("hang.start", ["seconds": String(seconds)])
+        case .still(let seconds): report("hang.still", ["seconds": String(seconds)])
+        case .ended(let seconds): report("hang.end", ["seconds": String(seconds)])
+        case nil: break
+        }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            self.lastPong = ProcessInfo.processInfo.systemUptime
+            self.lock.unlock()
+        }
     }
 }
 
