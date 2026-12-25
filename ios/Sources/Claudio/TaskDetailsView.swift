@@ -234,21 +234,18 @@ struct TaskDetailsView: View {
         let graphTarget = layout.showsShowInGraph ? GraphFocusTarget(task: task) : nil
         Form {
             ErrorSection(message: errorMessage)
-            statusSection(for: task)
+            summarySection(for: task, layout: layout)
             if !questions.isEmpty {
                 questionsSection
             }
             detailsSection(for: task, editable: layout.isEditable)
             if layout.showsSummary, let summary = task.summary {
-                Section("Summary") {
+                Section("Result") {
                     MarkdownTextView(source: summary)
                         .textSelection(.enabled)
                         .copyOnTap(CopyOnTap.text(for: summary, field: .summary, editable: false), linkAware: true)
                     CopyChips(source: summary, all: summary)
                 }
-            }
-            if layout.showsRuntime {
-                runtimeSection(for: task, layout: layout)
             }
             FixProblemButton(task: task, onCreated: onFollowUpCreated)
             actionsSection(for: task, actions: layout.actions)
@@ -323,41 +320,85 @@ struct TaskDetailsView: View {
 
     // MARK: Sections
 
-    private func statusSection(for task: ClaudioTask) -> some View {
-        Section("Status") {
-            let statusText = TaskStatusText.detailsPill(task.status == TaskHold.onHoldStatus ? TaskHold.onHoldStatus : task.badgeStatus)
-            LabeledContent("State") {
-                StatusPill(text: statusText, color: taskStatusColor(task.badgeStatus))
+    /// Where the task stands and where it runs, in one section.
+    private func summarySection(for task: ClaudioTask, layout: TaskDetailsLayout) -> some View {
+        Section("Summary") {
+            statusRows(for: task)
+            runtimeRows(for: task, layout: layout)
+        }
+    }
+
+    @ViewBuilder
+    private func statusRows(for task: ClaudioTask) -> some View {
+        let statusText = TaskStatusText.detailsPill(task.status == TaskHold.onHoldStatus ? TaskHold.onHoldStatus : task.badgeStatus)
+        LabeledContent("State") {
+            StatusPill(text: statusText, color: taskStatusColor(task.badgeStatus))
+        }
+        .copyOnTap(CopyOnTap.text(for: statusText, field: .status, editable: false))
+        if TaskAppChange.isOffered(for: task) {
+            LabeledContent("App") {
+                HStack(spacing: 6) {
+                    AwaitingOrchestratorTag(task: task)
+                    if moving { ProgressView().controlSize(.small) }
+                    TaskAppDropdown(task: task) { moveTask(task, to: $0) }
+                        .disabled(busy)
+                }
             }
-            .copyOnTap(CopyOnTap.text(for: statusText, field: .status, editable: false))
-            if TaskAppChange.isOffered(for: task) {
-                LabeledContent("App") {
+        } else {
+            LabeledContent("App", value: task.app)
+                .copyOnTap(CopyOnTap.text(for: task.app, field: .app, editable: false))
+        }
+        LabeledContent("Kind", value: task.taskKind.rawValue)
+            .copyOnTap(CopyOnTap.text(for: task.taskKind.rawValue, field: .kind, editable: false))
+        ForEach(TaskDetails.times(for: task), id: \.label) { time in
+            LabeledContent(time.label) {
+                Text(time.date, format: .relative(presentation: .named))
+            }
+            .copyOnTap(CopyOnTap.text(for: time.date))
+        }
+        if let orchErr = task.orchestratorError, !orchErr.isEmpty {
+            Label(orchErr, systemImage: "exclamationmark.triangle")
+                .font(.caption)
+                .foregroundStyle(.orange)
+                .copyOnTap(CopyOnTap.text(for: orchErr, field: .orchestratorError, editable: false))
+            CopyChips(source: orchErr, includesCode: true, all: orchErr)
+        }
+    }
+
+    @ViewBuilder
+    private func runtimeRows(for task: ClaudioTask, layout: TaskDetailsLayout) -> some View {
+        if let err = task.error, !err.isEmpty {
+            Label(err, systemImage: "xmark.octagon.fill")
+                .font(.callout)
+                .foregroundStyle(.red)
+                .textSelection(.enabled)
+                .copyOnTap(CopyOnTap.text(for: err, field: .error, editable: false))
+            CopyChips(source: err, includesCode: true, all: err)
+        }
+        ForEach(TaskDetails.runtimeRows(for: task), id: \.field) { row in
+            if row.field == .tmux {
+                LabeledContent(row.label) {
                     HStack(spacing: 6) {
-                        AwaitingOrchestratorTag(task: task)
-                        if moving { ProgressView().controlSize(.small) }
-                        TaskAppDropdown(task: task) { moveTask(task, to: $0) }
-                            .disabled(busy)
+                        Text(row.value)
+                            .font(.callout.monospaced())
+                            .textSelection(.enabled)
+                            .copyOnTap(CopyOnTap.text(for: row.value, field: .tmux, editable: false))
+                        Button {
+                            copySessionName(row.value)
+                        } label: {
+                            Image(systemName: "doc.on.doc")
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Copy session name")
                     }
                 }
             } else {
-                LabeledContent("App", value: task.app)
-                    .copyOnTap(CopyOnTap.text(for: task.app, field: .app, editable: false))
+                LabeledContent(row.label, value: row.value)
+                    .copyOnTap(CopyOnTap.text(for: row.value, field: CopyOnTap.field(for: row.field), editable: false))
             }
-            LabeledContent("Kind", value: task.taskKind.rawValue)
-                .copyOnTap(CopyOnTap.text(for: task.taskKind.rawValue, field: .kind, editable: false))
-            ForEach(TaskDetails.times(for: task), id: \.label) { time in
-                LabeledContent(time.label) {
-                    Text(time.date, format: .relative(presentation: .named))
-                }
-                .copyOnTap(CopyOnTap.text(for: time.date))
-            }
-            if let orchErr = task.orchestratorError, !orchErr.isEmpty {
-                Label(orchErr, systemImage: "exclamationmark.triangle")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .copyOnTap(CopyOnTap.text(for: orchErr, field: .orchestratorError, editable: false))
-                CopyChips(source: orchErr, includesCode: true, all: orchErr)
-            }
+        }
+        if layout.showsOpenInVVTerm {
+            OpenInVVTermButton(task: task)
         }
     }
 
@@ -458,44 +499,6 @@ struct TaskDetailsView: View {
                 }
             }
             .buttonStyle(.borderless)
-        }
-    }
-
-    private func runtimeSection(for task: ClaudioTask, layout: TaskDetailsLayout) -> some View {
-        Section(layout.runtimeTitle) {
-            if let err = task.error, !err.isEmpty {
-                Label(err, systemImage: "xmark.octagon.fill")
-                    .font(.callout)
-                    .foregroundStyle(.red)
-                    .textSelection(.enabled)
-                    .copyOnTap(CopyOnTap.text(for: err, field: .error, editable: false))
-                CopyChips(source: err, includesCode: true, all: err)
-            }
-            ForEach(TaskDetails.runtimeRows(for: task), id: \.field) { row in
-                if row.field == .tmux {
-                    LabeledContent(row.label) {
-                        HStack(spacing: 6) {
-                            Text(row.value)
-                                .font(.callout.monospaced())
-                                .textSelection(.enabled)
-                                .copyOnTap(CopyOnTap.text(for: row.value, field: .tmux, editable: false))
-                            Button {
-                                copySessionName(row.value)
-                            } label: {
-                                Image(systemName: "doc.on.doc")
-                            }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel("Copy session name")
-                        }
-                    }
-                } else {
-                    LabeledContent(row.label, value: row.value)
-                        .copyOnTap(CopyOnTap.text(for: row.value, field: CopyOnTap.field(for: row.field), editable: false))
-                }
-            }
-            if layout.showsOpenInVVTerm {
-                OpenInVVTermButton(task: task)
-            }
         }
     }
 

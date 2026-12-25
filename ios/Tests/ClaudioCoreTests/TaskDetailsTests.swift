@@ -126,17 +126,6 @@ private func question(id: Int64, taskId: Int64?, status: String = "open") -> Que
     #expect(old.modelObserved == nil)
 }
 
-@Test func runtimeSectionShowsForMetadataErrorsAndReview() {
-    let bare = TaskDetailsLayout(task: task(status: "draft"), context: .list)
-    #expect(!bare.showsRuntime)
-    #expect(bare.runtimeTitle == "Runtime")
-    #expect(TaskDetailsLayout(task: task(status: "done", branch: "b"), context: .list).showsRuntime)
-    #expect(TaskDetailsLayout(task: task(status: "queued", error: "boom"), context: .list).showsRuntime)
-    let review = TaskDetailsLayout(task: task(status: "needs_review"), context: .appGraph)
-    #expect(review.showsRuntime)
-    #expect(review.runtimeTitle == "Review Details")
-}
-
 @Test func openInVVTermNeedsARunnerAndASession() {
     #expect(TaskDetailsLayout(task: task(status: "running", runner: "pc", tmux: "claudio-1"), context: .list).showsOpenInVVTerm)
     #expect(!TaskDetailsLayout(task: task(status: "running", tmux: "claudio-1"), context: .list).showsOpenInVVTerm)
