@@ -27,7 +27,7 @@ func (s *Store) imagePath(hash string) (string, error) {
 }
 
 // PutImage stores data under hash, which the caller has checked against it. Storing it again
-// renews its time.
+// renews its time. Do not call it inside a transaction: see SweepImages.
 func (s *Store) PutImage(hash string, data []byte) error {
 	path, err := s.imagePath(hash)
 	if err != nil {
@@ -42,6 +42,9 @@ func (s *Store) PutImage(hash string, data []byte) error {
 	}
 	defer os.Remove(tmp.Name()) // nothing is left to remove once renamed
 	_, err = tmp.Write(data)
+	if err == nil {
+		err = tmp.Sync()
+	}
 	if closeErr := tmp.Close(); err == nil {
 		err = closeErr
 	}
@@ -52,6 +55,8 @@ func (s *Store) PutImage(hash string, data []byte) error {
 	if err := os.Chtimes(tmp.Name(), now, now); err != nil {
 		return err
 	}
+	s.imageMu.Lock()
+	defer s.imageMu.Unlock()
 	return os.Rename(tmp.Name(), path)
 }
 
@@ -79,9 +84,10 @@ func (s *Store) HasImage(hash string) bool {
 }
 
 // UseImage describes a stored file that a new review is about to link, and renews its time so
-// the sweep leaves it alone meanwhile. ErrNotFound when it was never uploaded.
+// the sweep leaves it alone meanwhile. ErrNotFound when it was never uploaded. Do not call it
+// inside a transaction: see SweepImages.
 func (s *Store) UseImage(hash string) (model.ReviewImage, error) {
-	data, err := s.ReadImage(hash)
+	data, err := s.readAndRenewImage(hash)
 	if err != nil {
 		return model.ReviewImage{}, err
 	}
@@ -89,15 +95,23 @@ func (s *Store) UseImage(hash string) (model.ReviewImage, error) {
 	if err != nil {
 		return model.ReviewImage{}, err
 	}
+	return model.ReviewImage{SHA256: hash, Mime: mime, Width: width, Height: height}, nil
+}
+
+// readAndRenewImage reads a stored file and renews its time as one step for the sweep.
+func (s *Store) readAndRenewImage(hash string) ([]byte, error) {
 	path, err := s.imagePath(hash)
 	if err != nil {
-		return model.ReviewImage{}, err
+		return nil, err
+	}
+	s.imageMu.Lock()
+	defer s.imageMu.Unlock()
+	data, err := s.ReadImage(hash)
+	if err != nil {
+		return nil, err
 	}
 	now := s.Now()
-	if err := os.Chtimes(path, now, now); err != nil {
-		return model.ReviewImage{}, err
-	}
-	return model.ReviewImage{SHA256: hash, Mime: mime, Width: width, Height: height}, nil
+	return data, os.Chtimes(path, now, now)
 }
 
 // listReviewImages returns a review's images by reference, without URL.
@@ -131,27 +145,45 @@ func (s *Store) SweepImages() (int, error) {
 	cutoff := s.Now().Add(-imageGrace)
 	n := 0
 	for _, e := range entries {
-		info, err := e.Info()
-		if errors.Is(err, fs.ErrNotExist) { // an upload's temporary file, renamed meanwhile
-			continue
-		}
+		removed, err := s.sweepImage(e.Name(), cutoff)
 		if err != nil {
 			return n, err
 		}
-		if e.IsDir() || info.ModTime().After(cutoff) {
-			continue
+		if removed {
+			n++
 		}
-		var used bool
-		if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM review_images WHERE sha256=?)`, e.Name()).Scan(&used); err != nil {
-			return n, err
-		}
-		if used {
-			continue
-		}
-		if err := os.Remove(filepath.Join(s.ImageDir, e.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return n, err
-		}
-		n++
 	}
 	return n, nil
+}
+
+// sweepImage removes one file of ImageDir if it is older than cutoff and unused. It holds
+// imageMu while it queries the database, which has a single connection: a caller inside a
+// transaction that waits for imageMu would deadlock with it.
+func (s *Store) sweepImage(name string, cutoff time.Time) (bool, error) {
+	s.imageMu.Lock()
+	defer s.imageMu.Unlock()
+	path := filepath.Join(s.ImageDir, name)
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) { // an upload's temporary file, renamed meanwhile
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if info.IsDir() || info.ModTime().After(cutoff) {
+		return false, nil
+	}
+	var used bool
+	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM review_images WHERE sha256=?)`, name).Scan(&used); err != nil {
+		return false, err
+	}
+	if used {
+		return false, nil
+	}
+	if err := os.Remove(path); errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	return true, nil
 }
