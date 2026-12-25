@@ -84,7 +84,8 @@ func main() {
 		}
 	}
 
-	models := &runner.ModelCatalog{ClaudeBin: *claudeBin, TTL: *modelsTTL}
+	claudeDirs := usage.ParseDirList(*claudeConfigDirs, home)
+	models := &runner.ModelCatalog{ClaudeBin: *claudeBin, ClaudeConfigDirs: claudeDirs, TTL: *modelsTTL}
 	if _, err := exec.LookPath(*agyBin); err == nil {
 		models.AgyBin = *agyBin
 	}
@@ -135,7 +136,7 @@ func main() {
 		CheckTimeout:     *checkTimeout,
 		ReapInterval:     *reapInterval,
 		IdleTimeout:      *idleTimeout,
-		ClaudeConfigDirs: usage.ParseDirList(*claudeConfigDirs, home),
+		ClaudeConfigDirs: claudeDirs,
 		AgyDir:           *agyDir,
 	}
 	// Re-exec a rebuilt binary on its own (./activate replaces it), so a deploy of the

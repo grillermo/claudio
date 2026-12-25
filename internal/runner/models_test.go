@@ -43,6 +43,76 @@ const agyHelpOutput = `Usage of agy:
 const claudeRejection = `There's an issue with the selected model (claude-opus-4-1). It may not exist or you may not have access to it. Run --model to pick a different model.`
 const agyRejection = `error: invalid model selection (--model "gemini-3-pro" --effort ""): model gemini-3-pro is not recognized as a known model or custom model in settings`
 
+// Trimmed from ~/.claude/cache/model-catalog/*-cc.json written by Claude Code 2.1.357.
+const claudeModelCatalogJSON = `{
+  "version": 2,
+  "fetchedAt": 1798232006837,
+  "staleAt": 1798235879584,
+  "catalog": {
+    "surface": "cc",
+    "config": {
+      "id": "cc",
+      "models": [
+        {"id": "claude-opus-5-6", "name": "Opus 5.6", "section": "main"},
+        {"id": "claude-sonnet-5-6", "name": "Sonnet 5.6", "section": "main"},
+        {"id": "claude-fable-5-2", "name": "Fable 5.2", "section": "main"},
+        {"id": "claude-haiku-5-5", "name": "Haiku 5.5", "section": "main"},
+        {"id": "claude-opus-5-5", "name": "Opus 5.5", "section": "overflow"},
+        {"id": "claude-sonnet-5-5", "name": "Sonnet 5.5", "section": "overflow"},
+        {"id": "claude-fable-5-1", "name": "Fable 5.1", "section": "overflow"},
+        {"id": "claude-haiku-4-5-20251001", "name": "Haiku 4.5", "section": "overflow"},
+        {"id": "claude-sonnet-5", "name": "Sonnet 5", "section": "overflow"},
+        {"id": "claude-opus-5", "name": "Opus 5", "section": "overflow"},
+        {"id": "claude-fable-5", "name": "Fable 5", "section": "overflow"},
+        {"id": "claude-opus-4-8", "name": "Opus 4.8", "section": "overflow"},
+        {"id": "claude-opus-4-7", "name": "Opus 4.7", "section": "overflow"},
+        {"id": "claude-opus-4-6", "name": "Opus 4.6", "section": "overflow"},
+        {"id": "claude-sonnet-4-6", "name": "Sonnet 4.6", "section": "deprecated", "disabled": true}
+      ]
+    },
+    "state": {
+      "id": "cc",
+      "model": "claude-sonnet-5-6",
+      "selection_source": "global_default"
+    }
+  }
+}`
+
+func TestParseClaudeModelCatalog(t *testing.T) {
+	opts, fetchedAt, err := ParseClaudeModelCatalog([]byte(claudeModelCatalogJSON))
+	if err != nil {
+		t.Fatalf("ParseClaudeModelCatalog: %v", err)
+	}
+	if fetchedAt != 1798232006837 {
+		t.Errorf("fetchedAt = %d, want 1798232006837", fetchedAt)
+	}
+	want := []ClaudePickerOption{
+		{Value: "default", Label: "Default (recommended)"},
+		{Value: "claude-opus-5-6", Label: "Opus 5.6"},
+		{Value: "claude-sonnet-5-6", Label: "Sonnet 5.6"},
+		{Value: "claude-fable-5-2", Label: "Fable 5.2"},
+		{Value: "claude-haiku-5-5", Label: "Haiku 5.5"},
+		{Value: "claude-opus-5-5", Label: "Opus 5.5"},
+		{Value: "claude-sonnet-5-5", Label: "Sonnet 5.5"},
+		{Value: "claude-fable-5-1", Label: "Fable 5.1"},
+		{Value: "claude-haiku-4-5-20251001", Label: "Haiku 4.5"},
+		{Value: "claude-sonnet-5", Label: "Sonnet 5"},
+		{Value: "claude-opus-5", Label: "Opus 5"},
+		{Value: "claude-fable-5", Label: "Fable 5"},
+		{Value: "claude-opus-4-8", Label: "Opus 4.8"},
+		{Value: "claude-opus-4-7", Label: "Opus 4.7"},
+		{Value: "claude-opus-4-6", Label: "Opus 4.6"},
+	}
+	if !slices.Equal(opts, want) {
+		t.Fatalf("opts =\n%#v\nwant\n%#v", opts, want)
+	}
+	for _, bad := range []string{"", "not json", `{"catalog":{"config":{"models":[]}}}`, `{"catalog":{"config":{"models":[{"id":"claude-old","section":"deprecated","disabled":true}]}}}`} {
+		if got, _, err := ParseClaudeModelCatalog([]byte(bad)); err == nil || len(got) != 0 {
+			t.Errorf("ParseClaudeModelCatalog(%q) = %v, %v; want error", bad, got, err)
+		}
+	}
+}
+
 func TestParseAgyModels(t *testing.T) {
 	got := ParseAgyModels(agyModelsOutput + "\ngemini-4-neon-low\tdup\n  \nnot a model line\n")
 	want := []string{"gemini-4-neon-high", "gemini-4-neon-low", "gemini-pro-orchestrator", "claude-sonnet-5-5-medium"}
@@ -183,6 +253,57 @@ func TestModelCatalogFallsBackWhenTheCLIsFail(t *testing.T) {
 	none := (&ModelCatalog{}).Available(context.Background())
 	if none.Claude == nil || none.Agy == nil || none.Efforts.Claude == nil {
 		t.Errorf("lists with no CLIs = %+v, want empty, not nil", none)
+	}
+}
+
+func TestModelCatalogReadsNewestClaudeModelCatalog(t *testing.T) {
+	dir, claude, agy := fakeModelCLIs(t, "claude-opus-4-1")
+	olderCfg := filepath.Join(t.TempDir(), "older")
+	newerCfg := filepath.Join(t.TempDir(), "newer")
+	os.MkdirAll(filepath.Join(olderCfg, "cache", "model-catalog"), 0o755)
+	os.MkdirAll(filepath.Join(newerCfg, "cache", "model-catalog"), 0o755)
+	os.WriteFile(filepath.Join(olderCfg, "cache", "model-catalog", "aaa-cc.json"), []byte(`{"fetchedAt":100,"catalog":{"config":{"models":[{"id":"claude-old","name":"Old","section":"main"}]}}}`), 0o644)
+	// badges and published files must be ignored even if they are newer.
+	os.WriteFile(filepath.Join(newerCfg, "cache", "model-catalog", "bbb-cc.badges.json"), []byte(`{"fetchedAt":9999999999999,"catalog":{"config":{"models":[{"id":"claude-badge","section":"main"}]}}}`), 0o644)
+	os.WriteFile(filepath.Join(newerCfg, "cache", "model-catalog", "published-123.json"), []byte(`{"fetchedAt":9999999999999}`), 0o644)
+	os.WriteFile(filepath.Join(newerCfg, "cache", "model-catalog", "bbb-cc.json"), []byte(claudeModelCatalogJSON), 0o644)
+
+	c := &ModelCatalog{
+		ClaudeBin:        claude,
+		AgyBin:           agy,
+		ClaudeConfigDirs: []string{olderCfg, newerCfg},
+		TTL:              time.Hour,
+	}
+	got := c.Available(context.Background())
+	if got.Sources[model.AgentClaude] != sourceClaudeCatalog {
+		t.Fatalf("sources.claude = %q, want %q", got.Sources[model.AgentClaude], sourceClaudeCatalog)
+	}
+	if len(got.Claude) != 15 || got.Claude[0] != "default" || got.Claude[1] != "claude-opus-5-6" || got.Claude[8] != "claude-haiku-4-5-20251001" {
+		t.Fatalf("claude = %q", got.Claude)
+	}
+	if got.ClaudeLabels["default"] != "Default (recommended)" || got.ClaudeLabels["claude-opus-5-6"] != "Opus 5.6" || got.ClaudeLabels["claude-haiku-4-5-20251001"] != "Haiku 4.5" {
+		t.Fatalf("claude_labels = %v", got.ClaudeLabels)
+	}
+	if !slices.Equal(got.Efforts.Claude, ClaudeFallbackEfforts) {
+		t.Errorf("efforts.claude = %q", got.Efforts.Claude)
+	}
+
+	// Saved aliases not in the picker (e.g. opusplan, opus) and picker models are accepted without probing;
+	// retired models outside both are probed and rejected.
+	ctx := context.Background()
+	for _, m := range []string{"default", "claude-opus-5-6", "opusplan", "opus", "sonnet[1m]"} {
+		if ok, why := c.Accepts(ctx, model.AgentClaude, m); !ok {
+			t.Errorf("Accepts(claude, %q) = false (%s), want true", m, why)
+		}
+	}
+	if n := countCalls(t, dir, "claude -p"); n != 0 {
+		t.Errorf("known alias or picker model was probed (%d calls)", n)
+	}
+	if ok, _ := c.Accepts(ctx, model.AgentClaude, "claude-opus-4-1"); ok {
+		t.Errorf("Accepts(claude, claude-opus-4-1) = true, want false")
+	}
+	if n := countCalls(t, dir, "claude -p"); n != 1 {
+		t.Errorf("retired model probe calls = %d, want 1", n)
 	}
 }
 

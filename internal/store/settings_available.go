@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 
 	"claudio/internal/model"
@@ -81,15 +82,9 @@ func (s *Store) SetAvailableModels(in model.AvailableModels) (model.AvailableMod
 }
 
 func sameLists(a, b model.AvailableModels) bool {
-	if len(a.Sources) != len(b.Sources) {
-		return false
-	}
-	for k, v := range a.Sources {
-		if b.Sources[k] != v {
-			return false
-		}
-	}
-	return slices.Equal(a.Claude, b.Claude) && slices.Equal(a.Agy, b.Agy) &&
+	return maps.Equal(a.Sources, b.Sources) &&
+		maps.Equal(a.ClaudeLabels, b.ClaudeLabels) &&
+		slices.Equal(a.Claude, b.Claude) && slices.Equal(a.Agy, b.Agy) &&
 		slices.Equal(a.Efforts.Claude, b.Efforts.Claude) && slices.Equal(a.Efforts.Agy, b.Efforts.Agy)
 }
 
