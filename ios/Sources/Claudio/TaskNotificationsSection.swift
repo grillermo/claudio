@@ -5,6 +5,8 @@ import SwiftUI
 /// banner. Draws nothing without any.
 struct TaskNotificationsSection: View {
     var notifications: [TaskNotification]
+    /// Claudio's own install link was tapped on a sheet, which the update waits for.
+    var closeToInstall: Bool
     var open: (URL) -> Void
 
     var body: some View {
@@ -24,6 +26,11 @@ struct TaskNotificationsSection: View {
                         }
                     }
                 }
+                if closeToInstall {
+                    Text("Close this screen to finish installing")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
     }
@@ -32,6 +39,8 @@ struct TaskNotificationsSection: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(verbatim: notification.title)
                 .font(.subheadline.weight(.semibold))
+                .textSelection(.enabled)
+                .copyOnTap(CopyOnTap.text(for: notification.title, field: .summary, editable: false))
             Text(notification.createdAt, format: .relative(presentation: .named))
                 .font(.caption)
                 .foregroundStyle(.secondary)

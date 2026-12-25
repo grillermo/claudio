@@ -13,6 +13,7 @@ struct TaskDetailsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
+    @Environment(\.screenPresentation) private var screenPresentation
 
     var taskID: Int64
     var context: TaskDetailsContext
@@ -40,6 +41,8 @@ struct TaskDetailsView: View {
     @State private var errorMessage: String?
     /// What agents notified about this task, as last fetched.
     @State private var notifications: [TaskNotification] = []
+    /// Claudio's install link was tapped while this screen is a sheet.
+    @State private var closeToInstall = false
     /// The task as it was when Delete was asked for, until the user answers.
     @State private var deletingTask: ClaudioTask?
     /// The action waiting for the user's confirmation.
@@ -179,10 +182,12 @@ struct TaskDetailsView: View {
             lockedMessage = nil
             edit = TaskEdit()
             notifications = []
+            closeToInstall = false
             forgetLookup()
         }
         .onChange(of: taskID) {
             notifications = []
+            closeToInstall = false
             forgetLookup()
         }
         .task(id: NotificationsKey(
@@ -269,7 +274,7 @@ struct TaskDetailsView: View {
                     CopyChips(source: summary, all: summary)
                 }
             }
-            TaskNotificationsSection(notifications: notifications, open: openLink)
+            TaskNotificationsSection(notifications: notifications, closeToInstall: closeToInstall, open: openLink)
             FixProblemButton(task: task, onCreated: onFollowUpCreated)
             actionsSection(for: task, actions: layout.actions)
             // Connecting picks a task on the graph behind the sheet, which a moved task has left.
@@ -756,6 +761,8 @@ struct TaskDetailsView: View {
         // A new Claudio needs the app to quit: InboxView does that for a tapped notification.
         if AppQuickAction.installsThisApp(url, infoDictionary: Bundle.main.infoDictionary) {
             PushManager.shared.pendingLink = url
+            // The countdown is behind a sheet, and waits for it to close.
+            closeToInstall = screenPresentation == .sheet
             return
         }
         #endif
