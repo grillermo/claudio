@@ -133,7 +133,8 @@ any Mac (`--download` installs the published release instead). See the
   "a new project from scratch" or "create an app called X" (the picker selects it without
   asking jev), and the runner creates the app before the task runs (see below).
 - **Orchestrator queue with leases**: one pass per app at a time. A lease that runs out makes
-  the job available again, and you can retry failed jobs from the phone.
+  the job available again, a runner that restarts during a pass gets its job queued again at
+  once, and you can retry failed jobs from the phone.
 - **Agent cap**: running tasks plus the orchestrator are capped by the `max_agents` setting,
   then `CLAUDIO_MAX_AGENTS`, then a default of 4.
 - **APNs push notifications** for open questions (silent, badge or buzz), document reviews,

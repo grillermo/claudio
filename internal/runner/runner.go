@@ -119,6 +119,10 @@ type Runner struct {
 	orch   sync.WaitGroup   // the orchestrator pass running in the background, if any
 	orchN  atomic.Int32     // how many orchestrator passes are in flight
 
+	// polled is set once a poll was answered. Until then each poll says the runner has just
+	// started, so the server queues again a pass that died with the last process. Step only.
+	polled bool
+
 	modelErrs map[int64]string // taskID -> last live-model error logged; modelLoop only
 }
 
@@ -225,10 +229,11 @@ func (r *Runner) Run(ctx context.Context) error {
 func (r *Runner) Step(ctx context.Context) error {
 	r.init()
 	canRun := r.Slots <= 0 || r.ActiveSlots() < r.Slots
-	work, err := r.Client.NextWork(ctx, r.Machine, canRun, r.PollTimeoutS)
+	work, err := r.Client.NextWork(ctx, r.Machine, canRun, !r.polled, r.PollTimeoutS)
 	if err != nil {
 		return err
 	}
+	r.polled = true
 	switch work.Kind {
 	case "none", "":
 		return nil
@@ -272,7 +277,8 @@ func (r *Runner) WaitOrchestrator() { r.orch.Wait() }
 const orchestrateTimeout = 60 * time.Minute
 
 // handleOrchestrate runs one pass and posts its result. If it can't post (the server is
-// down, or the runner is stopping), the job's lease runs out and the server queues it again.
+// down, or the runner is stopping), the server queues the job again when this runner next
+// starts, or when the lease runs out.
 func (r *Runner) handleOrchestrate(ctx context.Context, job model.OrchestrateJob) error {
 	graph, err := r.Client.AppGraph(ctx, job.App)
 	if err != nil {

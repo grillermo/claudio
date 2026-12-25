@@ -316,3 +316,25 @@ func TestAgentLoadCountsRunningTasks(t *testing.T) {
 		t.Fatalf("load: %+v, %v", load, err)
 	}
 }
+
+func TestRequeueRunnerJobsFreesOnlyThatRunnersJob(t *testing.T) {
+	s, _ := newStore(t)
+	job, _ := s.QueueOrchestrate("claudio", model.OrchestrateRequest{Summary: "go"})
+	if _, err := s.ClaimOrchestrateJob("pc", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := s.RequeueRunnerJobs("mac"); err != nil || len(out) != 0 {
+		t.Fatalf("another runner's job must stay claimed: %+v, %v", out, err)
+	}
+	if got, _ := s.GetOrchestrateJob(job.ID); got.Status != model.OrchestrateRunning || got.ClaimedBy != "pc" {
+		t.Fatalf("still running on pc, got %+v", got)
+	}
+	out, err := s.RequeueRunnerJobs("pc")
+	if err != nil || len(out) != 1 || out[0].ID != job.ID || out[0].Status != model.OrchestrateQueued ||
+		out[0].ClaimedBy != "" || out[0].ClaimedAt != nil || out[0].LeaseUntil != nil {
+		t.Fatalf("requeue: %+v, %v", out, err)
+	}
+	if again, err := s.ClaimOrchestrateJob("pc", time.Hour); err != nil || again == nil || again.ID != job.ID {
+		t.Fatalf("reclaim: %+v, %v", again, err)
+	}
+}

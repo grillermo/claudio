@@ -2,6 +2,7 @@ package api
 
 import (
 	"cmp"
+	"log"
 	"net"
 	"net/http"
 	"strconv"
@@ -61,7 +62,8 @@ func (s *Server) orchestrateLease() time.Duration {
 // then orchestrate (when no job is claimed and a slot is free), then run (while under the
 // cap). ?can_run=0 still holds back run work, for runners that keep a cap of their own.
 // ?runner= names the runner that claims an orchestrate job, and ?documents=1 says it knows the
-// jobs of approved documents that are neither a spec nor a plan.
+// jobs of approved documents that are neither a spec nor a plan. ?started=1 says the runner has
+// just started and has no pass in flight, so a job it still holds is queued again first.
 func (s *Server) runnerNext(w http.ResponseWriter, r *http.Request) {
 	canRun := r.URL.Query().Get("can_run") != "0"
 	runner := runnerName(r)
@@ -69,6 +71,17 @@ func (s *Server) runnerNext(w http.ResponseWriter, r *http.Request) {
 	killsFor := ""
 	if r.URL.Query().Get("kills") == "1" {
 		killsFor = strings.TrimSpace(r.URL.Query().Get("runner"))
+	}
+	if name := strings.TrimSpace(r.URL.Query().Get("runner")); name != "" && r.URL.Query().Get("started") == "1" {
+		jobs, err := s.Store.RequeueRunnerJobs(name)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		for _, job := range jobs {
+			log.Printf("runner %s restarted during orchestrate job #%d (%s): queued again", name, job.ID, job.App)
+			s.Hub.Publish(model.Event{Type: "orchestrate.updated", OrchestrateJob: &job})
+		}
 	}
 	claimJob := s.Store.ClaimSpecOrPlanJob
 	if r.URL.Query().Get("documents") == "1" {

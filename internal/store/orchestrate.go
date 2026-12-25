@@ -269,6 +269,33 @@ func (s *Store) requeueJob(id int64) error {
 	return err
 }
 
+// RequeueRunnerJobs puts the jobs runner has claimed back in the queue and returns them. It is
+// for a runner that has just started: a pass it claimed earlier died with its old process, and
+// would otherwise hold the one orchestrator slot until its lease runs out.
+func (s *Store) RequeueRunnerJobs(runner string) ([]model.OrchestrateJob, error) {
+	var out []model.OrchestrateJob
+	err := s.inTx(func(tx *Store) error {
+		jobs, err := tx.queryJobs(`WHERE j.status='running' AND j.claimed_by=? ORDER BY j.id ASC`, runner)
+		if err != nil {
+			return err
+		}
+		for _, j := range jobs {
+			if err := tx.requeueJob(j.ID); err != nil {
+				return err
+			}
+			if j, err = tx.GetOrchestrateJob(j.ID); err != nil {
+				return err
+			}
+			out = append(out, j)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // expireLeases puts every running job whose lease has run out back in the queue.
 func expireLeases(ex interface {
 	Exec(string, ...any) (sql.Result, error)

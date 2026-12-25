@@ -46,13 +46,17 @@ func NewClient(baseURL string, httpClient *http.Client) *Client {
 }
 
 // NextWork long-polls /api/runner/next. runner names this runner when it claims an
-// orchestrate job; canRun=false asks for no run work.
-func (c *Client) NextWork(ctx context.Context, runner string, canRun bool, timeoutSec int) (model.RunnerWork, error) {
+// orchestrate job; canRun=false asks for no run work; started=true says the runner has just
+// started, so the server queues again a job it claimed before.
+func (c *Client) NextWork(ctx context.Context, runner string, canRun, started bool, timeoutSec int) (model.RunnerWork, error) {
 	q := url.Values{}
 	if runner != "" {
 		q.Set("runner", runner)
 		q.Set("kills", "1")     // this runner handles "kill" work
 		q.Set("documents", "1") // and jobs with a model.DocumentKindOther document
+		if started {
+			q.Set("started", "1") // a job it still holds died with its last process
+		}
 	}
 	if !canRun {
 		q.Set("can_run", "0")

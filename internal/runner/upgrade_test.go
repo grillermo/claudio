@@ -106,3 +106,50 @@ func TestRunStopsForANewBinaryOnceNoOrchestratorPassRuns(t *testing.T) {
 		t.Fatalf("want the pass finished before the re-exec, got %+v", got)
 	}
 }
+
+// A runner killed 28 seconds into a pass left its job claimed, and every app waited for the
+// 65-minute lease. The runner that starts next must get the job again on its first poll, and
+// must not take it from itself on later ones.
+func TestARestartedRunnerGetsItsDeadPassBack(t *testing.T) {
+	st, ts := newTestAPI(t)
+	tmp := t.TempDir()
+	os.Mkdir(filepath.Join(tmp, "demo"), 0o755)
+	release := filepath.Join(tmp, "release")
+	fakeClauto := filepath.Join(tmp, "clauto")
+	script := "#!/bin/sh\nwhile [ ! -e " + release + " ]; do sleep 0.05; done\n" +
+		`echo '{"structured_output":{"summary":"ok","new_tasks":[],"edges":[]}}'` + "\n"
+	os.WriteFile(fakeClauto, []byte(script), 0o755)
+
+	job, _ := st.QueueOrchestrate("demo", model.OrchestrateRequest{Summary: "draft"})
+	if got, err := st.ClaimOrchestrateJob("pc", time.Hour); err != nil || got == nil {
+		t.Fatalf("claim by the runner that died: %+v, %v", got, err)
+	}
+
+	r := &Runner{
+		Client:       NewClient(ts.URL, ts.Client()),
+		Orchestrator: &Orchestrator{ClautoBin: fakeClauto},
+		AppsDir:      tmp,
+		Machine:      "pc",
+		PollTimeoutS: 1,
+	}
+	// Even a failed assertion must let the pass end, or its shell loops on after the test.
+	defer r.WaitOrchestrator()
+	defer os.WriteFile(release, nil, 0o644)
+	if err := r.Step(context.Background()); err != nil {
+		t.Fatalf("first Step: %v", err)
+	}
+	if n := r.orchN.Load(); n != 1 {
+		t.Fatalf("want the dead pass running again, got %d passes in flight", n)
+	}
+	if err := r.Step(context.Background()); err != nil {
+		t.Fatalf("second Step: %v", err)
+	}
+	if n := r.orchN.Load(); n != 1 {
+		t.Fatalf("a later poll must leave the live pass alone, got %d passes in flight", n)
+	}
+	os.WriteFile(release, nil, 0o644)
+	r.WaitOrchestrator()
+	if got, _ := st.GetOrchestrateJob(job.ID); got.Status != model.OrchestrateDone {
+		t.Fatalf("want the job done, got %+v", got)
+	}
+}
