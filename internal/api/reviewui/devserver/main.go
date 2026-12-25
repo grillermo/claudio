@@ -6,15 +6,19 @@
 //
 //	go run ./internal/api/reviewui/devserver -addr 127.0.0.1:4611
 //	go run ./internal/api/reviewui/devserver -doc docs/examples/sample-doc-for-dropdown-review.md
+//	go run ./internal/api/reviewui/devserver -doc docs/examples/sample-doc-with-images.md
 package main
 
 import (
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -75,11 +79,17 @@ type answer struct {
 	Selected []int  `json:"selected"`
 }
 
+type image struct {
+	data []byte
+	mime string
+}
+
 type server struct {
 	mu      sync.Mutex
 	revs    map[int64]*rev
 	anns    map[int64][]annotation
 	picks   map[int64]map[string][]int
+	images  map[string]image // sha256 -> a picture of the -doc document
 	nextAnn int64
 }
 
@@ -104,7 +114,7 @@ func newServer() *server {
 	v1 := string(must(fixtures.ReadFile("testdata/v1.md")))
 	v2 := string(must(fixtures.ReadFile("testdata/v2.md")))
 	id1, id2 := int64(1), int64(2)
-	s := &server{revs: map[int64]*rev{}, anns: map[int64][]annotation{}, picks: map[int64]map[string][]int{}, nextAnn: 1}
+	s := &server{revs: map[int64]*rev{}, anns: map[int64][]annotation{}, picks: map[int64]map[string][]int{}, images: map[string]image{}, nextAnn: 1}
 	s.revs[1] = &rev{
 		ID: 1, NextReviewID: &id2, Version: 1, App: "claudio", Machine: "pc", Path: "docs/pocket-gardens.md",
 		Title: "Pocket Gardens — design", Summary: "A fake spec for trying the review page.",
@@ -126,7 +136,7 @@ func (s *server) addDoc(path string) error {
 	if err != nil {
 		return err
 	}
-	blocks, err := review.Render(string(b))
+	blocks, err := review.RenderImages(string(b), s.loadImages(filepath.Dir(path), string(b)))
 	if err != nil {
 		return err
 	}
@@ -136,6 +146,39 @@ func (s *server) addDoc(path string) error {
 		Status: "open", URL: "/r/3", Content: string(b), Blocks: blocks,
 	}
 	return nil
+}
+
+// loadImages reads the document's local images from dir, so the page shows them as the server
+// would. One that cannot be used is logged and shows as "Image not available".
+func (s *server) loadImages(dir, src string) map[string]review.ImageSource {
+	stored := map[string]review.ImageSource{}
+	for _, img := range review.Images(src) {
+		if img.Kind != review.RefLocal {
+			continue
+		}
+		name, err := url.PathUnescape(img.Ref)
+		if err != nil {
+			name = img.Ref
+		}
+		if !filepath.IsAbs(name) {
+			name = filepath.Join(dir, name)
+		}
+		data, err := os.ReadFile(name)
+		if err != nil {
+			log.Printf("line %d: %v", img.Line, err)
+			continue
+		}
+		mime, width, height, err := review.CheckImage(data)
+		if err != nil {
+			log.Printf("line %d: %s: %v", img.Line, img.Ref, err)
+			continue
+		}
+		sum := sha256.Sum256(data)
+		hash := hex.EncodeToString(sum[:])
+		s.images[hash] = image{data, mime}
+		stored[img.Ref] = review.ImageSource{URL: "/api/review-images/" + hash, Width: width, Height: height}
+	}
+	return stored
 }
 
 // get returns a copy of review id, or false. Callers hold s.mu.
@@ -196,6 +239,18 @@ func (s *server) handler() http.Handler {
 		}
 		prev := s.revs[*cur.PreviousReviewID]
 		writeJSON(w, 200, map[string]any{"from": prev.ID, "to": cur.ID, "hunks": review.Diff(prev.Content, cur.Content)})
+	})
+	mux.HandleFunc("GET /api/review-images/{sha256}", func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		img, ok := s.images[r.PathValue("sha256")]
+		s.mu.Unlock()
+		if !ok {
+			writeErr(w, 404, "image not found")
+			return
+		}
+		w.Header().Set("Content-Type", img.mime)
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		_, _ = w.Write(img.data)
 	})
 	mux.HandleFunc("POST /api/reviews/{id}/annotations", s.jsonOnly(s.addAnnotation))
 	mux.HandleFunc("PATCH /api/reviews/{id}/annotations/{aid}", s.jsonOnly(s.patchAnnotation))

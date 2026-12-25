@@ -84,8 +84,8 @@ var assetRef = regexp.MustCompile(`/r/assets/([A-Za-z0-9._-]+)`)
 func TestAssetsAreHashedTypedAndImmutable(t *testing.T) {
 	_, page := get(t, "/r/1")
 	refs := assetRef.FindAllStringSubmatch(page, -1)
-	if len(refs) != 18 { // app.css, review.css + anchor, drafts, find, doc, unsent, copy, copybtn, questions, select, comments, app, panel, dictate, mic, findbar, main
-		t.Fatalf("review shell references %d assets, want 17: %v", len(refs), refs)
+	if len(refs) != 20 { // app.css, review.css + anchor, drafts, find, doc, unsent, copy, copybtn, questions, images, viewer, select, comments, app, panel, dictate, mic, findbar, main
+		t.Fatalf("review shell references %d assets, want 20: %v", len(refs), refs)
 	}
 	hashed := regexp.MustCompile(`^[a-z]+\.[0-9a-f]{10}\.(js|css)$`)
 	for _, m := range refs {
@@ -192,14 +192,16 @@ func TestReactBundleIsEmbeddedAndServed(t *testing.T) {
 // visits), jstest/decide.test.js (the decision menu's actions and the comments summary button),
 // jstest/find.test.js (the find bar's matching), jstest/comments.test.js (the summary's text
 // and the panel's order), jstest/dictate.test.js (the mic's gestures and how dictation lands on
-// a field), jstest/mic.test.js (the mic's controller and its bridge to the app) and
-// jstest/copy.test.js (what the copy buttons copy).
+// a field), jstest/mic.test.js (the mic's controller and its bridge to the app),
+// jstest/copy.test.js (what the copy buttons copy), jstest/images.test.js (the pictures'
+// buttons and the comments on them), jstest/viewer.test.js (the full-screen viewer) and
+// jstest/main.test.js (when the page redraws).
 func TestPageJS(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")
 	}
-	out, err := exec.Command(node, "--test", "jstest/anchor.test.js", "jstest/drafts.test.js", "jstest/decide.test.js", "jstest/find.test.js", "jstest/comments.test.js", "jstest/dictate.test.js", "jstest/mic.test.js", "jstest/copy.test.js").CombinedOutput()
+	out, err := exec.Command(node, "--test", "jstest/anchor.test.js", "jstest/drafts.test.js", "jstest/decide.test.js", "jstest/find.test.js", "jstest/comments.test.js", "jstest/dictate.test.js", "jstest/mic.test.js", "jstest/copy.test.js", "jstest/images.test.js", "jstest/viewer.test.js", "jstest/main.test.js").CombinedOutput()
 	if err != nil {
 		t.Fatalf("node --test failed: %v\n%s", err, out)
 	}
@@ -446,5 +448,39 @@ func TestReviewMic(t *testing.T) {
 		if !strings.Contains(css, want) {
 			t.Errorf("review.css lacks %q", want)
 		}
+	}
+}
+
+// Pictures (web/images.js): cards in a question, stacked on a phone and two to a row from
+// 700px. The boxes for missing and web images are drawn by CSS, so they add no text to the
+// block, which is what comment offsets are counted in.
+func TestImageStyles(t *testing.T) {
+	b, err := webFS.ReadFile("web/review.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	css := string(b)
+	for _, want := range []string{
+		`.img-missing::before { content: "Image not available: " attr(data-alt);`,
+		`.img-web::before { content: "Web image: " attr(data-alt); }`,
+		`.blk-body img { max-width: 100%; height: auto; }`,
+		`.img-btn img { display: block; border: 1px solid var(--line);`,
+		`.has-images .q-label .img-btn { display: block; margin: 6px 0 0 -30px; max-width: calc(100% + 30px); }`,
+		`.has-images .q-label img[width][height]`,
+		`@media (min-width: 700px) { .question.has-images { grid-template-columns: repeat(2, minmax(0, 1fr)); } }`,
+		`calc(60vh * var(--iw) / var(--ih))`,
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("review.css lacks %q", want)
+		}
+	}
+}
+
+// The viewer's key handler must run before the find bar's, so Escape closes the viewer alone.
+func TestViewerLoadsBeforeTheFindBar(t *testing.T) {
+	_, page := get(t, "/r/1")
+	viewer, find := strings.Index(page, "/r/assets/viewer."), strings.Index(page, "/r/assets/findbar.")
+	if viewer < 0 || find < 0 || viewer > find {
+		t.Errorf("viewer.js at %d must come before findbar.js at %d", viewer, find)
 	}
 }

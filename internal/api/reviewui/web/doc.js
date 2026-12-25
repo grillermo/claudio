@@ -88,6 +88,7 @@
     const doc = RV.$('#doc');
     doc.replaceChildren();
     RV.state.texts = [];
+    RV.resetImages();
     RV.state.blocks.forEach((b, i) => {
       const body = RV.el('div', { class: 'blk-body' });
       body.innerHTML = b.html; // goldmark output with raw HTML disabled (internal/review/render.go)
@@ -97,6 +98,7 @@
       }
       RV.wireQuestion(body, b); // web/questions.js: adds no text either
       RV.addCopyButtons(body); // web/copybtn.js: adds no text, so the offsets below hold
+      RV.wireImages(body, b, i); // web/images.js: adds no text either
       const blk = RV.el('div', { class: 'blk blk-' + b.kind, 'data-block': b.id, 'data-index': String(i) }, body);
       doc.append(blk);
       RV.state.texts[i] = body.textContent;
@@ -144,12 +146,14 @@
         wrapRange(bodies[i], Math.min(s, len), Math.min(e, len), cls, a.id);
       }
     }
+    RV.markImages(); // web/images.js
   };
 
   RV.refresh = function () {
     if (RV.state.diffOn) RV.renderDiff();
     else RV.renderDoc();
     RV.renderPanel();
+    if (RV.syncViewer) RV.syncViewer(); // web/viewer.js
     if (RV.renderUnsent) RV.renderUnsent();
     if (RV.find) RV.find.refresh(); // web/findbar.js: search the new text nodes again
   };

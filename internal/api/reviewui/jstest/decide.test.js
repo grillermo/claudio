@@ -402,3 +402,15 @@ test('an old failed save does not undo a newer pick', async () => {
   assert.equal(await p.RV.answersSaved(), true);
   assert.deepEqual(plain(p.RV.state.answers), [{ block: 'b1', selected: [2] }]);
 });
+
+test('tapping a comment on a picture scrolls to the picture', () => {
+  const { RV } = page();
+  const seen = [];
+  const button = (aids) => ({
+    dataset: { aids }, scrollIntoView: () => seen.push(aids), classList: { add: () => seen.push('pulse'), remove() {} },
+  });
+  RV.$$ = (sel) => (sel === '#doc .img-btn' ? [button('3'), button('4 12')] : []);
+  RV.focusAnnotation(12);
+  RV.focusAnnotation(1); // part of 12, not the same comment: nothing
+  assert.deepEqual(seen, ['4 12', 'pulse']);
+});

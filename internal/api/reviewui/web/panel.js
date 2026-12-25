@@ -155,10 +155,16 @@
     else RV.openPanel();
   };
 
+  // Where an annotation shows in the document: its marked text, or the picture it is on.
+  const marksOf = (id) => [
+    ...RV.$$('mark.hl').filter((m) => m.dataset.aid === String(id)),
+    ...RV.$$('#doc .img-btn').filter((b) => (b.dataset.aids || '').split(' ').includes(String(id))),
+  ];
+
   // Scrolls an annotation's text to the middle of the screen and flashes it. On a phone the
   // sheet goes away first, so the text is not under it.
   RV.focusAnnotation = function (id) {
-    const marks = RV.$$('mark.hl').filter((m) => m.dataset.aid === String(id));
+    const marks = marksOf(id);
     if (!marks.length) return;
     if (narrow()) RV.closePanel();
     marks[0].scrollIntoView({ block: 'center', behavior: 'smooth' });

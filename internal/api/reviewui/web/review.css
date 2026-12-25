@@ -89,6 +89,39 @@ textarea { font: inherit; width: 100%; color: var(--fg); background: var(--bg); 
 .q-opt:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .q-opt:has(input:disabled) { cursor: default; }
 
+/* images (web/images.js). Each picture is a button that opens the viewer. In a question with
+   images the options are cards: stacked on a phone, two to a row from 700px. */
+.img-btn { display: inline-block; max-width: 100%; margin: 0; padding: 0; border: 0; background: none; vertical-align: top; cursor: zoom-in; }
+.img-btn img { display: block; border: 1px solid var(--line); border-radius: 6px; }
+.img-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.img-btn.img-commented img { outline: 3px solid var(--hl-comment); outline-offset: 1px; }
+.img-btn.pulse img { outline: 3px solid var(--accent); outline-offset: 1px; }
+.question.has-images { display: grid; grid-template-columns: minmax(0, 1fr); column-gap: 8px; }
+.has-images > .q-text, .has-images > .q-hint { grid-column: 1 / -1; }
+.has-images .q-opt { min-width: 0; }
+/* as wide as the card (under the radio button too), at most 60% of the screen's height, in
+   proportion, never larger than the picture. --iw and --ih are its pixels (web/images.js). */
+.has-images .q-label .img-btn { display: block; margin: 6px 0 0 -30px; max-width: calc(100% + 30px); }
+.has-images .q-label img { max-width: 100%; max-height: 60vh; width: auto; height: auto; }
+.has-images .q-label img[width][height] { width: min(100%, calc(var(--iw) * 1px), calc(60vh * var(--iw) / var(--ih))); max-height: none; aspect-ratio: var(--iw) / var(--ih); }
+.has-images .img-missing { overflow-wrap: anywhere; }
+@media (min-width: 700px) { .question.has-images { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* the picture viewer (web/viewer.js): over the page, the composer and the find bar; under the
+   toast. The picture fits the stage; .actual shows it at its own size, and the stage scrolls. */
+#viewer { position: fixed; z-index: 38; inset: 0; display: flex; flex-direction: column; gap: 8px; background: var(--bg); padding: calc(8px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left)); }
+.viewer-top { display: flex; justify-content: flex-end; }
+.viewer-stage { position: relative; flex: 1 1 auto; min-height: 0; }
+.viewer-scroll { position: absolute; inset: 0; display: flex; overflow: auto; overscroll-behavior: contain; }
+.viewer-img { margin: auto; max-width: 100%; max-height: 100%; object-fit: contain; border: 1px solid var(--line); cursor: zoom-in; }
+.viewer-scroll.actual .viewer-img { flex: 0 0 auto; max-width: none; max-height: none; cursor: zoom-out; }
+.viewer-caption { margin: 0 auto; max-width: 780px; max-height: 4.8em; overflow: auto; text-align: center; font-size: 14px; }
+.viewer-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; }
+.viewer-actions .btn, .viewer-close { min-height: 44px; padding: 8px 14px; cursor: pointer; }
+.viewer-actions .btn:disabled { cursor: default; }
+.btn.viewer-choose[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+html.viewing { overflow: hidden; }
+
 /* copy buttons (web/copybtn.js). Inside a block they are icons only: no text, so annotation
    offsets hold. The code's button sits outside the <pre>, which scrolls sideways under it. */
 .copy-btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 32px; min-height: 32px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--accent); font-size: 13px; cursor: pointer; }

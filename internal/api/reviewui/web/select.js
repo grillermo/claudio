@@ -115,9 +115,9 @@
   // `key` names a new comment for the server, so saving again after a lost reply is the same one.
   RV.compose = function ({ kind, anchor, initial, onSave, edit = null, caret = null, base = null, key = null }) {
     // Only one composer draft is kept per review: a new one would overwrite the unsent text.
-    if (RV.state.orphanEditor) { RV.toast('Discard the unsaved comment at the top of the page first.'); return; }
+    if (RV.state.orphanEditor) { RV.toast('Discard the unsaved comment at the top of the page first.'); return false; }
     // A decision that succeeds clears the drafts, so text typed meanwhile would be lost.
-    if (RV.deciding && RV.deciding()) { RV.toast('Sending your decision. Try again in a moment.'); return; }
+    if (RV.deciding && RV.deciding()) { RV.toast('Sending your decision. Try again in a moment.'); return false; }
     if (edit == null && !key) key = newKey();
     composers += 1;
     const box = $('#composer');
@@ -171,6 +171,7 @@
     ta.focus();
     if (caret != null) ta.setSelectionRange(caret, caret);
     keep();
+    return true;
   };
 
   RV.editAnnotation = function (a, text, caret = null, base = a.updated_at) {
