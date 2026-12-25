@@ -161,7 +161,8 @@ path gets <code>404</code>.</p>
   <h3><code>add_task</code></h3>
   <div class="args"><code>app</code>, <code>prompt</code> (required), <code>title</code>,
     <code>project</code></div>
-  <p>Adds a draft task. The orchestrator places it and queues it or leaves it for approval. An
+  <p>Adds a draft task. It is <code>on_hold</code> for its first ten seconds, so you can still
+  open and change it. Then the orchestrator places it and queues it or leaves it for approval. An
   unknown app is refused. <code>project</code> is an id or title of one of the app's projects.
   The prompt must stand alone, because an unattended session runs it.</p>
 </div>
@@ -185,7 +186,7 @@ path gets <code>404</code>.</p>
   <h3><code>approve_task</code></h3>
   <div class="args"><code>id</code> (required)</div>
   <p>Approves a draft (draft to queued), as the app's graph does. Refuses tasks that are not
-  drafts, are <code>on_hold</code> (you are editing them), or that the orchestrator has not
+  drafts, are <code>on_hold</code> (just added, or you are editing them), or that the orchestrator has not
   placed yet.</p>
 </div>
 

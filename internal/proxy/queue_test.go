@@ -13,8 +13,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// add_to_queue creates an unplaced draft task in the session's app and leaves a queued
-// orchestrator pass behind, which is what places it in the graph.
+// add_to_queue creates an unplaced draft task in the session's app, on hold for its first
+// seconds; the end of the hold queues the orchestrator pass that places it in the graph.
 func TestAddToQueue(t *testing.T) {
 	h := newHarness(t, Options{PollEvery: time.Second, MaxBlock: 500 * time.Millisecond})
 	res, err := h.session.CallTool(context.Background(), &mcp.CallToolParams{
@@ -30,12 +30,15 @@ func TestAddToQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	tk := out.Task
-	if tk.ID == 0 || tk.App != "claudio" || tk.Prompt != "Add a dark mode toggle" || tk.Status != model.TaskStatusDraft || tk.ProjectID != nil || !tk.OrchestratorNeeded {
+	if tk.ID == 0 || tk.App != "claudio" || tk.Prompt != "Add a dark mode toggle" || tk.Status != model.TaskStatusOnHold || tk.PrevStatus != model.TaskStatusDraft || tk.ProjectID != nil || !tk.OrchestratorNeeded {
 		t.Fatalf("unexpected task: %s", b)
 	}
 
 	if !strings.Contains(out.Message, "Do not implement it in this session") {
 		t.Errorf("the result must tell the session not to do the work: %q", out.Message)
+	}
+	if !strings.Contains(out.Message, "on hold for about 10 seconds") {
+		t.Errorf("the result must say the task is on hold: %q", out.Message)
 	}
 	tools, err := h.session.ListTools(context.Background(), nil)
 	if err != nil {
@@ -51,6 +54,10 @@ func TestAddToQueue(t *testing.T) {
 		}
 	}
 
+	h.store.Now = func() time.Time { return time.Now().Add(model.NewTaskHold) }
+	if released, err := h.store.ReleaseExpiredHolds(); err != nil || len(released) != 1 {
+		t.Fatalf("released %+v, %v", released, err)
+	}
 	resp, err := http.Get(h.srv.URL + "/api/orchestrate/jobs")
 	if err != nil {
 		t.Fatal(err)

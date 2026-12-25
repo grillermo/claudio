@@ -135,7 +135,7 @@ func addFollowUpTask(ctx context.Context, c *Client, in AddFollowUpTaskInput) (F
 
 // followUpMessage says what add_follow_up_task did, including a failed edge.
 func followUpMessage(t, original model.Task, edgeErr error) string {
-	msg := fmt.Sprintf("Added follow-up task %d to %s as a %s.", t.ID, t.App, t.Status)
+	msg := fmt.Sprintf("Added follow-up task %d to %s %s.", t.ID, t.App, addedAs(t))
 	done := original.Status == model.TaskStatusDone
 	switch {
 	case edgeErr != nil && done:

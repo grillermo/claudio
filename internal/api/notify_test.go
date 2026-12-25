@@ -76,6 +76,7 @@ func TestCompleteAndMergedNotifyTaskEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	st.NewTaskHold = 0 // tests act on a new task at once; newtask_hold_test.go covers the window
 	t.Cleanup(func() { st.Close() })
 	n := &fakeNotifier{tasks: make(chan taskNote, 8)}
 	srv := httptest.NewServer((&Server{Store: st, Hub: hub.New(), Notifier: n, MaxWait: 5 * time.Second}).Handler())

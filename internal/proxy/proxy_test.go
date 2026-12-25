@@ -23,6 +23,7 @@ import (
 // harness runs a real claudio-server API in-process and an MCP client connected to the proxy.
 type harness struct {
 	srv      *httptest.Server
+	store    *store.Store
 	session  *mcp.ClientSession
 	progress chan float64
 }
@@ -42,7 +43,7 @@ func newHarness(t *testing.T, opt Options) *harness {
 	server := mcp.NewServer(&mcp.Implementation{Name: "claudio", Version: "test"}, nil)
 	Register(server, c, opt)
 
-	h := &harness{srv: srv, progress: make(chan float64, 100)}
+	h := &harness{srv: srv, store: st, progress: make(chan float64, 100)}
 	ct, st2 := mcp.NewInMemoryTransports()
 	ctx := context.Background()
 	if _, err := server.Connect(ctx, st2, nil); err != nil {
@@ -293,6 +294,7 @@ func createRunningTask(t *testing.T, baseURL, app, title, prompt string) model.T
 
 func TestCompleteTaskTool(t *testing.T) {
 	h := newHarness(t, Options{PollEvery: time.Second, MaxBlock: 500 * time.Millisecond})
+	h.store.NewTaskHold = 0 // the task starts at once
 	task := createRunningTask(t, h.srv.URL, "claudio", "T1", "go")
 
 	// Missing task_id when Client.TaskID is nil should return an error.

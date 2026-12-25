@@ -186,6 +186,7 @@ Execute wave by wave (tasks in the same wave can run in parallel in isolated wor
 - [x] **Plan work runs on the execute model (task #688):** a kind `task` task with a `plan_path`, or whose prompt opens by saying to implement or execute a file in `docs/superpowers/plans/`, launches with the execute model and effort on Claude and agy (`modelKind` in `internal/runner/modelkind.go`); the stored kind stays `task`.
 - [x] **Misfiled drafts move to their app (task #718, not deployed yet):** an orchestrator pass that finds an unplaced draft of another app asks the user and returns `move_tasks` or `keep_app_task_ids`; see [`task-lifecycle.md`](task-lifecycle.md#moves-by-the-orchestrator).
 - [x] **Server on the PC (2026-12-24, tasks #676 and #677):** `claudio-server` and `claudio-mcp` moved from the Mac Mini to the PC, `http://192.168.1.3:4610`; steps and rollback in [`server-move.md`](server-move.md).
+- [x] **Ten seconds before a new task is picked up (task #765, not deployed yet):** `POST /api/tasks` creates a task on hold for 10 s (`model.NewTaskHold`) and `Server.ReleaseHolds` releases every hold on a timer; see [`task-lifecycle.md`](task-lifecycle.md#the-first-ten-seconds-of-a-new-task).
 
 ---
 

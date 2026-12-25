@@ -45,6 +45,7 @@ func newCappedServer(t *testing.T, max int) (*httptest.Server, *store.Store, *hu
 	if err != nil {
 		t.Fatal(err)
 	}
+	st.NewTaskHold = 0 // tests act on a new task at once; newtask_hold_test.go covers the window
 	t.Cleanup(func() { st.Close() })
 	h := hub.New()
 	srv := httptest.NewServer((&Server{Store: st, Hub: h, MaxWait: 5 * time.Second, MaxAgents: max}).Handler())

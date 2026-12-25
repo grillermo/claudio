@@ -89,7 +89,8 @@ func TestAddFollowUpTaskToADoneTaskLinksIt(t *testing.T) {
 
 	var out FollowUpOutput
 	h.call(t, "add_follow_up_task", map[string]any{"task_id": orig.ID, "prompt": "Document it", "title": "Docs"}, &out)
-	if out.App != "claudio" || out.Title != "Docs" || out.Status != model.TaskStatusDraft || !out.LinkedToOriginal || out.WaitsOnOriginal ||
+	if out.App != "claudio" || out.Title != "Docs" || out.Status != model.TaskStatusOnHold ||
+		!strings.Contains(out.Message, "as a draft, on hold for about 10 seconds") || !out.LinkedToOriginal || out.WaitsOnOriginal ||
 		out.FollowsUp != orig.ID || !strings.Contains(out.Message, fmt.Sprintf("linked to task %d on the graph", orig.ID)) {
 		t.Fatalf("got %+v", out)
 	}

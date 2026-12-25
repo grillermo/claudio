@@ -224,8 +224,15 @@ func (s *Store) columns(table string) (map[string]bool, error) {
 	return cols, rows.Err()
 }
 
-// CreateTask adds a draft task and queues an orchestrator pass to place it.
+// CreateTask adds a draft task and queues an orchestrator pass to place it. A client's request
+// goes through CreateTaskOnce, which holds the task first.
 func (s *Store) CreateTask(req model.CreateTaskRequest) (model.Task, error) {
+	return s.createTask(req, 0)
+}
+
+// createTask is CreateTask, with the task on hold for the first window when it needs a pass: its
+// release then queues the pass (OnReleased).
+func (s *Store) createTask(req model.CreateTaskRequest, window time.Duration) (model.Task, error) {
 	var task model.Task
 	err := s.inTx(func(tx *Store) error {
 		var err error
@@ -234,7 +241,13 @@ func (s *Store) CreateTask(req model.CreateTaskRequest) (model.Task, error) {
 		if task, err = tx.insertTask(req, needsPass); err != nil {
 			return err
 		}
-		if needsPass {
+		switch {
+		case needsPass && window > 0:
+			if task, err = tx.fire(task.ID, lifecycle.Hold, FireOpts{Actor: lifecycle.ActorSystem,
+				Holder: model.NewTaskHolder, Args: lifecycle.Args{Lease: window}}); err != nil {
+				return fmt.Errorf("hold new task: %w", err)
+			}
+		case needsPass:
 			if err := tx.queueForApp(task.App); err != nil {
 				return fmt.Errorf("queue orchestrator for task %d: %w", task.ID, err)
 			}
@@ -1086,14 +1099,16 @@ func (s *Store) passJob(id int64) (model.OrchestrateJob, error) {
 
 // settleDrafts marks the app's waiting drafts as seen by the orchestrator, with errText when
 // the pass failed. Drafts added or edited after the job was claimed were not in the graph the
-// pass read, so they keep waiting. With keepUnplaced, so do drafts that have no project yet. A job
+// pass read, and one on hold at that time was not the pass's to place, so they keep waiting. With keepUnplaced, so do drafts that have no project yet. A job
 // is queued when any draft still waits.
 func (s *Store) settleDrafts(app string, job model.OrchestrateJob, errText string, keepUnplaced bool) error {
 	where := ` WHERE app=? AND status='draft' AND orchestrator_needed=1`
 	args := []any{app}
 	if job.ClaimedAt != nil {
-		where += ` AND created_at<=? AND edited_at<?`
-		args = append(args, job.ClaimedAt.UnixMilli(), job.ClaimedAt.UnixMilli())
+		where += ` AND created_at<=? AND edited_at<? AND COALESCE((SELECT to_status FROM task_transitions
+			WHERE task_id=tasks.id AND created_at<=? ORDER BY id DESC LIMIT 1), '')!='on_hold'`
+		claimed := job.ClaimedAt.UnixMilli()
+		args = append(args, claimed, claimed, claimed)
 	}
 	if keepUnplaced {
 		where += ` AND project_id IS NOT NULL`

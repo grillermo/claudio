@@ -73,15 +73,17 @@ private func task(id: Int64 = 1, status: String, prev: String? = nil, display: S
     #expect(!needed(foreground: false, unsaved: true, idle: 10 * 60))
 }
 
-@Test func onlyUnplacedTasksAreHeldWhileOpen() {
+@Test func onlyDraftsWaitingForTheirPassAreHeldWhileOpen() {
     func task(_ status: String, needed: Bool, project: Int64? = nil, display: String? = nil) -> ClaudioTask {
         ClaudioTask(id: 1, app: "claudio", projectId: project, prompt: "p", status: status, orchestratorNeeded: needed, displayStatus: display)
     }
     #expect(TaskHold.appliesWhileOpen(task("draft", needed: true)))
-    // Its own hold does not end it.
+    // Its own hold, or the server's on a new task, does not end it.
     #expect(TaskHold.appliesWhileOpen(task("on_hold", needed: true, display: "draft")))
     #expect(!TaskHold.appliesWhileOpen(task("draft", needed: false)))
-    #expect(!TaskHold.appliesWhileOpen(task("draft", needed: true, project: 3)))
+    // A new follow-up is in its original's project before its pass.
+    #expect(TaskHold.appliesWhileOpen(task("draft", needed: true, project: 3)))
+    #expect(TaskHold.appliesWhileOpen(task("on_hold", needed: true, project: 3, display: "draft")))
     #expect(!TaskHold.appliesWhileOpen(task("queued", needed: true)))
     #expect(!TaskHold.appliesWhileOpen(nil))
 }

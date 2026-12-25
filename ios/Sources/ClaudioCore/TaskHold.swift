@@ -14,10 +14,11 @@ public enum TaskHold {
     /// field must not keep a queued task from running; the next keystroke holds it again.
     public static let idleLimit: TimeInterval = 10 * 60
 
-    /// Whether having the task's details open is enough to hold it: while the orchestrator has
-    /// not placed it yet, so that it does not place the task under the reader.
+    /// Whether having the task's details open is enough to hold it: while a draft waits for its
+    /// orchestrator pass, so that the pass does not take the task under the reader. Unlike "Not
+    /// placed yet", this includes a new task that already has a project, as a follow-up does.
     public static func appliesWhileOpen(_ task: ClaudioTask?) -> Bool {
-        task.map(TaskDisplay.isAwaitingOrchestrator) ?? false
+        task.map { $0.orchestratorNeeded && $0.displayStatus == "draft" } ?? false
     }
 
     /// Whether an open details screen keeps its hold. With `whileOpen` (appliesWhileOpen) it does

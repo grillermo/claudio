@@ -8,12 +8,13 @@ import (
 )
 
 // A task is on hold while at least one editor has it open. Each editor (a screen on one device)
-// has its own lease here; tasks.hold_until is the latest of them. A lease that ran out no
-// longer counts, so a row left by a crashed app does no harm.
+// has its own lease here, and so does the server for a task just added (model.NewTaskHolder);
+// tasks.hold_until is the latest of them. A lease that ran out no longer counts, so a row left
+// by a crashed app does no harm.
 const holdSchema = `
 CREATE TABLE IF NOT EXISTS task_holds (
 	task_id INTEGER NOT NULL,
-	holder  TEXT NOT NULL,    -- the client's id for the open editor; '' for older clients
+	holder  TEXT NOT NULL,    -- the client's id for the open editor, '' for older clients, or model.NewTaskHolder
 	until   INTEGER NOT NULL, -- Unix ms
 	PRIMARY KEY (task_id, holder)
 );

@@ -72,7 +72,8 @@ func (s *Store) rememberKey(key, hash string, id int64) error {
 	return err
 }
 
-// CreateTaskOnce is CreateTask for a client's request. With ClientKey, a repeat returns the task
+// CreateTaskOnce is CreateTask for a client's request. A task that needs an orchestrator pass
+// starts on hold for NewTaskHold, so the user can still open it; a repeat starts no new hold. With ClientKey, a repeat returns the task
 // the first one made and created=false; the same key with other content is ErrKeyReused and that
 // task. With FixesTaskID, a task that no longer has a problem is ErrNothingToFix, and one whose
 // fix is still open is ErrFixExists with that fix, whether a person or the server made it.
@@ -102,7 +103,7 @@ func (s *Store) CreateTaskOnce(req model.CreateTaskRequest) (task model.Task, cr
 				return err
 			}
 		}
-		if task, err = tx.CreateTask(req); err != nil {
+		if task, err = tx.createTask(req, tx.NewTaskHold); err != nil {
 			return err
 		}
 		created = true

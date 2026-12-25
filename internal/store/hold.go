@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"time"
@@ -52,8 +53,8 @@ func (s *Store) ReleaseTask(id int64) (model.Task, error) {
 }
 
 // ReleaseExpiredHolds releases every hold whose lease has run out, so an app that crashed or
-// closed never leaves a task stuck, and returns the released tasks. It is called lazily: on
-// reads and when a runner asks for work.
+// closed never leaves a task stuck, and returns the released tasks. The server calls it when the
+// next lease ends (NextHoldExpiry), and also on reads and when a runner asks for work.
 func (s *Store) ReleaseExpiredHolds() ([]model.Task, error) {
 	var expired bool
 	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM tasks WHERE status='on_hold' AND hold_until <= ?)`,
@@ -77,4 +78,11 @@ func (s *Store) ReleaseExpiredHolds() ([]model.Task, error) {
 		return nil
 	})
 	return out, err
+}
+
+// NextHoldExpiry returns when the first hold runs out, or nil when no task is on hold.
+func (s *Store) NextHoldExpiry() (*time.Time, error) {
+	var until sql.NullInt64
+	err := s.db.QueryRow(`SELECT MIN(hold_until) FROM tasks WHERE status='on_hold'`).Scan(&until)
+	return millis(until), err
 }

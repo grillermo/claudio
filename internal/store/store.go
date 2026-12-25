@@ -44,6 +44,8 @@ type Store struct {
 	// AppFolders lists the apps an orchestrator pass may move a draft to (apppicker's Folders).
 	// Without it no pass can move one.
 	AppFolders func() ([]string, error)
+	// NewTaskHold is how long CreateTaskOnce keeps a new task on hold; 0 is not at all.
+	NewTaskHold time.Duration
 }
 
 // querier is what store methods need to talk to SQLite: the database, or a transaction.
@@ -76,7 +78,7 @@ func (s *Store) inTx(fn func(tx *Store) error) error {
 		return err
 	}
 	defer tx.Rollback()
-	if err := fn(&Store{db: tx, Now: s.Now, AppFolders: s.AppFolders}); err != nil {
+	if err := fn(&Store{db: tx, Now: s.Now, AppFolders: s.AppFolders, NewTaskHold: s.NewTaskHold}); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -127,7 +129,7 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("schema: %w", err)
 	}
-	s := &Store{db: db, pool: db, Now: time.Now}
+	s := &Store{db: db, pool: db, Now: time.Now, NewTaskHold: model.NewTaskHold}
 	if err := s.migrateTasks(); err != nil {
 		db.Close()
 		return nil, err

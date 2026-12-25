@@ -248,13 +248,20 @@ const (
 	TaskStatusDone        = "done"
 	TaskStatusNeedsReview = "needs_review"
 	TaskStatusCancelled   = "cancelled"
-	// TaskStatusOnHold is a draft or queued task the user is editing in the app: nothing runs,
+	// TaskStatusOnHold is a draft or queued task the user is editing in the app, or one that was
+	// just added (NewTaskHold): nothing runs,
 	// approves, places or replaces it until it is released (POST /api/tasks/{id}/release) or
 	// its lease (HoldUntil) runs out. PrevStatus is the status it goes back to.
 	TaskStatusOnHold = "on_hold"
 
 	// DefaultHoldLease is how long a hold lasts unless the app refreshes it.
 	DefaultHoldLease = 10 * time.Minute
+	// NewTaskHold is how long a task added through the API is on hold before the orchestrator may
+	// pick it up: time to open it and fix what was forgotten.
+	NewTaskHold = 10 * time.Second
+	// NewTaskHolder is the holder of that lease. Clients may not use it, so no editor's release
+	// ends the window early.
+	NewTaskHolder = "server:new-task"
 	// MaxHoldLease caps the lease a hold request may ask for.
 	MaxHoldLease = time.Hour
 
