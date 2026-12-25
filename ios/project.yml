@@ -98,8 +98,8 @@ targets:
         PRODUCT_NAME: Claudio
         PRODUCT_MODULE_NAME: ClaudioMac
         PRODUCT_BUNDLE_IDENTIFIER: $(CLAUDIO_BUNDLE_ID).mac
-        MARKETING_VERSION: "0.5.3"
-        CURRENT_PROJECT_VERSION: "11"
+        MARKETING_VERSION: "0.5.4"
+        CURRENT_PROJECT_VERSION: "12"
         SWIFT_VERSION: "6.0"
 schemes:
   Claudio:
