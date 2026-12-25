@@ -196,6 +196,7 @@ Execute wave by wave (tasks in the same wave can run in parallel in isolated wor
 - [x] **Cmd+Return stops dictation and sends (task #858, not deployed yet):** `.dictationSubmit` coordinates Cmd+Return across `.dictation()` fields (using pure `DictationSubmit` rules in `ClaudioCore`), finishing every recording mic before sending once on question answers, fix-problem sheets, and task details.
 - [x] **One Summary section in task details (task #881, not deployed yet):** the `Status` and `Runtime` (`Review Details`) sections are one `Summary` section at the top; the agent's written summary is now titled `Result`.
 - [x] **Claude `/model` picker options in Settings (task #924, not deployed yet):** `ModelCatalog` reads the freshest `cache/model-catalog/*-cc.json` across `-claude-config-dirs` (`ParseClaudeModelCatalog`) to publish Claude Code's `/model` picker options and optional `claude_labels` (falling back to `--help` + alias fallback when unavailable), keeping saved aliases like `opusplan` working at launch and visible in the app.
+- [x] **Deploy row tint in Completed list (not deployed yet):** completed deploy rows (`task.taskKind == .deploy`) get an adaptive soft mint-green full-row background wash (`CompletedRowWash` in `ClaudioCore` + `CompletedRowWash.backgroundColor` in `Claudio`, softer when `.opened`, yielding to `nil` when selected on macOS), with no icon or pill.
 
 ---
 

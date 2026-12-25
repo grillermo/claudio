@@ -2,8 +2,8 @@ import Foundation
 import Testing
 import ClaudioCore
 
-private func done(_ id: Int64, at seconds: Double, project: Int64? = nil, projectTitle: String? = nil) -> ClaudioTask {
-    ClaudioTask(id: id, app: "claudio", projectId: project, projectTitle: projectTitle, title: "T\(id)",
+private func done(_ id: Int64, at seconds: Double, app: String = "claudio", project: Int64? = nil, projectTitle: String? = nil) -> ClaudioTask {
+    ClaudioTask(id: id, app: app, projectId: project, projectTitle: projectTitle, title: "T\(id)",
                 prompt: "p", status: "done", completedAt: Date(timeIntervalSince1970: seconds))
 }
 
@@ -54,13 +54,15 @@ private func ids(_ s: CompletedSection) -> [String] { s.items.map(\.id) }
 
 @Test func groupsTasksByProjectOrderedByNewestTask() {
     let sections = grouped([
-        done(10, at: 100, project: 1),
-        done(11, at: 90, project: 2),
-        done(12, at: 80, project: 1),
-        done(13, at: 70, project: 3),
-        done(14, at: 60, project: 2),
+        done(10, at: 100, app: "disk-space-differ", project: 1),
+        done(11, at: 90, app: "vvterm", project: 2),
+        done(12, at: 80, app: "disk-space-differ", project: 1),
+        done(13, at: 70, app: "claudio", project: 3),
+        done(14, at: 60, app: "vvterm", project: 2),
     ])
-    #expect(sections.map(\.title) == ["Alpha", "Beta", "Gamma"])
+    #expect(sections.map(\.title) == ["disk-space-differ · Alpha", "vvterm · Beta", "claudio · Gamma"])
+    #expect(sections.map(\.app) == ["disk-space-differ", "vvterm", "claudio"])
+    #expect(sections.map(\.showsAppOnRows) == [false, false, false])
     #expect(sections.map(\.id) == ["project-1", "project-2", "project-3"])
     #expect(ids(sections[0]) == ["task-10", "task-12"])
     #expect(ids(sections[1]) == ["task-11", "task-14"])
@@ -70,11 +72,13 @@ private func ids(_ s: CompletedSection) -> [String] { s.items.map(\.id) }
 
 @Test func tasksWithoutProjectShareNoProjectSection() {
     let sections = grouped([
-        done(1, at: 50),
-        done(2, at: 40, project: 1),
-        done(3, at: 30),
+        done(1, at: 50, app: "vvterm"),
+        done(2, at: 40, app: "claudio", project: 1),
+        done(3, at: 30, app: "claudio"),
     ])
-    #expect(sections.map(\.title) == ["No project", "Alpha"])
+    #expect(sections.map(\.title) == ["No project", "claudio · Alpha"])
+    #expect(sections.map(\.app) == [nil, "claudio"])
+    #expect(sections.map(\.showsAppOnRows) == [true, false])
     #expect(sections[0].id == "no-project")
     #expect(ids(sections[0]) == ["task-1", "task-3"])
 }
@@ -86,13 +90,25 @@ private func ids(_ s: CompletedSection) -> [String] { s.items.map(\.id) }
         done(3, at: 30, project: 8, projectTitle: " Delta "),
         done(4, at: 20, project: 1, projectTitle: "Own title"),
     ])
-    #expect(sections.map(\.title) == ["Project #9", "Delta", "Own title"])
+    #expect(sections.map(\.title) == ["claudio · Project #9", "claudio · Delta", "claudio · Own title"])
+}
+
+@Test func blankAppOmitsPrefixAndKeepsAppOnRows() {
+    let sections = grouped([
+        done(1, at: 50, app: "   ", project: 1),
+        done(2, at: 40, app: "", project: 2),
+        done(3, at: 30, app: "vvterm", project: 2),
+    ])
+    #expect(sections.map(\.title) == ["Alpha", "vvterm · Beta"])
+    #expect(sections.map(\.app) == [nil, "vvterm"])
+    #expect(sections.map(\.showsAppOnRows) == [true, false])
 }
 
 @Test func singleProjectIsOneSection() {
     let sections = grouped([done(1, at: 30, project: 2), done(2, at: 20, project: 2), done(3, at: 10, project: 2)])
     #expect(sections.count == 1)
-    #expect(sections[0].title == "Beta")
+    #expect(sections[0].title == "claudio · Beta")
+    #expect(sections[0].showsAppOnRows == false)
     #expect(ids(sections[0]) == ["task-1", "task-2", "task-3"])
 }
 
@@ -106,7 +122,8 @@ private func ids(_ s: CompletedSection) -> [String] { s.items.map(\.id) }
         [done(1, at: 100, project: 1), done(2, at: 80, project: 2), done(3, at: 50, project: 1)],
         questions: [answered(7, at: 90), answered(8, at: 85), answered(9, at: 40)]
     )
-    #expect(sections.map(\.title) == ["Alpha", nil, "Beta", nil])
+    #expect(sections.map(\.title) == ["claudio · Alpha", nil, "claudio · Beta", nil])
+    #expect(sections.map(\.showsAppOnRows) == [false, true, false, true])
     #expect(ids(sections[0]) == ["task-1", "task-3"])
     #expect(ids(sections[1]) == ["question-7", "question-8"])
     #expect(sections[1].id == "items-question-7")

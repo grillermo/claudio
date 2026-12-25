@@ -33,6 +33,29 @@ public enum CompletedRowState: Equatable, Sendable {
     }
 }
 
+/// Which background wash a completed task row receives in the Completed list:
+/// - `none`: non-deploy tasks, or a deploy row currently selected on macOS (where a custom
+///   `.listRowBackground` would cover the system selection highlight).
+/// - `full`: unseen or unopened deploy rows.
+/// - `opened`: opened deploy rows, softened to match `CompletedRowState.opened`'s muted content.
+public enum CompletedRowWash: Equatable, Sendable {
+    case none
+    case full
+    case opened
+
+    /// Decides the wash for one completed task row. Pass `selection?.wrappedValue` (`nil` on iOS).
+    public static func of(
+        taskID: Int64,
+        kind: TaskKind,
+        state: CompletedRowState,
+        selection: CompletedRoute?
+    ) -> CompletedRowWash {
+        guard kind == .deploy else { return .none }
+        if selection == .taskDetail(taskID) { return .none }
+        return state == .opened ? .opened : .full
+    }
+}
+
 /// The completed tasks whose rows have been on screen long enough to count as seen, kept in
 /// UserDefaults per server and shared through TaskViews, in the same oldest-first, capped form
 /// as `SeenTasks`.

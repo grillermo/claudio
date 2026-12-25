@@ -14,6 +14,12 @@ public struct DraftSection: Identifiable, Hashable, Sendable {
             self.title = title
             self.app = app
         }
+
+        /// The header title: "<app> · <title>" when `app` is non-empty, else `title`.
+        public var headerTitle: String {
+            let trimmed = app.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? title : "\(trimmed) · \(title)"
+        }
     }
 
     public var project: Project?
@@ -28,6 +34,13 @@ public struct DraftSection: Identifiable, Hashable, Sendable {
     /// "project-<id>", or "drafts-<first task id>" for a run of plain drafts.
     public var id: String {
         project.map { "project-\($0.id)" } ?? "drafts-\(tasks.first?.id ?? 0)"
+    }
+
+    /// Whether each draft row should show its app name: false when the section header already
+    /// carries it (a project group with a non-empty app), true for plain drafts.
+    public var showsAppOnRows: Bool {
+        guard let project else { return true }
+        return project.app.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// Whether the header offers "Approve project": the server permits approving at least one
@@ -57,7 +70,10 @@ public enum DraftGrouping {
                 // The whole group sits where its oldest draft is.
                 guard placed.insert(pid).inserted else { continue }
                 let title = group.lazy.compactMap(projectName).first ?? "Project #\(pid)"
-                sections.append(DraftSection(project: .init(id: pid, title: title, app: task.app), tasks: group))
+                let app = group.lazy
+                    .map { $0.app.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .first { !$0.isEmpty } ?? ""
+                sections.append(DraftSection(project: .init(id: pid, title: title, app: app), tasks: group))
             } else if let last = sections.indices.last, sections[last].project == nil {
                 sections[last].tasks.append(task)
             } else {
