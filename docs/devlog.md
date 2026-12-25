@@ -105,3 +105,48 @@ Reading a blank screen: `appsPath.changed` to `[app]` with no `apps.destination`
 showing `canvas` with a `graph.focus.applied` offset far outside `layoutSize` means the canvas
 was panned away from the nodes; `canvas(emptyLayout)` means the layout was computed from an
 empty graph and not recomputed.
+
+## Instrumented: the New Task text box and main-thread hangs
+
+For the New Task sheet freezing while a word is edited during dictation. No record carries
+dictated or typed text, only ids, lengths, counts and flags.
+
+| Kind | When |
+|---|---|
+| `voice.appear` / `.disappear` | The sheet opens or closes |
+| `voice.phase` | The sheet's phase changes (`phase`: `recording`, `pausing`, `paused`, …) |
+| `voice.pause` / `.resume` / `.finishing` / `.finished` | Pause, Resume, and merging the last words |
+| `field.editingBegan` / `.editingEnded` | iOS only: a text view gains or loses the caret (`fieldLength`, `showsTail`: it shows the live tail) |
+| `field.focus` / `.focusDone` | SwiftUI reports the focus change, before and after freezing the tail |
+| `field.programmaticFocus` | The sheet moves the caret itself |
+| `field.typed` | A keystroke or autocorrection reaches a field |
+| `field.replace` / `.caret` | A picked `/skill` replaces text, then moves the caret |
+| `speech.written` / `.held` | A transcript update changed the live tail, or waited |
+| `speech.holdStarted` / `.holdExpired` | Speech held because editing began; released by the 500 ms timeout (`outcome`: `released`, or `froze` when the field still showed the tail) |
+| `field.textChanged` | iOS only: the text view's own change from the keyboard (`fieldLength`, `caret`, `marked`) |
+| `tick.body` / `.fieldsHeight` / `.editorHeight` / `.scrollToTail` | Every render, layout size change and scroll of the sheet, to show a loop |
+| `app.launch` | The app starts, DevLog on |
+| `log.suppressed` | A kind passed 50 records in a second; `count` more were not stored |
+| `hang.start` / `.still` / `.end` | The main thread has not answered for 2 s, every 5 s after, and when it recovers (all screens, not only this sheet). `mainCPU` high means a loop, near zero a deadlock |
+
+The box's records also carry `live` (tail id), `liveLength`, `segments`, `held`, `focused`,
+`focusedIsLive`, `focusedLength` and, on iOS, `editing`.
+
+**Records are saved on the device first.** Each one is written to a journal in the app's
+Application Support folder as it happens, and deleted only when the receiver accepts it. So a
+session that was force-closed, or that could not reach the receiver, is sent the next time the
+app opens with the DevLog on. The journal keeps the newest 32 segments (at most 8 MB). A record
+can arrive twice.
+
+To capture a freeze: set the DevLog URL (above), check *Sending to* shows it, open New Task,
+speak, and tap a word. After a lockup, wait ten seconds, force-close the app, open it again,
+then:
+
+```bash
+curl -s "http://<runner-host>:19480/api/devlog/tail?n=500" \
+  | jq -r '.[]? // .records[]? | select(.kind | test("^(voice|field|speech|hang)")) | [.t, .kind, (.meta | tostring)] | @tsv'
+```
+
+Reading it: `hang.start` marks the freeze, and the records just before it say what the box did.
+A `speech.written` with `editing` true and `focusedIsLive` true is speech written into the field
+being edited.

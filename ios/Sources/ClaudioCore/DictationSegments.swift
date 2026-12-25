@@ -33,6 +33,8 @@ public struct DictationSegments: Equatable, Sendable {
     /// While true, transcript updates wait in `heldTranscript` and the live tail keeps its text.
     public private(set) var isHeld = false
     private var heldTranscript: MemaLiveTranscript?
+    /// Which hold is running, so an earlier hold's timeout can't end a newer one.
+    private var holdTicket = 0
     /// The newest transcript the live tail shows, and the tail's texts before it, oldest first:
     /// the screen may still be showing one of those (`hold(showing:)`).
     private var appliedTranscript: MemaLiveTranscript?
@@ -102,13 +104,40 @@ public struct DictationSegments: Equatable, Sendable {
     /// `shown` is the text on screen in that field. Speech may have reached the tail without being
     /// drawn yet; drawing it now would be that same write, so the tail goes back to `shown` and
     /// the words it loses come back on `release()`. Any other field's text changes nothing.
-    public mutating func hold(showing shown: String) {
-        guard let tail = live, !isHeld else { return }
+    ///
+    /// Returns the ticket for `holdExpired`, or nil when not recording. A field that starts
+    /// editing while already held gets a new ticket, so it waits its own full time.
+    @discardableResult
+    public mutating func hold(showing shown: String) -> Int? {
+        guard let tail = live else { return nil }
+        holdTicket += 1
+        guard !isHeld else { return holdTicket }
         isHeld = true
         guard tail.text != shown, !frozen.contains(where: { $0.text == shown }),
-              earlierTailTexts.contains(shown) else { return }
+              earlierTailTexts.contains(shown) else { return holdTicket }
         live?.text = shown
         heldTranscript = appliedTranscript
+        return holdTicket
+    }
+
+    public enum HoldExpiry: String, Equatable, Sendable {
+        /// An earlier hold's timeout, or the hold already ended.
+        case stale
+        case released
+        /// The field still being edited shows the tail, so the tail was frozen first.
+        case froze
+    }
+
+    /// The hold's timeout, for when no focus change ever ended it. `editing` is the text of the
+    /// field with the caret right now, nil when none has it. Releasing must never write into that
+    /// field: when it shows the live tail, the tail becomes the user's before speech continues.
+    @discardableResult
+    public mutating func holdExpired(_ ticket: Int, editing: String?) -> HoldExpiry {
+        guard isHeld, ticket == holdTicket else { return .stale }
+        var froze = false
+        if let editing, editing == live?.text { froze = freezeLive(force: true) }
+        release()
+        return froze ? .froze : .released
     }
 
     /// Ends `hold()` and shows the newest transcript that arrived meanwhile, if any.
@@ -141,12 +170,14 @@ public struct DictationSegments: Equatable, Sendable {
 
     /// Recording stops: the live tail keeps its last partial, gets the words of `whole` (the
     /// stream's or the upload's transcript of the whole recording) beyond those already shown,
-    /// and becomes a user segment. Returns the joined prompt.
+    /// and becomes a user segment. While held, those words go on a line below instead, since the
+    /// tail may be the field being edited. Returns the joined prompt.
     @discardableResult
     public mutating func finish(merging whole: String) -> String {
         guard var tail = live else { return text }
         let shown = consumedWords + MemaLiveTranscript.words(tail.text).count
         let extra = Self.words(whole, after: shown)
+        if isHeld, !extra.isEmpty, freezeLive(), let fresh = live { tail = fresh }
         if !extra.isEmpty {
             tail.text = tail.text.isEmpty ? extra : tail.text + " " + extra
         }
@@ -171,6 +202,20 @@ public struct DictationSegments: Equatable, Sendable {
         if frozen.isEmpty && live == nil {
             frozen = [Segment(id: takeID(), text: "")]
         }
+    }
+
+    /// The box's shape for the DevLog: ids, lengths and flags, never the words.
+    public func logFields(focused: Int?) -> [String: String] {
+        let focusedSegment = segments.first { $0.id == focused }
+        return [
+            "live": live.map { String($0.id) } ?? "nil",
+            "liveLength": String(live?.text.utf16.count ?? 0),
+            "segments": String(segments.count),
+            "held": String(isHeld),
+            "focused": focused.map(String.init) ?? "nil",
+            "focusedIsLive": String(focused != nil && focused == live?.id),
+            "focusedLength": String(focusedSegment?.text.utf16.count ?? 0),
+        ]
     }
 
     private mutating func startTail() {
