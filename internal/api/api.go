@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"claudio/internal/api/reviewui"
@@ -31,6 +32,9 @@ type Notifier interface {
 	// NotifyReview reports a review that was just published: event is model.ReviewEventCreated
 	// (v1) or model.ReviewEventRevised (v2 and later); openCount is the app icon badge.
 	NotifyReview(ctx context.Context, r model.Review, event string, openCount int)
+	// NotifyAgent sends an agent's notification now and returns how many devices accepted
+	// it, or why none did.
+	NotifyAgent(ctx context.Context, n model.Notification, projectID *int64) (int, error)
 }
 
 // Server holds the handlers' dependencies.
@@ -56,6 +60,9 @@ type Server struct {
 	IOSVersion func() string
 	// HeartbeatInterval is the time between WebSocket heartbeats. 0 means DefaultHeartbeat.
 	HeartbeatInterval time.Duration
+	// notifyMu keeps one agent notification at a time between the repeat lookup and the
+	// record of the send, so two senders of one event cannot both push it.
+	notifyMu sync.Mutex
 }
 
 // DefaultHeartbeat is the time between two heartbeats on a WebSocket.
@@ -94,6 +101,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/tasks", s.createTask)
 	mux.HandleFunc("GET /api/tasks/{id}", s.getTask)
 	mux.HandleFunc("GET /api/tasks/{id}/transitions", s.listTransitions)
+	mux.HandleFunc("GET /api/tasks/{id}/notifications", s.listNotifications)
+	mux.HandleFunc("POST /api/notifications", s.postNotification)
 	mux.HandleFunc("PATCH /api/tasks/{id}", s.updateTask)
 	mux.HandleFunc("POST /api/tasks/{id}/transitions/{trigger}", s.transition)
 	mux.HandleFunc("DELETE /api/tasks/{id}", s.deleteTask)
