@@ -562,14 +562,10 @@ func TestPlacementModes(t *testing.T) {
 			if tc.linked != nil {
 				want = tc.linked(f)
 			}
-			// A lone task with no edges out of its new project is a small project: approved at once.
-			small := tc.linked == nil && tc.edge == nil
-			wantStatus := model.ProjectStatusDraft
-			if small {
-				wantStatus = model.ProjectStatusActive
-			}
-			if p.Title != tc.title || linked != want || p.Status != wantStatus || p.Approved != small {
-				t.Fatalf("project %+v, want title %q linked to %d, status %s, approved %v", p, tc.title, want, wantStatus, small)
+			// A lone task that waits on nothing unfinished is a small project, follow-ups of
+			// finished work included: approved at once.
+			if p.Title != tc.title || linked != want || p.Status != model.ProjectStatusActive || !p.Approved {
+				t.Fatalf("project %+v, want title %q linked to %d, active and approved", p, tc.title, want)
 			}
 		})
 	}
