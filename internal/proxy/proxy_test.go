@@ -410,3 +410,74 @@ func TestCompleteTaskReportsOtherConflicts(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 }
+
+func TestAskReturnsCleanlyWhenTaskDeleted(t *testing.T) {
+	h := newHarness(t, Options{PollEvery: 5 * time.Second, MaxBlock: time.Hour})
+	h.store.NewTaskHold = 0
+	task := createRunningTask(t, h.srv.URL, "claudio", "T-del", "go")
+	tid := task.ID
+	c := &Client{
+		BaseURL:    h.srv.URL,
+		HTTP:       h.srv.Client(),
+		MaxBackoff: 100 * time.Millisecond,
+		Session:    model.Session{ID: "task-session", Machine: "pc", Cwd: "/c/claudio/.worktrees/task-del"},
+		TaskID:     &tid,
+	}
+	srv2 := mcp.NewServer(&mcp.Implementation{Name: "claudio", Version: "test"}, nil)
+	Register(srv2, c, Options{PollEvery: 5 * time.Second, MaxBlock: time.Hour})
+	ct, st2 := mcp.NewInMemoryTransports()
+	if _, err := srv2.Connect(context.Background(), st2, nil); err != nil {
+		t.Fatal(err)
+	}
+	client2 := mcp.NewClient(&mcp.Implementation{Name: "test-client-del", Version: "test"}, nil)
+	sess2, err := client2.Connect(context.Background(), ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess2.Close()
+
+	type result struct {
+		out AskOutput
+		err error
+	}
+	got := make(chan result, 1)
+	go func() {
+		params := &mcp.CallToolParams{Name: "ask_question", Arguments: twoQuestions}
+		res, err := sess2.CallTool(context.Background(), params)
+		if err != nil {
+			got <- result{err: err}
+			return
+		}
+		if res.IsError {
+			got <- result{err: fmt.Errorf("tool error: %v", res.Content)}
+			return
+		}
+		var out AskOutput
+		b, _ := json.Marshal(res.StructuredContent)
+		err = json.Unmarshal(b, &out)
+		got <- result{out: out, err: err}
+	}()
+
+	waitForOpen(t, h, 2)
+	req, _ := http.NewRequest(http.MethodDelete, fmt.Sprintf("%s/api/tasks/%d", h.srv.URL, task.ID), nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 204 {
+		t.Fatalf("delete task: %d", resp.StatusCode)
+	}
+
+	select {
+	case r := <-got:
+		if r.err != nil {
+			t.Fatalf("ask_question error: %v", r.err)
+		}
+		if !r.out.Deleted || r.out.Pending || r.out.Message == "" {
+			t.Fatalf("want Deleted=true, Pending=false, non-empty Message; got %+v", r.out)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("ask_question hung after task was deleted")
+	}
+}

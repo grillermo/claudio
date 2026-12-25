@@ -206,6 +206,7 @@ fields the app renders from:
   another app"). A `status` in the body still works as a legacy mapping (below).
 - `DELETE /api/tasks/{id}?expected_revision=N` answers the same 409 when the task has changed.
   Queued tasks that waited for a deleted unfinished task go back to `draft`, except the deploy task of the same project.
+  The task's open and answered questions are soft-deleted in the same transaction, their dependency edges removed, and `question.deleted` published for each (refreshing the badge when any was open); waiting callers on `/api/wait` return immediately with `done: true, deleted: true`.
 - `POST /api/projects/{id}/approve` queues the project's drafts. With `task_ids`, only the listed
   ones: `left` in the answer counts the others, and the project is marked approved only when it
   is 0. An empty list approves none; without the field every draft is approved.
