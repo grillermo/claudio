@@ -25,16 +25,19 @@ struct VoiceTaskSheet: View {
     /// Cancel's extra step where `dismiss()` does nothing: the Mac's floating New Task panel
     /// (NewTaskPanel) closes itself here. Nil in sheets.
     var onCancel: (() -> Void)?
+    /// Optional bridge for the Mac's floating panel so Esc closes only the skill list when open.
+    var escapeHandler: NewTaskEscapeHandler?
 
     init(followUpTo: ClaudioTask? = nil, onCreated: @escaping (ClaudioTask) -> Void) {
         self.init(origin: followUpTo.map(NewTaskOrigin.followUp), onCreated: onCreated)
     }
 
-    init(origin: NewTaskOrigin?, onCancel: (() -> Void)? = nil, onCreated: @escaping (ClaudioTask) -> Void) {
+    init(origin: NewTaskOrigin?, onCancel: (() -> Void)? = nil, escapeHandler: NewTaskEscapeHandler? = nil, onCreated: @escaping (ClaudioTask) -> Void) {
         self.origin = origin
         _composeOrigin = State(initialValue: origin)
         self.onCreated = onCreated
         self.onCancel = onCancel
+        self.escapeHandler = escapeHandler
         let preselected = origin?.preselectedApp
         _selectedApp = State(initialValue: preselected)
         _autoPick = State(initialValue: VoiceAppAutoPick.State(preselectedApp: preselected))
@@ -88,13 +91,24 @@ struct VoiceTaskSheet: View {
     /// The text box's visible height, so its empty space below the text still takes taps.
     @State private var editorHeight: CGFloat = 0
     @State private var fieldsHeight: CGFloat = 0
+    /// Skills loaded from `GET /api/skills` for `/skill` autocomplete.
+    @State private var skills: [Skill] = []
+    /// Caret position in the focused segment (UTF-16 offset), updated by user edits and selection moves.
+    @State private var skillCaret: (segmentID: Int, offsetUTF16: Int)?
+    /// Currently highlighted skill id for hardware keyboard navigation.
+    @State private var highlightedSkillID: String?
+    /// True after pressing Esc to dismiss the list until the user edits or moves the caret again.
+    @State private var skillAutocompleteDismissed = false
+    /// Platform text-view bridge to restore the caret after inserting a `/skill-name `.
+    @State private var activeTextView = ActiveTextViewBox()
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 16) {
-                // The editor takes all the height the rest leaves; the App selector sits at the
-                // bottom, below the recording controls.
+                // The editor takes all the height the rest leaves; skill suggestions sit directly
+                // below it so they never cover the text being typed.
                 editor
+                skillSuggestions
                 content
                 bottom
                 appMenu
@@ -104,6 +118,15 @@ struct VoiceTaskSheet: View {
                 commandReturnShortcut
                 unfocusedReturnShortcut
             }
+            #if os(macOS)
+            .onExitCommand {
+                if skillSuggestionsOpen {
+                    dismissSkillSuggestions()
+                } else {
+                    cancel()
+                }
+            }
+            #endif
             .navigationTitle(origin?.sheetTitle ?? "New Task")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -111,7 +134,7 @@ struct VoiceTaskSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", action: cancel)
-                        .keyboardShortcut(.cancelAction)
+                        .keyboardShortcut(skillSuggestionsOpen ? nil : .cancelAction)
                         // The create request is on its way: closing now would not stop it.
                         .disabled(isCreating)
                 }
@@ -135,10 +158,18 @@ struct VoiceTaskSheet: View {
                 let cached = store.cachedAppFolders
                 if !cached.isEmpty { applyAppFolders(cached) }
             }
+            escapeHandler?.dismissIfOpen = { dismissSkillSuggestionsIfOpen() }
             await startRecording()
             if case .recordError = phase {
                 applyAppFolders(await store.appFolders())
             }
+        }
+        .task {
+            if skills.isEmpty {
+                skills = store.cachedSkills
+            }
+            let fetched = await store.skills()
+            if !Task.isCancelled { skills = fetched }
         }
         .onDisappear {
             // The Mac panel's close button and Esc get here without Cancel.
@@ -221,7 +252,27 @@ struct VoiceTaskSheet: View {
         .disabled(isBusy)
         #if os(iOS)
         .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidBeginEditingNotification)) { note in
-            if let field = note.object as? UITextView { holdDictation(showing: field.text) }
+            if let field = note.object as? UITextView {
+                activeTextView.textView = field
+                holdDictation(showing: field.text)
+            }
+        }
+        #else
+        .onReceive(NotificationCenter.default.publisher(for: NSTextView.didChangeSelectionNotification)) { note in
+            guard let tv = note.object as? NSTextView,
+                  let focused = focusedSegment,
+                  let seg = segments.segments.first(where: { $0.id == focused }),
+                  tv.string == seg.text else { return }
+            let range = tv.selectedRange()
+            guard range.length == 0 else {
+                skillCaret = nil
+                return
+            }
+            if skillCaret?.segmentID != focused || skillCaret?.offsetUTF16 != range.location {
+                skillCaret = (focused, range.location)
+                skillAutocompleteDismissed = false
+                syncHighlightedSkill()
+            }
         }
         #endif
         .onChange(of: focusedSegment) { _, focused in focusChanged(to: focused) }
@@ -239,9 +290,34 @@ struct VoiceTaskSheet: View {
             // A hardware keyboard's Return sends and Shift+Return types a line break. Cmd+Return
             // is taken here too, since the focused field can keep it from the sheet's shortcut;
             // both run commandReturn, which does nothing once a send has started.
+            // While the `/skill` list is open, arrows move, Return/Tab pick, and Esc closes only it.
+            .onKeyPress(.downArrow, phases: .down) { _ in
+                guard skillSuggestionsOpen else { return .ignored }
+                highlightedSkillID = SkillAutocomplete.moveSelection(current: highlightedSkillID, step: 1, in: matchingSkills)
+                return .handled
+            }
+            .onKeyPress(.upArrow, phases: .down) { _ in
+                guard skillSuggestionsOpen else { return .ignored }
+                highlightedSkillID = SkillAutocomplete.moveSelection(current: highlightedSkillID, step: -1, in: matchingSkills)
+                return .handled
+            }
+            .onKeyPress(.tab, phases: .down) { _ in
+                guard skillSuggestionsOpen else { return .ignored }
+                pickHighlightedSkill()
+                return .handled
+            }
+            .onKeyPress(.escape, phases: .down) { _ in
+                guard skillSuggestionsOpen else { return .ignored }
+                dismissSkillSuggestions()
+                return .handled
+            }
             .onKeyPress(.return, phases: .down) { press in
                 if press.modifiers.contains(.command) {
                     commandReturn()
+                    return .handled
+                }
+                if skillSuggestionsOpen, !press.modifiers.contains(.shift) {
+                    pickHighlightedSkill()
                     return .handled
                 }
                 if press.modifiers.contains(.shift) {
@@ -267,9 +343,138 @@ struct VoiceTaskSheet: View {
                 } else if VoiceReturnKey.typedReturn(old: old, new: typed) != nil, returnPressed() {
                     return
                 }
+                let caret = SkillAutocomplete.caretUTF16AfterEdit(old: old, new: typed)
                 segments.edit(id, to: typed)
+                skillCaret = (id, caret)
+                skillAutocompleteDismissed = false
+                syncHighlightedSkill()
             }
         )
+    }
+
+    /// The active `/skill` token at the caret in the focused segment, or nil when none applies.
+    private var activeSkillToken: (segmentID: Int, token: SkillAutocomplete.Token)? {
+        guard !skillAutocompleteDismissed,
+              !isBusy,
+              !skills.isEmpty,
+              let focused = focusedSegment,
+              let caret = skillCaret,
+              caret.segmentID == focused,
+              let seg = segments.segments.first(where: { $0.id == focused }),
+              let token = SkillAutocomplete.token(in: seg.text, caretUTF16: caret.offsetUTF16) else {
+            return nil
+        }
+        return (focused, token)
+    }
+
+    private var matchingSkills: [Skill] {
+        guard let active = activeSkillToken else { return [] }
+        return SkillAutocomplete.matching(skills, query: active.token.query)
+    }
+
+    private var skillSuggestionsOpen: Bool {
+        !matchingSkills.isEmpty
+    }
+
+    private func syncHighlightedSkill() {
+        let matches = matchingSkills
+        guard !matches.isEmpty else {
+            highlightedSkillID = nil
+            return
+        }
+        if let current = highlightedSkillID, matches.contains(where: { $0.id == current }) {
+            return
+        }
+        highlightedSkillID = matches.first?.id
+    }
+
+    private func dismissSkillSuggestions() {
+        skillAutocompleteDismissed = true
+        highlightedSkillID = nil
+    }
+
+    private func dismissSkillSuggestionsIfOpen() -> Bool {
+        guard skillSuggestionsOpen else { return false }
+        dismissSkillSuggestions()
+        return true
+    }
+
+    private func pickHighlightedSkill() {
+        let matches = matchingSkills
+        guard !matches.isEmpty else { return }
+        let chosen = matches.first { $0.id == highlightedSkillID } ?? matches[0]
+        pickSkill(chosen)
+    }
+
+    /// Replaces the active `/skill` token with `/<name> ` in the focused segment without touching
+    /// dictation or the live tail, and keeps the caret immediately after the inserted space.
+    private func pickSkill(_ skill: Skill) {
+        guard let active = activeSkillToken,
+              let seg = segments.segments.first(where: { $0.id == active.segmentID }) else { return }
+        let replacement = SkillAutocomplete.replacing(active.token, in: seg.text, with: skill)
+        segments.edit(active.segmentID, to: replacement.text)
+        skillCaret = (active.segmentID, replacement.caretUTF16)
+        highlightedSkillID = nil
+        skillAutocompleteDismissed = false
+        focus(active.segmentID)
+        Task { @MainActor in
+            await Task.yield()
+            if !activeTextView.setCaretUTF16(replacement.caretUTF16, expectedText: replacement.text) {
+                DispatchQueue.main.async {
+                    _ = activeTextView.setCaretUTF16(replacement.caretUTF16, expectedText: replacement.text)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var skillSuggestions: some View {
+        let matches = matchingSkills
+        if !matches.isEmpty {
+            let activeID = highlightedSkillID.flatMap { id in matches.contains { $0.id == id } ? id : nil } ?? matches.first?.id
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(matches) { skill in
+                            let isSelected = skill.id == activeID
+                            Button {
+                                pickSkill(skill)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("/\(skill.name)")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                    if !skill.description.isEmpty {
+                                        Text(skill.description)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(2)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(
+                                    isSelected ? Color.accentColor.opacity(0.16) : .clear,
+                                    in: RoundedRectangle(cornerRadius: 6)
+                                )
+                                .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                            .id(skill.id)
+                        }
+                    }
+                    .padding(4)
+                }
+                .frame(maxHeight: 170)
+                .background(RoundedRectangle(cornerRadius: 10).fill(.quaternary.opacity(0.5)))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .onChange(of: activeID) { _, id in
+                    if let id { proxy.scrollTo(id) }
+                }
+            }
+        }
     }
 
     /// A tap to edit while recording freezes the live tail, so new speech goes into a fresh
@@ -283,6 +488,11 @@ struct VoiceTaskSheet: View {
         }
         segments.pruneEmpty(keeping: focused)
         segments.release()
+        if focused == nil || skillCaret?.segmentID != focused {
+            skillCaret = nil
+            skillAutocompleteDismissed = false
+            highlightedSkillID = nil
+        }
     }
 
     #if os(iOS)
@@ -727,4 +937,35 @@ struct VoiceTaskSheet: View {
             phase = .failed("Could not queue the task in \(app): \(error.localizedDescription)")
         }
     }
+}
+
+/// Bridges Esc from macOS's `KeyablePanel.cancelOperation` to `VoiceTaskSheet` so pressing Esc
+/// while the `/skill` list is open closes only the list instead of the whole panel.
+@MainActor
+final class NewTaskEscapeHandler {
+    var dismissIfOpen: (() -> Bool)?
+}
+
+/// Holds the active platform text view so picking a `/skill` restores the caret right after the
+/// inserted `/name ` without disturbing dictation.
+@MainActor
+private final class ActiveTextViewBox {
+    #if os(iOS)
+    weak var textView: UITextView?
+
+    func setCaretUTF16(_ offset: Int, expectedText: String) -> Bool {
+        guard let tv = textView, tv.text == expectedText else { return false }
+        let clamped = max(0, min(offset, (tv.text as NSString).length))
+        tv.selectedRange = NSRange(location: clamped, length: 0)
+        return true
+    }
+    #else
+    func setCaretUTF16(_ offset: Int, expectedText: String) -> Bool {
+        guard let tv = NSApp.keyWindow?.firstResponder as? NSTextView,
+              tv.string == expectedText else { return false }
+        let clamped = max(0, min(offset, (tv.string as NSString).length))
+        tv.setSelectedRange(NSRange(location: clamped, length: 0))
+        return true
+    }
+    #endif
 }

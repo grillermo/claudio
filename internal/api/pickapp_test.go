@@ -141,3 +141,64 @@ func TestRenameTaskAppRoute(t *testing.T) {
 		t.Fatalf("missing task: status %d", resp.StatusCode)
 	}
 }
+
+func TestSkillsRoute(t *testing.T) {
+	root := t.TempDir()
+	for name, body := range map[string]string{
+		"report":  "---\nname: report\ndescription: HTML report\n---\n",
+		"adr":     "---\nname: adr\ndescription: Record ADR\n---\n",
+		"broken":  "no frontmatter\n",
+	} {
+		dir := filepath.Join(root, "agents-configs", "skills", name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv := newPickerServer(t, &apppicker.Picker{Root: root})
+
+	resp, err := http.Get(srv.URL + "/api/skills")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("GET /api/skills status = %d", resp.StatusCode)
+	}
+	var got struct {
+		Skills []apppicker.Skill `json:"skills"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	want := []apppicker.Skill{
+		{Name: "adr", Description: "Record ADR"},
+		{Name: "report", Description: "HTML report"},
+	}
+	if !slices.Equal(got.Skills, want) {
+		t.Fatalf("skills = %#v, want %#v", got.Skills, want)
+	}
+}
+
+func TestSkillsRouteWithoutPickerOrFolder(t *testing.T) {
+	for _, picker := range []*apppicker.Picker{nil, {Root: t.TempDir()}} {
+		srv := newPickerServer(t, picker)
+		resp, err := http.Get(srv.URL + "/api/skills")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			Skills []apppicker.Skill `json:"skills"`
+		}
+		err = json.NewDecoder(resp.Body).Decode(&got)
+		resp.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != 200 || got.Skills == nil || len(got.Skills) != 0 {
+			t.Fatalf("skills = %d %#v, want 200 []", resp.StatusCode, got.Skills)
+		}
+	}
+}

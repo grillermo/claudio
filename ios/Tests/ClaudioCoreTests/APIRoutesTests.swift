@@ -41,3 +41,8 @@ import ClaudioCore
     let base = try #require(URL(string: "http://192.168.1.1:4610"))
     #expect(APIRoutes.agentSettings(base).absoluteString == "http://192.168.1.1:4610/api/settings/agents")
 }
+
+@Test func skillsRoute() throws {
+    let base = try #require(URL(string: "http://192.168.1.1:4610"))
+    #expect(APIRoutes.skills(base).absoluteString == "http://192.168.1.1:4610/api/skills")
+}

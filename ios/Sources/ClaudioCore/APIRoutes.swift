@@ -41,6 +41,11 @@ public enum APIRoutes {
         base.appending(path: "api/app-folders")
     }
 
+    /// GET: the user's skills (SkillList), for `/skill` autocomplete in New Task.
+    public static func skills(_ base: URL) -> URL {
+        base.appending(path: "api/skills")
+    }
+
     /// POST {"text"}: the app a spoken request is about (PickAppResult).
     public static func pickApp(_ base: URL) -> URL {
         base.appending(path: "api/pick-app")

@@ -78,6 +78,8 @@ complete_task: short headings or bold labels, bullet lists for the changes, code
 function and command names, fenced code blocks for commands, links as Markdown links, and a Tests
 line with the results. A deploy task's summary lists the versions deployed, the check results and
 the notification sent, as Markdown bullets.
+When the user's draft names a skill as /skill-name, keep /skill-name in the prompts of the tasks
+made from it and tell the agent to use that skill.
 Never call any other MCP server or tool.
 `
 
