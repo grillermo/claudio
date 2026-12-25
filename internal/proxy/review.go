@@ -171,7 +171,7 @@ type GetReviewOutput struct {
 	Feedback string       `json:"feedback"`
 }
 
-const getReviewDescription = `Read the state of a review made with create_review: its status (open, revising, decided, superseded), the user's decision and note, its annotations, its answers (option indexes per question block), and "feedback", the same markdown the revision task is given (the answers spelled out, then comments and deletions in document order, with line numbers and quotes). Use it to find out what the user decided after a resume, or to read the annotations of a review you are revising. Pass include_content to also get the text of the document, exactly as the user reviewed it, for when its file is missing or may have changed. It returns at once and never waits for the user.`
+const getReviewDescription = `Read the state of a review made with create_review: its status (open, revising, decided, superseded), the user's decision and note, its annotations, its answers (option indexes per question block), and "feedback", the same markdown the revision task is given (the answers spelled out, then comments and deletions in document order, with line numbers and quotes). Use it to find out what the user decided after a resume, or to read the annotations of a review you are revising. Pass include_content to also get the text of the document, exactly as the user reviewed it, for when its file is missing or may have changed. "review.images" lists the document's images (reference, URL, width, height): download a URL to look at one. It returns at once and never waits for the user.`
 
 func registerGetReview(s *mcp.Server, c *Client) {
 	mcp.AddTool(s, &mcp.Tool{Name: "get_review", Description: getReviewDescription},
@@ -198,6 +198,9 @@ func getReview(ctx context.Context, c *Client, in GetReviewInput) (GetReviewOutp
 		rv.Content = ""
 	}
 	rv.URL = reviewfile.AbsURL(c.BaseURL, rv.URL)
+	for i := range rv.Images {
+		rv.Images[i].URL = reviewfile.AbsURL(c.BaseURL, rv.Images[i].URL)
+	}
 
 	sorted := append([]model.ReviewAnnotation(nil), rv.Annotations...)
 	sort.SliceStable(sorted, func(i, j int) bool {

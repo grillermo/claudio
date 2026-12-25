@@ -109,3 +109,19 @@ func TestContentRevisionReusesImages(t *testing.T) {
 		t.Fatal("a file review's missing image is an error")
 	}
 }
+
+func TestGetReviewImagesHaveFullURLs(t *testing.T) {
+	h := newReviewHarness(t)
+	h.getBody = model.Review{ID: 5, Images: []model.ReviewImage{
+		{Ref: "a.png", SHA256: "aa", Width: 3, Height: 2, URL: "/api/review-images/aa"},
+		{Ref: "b.png", SHA256: "bb", URL: "https://c.test/api/review-images/bb"},
+	}}
+	var out GetReviewOutput
+	if failed, text := h.call(t, "get_review", map[string]any{"review_id": 5}, &out); failed {
+		t.Fatal(text)
+	}
+	got := out.Review.Images
+	if len(got) != 2 || got[0].URL != h.srv.URL+"/api/review-images/aa" || got[0].Width != 3 || got[1].URL != "https://c.test/api/review-images/bb" {
+		t.Fatalf("images %+v", got)
+	}
+}
