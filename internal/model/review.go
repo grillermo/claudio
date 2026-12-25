@@ -254,4 +254,7 @@ type PostReviewRequest struct {
 	ChangeSummary string `json:"change_summary,omitempty"`
 	Attention     string `json:"attention,omitempty"`
 	Content       string `json:"content"`
+	// Images maps each local reference, as written in Content, to the SHA-256 of a file sent
+	// before with PUT /api/review-images/{sha256}. An older server ignores it.
+	Images map[string]string `json:"images,omitempty"`
 }

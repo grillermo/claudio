@@ -9,8 +9,13 @@ import (
 	"image/png"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"claudio/internal/model"
 )
 
 func testPNG(t *testing.T, width int) (string, []byte) {
@@ -109,5 +114,110 @@ func TestServeReviewImage(t *testing.T) {
 	}
 	if code := e.call(t, "GET", "/api/review-images/"+strings.Repeat("0", 64), nil, nil); code != 404 {
 		t.Errorf("unknown hash: %d", code)
+	}
+}
+
+const imageSpec = "# Spec\n\n![The list](images/list.png)\n"
+
+func imageBody(content string, images map[string]string) map[string]any {
+	b := newReviewBody(content)
+	b["images"] = images
+	return b
+}
+
+func TestCreateReviewWithImages(t *testing.T) {
+	e := newReviewEnv(t)
+	a, b := e.upload(t, 3), e.upload(t, 4)
+	var v1, again, v2, got model.Review
+	first := imageBody(imageSpec, map[string]string{"images/list.png": a, "not/in/the/document.png": b})
+	if c := e.call(t, "POST", "/api/reviews", first, &v1); c != 201 {
+		t.Fatalf("create: %d", c)
+	}
+	if v1.Images != nil {
+		t.Fatalf("a create answer carries no bodies: %+v", v1.Images)
+	}
+	if c := e.call(t, "POST", "/api/reviews", first, &again); c != 200 || again.ID != v1.ID {
+		t.Fatalf("exact repeat: %d %+v", c, again)
+	}
+	e.call(t, "GET", "/api/reviews/"+itoa(v1.ID), nil, &got)
+	want := model.ReviewImage{Ref: "images/list.png", SHA256: a, Mime: "image/png", Width: 3, Height: 2, URL: "/api/review-images/" + a}
+	if len(got.Images) != 1 || got.Images[0] != want {
+		t.Fatalf("images: %+v", got.Images)
+	}
+	if html := got.Blocks[1].HTML; !strings.Contains(html, `src="/api/review-images/`+a+`" alt="The list" data-ref="images/list.png" width="3" height="2"`) {
+		t.Fatalf("html: %s", html)
+	}
+	// The same text with a redrawn image is a new version, and each version keeps its own.
+	if c := e.call(t, "POST", "/api/reviews", imageBody(imageSpec, map[string]string{"images/list.png": b}), &v2); c != 201 || v2.Version != 2 {
+		t.Fatalf("v2: %d %+v", c, v2)
+	}
+	if v2.DiffSummary != "1 image changed" {
+		t.Fatalf("diff summary %q", v2.DiffSummary)
+	}
+	e.call(t, "GET", "/api/reviews/"+itoa(v1.ID), nil, &got)
+	if got.Images[0].SHA256 != a {
+		t.Fatalf("v1 changed: %+v", got.Images)
+	}
+}
+
+func TestCreateReviewUnknownImage(t *testing.T) {
+	e := newReviewEnv(t)
+	var out map[string]string
+	body := imageBody(imageSpec, map[string]string{"images/list.png": strings.Repeat("0", 64)})
+	if c := e.call(t, "POST", "/api/reviews", body, &out); c != 422 {
+		t.Fatalf("create: %d %v", c, out)
+	}
+	want := `invalid review: unknown image for "images/list.png": send it with PUT /api/review-images/{sha256} first`
+	if out["error"] != want {
+		t.Fatalf("error %q", out["error"])
+	}
+	var all []model.Review
+	if e.call(t, "GET", "/api/reviews", nil, &all); len(all) != 0 {
+		t.Fatalf("a review was created: %+v", all)
+	}
+}
+
+// An old publisher sends no images, and a lost image folder leaves old reviews readable.
+func TestReviewWithMissingImage(t *testing.T) {
+	e := newReviewEnv(t)
+	var old, got model.Review
+	if c := e.call(t, "POST", "/api/reviews", newReviewBody(imageSpec), &old); c != 201 {
+		t.Fatalf("no images key: %d", c)
+	}
+	e.call(t, "GET", "/api/reviews/"+itoa(old.ID), nil, &got)
+	if got.Images != nil || !strings.Contains(got.Blocks[1].HTML, `class="img-missing"`) {
+		t.Fatalf("old publisher: %+v %s", got.Images, got.Blocks[1].HTML)
+	}
+
+	hash := e.upload(t, 3)
+	body := imageBody(imageSpec, map[string]string{"images/list.png": hash})
+	body["path"] = "docs/other.md"
+	var made, lost model.Review
+	e.call(t, "POST", "/api/reviews", body, &made)
+	if err := os.Remove(filepath.Join(e.st.ImageDir, hash)); err != nil {
+		t.Fatal(err)
+	}
+	e.call(t, "GET", "/api/reviews/"+itoa(made.ID), nil, &lost)
+	if lost.Images != nil || !strings.Contains(lost.Blocks[1].HTML, `class="img-missing"`) {
+		t.Fatalf("lost file: %+v %s", lost.Images, lost.Blocks[1].HTML)
+	}
+}
+
+// The page's CSP is img-src 'self', and it may be opened from an address other than the public
+// URL (the LAN one): the HTML must stay relative while images[].url carries the public URL.
+func TestReviewImageURLWithPublicURL(t *testing.T) {
+	e := newReviewEnv(t)
+	srv := httptest.NewServer((&Server{Store: e.st, Hub: e.hub, ReviewBaseURL: "https://claudio.example"}).Handler())
+	t.Cleanup(srv.Close)
+	e.srv = srv
+	hash := e.upload(t, 3)
+	var made, got model.Review
+	e.call(t, "POST", "/api/reviews", imageBody(imageSpec, map[string]string{"images/list.png": hash}), &made)
+	e.call(t, "GET", "/api/reviews/"+itoa(made.ID), nil, &got)
+	if len(got.Images) != 1 || got.Images[0].URL != "https://claudio.example/api/review-images/"+hash {
+		t.Fatalf("images: %+v", got.Images)
+	}
+	if html := got.Blocks[1].HTML; !strings.Contains(html, `src="/api/review-images/`+hash+`"`) {
+		t.Fatalf("html: %s", html)
 	}
 }

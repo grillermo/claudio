@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"time"
 
@@ -76,4 +78,33 @@ func (s *Server) getReviewImage(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	h.Set("Referrer-Policy", "no-referrer")
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
+}
+
+// linkedImages turns the images of a create request into what the store links: the references
+// content really has, each with its stored file. A hash that was never uploaded is refused.
+func (s *Server) linkedImages(content string, sent map[string]string) ([]model.ReviewImage, error) {
+	if len(sent) == 0 {
+		return nil, nil
+	}
+	local := map[string]bool{}
+	for _, i := range review.Images(content) {
+		if i.Kind == review.RefLocal {
+			local[i.Ref] = true
+		}
+	}
+	var out []model.ReviewImage
+	for _, ref := range slices.Sorted(maps.Keys(sent)) {
+		img, err := s.Store.UseImage(sent[ref])
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, fmt.Errorf("%w: unknown image for %q: send it with PUT %s{sha256} first", store.ErrInvalidReview, ref, reviewImagesPath)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if local[ref] {
+			img.Ref = ref
+			out = append(out, img)
+		}
+	}
+	return out, nil
 }
