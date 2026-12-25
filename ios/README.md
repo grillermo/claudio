@@ -53,6 +53,27 @@ under it. Never put a copy button inside another button. See `docs/copy-audit.md
 
 Both render `MarkdownText.blocks` from ClaudioCore and open only http, https and mailto links.
 
+## Notifications from agents
+
+`claudio notify` sends a push with `event: "agent"`. `PushPayload.tap` decides what answering any
+push does:
+
+| The push has | Tap | Long press |
+|---|---|---|
+| A link and a task (`AGENT_LINK_TASK`) | Opens the link | **Open task** opens the task's details |
+| A link, no task (`AGENT_LINK`) | Opens the link | **Open link** |
+| A task, no link | Opens the task's details | |
+| Neither | Opens the app | |
+
+A link is opened whatever the push's event (a deploy's `project_done` can carry one), and only
+`http`, `https` and `itms-services` links are. Task details list the task's notifications with
+their links (`GET /api/tasks/{id}/notifications`), refetched on `task.updated`. The Mac handles
+the same categories, but gets no APNs push, so it shows these in task details only.
+
+On iOS, a link that installs Claudio itself goes through the self-update flow above: the app quits
+so iOS can replace it, and nothing else is prompted automatically until a relaunch. Tapped in a
+task-details sheet, it says to close that screen, which the update waits for.
+
 ## OTA deploy (`./deploy`)
 
 `./deploy` bumps the `ClaudioiOS` target's `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `ios/project.yml`, regenerates `ios/Claudio.xcodeproj` with `xcodegen`, builds an ad-hoc-signed `.ipa` and its OTA `manifest.plist`, publishes them to `files.chiq.me`, and commits, tags (`claudio-ota-vX.Y.Z`), and pushes.

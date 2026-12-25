@@ -163,11 +163,13 @@ func (s *Server) deliver(n model.Notification, task *model.Task, host string) (r
 	// The push is out: an error here would make the sender push it again.
 	if err := s.Store.SetNotificationStatus(out.ID, out.Status); err != nil {
 		log.Printf("notification #%d: sent, but its status was not saved: %v", out.ID, err)
+	} else {
+		s.publishNotified(out)
 	}
 	return model.NotificationSent, devices, out, nil
 }
 
-// publishNotified tells open apps that a task has a new notification or link.
+// publishNotified tells open apps that a task has a new notification, link or status.
 func (s *Server) publishNotified(n model.Notification) {
 	if n.TaskID != nil {
 		s.publishUpdated([]int64{*n.TaskID})

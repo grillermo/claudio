@@ -154,6 +154,10 @@ struct InboxView: View {
         .task(id: PendingPushKey(route: PushManager.shared.pendingRoute, connected: store.connected)) {
             await openPendingPush()
         }
+        // A link waits for the app to be active: a tap can be what launches it.
+        .task(id: PendingLinkKey(link: PushManager.shared.pendingLink, active: scenePhase == .active)) {
+            openPendingLink()
+        }
         #endif
     }
 
@@ -249,6 +253,29 @@ struct InboxView: View {
     private struct PendingPushKey: Equatable {
         var route: PushRoute?
         var connected: Bool
+    }
+
+    private struct PendingLinkKey: Equatable {
+        var link: URL?
+        var active: Bool
+    }
+
+    private func openPendingLink() {
+        guard scenePhase == .active, let link = PushManager.shared.pendingLink else { return }
+        PushManager.shared.pendingLink = nil
+        #if os(iOS)
+        // A new Claudio: same path as the banner's Install button, which quits so iOS can
+        // replace the app, and keeps the automatic prompt from raising a second alert.
+        if AppQuickAction.installsThisApp(link, infoDictionary: Bundle.main.infoDictionary) {
+            updateChecker.suppressAutoPrompt()
+            updateChecker.markPrompted()
+            updateInstaller.install(link, using: openURL)
+            return
+        }
+        #endif
+        openURL(link) { accepted in
+            if !accepted { store.notice = "Couldn't open \(link.absoluteString)" }
+        }
     }
 
     /// Opens the tapped push. When its item is not here and the server cannot be reached, the

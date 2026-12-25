@@ -17,12 +17,15 @@ private struct ShowStatisticsKey: EnvironmentKey {
     static let defaultValue: @MainActor @Sendable () -> Void = {}
 }
 
-private extension EnvironmentValues {
+extension EnvironmentValues {
+    /// Also read by task details, whose install hint only makes sense in a sheet.
     var screenPresentation: ScreenPresentation {
         get { self[ScreenPresentationKey.self] }
         set { self[ScreenPresentationKey.self] = newValue }
     }
+}
 
+private extension EnvironmentValues {
     var showSettings: @MainActor @Sendable () -> Void {
         get { self[ShowSettingsKey.self] }
         set { self[ShowSettingsKey.self] = newValue }

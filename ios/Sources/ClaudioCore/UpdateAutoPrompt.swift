@@ -31,6 +31,8 @@ public enum UpdateAutoPrompt {
     /// - Parameters:
     ///   - prompted: the last version whose install link was opened, by the app or by a tap.
     ///   - installing: an install link is already open, or its countdown is running.
+    ///   - installTapped: a tapped link installed Claudio during this launch. Whatever version
+    ///     it installs may only be known later, so nothing else is prompted until a relaunch.
     public static func decide(
         running: String,
         published: String,
@@ -38,8 +40,10 @@ public enum UpdateAutoPrompt {
         prompted: String?,
         sceneActive: Bool,
         installing: Bool,
-        blockers: UpdateBlockers
+        blockers: UpdateBlockers,
+        installTapped: Bool = false
     ) -> Decision {
+        guard !installTapped else { return .skip }
         // A prompted version is skipped by the same rule as a dismissed one: until a newer one.
         guard AppUpdateCheck.shouldShowBanner(running: running, published: published, dismissed: dismissed),
               AppUpdateCheck.shouldShowBanner(running: running, published: published, dismissed: prompted) else {

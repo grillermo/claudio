@@ -6,11 +6,13 @@ struct UpdateAutoPromptTests {
     private func decide(
         running: String = "0.48.0", published: String = "0.49.0",
         dismissed: String? = nil, prompted: String? = nil,
-        sceneActive: Bool = true, installing: Bool = false, blockers: UpdateBlockers = []
+        sceneActive: Bool = true, installing: Bool = false, blockers: UpdateBlockers = [],
+        installTapped: Bool = false
     ) -> UpdateAutoPrompt.Decision {
         UpdateAutoPrompt.decide(
             running: running, published: published, dismissed: dismissed, prompted: prompted,
-            sceneActive: sceneActive, installing: installing, blockers: blockers)
+            sceneActive: sceneActive, installing: installing, blockers: blockers,
+            installTapped: installTapped)
     }
 
     @Test func newerVersionPromptsWhenIdle() {
@@ -37,6 +39,13 @@ struct UpdateAutoPromptTests {
         #expect(decide(prompted: "0.49.0") == .skip)
         #expect(decide(prompted: "0.49.0", blockers: .typing) == .skip)
         #expect(decide(published: "0.50.0", prompted: "0.49.0") == .prompt)
+    }
+
+    @Test func noPromptAfterATappedInstallEvenWhenAVersionArrivesLater() {
+        #expect(decide(installTapped: true) == .skip)
+        #expect(decide(published: "0.50.0", prompted: "0.49.0", installTapped: true) == .skip)
+        // Not .wait: the prompt must not come once Keep open ends the install.
+        #expect(decide(installing: true, installTapped: true) == .skip)
     }
 
     @Test func dismissedVersionIsNotPrompted() {

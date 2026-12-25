@@ -20,6 +20,7 @@ final class MacNotifier: NSObject, UNUserNotificationCenterDelegate {
         guard !started else { return }
         started = true
         UNUserNotificationCenter.current().delegate = self
+        UNUserNotificationCenter.current().setNotificationCategories(NotificationCategories.all)
         Task {
             _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
             await refreshAuthorization()
@@ -70,12 +71,17 @@ final class MacNotifier: NSObject, UNUserNotificationCenterDelegate {
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        let route = PushPayload.route(from: response.notification.request.content.userInfo)
+        let tap = PushPayload.tap(
+            from: response.notification.request.content.userInfo, action: response.actionIdentifier)
         // MacRouter opens the main window when every window is closed (the app keeps running).
         await MainActor.run {
-            if let route {
+            switch tap {
+            case .screen(let route):
                 MacRouter.shared.show(.notification(route))
-            } else {
+            case .link(let url):
+                // A link the Mac cannot open (an iOS install link) opens the app instead.
+                if !NSWorkspace.shared.open(url) { MacRouter.shared.showMainWindow() }
+            case nil:
                 MacRouter.shared.showMainWindow()
             }
         }

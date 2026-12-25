@@ -37,6 +37,7 @@ without options (`git push origin main`) gets no chip outside backticks; select 
 | Task details | Error, orchestrator error | error only / tap copies all | Also chips, Copy all |
 | Task details | Status, app, kind, times, branch, worktree, plan, tmux | tmux only / tap | Unchanged |
 | Task details | Dependency reason in a row | no / no | Unchanged: the row opens the task. The dependency sheet has it |
+| Task details | Notifications: title and body | new section | Selectable, tap to copy; the body also has chips and Copy all |
 | Dependency sheet (`GraphSheets`) | Reason | no / no | Selectable, chips, Copy all |
 | Forms (`ErrorSection`) | Server's error message | no / no | Selectable, tap to copy |
 | Fix problem sheet | Task error (cut short) | yes / by selection | Chips, and Copy all for the whole error |

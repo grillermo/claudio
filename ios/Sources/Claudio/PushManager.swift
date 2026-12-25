@@ -13,6 +13,8 @@ final class PushManager: NSObject, UNUserNotificationCenterDelegate {
     var authorizationStatus: UNAuthorizationStatus = .notDetermined
     var lastRegistrationError: String?
     var pendingRoute: PushRoute?
+    /// A tapped notification's link, until InboxView opens it (the app must be active).
+    var pendingLink: URL?
     @ObservationIgnored private var badgeTask: Task<Void, Never>?
 
     var environment: String {
@@ -30,6 +32,7 @@ final class PushManager: NSObject, UNUserNotificationCenterDelegate {
     func requestPermissionAndRegister() {
         let center = UNUserNotificationCenter.current()
         center.delegate = self
+        center.setNotificationCategories(NotificationCategories.all)
         Task {
             do {
                 _ = try await center.requestAuthorization(options: [.alert, .badge, .sound])
@@ -76,10 +79,14 @@ final class PushManager: NSObject, UNUserNotificationCenterDelegate {
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        let route = PushPayload.route(from: response.notification.request.content.userInfo)
-        if let route {
+        let tap = PushPayload.tap(
+            from: response.notification.request.content.userInfo, action: response.actionIdentifier)
+        if let tap {
             Task { @MainActor in
-                self.pendingRoute = route
+                switch tap {
+                case .link(let url): self.pendingLink = url
+                case .screen(let route): self.pendingRoute = route
+                }
             }
         }
         completionHandler()

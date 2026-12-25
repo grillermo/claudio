@@ -30,6 +30,17 @@ public enum AppQuickAction: String, Equatable, Sendable {
         }
     }
 
+    /// Whether opening `link` (a notification's, say) installs this app over itself, so it has
+    /// to quit for iOS to replace it. The manifest URL may arrive percent-encoded.
+    public static func installsThisApp(_ link: URL, infoDictionary: [String: Any]?) -> Bool {
+        guard link.scheme?.lowercased() == "itms-services",
+              let manifest = otaManifestURL(infoDictionary: infoDictionary),
+              let query = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems else {
+            return false
+        }
+        return query.first { $0.name == "url" }?.value == manifest.absoluteString
+    }
+
     public static func otaManifestURL(infoDictionary: [String: Any]?) -> URL? {
         guard let value = infoDictionary?[otaManifestURLInfoKey] as? String,
               !value.isEmpty,
