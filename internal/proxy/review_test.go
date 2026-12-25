@@ -360,6 +360,21 @@ func TestCreateReviewDescriptionSaysEveryApprovalIsHandedOn(t *testing.T) {
 	}
 }
 
+func TestCreateReviewDescriptionTellsWritersToUseImages(t *testing.T) {
+	for _, want := range []string{
+		"never as ASCII art",
+		"committed PNG or JPEG",
+		"path relative to the document",
+		"one image per option inside a radio fence",
+		`bold name ("**A. Bubbles**")`,
+		"rendering it to PNG",
+	} {
+		if !strings.Contains(createReviewDescription, want) {
+			t.Errorf("create_review description lacks %q", want)
+		}
+	}
+}
+
 func TestGetReviewErrors(t *testing.T) {
 	h := newReviewHarness(t)
 	if failed, text := h.call(t, "get_review", map[string]any{"review_id": 0}, nil); !failed || !strings.Contains(text, "review_id") {
