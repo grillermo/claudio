@@ -3,10 +3,10 @@ import Testing
 import ClaudioCore
 
 private func draft(
-    _ id: Int64, project: Int64? = nil, title: String? = nil, created: Double, canApprove: Bool = true
+    _ id: Int64, app: String = "claudio", project: Int64? = nil, title: String? = nil, created: Double, canApprove: Bool = true
 ) -> ClaudioTask {
     ClaudioTask(
-        id: id, app: "claudio", projectId: project, projectTitle: title, title: "T\(id)", prompt: "p",
+        id: id, app: app, projectId: project, projectTitle: title, title: "T\(id)", prompt: "p",
         status: "draft",
         createdAt: Date(timeIntervalSince1970: created),
         actions: canApprove ? [TaskAction(trigger: TaskDisplay.approveTrigger)] : []
@@ -26,6 +26,7 @@ private func sections(_ tasks: [ClaudioTask]) -> [DraftSection] {
     #expect(s.map { $0.tasks.map(\.id) } == [[1, 2]])
     #expect(s.first?.project == nil)
     #expect(s.first?.canApproveProject == false)
+    #expect(s.first?.showsAppOnRows == true)
 }
 
 @Test func aSingleDraftOfAProjectStaysPlain() {
@@ -36,15 +37,26 @@ private func sections(_ tasks: [ClaudioTask]) -> [DraftSection] {
 
 @Test func eachProjectWithSeveralDraftsGetsItsOwnSectionOldestFirst() {
     let s = sections([
-        draft(4, project: 6, title: "Beta", created: 4),
-        draft(3, project: 5, title: "Alpha", created: 3),
-        draft(2, project: 6, title: "Beta", created: 2),
-        draft(1, project: 5, title: "Alpha", created: 1),
+        draft(4, app: "vvterm", project: 6, title: "Beta", created: 4),
+        draft(3, app: "disk-space-differ", project: 5, title: "Alpha", created: 3),
+        draft(2, app: "vvterm", project: 6, title: "Beta", created: 2),
+        draft(1, app: "disk-space-differ", project: 5, title: "Alpha", created: 1),
     ])
     #expect(s.map { $0.tasks.map(\.id) } == [[1, 3], [2, 4]])
     #expect(s.map { $0.project?.id } == [5, 6])
     #expect(s.map { $0.project?.title } == ["Alpha", "Beta"])
-    #expect(s.map { $0.project?.app } == ["claudio", "claudio"])
+    #expect(s.map { $0.project?.app } == ["disk-space-differ", "vvterm"])
+    #expect(s.map { $0.project?.headerTitle } == ["disk-space-differ · Alpha", "vvterm · Beta"])
+    #expect(s.map(\.showsAppOnRows) == [false, false])
+}
+
+@Test func blankAppInDraftGroupOmitsPrefixAndKeepsAppOnRows() {
+    let s = sections([
+        draft(1, app: "  ", project: 5, title: "Alpha", created: 1),
+        draft(2, app: "", project: 5, title: "Alpha", created: 2),
+    ])
+    #expect(s.first?.project?.headerTitle == "Alpha")
+    #expect(s.first?.showsAppOnRows == true)
 }
 
 @Test func groupsAndPlainRowsAreOrderedByTheirOldestDraft() {

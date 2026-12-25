@@ -434,12 +434,12 @@ struct OpenInboxList: View {
             ForEach(DraftGrouping.sections(sections.drafts, projectName: store.projectTitle(for:))) { section in
                 Section {
                     ForEach(section.tasks) { task in
-                        draftRow(task)
+                        draftRow(task, showApp: section.showsAppOnRows)
                     }
                 } header: {
                     if let project = section.project {
                         DraftProjectHeader(
-                            title: project.title,
+                            title: project.headerTitle,
                             draftCount: section.tasks.count,
                             canApprove: section.canApproveProject,
                             isApproving: approvingProjects.contains(project.id),
@@ -461,12 +461,12 @@ struct OpenInboxList: View {
     /// A draft's row. Its approvals are offered only when the server lists approve and the task
     /// is placed (TaskDisplay.canSwipeApprove).
     @ViewBuilder
-    private func draftRow(_ task: ClaudioTask) -> some View {
+    private func draftRow(_ task: ClaudioTask, showApp: Bool = true) -> some View {
         let projectTitle = store.projectTitle(for: task)
         let canApprove = TaskDisplay.canSwipeApprove(task)
         #if os(macOS)
         NavigationLink(value: InboxRoute.taskDetail(task.id)) {
-            DraftTaskRow(task: task, projectTitle: projectTitle)
+            DraftTaskRow(task: task, projectTitle: projectTitle, showApp: showApp)
         }
         // The trackpad swipe approves the one task; the right-click offers both approvals.
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
@@ -480,7 +480,7 @@ struct OpenInboxList: View {
         }
         #else
         NavigationLink(value: InboxRoute.taskDetail(task.id)) {
-            DraftTaskRow(task: task, projectTitle: projectTitle)
+            DraftTaskRow(task: task, projectTitle: projectTitle, showApp: showApp)
                 .approveSwipe(
                     isEnabled: canApprove,
                     projectName: projectTitle,
@@ -648,10 +648,15 @@ struct CompletedTasksView: View {
                     ForEach(sections) { section in
                         Section {
                             ForEach(section.items) { item in
-                                itemRow(item, searching: searching, lastTaskRow: lastTaskRow)
+                                itemRow(
+                                    item,
+                                    searching: searching,
+                                    lastTaskRow: lastTaskRow,
+                                    showApp: section.showsAppOnRows
+                                )
                             }
                         } header: {
-                            if let title = section.title { Text(title) }
+                            if let title = section.title { Text(title).textCase(nil) }
                         }
                     }
                 } else {
@@ -748,19 +753,33 @@ struct CompletedTasksView: View {
     /// scrollTo takes "task-<id>". `lastTaskRow` is the grouped list's last task row (it loads
     /// the next page); nil in the flat list, where that is the oldest task.
     @ViewBuilder
-    private func itemRow(_ item: CompletedItem, searching: Bool, lastTaskRow: Int64? = nil) -> some View {
+    private func itemRow(
+        _ item: CompletedItem,
+        searching: Bool,
+        lastTaskRow: Int64? = nil,
+        showApp: Bool = true
+    ) -> some View {
         let tagged = filter == .all
         switch item {
         case .task(let task):
+            let rowState = store.completedRowState(task)
+            let wash = CompletedRowWash.of(
+                taskID: task.id,
+                kind: task.taskKind,
+                state: rowState,
+                selection: selection?.wrappedValue
+            )
             NavigationLink(value: CompletedRoute.taskDetail(task.id)) {
                 CompletedTaskRow(
                     task: task,
                     projectTitle: store.projectTitle(for: task),
-                    state: store.completedRowState(task),
+                    state: rowState,
                     kindTag: tagged ? .tasks : nil,
+                    showApp: showApp,
                     onViewed: { store.markViewed(task.id) }
                 )
             }
+            .listRowBackground(wash.backgroundColor)
             .id(item.id)
             .onAppear {
                 if searching {
@@ -877,6 +896,8 @@ struct CompletedTaskRow: View {
     var state: CompletedRowState = .unopened
     /// The kind tag the mixed All list shows; nil elsewhere.
     var kindTag: CompletedFilter?
+    /// False when the section header already names the app (a project group).
+    var showApp: Bool = true
     /// Called once an unseen row has stayed on screen for ViewedTasks.dwell.
     var onViewed: () -> Void = {}
 
@@ -894,9 +915,11 @@ struct CompletedTaskRow: View {
             TaskSubtitle(task: task, projectTitle: projectTitle)
             HStack(spacing: 6) {
                 if let kindTag { CompletedKindTag(kind: kindTag) }
-                Text(task.app)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if showApp {
+                    Text(task.app)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 ProjectNameLabel(name: projectTitle)
                 Spacer()
                 if let completedAt = task.completedAt {
@@ -1005,13 +1028,17 @@ struct RunningTaskRow: View {
 struct DraftTaskRow: View {
     var task: ClaudioTask
     var projectTitle: String?
+    /// False when the section header already names the app (a project draft group).
+    var showApp: Bool = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(TaskDisplay.title(for: task, projectTitle: projectTitle)).font(.headline).lineLimit(2)
             TaskSubtitle(task: task, projectTitle: projectTitle)
             HStack(spacing: 6) {
-                Text(task.app).font(.caption).foregroundStyle(.secondary)
+                if showApp {
+                    Text(task.app).font(.caption).foregroundStyle(.secondary)
+                }
                 ProjectNameLabel(name: projectTitle)
                 AwaitingOrchestratorTag(task: task)
                 StatusPill(text: TaskStatusText.detailsPill(task.status == TaskHold.onHoldStatus ? TaskHold.onHoldStatus : task.badgeStatus), color: taskStatusColor(task.badgeStatus))

@@ -88,12 +88,13 @@ func createReview(ctx context.Context, c *Client, in CreateReviewInput) (CreateR
 		req.TaskID = &id
 	}
 
+	dir := c.Session.Cwd // where a relative image reference starts
 	if hasPath {
 		doc, err := reviewfile.Read(c.Session.Cwd, in.Path, c.home())
 		if err != nil {
 			return CreateReviewOutput{}, err
 		}
-		req.Path, req.Content = doc.Path, doc.Content
+		req.Path, req.Content, dir = doc.Path, doc.Content, doc.Dir
 		if req.Title == "" && in.ReviewID == 0 {
 			req.Title = doc.Title
 		}
@@ -109,12 +110,28 @@ func createReview(ctx context.Context, c *Client, in CreateReviewInput) (CreateR
 
 	ctx, cancel := context.WithTimeout(ctx, createReviewTimeout)
 	defer cancel()
+	var previous func() (map[string]string, error)
+	if hasContent && in.ReviewID > 0 {
+		previous = func() (map[string]string, error) {
+			rv, err := c.GetReview(ctx, in.ReviewID)
+			if err != nil || rv.Path != "" {
+				return map[string]string{}, err
+			}
+			return model.ImageHashes(rv.Images), nil
+		}
+	}
+	images, err := reviewfile.ReadImages(c.Session.Cwd, dir, c.home(), req.Content, previous)
+	if err != nil {
+		return CreateReviewOutput{}, serverDown(err)
+	}
+	req.Images = images.Refs
+	if err := reviewfile.Upload(ctx, c.HTTP, c.BaseURL, images.Files, c.maxBackoff()); err != nil {
+		return CreateReviewOutput{}, serverDown(err)
+	}
+
 	rv, err := c.CreateReview(ctx, req)
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
-			return CreateReviewOutput{}, fmt.Errorf("claudio-server did not accept the review (%w); if it stays down, fall back to the Plannotator flow", err)
-		}
-		return CreateReviewOutput{}, err
+		return CreateReviewOutput{}, serverDown(err)
 	}
 	url := reviewfile.AbsURL(c.BaseURL, rv.URL)
 	msg := fmt.Sprintf("Review #%d (v%d) is open at %s. The user is notified on their phone. Do not wait for the decision: print this URL and finish your turn", rv.ID, rv.Version, url)
@@ -125,10 +142,21 @@ func createReview(ctx context.Context, c *Client, in CreateReviewInput) (CreateR
 	if rv.Version > 1 {
 		msg += " The previous version is superseded."
 	}
+	if len(images.Warnings) > 0 {
+		msg += " Warning: " + strings.Join(images.Warnings, "; ") + "."
+	}
 	if rv.UndeliveredFeedback != "" {
 		msg += " The user had already commented on or answered questions in the previous version. This feedback reached nobody else, so handle it now and publish another version if it changes the document:\n\n" + rv.UndeliveredFeedback
 	}
 	return CreateReviewOutput{ReviewID: rv.ID, Version: rv.Version, URL: url, Status: rv.Status, Message: msg}, nil
+}
+
+// serverDown names the fallback when err means the server did not answer in time.
+func serverDown(err error) error {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("claudio-server did not accept the review (%w); if it stays down, fall back to the Plannotator flow", err)
+	}
+	return err
 }
 
 // GetReviewInput is the get_review argument.
@@ -143,7 +171,7 @@ type GetReviewOutput struct {
 	Feedback string       `json:"feedback"`
 }
 
-const getReviewDescription = `Read the state of a review made with create_review: its status (open, revising, decided, superseded), the user's decision and note, its annotations, its answers (option indexes per question block), and "feedback", the same markdown the revision task is given (the answers spelled out, then comments and deletions in document order, with line numbers and quotes). Use it to find out what the user decided after a resume, or to read the annotations of a review you are revising. Pass include_content to also get the text of the document, exactly as the user reviewed it, for when its file is missing or may have changed. It returns at once and never waits for the user.`
+const getReviewDescription = `Read the state of a review made with create_review: its status (open, revising, decided, superseded), the user's decision and note, its annotations, its answers (option indexes per question block), and "feedback", the same markdown the revision task is given (the answers spelled out, then comments and deletions in document order, with line numbers and quotes). Use it to find out what the user decided after a resume, or to read the annotations of a review you are revising. Pass include_content to also get the text of the document, exactly as the user reviewed it, for when its file is missing or may have changed. "review.images" lists the document's images (reference, URL, width, height): download a URL to look at one. It returns at once and never waits for the user.`
 
 func registerGetReview(s *mcp.Server, c *Client) {
 	mcp.AddTool(s, &mcp.Tool{Name: "get_review", Description: getReviewDescription},
@@ -170,6 +198,9 @@ func getReview(ctx context.Context, c *Client, in GetReviewInput) (GetReviewOutp
 		rv.Content = ""
 	}
 	rv.URL = reviewfile.AbsURL(c.BaseURL, rv.URL)
+	for i := range rv.Images {
+		rv.Images[i].URL = reviewfile.AbsURL(c.BaseURL, rv.Images[i].URL)
+	}
 
 	sorted := append([]model.ReviewAnnotation(nil), rv.Annotations...)
 	sort.SliceStable(sorted, func(i, j int) bool {

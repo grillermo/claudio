@@ -25,6 +25,7 @@ type reviewServer struct {
 	answer  func(model.PostReviewRequest) (int, any)
 	getBody model.Review
 	getCode int
+	putCode int // for image uploads
 	srv     *httptest.Server
 }
 
@@ -37,7 +38,7 @@ type reviewHarness struct {
 
 func newReviewHarness(t *testing.T) *reviewHarness {
 	t.Helper()
-	rs := &reviewServer{getCode: 200}
+	rs := &reviewServer{getCode: 200, putCode: 200}
 	rs.answer = func(req model.PostReviewRequest) (int, any) {
 		return 201, model.Review{ID: 42, Version: 1, Status: model.ReviewStatusOpen, App: req.App, Title: req.Title, URL: "/r/42"}
 	}
@@ -56,6 +57,8 @@ func newReviewHarness(t *testing.T) *reviewHarness {
 			code, body := rs.answer(req)
 			w.WriteHeader(code)
 			json.NewEncoder(w).Encode(body)
+		case r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/api/review-images/"):
+			w.WriteHeader(rs.putCode)
 		case r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/reviews/"):
 			w.WriteHeader(rs.getCode)
 			if rs.getCode/100 == 2 {
