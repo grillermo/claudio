@@ -28,8 +28,8 @@ review the documents they write, from an inbox in your pocket.
    you approve (an evaluation, a proposal) it decides whether a task should follow, usually one
    that writes a spec. When two or more reasonable options compete (which project,
    how to split the work, what order), it asks you first.
-3. **You approve the draft** on the app graph. Small projects (one or two tasks) are approved
-   and queued on their own.
+3. **You approve the draft** on the app graph. Small new projects (one or two tasks that wait on no
+   unfinished work, follow-ups of finished work included) are approved and queued on their own.
 4. **The runner launches agents.** `claudio-runner` takes each ready task, creates a git
    worktree on a `claudio/task-<id>` branch, and starts an agent (Claude Code or agy) in its
    own detached tmux session. Plan tasks run on **Opus**, execute tasks and other tasks that

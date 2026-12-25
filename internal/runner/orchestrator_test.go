@@ -903,3 +903,10 @@ func TestCheckSuggestionsLetsAHeldDraftThrough(t *testing.T) {
 		t.Fatal("a held queued task is not a draft")
 	}
 }
+
+func TestOrchestratorSystemPromptSaysWhichNewProjectsAreApproved(t *testing.T) {
+	want := "A new project that is small (one or two tasks plus its deploy task, or a single task with none) that waits on nothing unfinished outside it (edges from done tasks and answered questions are fine, as are edges between its own tasks) and that nothing outside it waits on is approved the same way, follow-ups of finished work included, unless it is the spec's project"
+	if !strings.Contains(orchestratorSystemPrompt, want) {
+		t.Errorf("system prompt is missing %q", want)
+	}
+}

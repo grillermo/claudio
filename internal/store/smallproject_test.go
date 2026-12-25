@@ -134,32 +134,108 @@ func TestASingleTaskProjectIsDoneWhenItsTaskIs(t *testing.T) {
 	}
 }
 
-func TestSpecAndLinkedProjectsStillNeedApproval(t *testing.T) {
-	t.Run("spec project", func(t *testing.T) {
-		s, _ := newStore(t)
-		res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
-			Project:  &model.SuggestedProject{Title: "M8", SpecPath: "docs/m8.md"},
-			NewTasks: []model.SuggestedTask{{ClientID: "a", Title: "A", Prompt: "do A"}},
+func TestSpecProjectsStillNeedApproval(t *testing.T) {
+	s, _ := newStore(t)
+	res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
+		Project:  &model.SuggestedProject{Title: "M8", SpecPath: "docs/m8.md"},
+		NewTasks: []model.SuggestedTask{{ClientID: "a", Title: "A", Prompt: "do A"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertUnapproved(t, s, res)
+}
+
+// finishedWork returns a finished project and its done task.
+func finishedWork(t *testing.T, s *Store) (model.Project, model.Task) {
+	t.Helper()
+	done := newProject(t, s, "claudio", "M7")
+	merged := addTask(t, s, model.CreateTaskRequest{Title: "merged", ProjectID: &done.ID})
+	setStatus(t, s, merged.ID, model.TaskStatusDone)
+	return done, merged
+}
+
+func followUp(id string, linked int64) model.SuggestedTask {
+	return model.SuggestedTask{ClientID: id, Title: id, Prompt: "do " + id, Placement: &model.Placement{
+		Mode: model.PlacementFollowUp, NewProjectTitle: "M7 fixes", LinkedProjectID: &linked, Reason: "M7 is done"}}
+}
+
+func TestSmallFollowUpsOfFinishedWorkAreApproved(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		edge     bool // from the done task
+		question bool // an edge from an answered question
+		tasks    []string
+	}{
+		{name: "linked, no edge", tasks: []string{"a"}},
+		{name: "waits on a done task", edge: true, tasks: []string{"a"}},
+		{name: "two tasks waiting on a done task", edge: true, tasks: []string{"a", "b"}},
+		{name: "waits on an answered question", question: true, tasks: []string{"a"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := newStore(t)
+			done, merged := finishedWork(t, s)
+			var tasks []model.SuggestedTask
+			var edges []model.SuggestedEdge
+			for _, id := range tc.tasks {
+				tasks = append(tasks, followUp(id, done.ID))
+				if tc.edge {
+					edges = append(edges, model.SuggestedEdge{FromKind: "task", FromID: merged.ID, ToClientID: id, Reason: "fixes it"})
+				}
+			}
+			if tc.question {
+				qs, _, err := s.Ask(model.AskRequest{Session: model.Session{ID: "s", Machine: "pc", Cwd: "/c/claudio"}, Summary: "sum",
+					Questions: []model.QuestionInput{{Question: "Which?", Header: "H", Options: []model.Option{{Label: "x"}}}}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.db.Exec(`UPDATE questions SET status='answered' WHERE id=?`, qs[0].ID); err != nil {
+					t.Fatal(err)
+				}
+				edges = append(edges, model.SuggestedEdge{FromKind: "question", FromID: qs[0].ID, ToClientID: "a", Reason: "answered"})
+			}
+			draft := addTask(t, s, model.CreateTaskRequest{Prompt: "fix it"})
+			res := placeDraft(t, s, draft, tasks, edges)
+			if len(res.Projects) != 1 || !res.Projects[0].Approved || len(res.SkippedEdges) != 0 {
+				t.Fatalf("want one approved project, got %+v (skipped %+v)", res.Projects, res.SkippedEdges)
+			}
+			for _, tk := range projectTasks(t, s, res.Projects[0].ID) {
+				if tk.Status != model.TaskStatusQueued {
+					t.Errorf("task %d (%s) is %s, want queued", tk.ID, tk.Title, tk.Status)
+				}
+			}
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		assertUnapproved(t, s, res)
-	})
-	t.Run("follow-up linked to a finished project", func(t *testing.T) {
-		s, _ := newStore(t)
-		done := newProject(t, s, "claudio", "M7")
-		merged := addTask(t, s, model.CreateTaskRequest{Title: "merged", ProjectID: &done.ID})
-		setStatus(t, s, merged.ID, model.TaskStatusDone)
-		res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
-			{ClientID: "a", Title: "A", Prompt: "do A", Placement: &model.Placement{Mode: model.PlacementFollowUp,
-				NewProjectTitle: "M7 fixes", LinkedProjectID: &done.ID, Reason: "M7 is done"}},
-		}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		assertUnapproved(t, s, res)
-	})
+	}
+}
+
+// A follow-up of finished work that also waits on unfinished work, or is too big, stays a draft.
+func TestOtherFollowUpsStillNeedApproval(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status string // of the other task it waits on
+		tasks  []string
+	}{
+		{name: "draft upstream", status: model.TaskStatusDraft, tasks: []string{"a"}},
+		{name: "running upstream", status: model.TaskStatusRunning, tasks: []string{"a"}},
+		{name: "three tasks", status: model.TaskStatusDone, tasks: []string{"a", "b", "c"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := newStore(t)
+			done, merged := finishedWork(t, s)
+			proj := newProject(t, s, "claudio", "Other")
+			other := addTask(t, s, model.CreateTaskRequest{Title: "other", ProjectID: &proj.ID})
+			setStatus(t, s, other.ID, tc.status)
+			var tasks []model.SuggestedTask
+			var edges []model.SuggestedEdge
+			for _, id := range tc.tasks {
+				tasks = append(tasks, followUp(id, done.ID))
+				edges = append(edges, model.SuggestedEdge{FromKind: "task", FromID: merged.ID, ToClientID: id, Reason: "fixes it"})
+			}
+			edges = append(edges, model.SuggestedEdge{FromKind: "task", FromID: other.ID, ToClientID: "a", Reason: "after it"})
+			draft := addTask(t, s, model.CreateTaskRequest{Prompt: "fix it"})
+			assertUnapproved(t, s, placeDraft(t, s, draft, tasks, edges))
+		})
+	}
 }
 
 // assertUnapproved checks that a pass started one project, left it unapproved and its tasks draft.

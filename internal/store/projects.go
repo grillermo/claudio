@@ -746,13 +746,14 @@ func (s *Store) edgesOf(taskID int64) ([]model.Dependency, error) {
 const maxSmallProjectTasks = 2
 
 // approveSmallProjects approves each project this pass started that is small: at most
-// maxSmallProjectTasks pieces of work (plus its deploy task) that wait on nothing outside the
-// project, task or question, and that nothing outside it waits on. Edges between its own tasks
-// are fine. Such a project has no ordering beyond itself for the user to review, so it is queued
-// at once. A spec's project and a follow-up linked to a finished project still wait for approval.
+// maxSmallProjectTasks pieces of work (plus its deploy task) that wait on nothing unfinished
+// outside the project, and that nothing outside it waits on. Edges between its own tasks, from
+// done tasks and from answered questions are fine, so a follow-up of finished work counts. Such a
+// project has no open ordering beyond itself for the user to review, so it is queued at once. A
+// spec's project still waits for approval.
 func (p *pass) approveSmallProjects() error {
 	for _, id := range slices.Sorted(maps.Values(p.started)) {
-		if p.links[id] != 0 || (p.specProject != nil && *p.specProject == id) {
+		if p.specProject != nil && *p.specProject == id {
 			continue
 		}
 		small, err := p.s.isSmallProject(id)
@@ -778,7 +779,9 @@ func (p *pass) approveSmallProjects() error {
 }
 
 // isSmallProject reports whether a project holds one to maxSmallProjectTasks live tasks besides
-// its deploy task (a very simple project has none) and has no edge that crosses its border.
+// its deploy task (a very simple project has none), waits on no unfinished task or open question
+// outside it, and has no task that one outside it waits on. "Finished" is what NextReadyTask
+// requires of a dependency: a done task or an answered question.
 func (s *Store) isSmallProject(projectID int64) (bool, error) {
 	var work int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM tasks WHERE project_id=? AND kind!='deploy' AND status!='cancelled'`, projectID).Scan(&work); err != nil {
@@ -790,7 +793,9 @@ func (s *Store) isSmallProject(projectID int64) (bool, error) {
 	var crosses bool
 	err := s.db.QueryRow(`WITH mine AS (SELECT id FROM tasks WHERE project_id=? AND status!='cancelled')
 		SELECT EXISTS(SELECT 1 FROM task_dependencies d WHERE
-			(d.task_id IN mine AND (d.dep_kind!='task' OR d.dep_id NOT IN mine)) OR
+			(d.task_id IN mine AND NOT (
+				(d.dep_kind='task' AND (d.dep_id IN mine OR d.dep_id IN (SELECT id FROM tasks WHERE status='done'))) OR
+				(d.dep_kind='question' AND d.dep_id IN (SELECT id FROM questions WHERE status='answered')))) OR
 			(d.dep_kind='task' AND d.dep_id IN mine AND d.task_id NOT IN mine))`, projectID).Scan(&crosses)
 	return !crosses, err
 }
