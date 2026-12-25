@@ -74,6 +74,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/devices/{token}", s.deleteDevice)
 	mux.HandleFunc("GET /api/apps", s.listApps)
 	mux.HandleFunc("GET /api/app-folders", s.appFolders)
+	mux.HandleFunc("GET /api/skills", s.skills)
 	mux.HandleFunc("POST /api/pick-app", s.pickApp)
 	// /api/projects/{app}/... is the old name of these routes, for the claudio-runner and
 	// claudio-proxy processes started before M8.

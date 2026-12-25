@@ -24,6 +24,16 @@ func (s *Server) appFolders(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string][]string{"apps": folders})
 }
 
+// skills lists the user's skills from agents-configs/skills under the apps folder, sorted by
+// name. A missing folder or broken SKILL.md returns an empty or shorter list, never an error.
+func (s *Server) skills(w http.ResponseWriter, r *http.Request) {
+	list := []apppicker.Skill{}
+	if s.Picker != nil {
+		list = s.Picker.Skills()
+	}
+	writeJSON(w, 200, map[string][]apppicker.Skill{"skills": list})
+}
+
 // renameTaskApp serves POST /api/tasks/{id}/app: the runner moves a New App task (and its
 // project) to the app folder it just created. Only the app changes, never the status.
 func (s *Server) renameTaskApp(w http.ResponseWriter, r *http.Request) {
