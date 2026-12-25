@@ -31,6 +31,7 @@ func main() {
 	}
 	defer st.Close()
 	backfillConflictFixes(st)
+	pruneOrphanedTaskQuestions(st)
 
 	var notifier api.Notifier
 	keyPath := os.Getenv("APNS_KEY_PATH")
@@ -94,6 +95,20 @@ func backfillConflictFixes(st *store.Store) {
 	}
 	if err != nil {
 		log.Printf("backfill merge-conflict fixes: %v", err)
+	}
+}
+
+// pruneOrphanedTaskQuestions hides questions left behind by earlier task deletes (before
+// deleteTask hid them). Idempotent, so it runs on every start; an error is logged and the
+// server starts anyway.
+func pruneOrphanedTaskQuestions(st *store.Store) {
+	n, err := st.PruneOrphanedTaskQuestions()
+	if err != nil {
+		log.Printf("prune orphaned task questions: %v", err)
+		return
+	}
+	if n > 0 {
+		log.Printf("pruned %d orphaned question(s) from deleted tasks", n)
 	}
 }
 

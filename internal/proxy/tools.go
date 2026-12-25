@@ -42,6 +42,7 @@ type AnswerOut struct {
 type AskOutput struct {
 	Answers []AnswerOut `json:"answers"`
 	Pending bool        `json:"pending"`
+	Deleted bool        `json:"deleted,omitempty"`
 	Message string      `json:"message,omitempty"`
 }
 
@@ -230,9 +231,21 @@ func ask(ctx context.Context, req *mcp.CallToolRequest, c *Client, opt Options, 
 	token := req.Params.GetProgressToken()
 	deadline := time.Now().Add(opt.MaxBlock)
 	for n := 1; ; n++ {
-		done, answered, err := c.Wait(ctx, ids, opt.PollEvery)
+		done, deleted, answered, err := c.Wait(ctx, ids, opt.PollEvery)
 		if err != nil {
 			return AskOutput{}, err
+		}
+		if deleted {
+			out := AskOutput{
+				Deleted: true,
+				Message: "One or more questions were deleted while waiting (their task was deleted); do not re-ask and stop work.",
+			}
+			for _, q := range answered {
+				if q.Answer != nil {
+					out.Answers = append(out.Answers, answerOut(q))
+				}
+			}
+			return out, nil
 		}
 		if done {
 			out := AskOutput{}

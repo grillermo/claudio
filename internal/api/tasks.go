@@ -302,13 +302,7 @@ func (s *Server) deleteTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	// Read first: deleting removes the edges of the tasks that waited for this one, in any app.
-	waiting, err := s.Store.Waiting(model.DepKindTask, id)
-	if err != nil {
-		writeErr(w, 500, err.Error())
-		return
-	}
-	task, demoted, err := s.Store.DeleteTaskAt(id, expected)
+	task, effects, err := s.Store.DeleteTaskEffects(id, expected)
 	switch {
 	case errors.Is(err, store.ErrStale):
 		s.writeStale(w, id, err)
@@ -318,12 +312,18 @@ func (s *Server) deleteTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 	default:
 		s.Hub.Publish(model.Event{Type: "task.deleted", Task: &task})
-		for i := range demoted {
-			s.Hub.Publish(model.Event{Type: "task.updated", Task: &demoted[i]})
+		for i := range effects.DeletedQuestions {
+			s.Hub.Publish(model.Event{Type: "question.deleted", Question: &effects.DeletedQuestions[i]})
 		}
-		s.publishUpdated(slices.DeleteFunc(waiting, func(id int64) bool {
-			return slices.ContainsFunc(demoted, func(t model.Task) bool { return t.ID == id })
+		for i := range effects.Demoted {
+			s.Hub.Publish(model.Event{Type: "task.updated", Task: &effects.Demoted[i]})
+		}
+		s.publishUpdated(slices.DeleteFunc(effects.WaitingTaskIDs, func(id int64) bool {
+			return slices.ContainsFunc(effects.Demoted, func(t model.Task) bool { return t.ID == id })
 		}))
+		if slices.ContainsFunc(effects.DeletedQuestions, func(q model.Question) bool { return q.Status == model.StatusOpen }) {
+			s.notifyBadge()
+		}
 		w.WriteHeader(204)
 	}
 }

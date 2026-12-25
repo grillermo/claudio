@@ -420,8 +420,14 @@ func TestDeleteTaskCleansDependenciesAndQuestions(t *testing.T) {
 		t.Fatalf("expected all edges for deleted task removed, got %+v", g.Edges)
 	}
 	gotQs, err := s.Get([]int64{qs[0].ID})
-	if err != nil || len(gotQs) != 1 || gotQs[0].TaskID != nil {
-		t.Fatalf("expected question.task_id cleared, got %+v, %v", gotQs, err)
+	if err != nil || len(gotQs) != 0 {
+		t.Fatalf("expected task's question hidden on delete, got %+v, %v", gotQs, err)
+	}
+	if open, err := s.List(model.StatusOpen, 50); err != nil || len(open) != 0 {
+		t.Fatalf("expected open list empty, got %+v, %v", open, err)
+	}
+	if n, err := s.OpenCount(); err != nil || n != 0 {
+		t.Fatalf("expected OpenCount=0, got %d, %v", n, err)
 	}
 }
 
