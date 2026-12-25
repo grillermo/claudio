@@ -116,7 +116,19 @@ func (s *Service) NotifyTask(ctx context.Context, task model.Task, event string)
 			projectTitle = p.Title
 		}
 	}
-	n := BuildTaskNotification(task, event, projectTitle, s.Topic)
+	var attached []model.Notification
+	if event == model.TaskEventProjectDone {
+		all, err := s.Store.ListNotifications(task.ID)
+		if err != nil {
+			log.Printf("apns task #%d: notifications: %v", task.ID, err)
+		}
+		for _, a := range all {
+			if a.Status == model.NotificationAttached {
+				attached = append(attached, a)
+			}
+		}
+	}
+	n := BuildTaskNotification(task, event, projectTitle, s.Topic, attached...)
 	if n == nil {
 		return
 	}
@@ -131,8 +143,9 @@ func (s *Service) NotifyTask(ctx context.Context, task model.Task, event string)
 // BuildTaskNotification builds the alert for a task event, or nil for an unknown event and for
 // task_done, which is no longer pushed (only deploys and errors reach the phone).
 // Besides "aps" the payload has task_id, event and, when the task has a project, project_id:
-// the app opens the project for project_done and the task otherwise.
-func BuildTaskNotification(task model.Task, event, projectTitle, topic string) *apns2.Notification {
+// the app opens the project for project_done and the task otherwise. attached, for
+// project_done, are the deploy task's held notifications, oldest first.
+func BuildTaskNotification(task model.Task, event, projectTitle, topic string, attached ...model.Notification) *apns2.Notification {
 	var title, subtitle, body string
 	switch event {
 	case model.TaskEventNeedsReview:
@@ -147,29 +160,29 @@ func BuildTaskNotification(task model.Task, event, projectTitle, topic string) *
 	default:
 		return nil
 	}
+	alert := map[string]string{"title": truncate(title, maxTaskTitle), "subtitle": subtitle}
+	aps := map[string]any{"alert": alert, "sound": "default", "thread-id": task.App}
 	payload := map[string]any{
-		"aps": map[string]any{
-			"alert": map[string]string{
-				"title":    truncate(title, maxTaskTitle),
-				"subtitle": subtitle,
-				"body":     truncate(body, maxTaskBody),
-			},
-			"sound":     "default",
-			"thread-id": task.App,
-		},
+		"aps":     aps,
 		"task_id": task.ID,
 		"event":   event,
 	}
 	if task.ProjectID != nil {
 		payload["project_id"] = *task.ProjectID
 	}
-	b, _ := json.Marshal(payload)
-	return &apns2.Notification{
-		Topic:    topic,
-		PushType: apns2.PushTypeAlert,
-		Priority: apns2.PriorityHigh,
-		Payload:  b,
+	// A deploy task's own notification replaces its summary: the newest one's text, and the
+	// newest link there is.
+	if len(attached) > 0 {
+		body = attached[len(attached)-1].Body
+		for i := len(attached) - 1; i >= 0; i-- {
+			if len(attached[i].Links) > 0 {
+				payload["url"] = attached[i].Links[0].URL
+				aps["category"] = categoryLinkTask
+				break
+			}
+		}
 	}
+	return alertNotification(payload, alert, body, topic)
 }
 
 func orDefault(s, def string) string {
@@ -212,28 +225,34 @@ func jsonLen(r rune) int {
 	}
 }
 
-func (s *Service) sendAll(ctx context.Context, devices []model.Device, base *apns2.Notification) {
+func (s *Service) sendAll(ctx context.Context, devices []model.Device, base *apns2.Notification) (accepted int, reason string) {
 	for _, d := range devices {
 		n := *base
 		n.DeviceToken = d.Token
 		resp, err := s.Sender.Push(ctx, d.Environment, &n)
 		if err != nil {
 			log.Printf("apns push (%s %s): %v", d.Environment, shortToken(d.Token), err)
+			reason = err.Error()
 			continue
 		}
 		if resp == nil {
 			log.Printf("apns push (%s %s): empty response", d.Environment, shortToken(d.Token))
+			reason = "empty response"
 			continue
 		}
 		if !resp.Sent() {
 			log.Printf("apns rejected (%s %s): %d %s", d.Environment, shortToken(d.Token), resp.StatusCode, resp.Reason)
+			reason = fmt.Sprintf("%d %s", resp.StatusCode, resp.Reason)
 			if isDeadToken(resp) {
 				if err := s.Store.DeleteDevice(d.Token); err != nil {
 					log.Printf("apns delete dead token %s: %v", shortToken(d.Token), err)
 				}
 			}
+			continue
 		}
+		accepted++
 	}
+	return accepted, reason
 }
 
 // BuildQuestionNotification builds the APNs notification for a newly created card,
