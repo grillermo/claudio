@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 )
 
@@ -81,13 +82,13 @@ func optionMarkdown(o string) string { return strings.ReplaceAll(o, "\n", "  \n"
 
 // html is the question as form controls. The inputs are disabled until the page enables them
 // (web/questions.js), so a closed review stays read-only.
-func (q Question) html() (string, error) {
+func (q Question) html(m goldmark.Markdown) (string, error) {
 	var b strings.Builder
 	typ, role, hint := "radio", "radiogroup", "Choose one"
 	if q.Multi {
 		typ, role, hint = "checkbox", "group", "Choose any"
 	}
-	text, err := fragment(q.Text)
+	text, err := fragment(m, q.Text)
 	if err != nil {
 		return "", err
 	}
@@ -95,7 +96,7 @@ func (q Question) html() (string, error) {
 	fmt.Fprintf(&b, "<div class=\"question\" role=\"%s\" aria-labelledby=\"q-%s\">\n<div class=\"q-text\" id=\"q-%s\">%s</div>\n<div class=\"q-hint\">%s</div>\n",
 		role, id, id, text, hint)
 	for i, o := range q.Options {
-		label, err := fragment(optionMarkdown(o))
+		label, err := fragment(m, optionMarkdown(o))
 		if err != nil {
 			return "", err
 		}
@@ -107,9 +108,9 @@ func (q Question) html() (string, error) {
 }
 
 // fragment renders markdown under the same rules as the document (no raw HTML).
-func fragment(src string) (string, error) {
+func fragment(m goldmark.Markdown, src string) (string, error) {
 	var buf bytes.Buffer
-	err := md.Convert([]byte(src), &buf)
+	err := m.Convert([]byte(src), &buf)
 	return strings.TrimSpace(buf.String()), err
 }
 
