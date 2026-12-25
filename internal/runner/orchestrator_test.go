@@ -917,6 +917,9 @@ func TestOrchestratorPromptNotifiesThroughClaudio(t *testing.T) {
 		"a research question answered by a claudio notify notification",
 		"send one notification with ~/.local/bin/claudio notify",
 		"never ntfy",
+		`~/.local/bin/claudio notify --title "<title>" "<message>"`,
+		"add --failed",
+		"attached to this task's deploy push",
 	} {
 		if !strings.Contains(orchestratorSystemPrompt, want) {
 			t.Errorf("system prompt is missing %q", want)
