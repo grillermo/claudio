@@ -298,7 +298,7 @@ func finalTaskPrompt(p model.Project) string {
 
 1. Run the app's tests and checks. Fix trivial integration breaks and commit them; for anything bigger, use ask_question.
 2. Deploy the app the way it ships: read its README, CLAUDE.md and scripts (for example the deploy-ios skill or ./deploy for an iOS app, ./activate and ./serve for a server, git-sync for the macmini). Start or restart its servers and check that they answer.
-3. Send an ntfy notification (the ntfy skill) that says what is new and how to try it.
+3. Send one notification with ~/.local/bin/claudio notify (never ntfy) that says what is new and how to try it: ~/.local/bin/claudio notify --title "<app name>" --link "<install page or URL to open>" --label "<Install or Open>" "<what is new and how to try it>". Leave --link out when there is nothing to open. If it fails, say so in your summary and use no other channel.
 
 You run unattended in your own worktree and the runner merges it: commit and leave a clean tree, do not merge, do not run finishing-a-development-branch, and do not call orchestrate_app or orchestrate_project. When you are done, call complete_task with a summary of what is new and how to try it.`,
 		p.Title, p.App, spec)
