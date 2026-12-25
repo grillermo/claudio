@@ -177,7 +177,7 @@ func (s *Store) Ask(req model.AskRequest) (all []model.Question, created []model
 		var id int64
 		err := tx.QueryRow(`SELECT id FROM questions
 			WHERE machine=? AND cwd=? AND question=?
-			AND (status='open' OR answered_at >= ?)
+			AND ((status='open' AND deleted_at IS NULL) OR (status='answered' AND answered_at >= ?))
 			ORDER BY id DESC LIMIT 1`,
 			req.Session.Machine, req.Session.Cwd, q.Question, now.Add(-model.ReattachWindow).UnixMilli()).Scan(&id)
 		switch {
@@ -231,7 +231,7 @@ func (s *Store) Answer(id int64, a model.Answer) (model.Question, error) {
 	}
 	body, _ := json.Marshal(a)
 	res, err := s.db.Exec(`UPDATE questions SET status='answered', answer_json=?, answered_at=?
-		WHERE id=? AND status='open'`, string(body), s.Now().UnixMilli(), id)
+		WHERE id=? AND status='open' AND deleted_at IS NULL`, string(body), s.Now().UnixMilli(), id)
 	if err != nil {
 		return model.Question{}, err
 	}
@@ -239,6 +239,9 @@ func (s *Store) Answer(id int64, a model.Answer) (model.Question, error) {
 	qs, err = s.Get([]int64{id})
 	if err != nil {
 		return model.Question{}, err
+	}
+	if len(qs) == 0 {
+		return model.Question{}, ErrNotFound
 	}
 	if n == 0 {
 		return qs[0], ErrAlreadyAnswered
@@ -307,7 +310,7 @@ func (s *Store) List(status string, limit int) ([]model.Question, error) {
 	if status == model.StatusAnswered {
 		return s.query(`WHERE q.status='answered' AND q.deleted_at IS NULL ORDER BY q.answered_at DESC LIMIT ?`, limit)
 	}
-	return s.query(`WHERE q.status='open' ORDER BY q.id ASC LIMIT ?`, limit)
+	return s.query(`WHERE q.status='open' AND q.deleted_at IS NULL ORDER BY q.id ASC LIMIT ?`, limit)
 }
 
 // ForSession returns the open questions, and those answered within ReattachWindow,
@@ -365,14 +368,14 @@ func (s *Store) DeleteDevice(token string) error {
 // icon badge.
 func (s *Store) OpenCount() (int, error) {
 	var n int
-	err := s.db.QueryRow(`SELECT (SELECT COUNT(*) FROM questions WHERE status='open')
+	err := s.db.QueryRow(`SELECT (SELECT COUNT(*) FROM questions WHERE status='open' AND deleted_at IS NULL)
 		+ (SELECT COUNT(*) FROM reviews WHERE status='open')`).Scan(&n)
 	return n, err
 }
 
 func (s *Store) query(where string, args ...any) ([]model.Question, error) {
 	rows, err := s.db.Query(`SELECT q.id, q.session_id, q.task_id, q.machine, q.cwd, q.question, q.header, q.options_json,
-		q.multi_select, q.summary, q.attention, q.status, q.answer_json, q.created_at, q.answered_at,
+		q.multi_select, q.summary, q.attention, q.status, q.answer_json, q.created_at, q.answered_at, q.deleted_at,
 		COALESCE(se.last_heartbeat, 0)
 		FROM questions q LEFT JOIN sessions se ON se.id = q.session_id `+where, args...)
 	if err != nil {
@@ -388,11 +391,13 @@ func (s *Store) query(where string, args ...any) ([]model.Question, error) {
 		var answer sql.NullString
 		var created int64
 		var answered sql.NullInt64
+		var deletedAt sql.NullInt64
 		var heartbeat int64
 		if err := rows.Scan(&q.ID, &q.SessionID, &taskID, &q.Machine, &q.Cwd, &q.Question, &q.Header, &opts,
-			&q.MultiSelect, &q.Summary, &q.Attention, &q.Status, &answer, &created, &answered, &heartbeat); err != nil {
+			&q.MultiSelect, &q.Summary, &q.Attention, &q.Status, &answer, &created, &answered, &deletedAt, &heartbeat); err != nil {
 			return nil, err
 		}
+		q.Deleted = deletedAt.Valid
 		if taskID.Valid {
 			id := taskID.Int64
 			q.TaskID = &id

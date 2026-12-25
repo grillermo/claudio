@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -653,19 +654,32 @@ func (s *Store) wouldCycle(taskID, depID int64) (bool, error) {
 	return false, nil
 }
 
-// DeleteTask removes a task, its dependency edges, and clears any question.task_id references.
+// DeleteEffects is what deleting a task changed besides the task itself.
+type DeleteEffects struct {
+	Demoted          []model.Task
+	DeletedQuestions []model.Question
+	WaitingTaskIDs   []int64
+}
+
+// DeleteTask removes a task, its dependency edges, and soft-deletes its questions.
 func (s *Store) DeleteTask(id int64) (model.Task, error) {
-	task, _, err := s.DeleteTaskAt(id, 0)
+	task, _, err := s.DeleteTaskEffects(id, 0)
 	return task, err
 }
 
-// DeleteTaskAt is DeleteTask for a caller that saw the task at revision expected: a task that
-// has moved past it is kept (ErrStale). 0 skips the check. It also returns the queued tasks that
-// waited for an unfinished task: they go back to draft, so none starts without that work until
-// the user approves it again.
+// DeleteTaskAt is DeleteTaskEffects for a caller that only needs the demoted tasks.
 func (s *Store) DeleteTaskAt(id, expected int64) (model.Task, []model.Task, error) {
+	task, effects, err := s.DeleteTaskEffects(id, expected)
+	return task, effects.Demoted, err
+}
+
+// DeleteTaskEffects is DeleteTask for a caller that saw the task at revision expected: a task
+// that has moved past it is kept (ErrStale). 0 skips the check. It also returns the queued
+// tasks that waited for an unfinished task (demoted back to draft), the task's questions that
+// were soft-deleted, and the ids of tasks whose dependency edges were removed.
+func (s *Store) DeleteTaskEffects(id, expected int64) (model.Task, DeleteEffects, error) {
 	var task model.Task
-	var demoted []model.Task
+	var effects DeleteEffects
 	err := s.inTx(func(tx *Store) error {
 		var err error
 		if task, err = tx.GetTask(id); err != nil {
@@ -678,16 +692,25 @@ func (s *Store) DeleteTaskAt(id, expected int64) (model.Task, []model.Task, erro
 		if err != nil {
 			return err
 		}
-		if err := tx.deleteTask(task); err != nil {
+		deletedQs, waitingIDs, err := tx.deleteTask(task)
+		if err != nil {
 			return err
 		}
-		demoted, err = tx.demote(waiting)
-		return err
+		demoted, err := tx.demote(waiting)
+		if err != nil {
+			return err
+		}
+		effects = DeleteEffects{
+			Demoted:          demoted,
+			DeletedQuestions: deletedQs,
+			WaitingTaskIDs:   waitingIDs,
+		}
+		return nil
 	})
 	if err != nil {
-		return model.Task{}, nil, err
+		return model.Task{}, DeleteEffects{}, err
 	}
-	return task, demoted, nil
+	return task, effects, nil
 }
 
 // queuedDependents are the approved tasks that wait on task and would lose its work if it were
@@ -725,39 +748,160 @@ func (s *Store) demote(ts []model.Task) ([]model.Task, error) {
 	return out, nil
 }
 
-// deleteTask does the work of DeleteTaskAt. It must run inside inTx.
-func (s *Store) deleteTask(task model.Task) error {
+// deleteTask does the work of DeleteTaskEffects. It must run inside inTx.
+func (s *Store) deleteTask(task model.Task) ([]model.Question, []int64, error) {
 	id := task.ID
-	if _, err := s.db.Exec(`DELETE FROM task_dependencies WHERE task_id=? OR (dep_kind='task' AND dep_id=?)`, id, id); err != nil {
-		return err
+	qs, err := s.query(`WHERE q.task_id=? AND q.deleted_at IS NULL ORDER BY q.id ASC`, id)
+	if err != nil {
+		return nil, nil, err
 	}
-	if _, err := s.db.Exec(`UPDATE questions SET task_id=NULL WHERE task_id=?`, id); err != nil {
-		return err
+	rows, err := s.db.Query(`SELECT DISTINCT task_id FROM task_dependencies
+		WHERE task_id != ? AND (
+			(dep_kind='task' AND dep_id=?)
+			OR (dep_kind='question' AND dep_id IN (SELECT id FROM questions WHERE task_id=?))
+		) ORDER BY task_id ASC`, id, id, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	var waitingIDs []int64
+	for rows.Next() {
+		var wid int64
+		if err := rows.Scan(&wid); err != nil {
+			rows.Close()
+			return nil, nil, err
+		}
+		waitingIDs = append(waitingIDs, wid)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	if _, err := s.db.Exec(`DELETE FROM task_dependencies
+		WHERE task_id=?
+		   OR (dep_kind='task' AND dep_id=?)
+		   OR (dep_kind='question' AND dep_id IN (SELECT id FROM questions WHERE task_id=?))`, id, id, id); err != nil {
+		return nil, nil, err
+	}
+	if _, err := s.db.Exec(`UPDATE questions SET deleted_at=? WHERE task_id=? AND deleted_at IS NULL`, s.Now().UnixMilli(), id); err != nil {
+		return nil, nil, err
 	}
 	if _, err := s.db.Exec(`DELETE FROM task_run_usage WHERE run_id IN (SELECT id FROM task_runs WHERE task_id=?)`, id); err != nil {
-		return err
+		return nil, nil, err
 	}
 	if _, err := s.db.Exec(`DELETE FROM task_runs WHERE task_id=?`, id); err != nil {
-		return err
+		return nil, nil, err
 	}
 	if _, err := s.db.Exec(`DELETE FROM task_transitions WHERE task_id=?`, id); err != nil {
-		return err
+		return nil, nil, err
 	}
 	if _, err := s.db.Exec(`DELETE FROM task_holds WHERE task_id=?`, id); err != nil {
-		return err
+		return nil, nil, err
 	}
 	if _, err := s.db.Exec(`DELETE FROM tasks WHERE id=?`, id); err != nil {
-		return err
+		return nil, nil, err
 	}
 	// A deleted task's agent must stop: queue its session for the runner that owns it. A done
 	// task's session was killed by its merge, and one never claimed has none.
 	if task.TmuxSession != "" && task.RunnerMachine != "" && task.Status != model.TaskStatusDone {
 		if _, err := s.db.Exec(`INSERT INTO session_kills(task_id, runner_machine, tmux_session, created_at) VALUES(?,?,?,?)`,
 			id, task.RunnerMachine, task.TmuxSession, s.Now().UnixMilli()); err != nil {
-			return err
+			return nil, nil, err
 		}
 	}
-	return nil
+	return qs, waitingIDs, nil
+}
+
+// PruneOrphanedTaskQuestions soft-deletes questions left behind by earlier task deletes
+// (before deleteTask hid them), and removes any dependency edges waiting on them. A question
+// is considered orphaned when it is not yet deleted and either:
+//   - its task_id references a task that no longer exists, or
+//   - its task_id is NULL and its cwd ends in /.worktrees/task-N where task N no longer exists.
+//
+// Questions that never belonged to a task (orchestrator passes, interactive chats in the main
+// checkout, etc.) and worktree questions whose task still exists are never touched. Safe to
+// run on every server start.
+func (s *Store) PruneOrphanedTaskQuestions() (int, error) {
+	var pruned int
+	err := s.inTx(func(tx *Store) error {
+		tRows, err := tx.db.Query(`SELECT id FROM tasks`)
+		if err != nil {
+			return err
+		}
+		existingTasks := map[int64]bool{}
+		for tRows.Next() {
+			var tid int64
+			if err := tRows.Scan(&tid); err != nil {
+				tRows.Close()
+				return err
+			}
+			existingTasks[tid] = true
+		}
+		tRows.Close()
+		if err := tRows.Err(); err != nil {
+			return err
+		}
+
+		qRows, err := tx.db.Query(`SELECT id, task_id, cwd FROM questions WHERE deleted_at IS NULL`)
+		if err != nil {
+			return err
+		}
+		var orphanIDs []int64
+		for qRows.Next() {
+			var qid int64
+			var taskID sql.NullInt64
+			var cwd string
+			if err := qRows.Scan(&qid, &taskID, &cwd); err != nil {
+				qRows.Close()
+				return err
+			}
+			if taskID.Valid {
+				if !existingTasks[taskID.Int64] {
+					orphanIDs = append(orphanIDs, qid)
+				}
+			} else if tid, ok := worktreeTaskID(cwd); ok && !existingTasks[tid] {
+				orphanIDs = append(orphanIDs, qid)
+			}
+		}
+		qRows.Close()
+		if err := qRows.Err(); err != nil {
+			return err
+		}
+
+		now := tx.Now().UnixMilli()
+		for _, qid := range orphanIDs {
+			if _, err := tx.db.Exec(`DELETE FROM task_dependencies WHERE dep_kind='question' AND dep_id=?`, qid); err != nil {
+				return err
+			}
+			if _, err := tx.db.Exec(`UPDATE questions SET deleted_at=? WHERE id=? AND deleted_at IS NULL`, now, qid); err != nil {
+				return err
+			}
+		}
+		pruned = len(orphanIDs)
+		return nil
+	})
+	return pruned, err
+}
+
+// worktreeTaskID extracts N from a path ending in <repo>/.worktrees/task-N.
+func worktreeTaskID(cwd string) (int64, bool) {
+	parts := strings.Split(strings.TrimRight(filepath.ToSlash(cwd), "/"), "/")
+	if len(parts) < 3 || parts[len(parts)-3] == "" || parts[len(parts)-2] != ".worktrees" {
+		return 0, false
+	}
+	rest, ok := strings.CutPrefix(parts[len(parts)-1], "task-")
+	if !ok || rest == "" {
+		return 0, false
+	}
+	for i := 0; i < len(rest); i++ {
+		if rest[i] < '0' || rest[i] > '9' {
+			return 0, false
+		}
+	}
+	n, err := strconv.ParseInt(rest, 10, 64)
+	if err != nil || n <= 0 {
+		return 0, false
+	}
+	return n, true
 }
 
 // NextSessionKill takes the oldest session queued for runner to kill, or returns nil when
@@ -807,7 +951,7 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 		t.orchestrator_error, t.runner_machine, t.worktree_path, t.branch, t.tmux_session,
 		t.summary, t.error, t.created_at, t.started_at, t.completed_at,
 		t.approval_status, t.approval_note, t.approved_at, t.agent, t.model, t.model_observed,
-		EXISTS(SELECT 1 FROM questions q WHERE q.task_id=t.id AND q.status='open'),
+		EXISTS(SELECT 1 FROM questions q WHERE q.task_id=t.id AND q.status='open' AND q.deleted_at IS NULL),
 		COALESCE(tp.approved, 0)
 		FROM tasks t LEFT JOIN projects tp ON tp.id=t.project_id `+where, args...)
 	if err != nil {
@@ -906,7 +1050,7 @@ func (s *Store) NextReadyTask() (*model.Task, error) {
 		AND NOT EXISTS (
 			SELECT 1 FROM task_dependencies d
 			JOIN questions q ON d.dep_kind='question' AND q.id=d.dep_id
-			WHERE d.task_id=t.id AND q.status != 'answered'
+			WHERE d.task_id=t.id AND q.status != 'answered' AND q.deleted_at IS NULL
 		)
 		ORDER BY t.id ASC LIMIT 1`)
 	if err != nil || len(ts) == 0 {
@@ -930,7 +1074,7 @@ func (s *Store) UpstreamForTask(taskID int64) ([]model.Task, []model.Question, e
 	if err != nil {
 		return nil, nil, err
 	}
-	qs, err := s.query(`WHERE q.id IN (SELECT dep_id FROM task_dependencies WHERE task_id=? AND dep_kind='question') ORDER BY q.id ASC`, taskID)
+	qs, err := s.query(`WHERE q.id IN (SELECT dep_id FROM task_dependencies WHERE task_id=? AND dep_kind='question') AND q.deleted_at IS NULL ORDER BY q.id ASC`, taskID)
 	return tasks, qs, err
 }
 

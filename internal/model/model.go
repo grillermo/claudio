@@ -54,8 +54,9 @@ type Question struct {
 	MultiSelect   bool       `json:"multi_select"`
 	Summary       string     `json:"summary"`
 	Attention     string     `json:"attention"`
-	Status        string     `json:"status"` // "open" or "answered"
-	Stale         bool       `json:"stale"`  // session sent no heartbeat for StaleAfter
+	Status        string     `json:"status"`            // "open" or "answered"
+	Stale         bool       `json:"stale"`             // session sent no heartbeat for StaleAfter
+	Deleted       bool       `json:"deleted,omitempty"` // soft-deleted; only populated by GetAsked
 	Answer        *Answer    `json:"answer,omitempty"`
 	CreatedAt     time.Time  `json:"created_at"`
 	AnsweredAt    *time.Time `json:"answered_at,omitempty"`

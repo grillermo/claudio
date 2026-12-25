@@ -308,9 +308,17 @@ func (s *Server) wait(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 500, err.Error())
 			return
 		}
+		deleted := len(qs) < len(ids)
 		done := len(qs) == len(ids)
 		for _, q := range qs {
+			if q.Deleted && q.Status == model.StatusOpen {
+				deleted = true
+			}
 			done = done && q.Status == model.StatusAnswered
+		}
+		if deleted {
+			writeJSON(w, 200, map[string]any{"done": true, "deleted": true, "questions": qs})
+			return
 		}
 		if done {
 			writeJSON(w, 200, map[string]any{"done": true, "questions": qs})

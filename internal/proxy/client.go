@@ -110,19 +110,20 @@ func (c *Client) Ask(ctx context.Context, summary, attention string, qs []model.
 	return out, err
 }
 
-// Wait long-polls until every id is answered or the server's poll ends.
-func (c *Client) Wait(ctx context.Context, ids []int64, timeout time.Duration) (bool, []model.Question, error) {
+// Wait long-polls until every id is answered, an open question is deleted, or the server's poll ends.
+func (c *Client) Wait(ctx context.Context, ids []int64, timeout time.Duration) (done, deleted bool, qs []model.Question, err error) {
 	parts := make([]string, len(ids))
 	for i, id := range ids {
 		parts[i] = strconv.FormatInt(id, 10)
 	}
 	var out struct {
 		Done      bool             `json:"done"`
+		Deleted   bool             `json:"deleted"`
 		Questions []model.Question `json:"questions"`
 	}
 	path := fmt.Sprintf("/api/wait?ids=%s&timeout=%d", strings.Join(parts, ","), max(1, int(timeout.Seconds())))
-	_, err := c.do(ctx, "GET", path, nil, &out)
-	return out.Done, out.Questions, err
+	_, err = c.do(ctx, "GET", path, nil, &out)
+	return out.Done, out.Deleted, out.Questions, err
 }
 
 // Answer records a terminal answer. conflict is true when the question was already
