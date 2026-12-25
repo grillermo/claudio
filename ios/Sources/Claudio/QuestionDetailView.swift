@@ -155,14 +155,17 @@ private struct QuestionScreen: View {
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
                     .disabled(!draft.canSend || sending)
-                    // Cmd+Return sends from a hardware keyboard, also while a
-                    // TextField has focus (UIKit key commands outrank the field).
-                    .keyboardShortcut(.return, modifiers: .command)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
                 }
             }
         }
+        .dictationSubmit(
+            label: "Send answer",
+            canSend: { !isOtherServer && !isDeleted && current.answer == nil && draft.canSend },
+            isSending: { sending },
+            send: startSending
+        )
         .navigationTitle(current.header)
         .statusToolbar()
         #if os(macOS)

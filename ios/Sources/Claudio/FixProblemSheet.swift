@@ -62,12 +62,6 @@ struct FixProblemSheet: View {
                     TextField(FixProblemSheetModel.instructionsLabel, text: $instructions, axis: .vertical)
                         .lineLimit(3...10)
                         .focused($instructionsFocused)
-                        // The focused field can keep Cmd+Return from the button's shortcut.
-                        .onKeyPress(.return, phases: .down) { press in
-                            guard press.modifiers.contains(.command) else { return .ignored }
-                            submit()
-                            return .handled
-                        }
                         .dictation($instructions)
                         .disabled(creating)
                 } header: {
@@ -86,12 +80,17 @@ struct FixProblemSheet: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(.orange)
-                    .keyboardShortcut(.return, modifiers: .command)
                     .disabled(creating)
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
                 }
             }
+            .dictationSubmit(
+                label: "Create fix task",
+                canSend: { true },
+                isSending: { creating },
+                send: submit
+            )
             .navigationTitle(FixProblemSheetModel.title)
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)

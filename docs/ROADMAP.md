@@ -193,6 +193,7 @@ Execute wave by wave (tasks in the same wave can run in parallel in isolated wor
 - [x] **Deleting a task hides its questions (task #849, not deployed yet):** `DELETE /api/tasks/{id}` soft-deletes the task's open and answered questions in the same transaction, drops their dependency edges, publishes `question.deleted` and refreshes the badge, wakes `/api/wait` callers with `done: true, deleted: true`, and `claudio-server` prunes older `.worktrees/task-N` orphans at start (`PruneOrphanedTaskQuestions`).
 - [x] **iOS single `UITextView` New Task editor (task #852, not deployed yet):** replaced the stacked SwiftUI `TextField`s in the iOS New Task sheet with one native `UITextView` (`VoiceTextEditor` + `DictationDocument` / `DictationWriteGuard` in `ClaudioCore`) that updates a tracked bottom dictation range via `NSTextStorage` without focus juggling; macOS keeps stacked fields.
 - [x] **DevLog over Tailscale (task #856, not deployed yet):** `internal/devlog` and `internal/api` share `devlog.IsPrivateRequest` so the DevLog receiver admits Tailscale (`100.64.0.0/10`) peers and refuses Cloudflare tunnel headers, matching `claudio-server`.
+- [x] **Cmd+Return stops dictation and sends (task #858, not deployed yet):** `.dictationSubmit` coordinates Cmd+Return across `.dictation()` fields (using pure `DictationSubmit` rules in `ClaudioCore`), finishing every recording mic before sending once on question answers, fix-problem sheets, and task details.
 
 ---
 

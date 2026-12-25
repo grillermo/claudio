@@ -277,6 +277,19 @@ struct TaskDetailsView: View {
                 floatingActionBar(for: task, layout: layout, graphTarget: graphTarget)
             }
         }
+        .dictationSubmit(
+            label: "Save",
+            canSendNow: layout.isEditable && focusedField != nil && edit.canSave(over: task),
+            canSendAfterDictation: {
+                guard let newest = self.task else { return false }
+                return TaskDetailsLayout(task: newest, context: context).isEditable && edit.canSave(over: newest)
+            },
+            isSending: { busy },
+            send: {
+                guard let newest = self.task else { return }
+                startSaving(for: newest)
+            }
+        )
         .followUpSheet(task: task, isPresented: $showingFollowUp, onCreated: onFollowUpCreated)
     }
 
@@ -374,7 +387,7 @@ struct TaskDetailsView: View {
                     .dictation($edit.prompt, isRecording: $dictatingPrompt)
                 HStack {
                     Button(saving ? "Saving…" : "Save") {
-                        Task { await saveEdits(for: task) }
+                        startSaving(for: task)
                     }
                     .disabled(busy || !edit.canSave(over: task))
                     // Cancel also lets go of the hold, unless the open screen holds the task anyway.
@@ -754,6 +767,14 @@ struct TaskDetailsView: View {
         isGone = false
         lookupRefused = false
         lookupFailed = false
+    }
+
+    /// Sets `busy` and `saving` before the task runs so a second tap or shortcut cannot save twice.
+    private func startSaving(for task: ClaudioTask) {
+        guard !busy else { return }
+        busy = true
+        saving = true
+        Task { await saveEdits(for: task) }
     }
 
     private func saveEdits(for task: ClaudioTask) async {
