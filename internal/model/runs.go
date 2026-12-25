@@ -148,12 +148,13 @@ type PutRunsRequest struct {
 // StatsFilter narrows the stats routes. Zero values mean no filter. A run counts when its
 // StartedAt is in [From, To).
 type StatsFilter struct {
-	From, To  time.Time
-	App       string
-	ProjectID *int64
-	Agent     string
-	Model     string
-	GroupBy   string // GroupBy*, or "" for totals only
+	From, To    time.Time
+	App         string
+	ProjectID   *int64
+	Agent       string
+	Model       string
+	GroupBy     string // GroupBy*, or "" for totals only
+	AllStatuses bool   // StatsTasks only: include unfinished tasks alongside done ones
 }
 
 // StatsGroup is one row of GET /api/stats (Key set), or its totals (Key empty).
@@ -181,6 +182,7 @@ type TaskRef struct {
 	Title        string `json:"title"`
 	App          string `json:"app"`
 	ProjectTitle string `json:"project_title,omitempty"`
+	Status       string `json:"status,omitempty"`
 }
 
 // TopTask is one row of GET /api/stats/top.
