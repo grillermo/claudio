@@ -35,7 +35,7 @@ func TestReadInsideCwd(t *testing.T) {
 		t.Fatal(err)
 	}
 	doc, err = Read(cwd, abs, home)
-	if err != nil || doc.Path != "docs/spec.md" {
+	if err != nil || doc.Path != "docs/spec.md" || doc.Dir != filepath.Dir(abs) {
 		t.Fatalf("absolute path: %+v, %v", doc, err)
 	}
 }

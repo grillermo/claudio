@@ -21,6 +21,7 @@ type Doc struct {
 	Path    string // relative to cwd when the file is inside it, else the resolved absolute path
 	Content string
 	Title   string
+	Dir     string // the resolved folder of the file, where its image references start
 }
 
 // Read applies the path rules to path (relative to cwd or absolute) and returns the file.
@@ -38,18 +39,7 @@ func Read(cwd, path, home string) (Doc, error) {
 	if err != nil {
 		return Doc{}, fmt.Errorf("cannot read %s: %w", path, err)
 	}
-	cwdReal := evalOrEmpty(cwd)
-	roots := []string{cwdReal}
-	if home != "" {
-		roots = append(roots, evalOrEmpty(filepath.Join(home, "c")))
-	}
-	inside := false
-	for _, r := range roots {
-		if _, ok := within(r, real); ok {
-			inside = true
-		}
-	}
-	if !inside {
+	if !allowed(cwd, home, real) {
 		return Doc{}, fmt.Errorf("%s resolves to %s, outside this session's directory and ~/c", path, real)
 	}
 	if !allowedExt[strings.ToLower(filepath.Ext(real))] {
@@ -72,11 +62,12 @@ func Read(cwd, path, home string) (Doc, error) {
 	if err := CheckContent(string(data)); err != nil {
 		return Doc{}, fmt.Errorf("%s: %w", path, err)
 	}
-	shown := real
-	if rel, ok := within(cwdReal, real); ok {
-		shown = rel
-	}
-	return Doc{Path: filepath.ToSlash(shown), Content: string(data), Title: TitleOf(string(data), real)}, nil
+	return Doc{
+		Path:    shownPath(evalOrEmpty(cwd), real),
+		Content: string(data),
+		Title:   TitleOf(string(data), real),
+		Dir:     filepath.Dir(real),
+	}, nil
 }
 
 // CheckContent enforces the limits that apply to content whether it came from a file or not.
@@ -150,6 +141,26 @@ func evalOrEmpty(p string) string {
 		return ""
 	}
 	return r
+}
+
+func allowed(cwd, home, real string) bool {
+	roots := []string{evalOrEmpty(cwd)}
+	if home != "" {
+		roots = append(roots, evalOrEmpty(filepath.Join(home, "c")))
+	}
+	for _, r := range roots {
+		if _, ok := within(r, real); ok {
+			return true
+		}
+	}
+	return false
+}
+
+func shownPath(cwdReal, p string) string {
+	if rel, ok := within(cwdReal, p); ok {
+		return filepath.ToSlash(rel)
+	}
+	return filepath.ToSlash(p)
 }
 
 // within reports p relative to root (slash-separated) when p lies strictly under root.
