@@ -66,6 +66,11 @@ public enum APIRoutes {
         base.appending(path: "api/tasks")
     }
 
+    /// GET: [TaskNotification] of one task, oldest first.
+    public static func taskNotifications(_ base: URL, id: Int64) -> URL {
+        tasks(base).appending(component: String(id)).appending(path: "notifications")
+    }
+
     /// POST {"actor":"user"}: fires a trigger on a task (the server's state machine decides).
     /// 200 answers the task; 409 answers a TransitionRefusal.
     public static func transition(_ base: URL, id: Int64, trigger: String) -> URL {
