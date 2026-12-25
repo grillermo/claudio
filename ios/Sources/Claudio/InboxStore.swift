@@ -28,6 +28,9 @@ final class InboxStore {
     /// Project titles by id, from loaded graphs and GET /api/apps/{app}/projects. Task rows
     /// use them to name a project's deploy task.
     var projectTitles: [Int64: String] = [:]
+    /// task.updated events seen per task. The server sends one when a task gains a notification,
+    /// which leaves the task itself unchanged, so an open details screen watches this.
+    private(set) var taskUpdates: [Int64: Int] = [:]
     /// The apps whose graph is on screen somewhere; events refetch these (watchesGraph).
     @ObservationIgnored var watchedApps = WatchCounter<String>()
     /// A task node to bring into view (one just created); GraphView for its app takes it.
@@ -693,6 +696,7 @@ final class InboxStore {
         }
         if let v = event.taskViews { merge(v) }
         if let t = event.task {
+            if event.type == "task.updated" { taskUpdates[t.id, default: 0] += 1 }
             if loadedTasks[t.id] != nil { loadedTasks[t.id] = event.type == "task.deleted" ? nil : t }
             completed = CompletedPaging.apply(event: t, deleted: event.type == "task.deleted", to: completed)
             completedSearch = CompletedSearch.apply(event: t, deleted: event.type == "task.deleted", to: completedSearch)
@@ -999,6 +1003,11 @@ final class InboxStore {
     func statsTasks(_ filters: StatsFilters, search: String?, limit: Int, offset: Int,
                     allStatuses: Bool = false, now: Date = Date()) async throws -> StatsTasksPage? {
         try await client.statsTasks(filters, search: search, limit: limit, offset: offset, allStatuses: allStatuses, now: now)
+    }
+
+    /// What agents notified about one task.
+    func taskNotifications(_ id: Int64) async throws -> [TaskNotification] {
+        try await client.taskNotifications(id)
     }
 
     /// The per-task run page.
