@@ -138,6 +138,7 @@ func group(edits []edit) []Hunk {
 type DiffSummary struct {
 	Added, Removed int
 	Headings       []string // headings the changed lines sit under, in order of first change
+	ImagesChanged  int      // set by the caller, from ChangedImages
 }
 
 var (
@@ -194,18 +195,46 @@ func headingsPerLine(lines []string) []string {
 	return out
 }
 
+// ChangedImages counts the references whose image differs between two versions, each a map
+// from reference to file hash. A reference only one version has counts too.
+func ChangedImages(old, new map[string]string) int {
+	n := 0
+	for ref, hash := range new {
+		if old[ref] != hash {
+			n++
+		}
+	}
+	for ref := range old {
+		if _, ok := new[ref]; !ok {
+			n++
+		}
+	}
+	return n
+}
+
 // String is the push subtitle and the change banner: "+18 / -7 lines across 3 sections".
 func (s DiffSummary) String() string {
-	if s.Added == 0 && s.Removed == 0 {
-		return "no changes"
+	var parts []string
+	if s.Added != 0 || s.Removed != 0 {
+		lines := fmt.Sprintf("+%d / -%d lines", s.Added, s.Removed)
+		switch n := len(s.Headings); n {
+		case 0:
+		case 1:
+			lines += " across 1 section"
+		default:
+			lines += fmt.Sprintf(" across %d sections", n)
+		}
+		parts = append(parts, lines)
 	}
-	out := fmt.Sprintf("+%d / -%d lines", s.Added, s.Removed)
-	switch n := len(s.Headings); n {
+	switch s.ImagesChanged {
 	case 0:
 	case 1:
-		out += " across 1 section"
+		parts = append(parts, "1 image changed")
 	default:
-		out += fmt.Sprintf(" across %d sections", n)
+		parts = append(parts, fmt.Sprintf("%d images changed", s.ImagesChanged))
 	}
-	return out
+	if len(parts) == 0 {
+		return "no changes"
+	}
+	return strings.Join(parts, ", ")
 }

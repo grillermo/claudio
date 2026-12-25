@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"mime"
 	"net/http"
 	"reflect"
@@ -30,6 +31,8 @@ func (s *Server) mountReviews(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/reviews/{id}/answers/{block}", jsonOnly(s.putAnswer))
 	mux.HandleFunc("POST /api/reviews/{id}/decision", jsonOnly(s.decideReview))
 	mux.HandleFunc("DELETE /api/reviews/{id}", s.deleteReview)
+	mux.HandleFunc("PUT /api/review-images/{sha256}", s.putReviewImage)
+	mux.HandleFunc("GET /api/review-images/{sha256}", s.getReviewImage)
 }
 
 // jsonOnly rejects a request whose Content-Type is not application/json (spec section 12).
@@ -89,13 +92,25 @@ func (s *Server) withURL(r model.Review) model.Review {
 	return r
 }
 
-// fullReview is GET /api/reviews/{id}'s answer: the stored review, its rendered blocks and its URL.
+// fullReview is GET /api/reviews/{id}'s answer: the stored review, its rendered blocks, its
+// images and its URL. An image whose file is gone is left out, so the page says it is missing.
 func (s *Server) fullReview(id int64) (model.Review, error) {
 	r, err := s.Store.GetReview(id)
 	if err != nil {
 		return model.Review{}, err
 	}
-	blocks, err := review.Render(r.Content)
+	stored := map[string]review.ImageSource{}
+	images := r.Images[:0]
+	for _, i := range r.Images {
+		if !s.Store.HasImage(i.SHA256) {
+			continue
+		}
+		stored[i.Ref] = review.ImageSource{URL: reviewImagesPath + i.SHA256, Width: i.Width, Height: i.Height}
+		i.URL = s.ReviewBaseURL + reviewImagesPath + i.SHA256
+		images = append(images, i)
+	}
+	r.Images = images
+	blocks, err := review.RenderImages(r.Content, stored)
 	if err != nil {
 		return model.Review{}, err
 	}
@@ -202,6 +217,8 @@ type createReviewBody struct {
 	ChangeSummary string `json:"change_summary"`
 	Attention     string `json:"attention"`
 	Content       string `json:"content"`
+	// Images maps a reference in Content to the SHA-256 of an uploaded file.
+	Images map[string]string `json:"images"`
 }
 
 // createReview stores v1 of a document, or publishes the next version of one (spec sections 4, 6, 8).
@@ -223,6 +240,12 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 		// The next version must keep the ORIGINATING task so approving it approves that task.
 		req.TaskID = nil
 	}
+	images, err := s.linkedImages(body.Content, body.Images)
+	if err != nil {
+		reviewErr(w, err)
+		return
+	}
+	req.Images = images
 	var prev *model.Review
 	if body.ReviewID != nil {
 		p, err := s.Store.GetReview(*body.ReviewID)
@@ -240,7 +263,7 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 			reviewErr(w, err)
 			return
 		}
-		if p.Content == body.Content {
+		if p.Content == body.Content && maps.Equal(model.ImageHashes(p.Images), model.ImageHashes(images)) {
 			s.writeRepeatedPublish(w, p)
 			return
 		}
@@ -251,7 +274,9 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 		req.Title = defaultTitle(body.Content, body.Path)
 	}
 	if prev != nil {
-		req.DiffSummary = review.Summarize(prev.Content, body.Content).String()
+		summary := review.Summarize(prev.Content, body.Content)
+		summary.ImagesChanged = review.ChangedImages(model.ImageHashes(prev.Images), model.ImageHashes(images))
+		req.DiffSummary = summary.String()
 	}
 	// The linked task before the review is stored: a new version inherits the previous one's.
 	taskID := req.TaskID

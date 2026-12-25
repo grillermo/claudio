@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 )
 
@@ -44,31 +45,50 @@ func parseQuestion(n *ast.FencedCodeBlock, src []byte) (q Question, ok bool) {
 	default:
 		return q, false
 	}
-	var text []string
+	textLines, options := questionParts(n, src)
+	for _, o := range options {
+		s, _ := joinLines(o)
+		q.Options = append(q.Options, s)
+	}
+	s, _ := joinLines(textLines)
+	q.Text = strings.TrimSpace(s)
+	return q, q.Text != "" && len(q.Options) >= 2
+}
+
+// fenceLine is one line of a question fence, and where it starts in the document.
+type fenceLine struct {
+	text string
+	off  int
+}
+
+// questionParts splits a fence into the question's lines and each option's lines.
+func questionParts(n *ast.FencedCodeBlock, src []byte) (text []fenceLine, options [][]fenceLine) {
 	for i := 0; i < n.Lines().Len(); i++ {
 		seg := n.Lines().At(i)
 		line := strings.TrimRight(string(seg.Value(src)), " \t\r\n")
 		if m := optionRe.FindStringSubmatch(line); m != nil {
-			q.Options = append(q.Options, m[1])
-		} else if k := len(q.Options); k == 0 {
-			text = append(text, line)
+			options = append(options, []fenceLine{{m[1], seg.Start}})
+		} else if k := len(options); k == 0 {
+			text = append(text, fenceLine{line, seg.Start})
 		} else if t := strings.TrimSpace(line); t != "" {
-			q.Options[k-1] += "\n" + t
+			options[k-1] = append(options[k-1], fenceLine{t, seg.Start})
 		}
 	}
-	q.Text = strings.TrimSpace(strings.Join(text, "\n"))
-	return q, q.Text != "" && len(q.Options) >= 2
+	return text, options
 }
+
+// optionMarkdown is what an option is rendered from: its line breaks are kept.
+func optionMarkdown(o string) string { return strings.ReplaceAll(o, "\n", "  \n") }
 
 // html is the question as form controls. The inputs are disabled until the page enables them
 // (web/questions.js), so a closed review stays read-only.
-func (q Question) html() (string, error) {
+func (q Question) html(m goldmark.Markdown) (string, error) {
 	var b strings.Builder
 	typ, role, hint := "radio", "radiogroup", "Choose one"
 	if q.Multi {
 		typ, role, hint = "checkbox", "group", "Choose any"
 	}
-	text, err := fragment(q.Text)
+	text, err := fragment(m, q.Text)
 	if err != nil {
 		return "", err
 	}
@@ -76,7 +96,7 @@ func (q Question) html() (string, error) {
 	fmt.Fprintf(&b, "<div class=\"question\" role=\"%s\" aria-labelledby=\"q-%s\">\n<div class=\"q-text\" id=\"q-%s\">%s</div>\n<div class=\"q-hint\">%s</div>\n",
 		role, id, id, text, hint)
 	for i, o := range q.Options {
-		label, err := fragment(strings.ReplaceAll(o, "\n", "  \n")) // keep the option's line breaks
+		label, err := fragment(m, optionMarkdown(o))
 		if err != nil {
 			return "", err
 		}
@@ -88,9 +108,9 @@ func (q Question) html() (string, error) {
 }
 
 // fragment renders markdown under the same rules as the document (no raw HTML).
-func fragment(src string) (string, error) {
+func fragment(m goldmark.Markdown, src string) (string, error) {
 	var buf bytes.Buffer
-	err := md.Convert([]byte(src), &buf)
+	err := m.Convert([]byte(src), &buf)
 	return strings.TrimSpace(buf.String()), err
 }
 

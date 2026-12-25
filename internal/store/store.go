@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"claudio/internal/model"
@@ -46,6 +47,11 @@ type Store struct {
 	AppFolders func() ([]string, error)
 	// NewTaskHold is how long CreateTaskOnce keeps a new task on hold; 0 is not at all.
 	NewTaskHold time.Duration
+	// ImageDir holds the bytes of review images, one file per SHA-256, beside the database.
+	ImageDir string
+	// imageMu keeps the sweep from removing a file between another method's write or use of it
+	// and the renewal of its time. It is shared with the Stores inTx hands out.
+	imageMu *sync.Mutex
 }
 
 // querier is what store methods need to talk to SQLite: the database, or a transaction.
@@ -78,7 +84,7 @@ func (s *Store) inTx(fn func(tx *Store) error) error {
 		return err
 	}
 	defer tx.Rollback()
-	if err := fn(&Store{db: tx, Now: s.Now, AppFolders: s.AppFolders, NewTaskHold: s.NewTaskHold}); err != nil {
+	if err := fn(&Store{db: tx, Now: s.Now, AppFolders: s.AppFolders, NewTaskHold: s.NewTaskHold, ImageDir: s.ImageDir, imageMu: s.imageMu}); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -129,7 +135,9 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("schema: %w", err)
 	}
-	s := &Store{db: db, pool: db, Now: time.Now, NewTaskHold: model.NewTaskHold}
+	s := &Store{db: db, pool: db, Now: time.Now, NewTaskHold: model.NewTaskHold,
+		ImageDir: filepath.Join(filepath.Dir(path), "review-images"),
+		imageMu:  &sync.Mutex{}}
 	if err := s.migrateTasks(); err != nil {
 		db.Close()
 		return nil, err
