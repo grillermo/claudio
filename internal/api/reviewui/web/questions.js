@@ -60,8 +60,24 @@
       setPick(block, back);
       for (const i of inputs(block)) i.checked = back.includes(Number(i.value));
       RV.renderSummary();
+      if (RV.syncViewer) RV.syncViewer(); // web/viewer.js: its Choose button
       RV.apiError(res, 'Could not save the answer.');
     });
+  };
+
+  RV.chosen = (block, option) => pickOf(block).includes(option);
+
+  // Picks or clears an option from outside the document (web/viewer.js), as a tap on it would.
+  RV.choose = function (block, option) {
+    const all = inputs(block);
+    const input = all.find((i) => Number(i.value) === option);
+    if (!input || !RV.isOpen()) return;
+    const now = pickOf(block);
+    let selected;
+    if (now.includes(option)) selected = now.filter((x) => x !== option);
+    else selected = input.type === 'radio' ? [option] : [...now, option].sort((a, b) => a - b);
+    for (const i of all) i.checked = selected.includes(Number(i.value));
+    RV.pick(block, selected);
   };
 
   // Called for each block body as it is rendered (web/doc.js).

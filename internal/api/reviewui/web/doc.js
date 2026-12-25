@@ -153,6 +153,7 @@
     if (RV.state.diffOn) RV.renderDiff();
     else RV.renderDoc();
     RV.renderPanel();
+    if (RV.syncViewer) RV.syncViewer(); // web/viewer.js
     if (RV.renderUnsent) RV.renderUnsent();
     if (RV.find) RV.find.refresh(); // web/findbar.js: search the new text nodes again
   };

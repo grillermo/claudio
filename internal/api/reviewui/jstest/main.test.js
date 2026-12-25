@@ -189,3 +189,15 @@ test('the poll leaves a lost pick for the decision to notice', async () => {
   await p.tick();
   assert.equal(await p.RV.answersSaved(), false);
 });
+
+test('nothing is redrawn while a picture is open in the viewer', async () => {
+  const p = await page(review());
+  const drawn = p.refreshed;
+  p.answer = review({ annotations: [{ id: 4 }] });
+  p.RV.viewing = () => true;
+  await p.tick();
+  assert.equal(p.refreshed, drawn);
+  p.RV.viewing = () => false;
+  await p.tick();
+  assert.equal(p.refreshed, drawn + 1);
+});

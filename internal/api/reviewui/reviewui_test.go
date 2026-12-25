@@ -84,8 +84,8 @@ var assetRef = regexp.MustCompile(`/r/assets/([A-Za-z0-9._-]+)`)
 func TestAssetsAreHashedTypedAndImmutable(t *testing.T) {
 	_, page := get(t, "/r/1")
 	refs := assetRef.FindAllStringSubmatch(page, -1)
-	if len(refs) != 19 { // app.css, review.css + anchor, drafts, find, doc, unsent, copy, copybtn, questions, images, select, comments, app, panel, dictate, mic, findbar, main
-		t.Fatalf("review shell references %d assets, want 19: %v", len(refs), refs)
+	if len(refs) != 20 { // app.css, review.css + anchor, drafts, find, doc, unsent, copy, copybtn, questions, images, viewer, select, comments, app, panel, dictate, mic, findbar, main
+		t.Fatalf("review shell references %d assets, want 20: %v", len(refs), refs)
 	}
 	hashed := regexp.MustCompile(`^[a-z]+\.[0-9a-f]{10}\.(js|css)$`)
 	for _, m := range refs {
@@ -193,14 +193,15 @@ func TestReactBundleIsEmbeddedAndServed(t *testing.T) {
 // jstest/find.test.js (the find bar's matching), jstest/comments.test.js (the summary's text
 // and the panel's order), jstest/dictate.test.js (the mic's gestures and how dictation lands on
 // a field), jstest/mic.test.js (the mic's controller and its bridge to the app),
-// jstest/copy.test.js (what the copy buttons copy) and jstest/images.test.js (the pictures'
-// buttons and the comments on them).
+// jstest/copy.test.js (what the copy buttons copy), jstest/images.test.js (the pictures'
+// buttons and the comments on them), jstest/viewer.test.js (the full-screen viewer) and
+// jstest/main.test.js (when the page redraws).
 func TestPageJS(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")
 	}
-	out, err := exec.Command(node, "--test", "jstest/anchor.test.js", "jstest/drafts.test.js", "jstest/decide.test.js", "jstest/find.test.js", "jstest/comments.test.js", "jstest/dictate.test.js", "jstest/mic.test.js", "jstest/copy.test.js", "jstest/images.test.js").CombinedOutput()
+	out, err := exec.Command(node, "--test", "jstest/anchor.test.js", "jstest/drafts.test.js", "jstest/decide.test.js", "jstest/find.test.js", "jstest/comments.test.js", "jstest/dictate.test.js", "jstest/mic.test.js", "jstest/copy.test.js", "jstest/images.test.js", "jstest/viewer.test.js", "jstest/main.test.js").CombinedOutput()
 	if err != nil {
 		t.Fatalf("node --test failed: %v\n%s", err, out)
 	}
@@ -472,5 +473,14 @@ func TestImageStyles(t *testing.T) {
 		if !strings.Contains(css, want) {
 			t.Errorf("review.css lacks %q", want)
 		}
+	}
+}
+
+// The viewer's key handler must run before the find bar's, so Escape closes the viewer alone.
+func TestViewerLoadsBeforeTheFindBar(t *testing.T) {
+	_, page := get(t, "/r/1")
+	viewer, find := strings.Index(page, "/r/assets/viewer."), strings.Index(page, "/r/assets/findbar.")
+	if viewer < 0 || find < 0 || viewer > find {
+		t.Errorf("viewer.js at %d must come before findbar.js at %d", viewer, find)
 	}
 }

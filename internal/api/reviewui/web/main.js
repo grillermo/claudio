@@ -104,12 +104,12 @@
   // Another device may have annotated or decided: look again when the page comes back, when the
   // network does, and every POLL_MS while it is on screen. Not while drawing the page again
   // would get in the way: a comment being typed, a passage selected, dictation writing to a
-  // field, an answer being saved, or a decision on its way.
+  // field, an answer being saved, or a decision on its way, or a picture open in the viewer.
   const POLL_MS = 15000;
   const selecting = () => { const s = window.getSelection(); return !!s && !s.isCollapsed; };
   const busy = () => document.hidden || !RV.state.review || RV.state.diffOn || !$('#composer').hidden
     || selecting() || !!(RV.mic && RV.mic.active()) || !!(RV.deciding && RV.deciding())
-    || RV.answersPending()
+    || RV.answersPending() || !!(RV.viewing && RV.viewing())
     || !!$('#decide-menu [aria-expanded="true"]'); // the Decide menu: the tap counts what was seen
   // What a redraw would change. By id: the server lists comments in document order, the page
   // appends the ones made here.
