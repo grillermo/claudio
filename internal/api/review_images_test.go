@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
 	"io"
@@ -219,5 +220,79 @@ func TestReviewImageURLWithPublicURL(t *testing.T) {
 	}
 	if html := got.Blocks[1].HTML; !strings.Contains(html, `src="/api/review-images/`+hash+`"`) {
 		t.Fatalf("html: %s", html)
+	}
+}
+
+// manyImages is a document with n local references and the images map that names a file for each.
+func manyImages(n int, hashFor func(i int) string) (string, map[string]string) {
+	content, images := "# Spec\n", map[string]string{}
+	for i := range n {
+		ref := fmt.Sprintf("images/%d.png", i)
+		content += fmt.Sprintf("\n![%d](%s)\n", i, ref)
+		images[ref] = hashFor(i)
+	}
+	return content, images
+}
+
+func TestCreateReviewImageEntryCap(t *testing.T) {
+	e := newReviewEnv(t)
+	hash := e.upload(t, 3)
+	same := func(int) string { return hash }
+
+	var out map[string]string
+	content, images := manyImages(201, same)
+	if c := e.call(t, "POST", "/api/reviews", imageBody(content, images), &out); c != 422 || out["error"] != "invalid review: too many image entries" {
+		t.Fatalf("201 entries: %d %v", c, out)
+	}
+
+	// At the cap, references that share one file all get it.
+	var made, got model.Review
+	content, images = manyImages(200, same)
+	if c := e.call(t, "POST", "/api/reviews", imageBody(content, images), &made); c != 201 {
+		t.Fatalf("200 entries: %d", c)
+	}
+	e.call(t, "GET", "/api/reviews/"+itoa(made.ID), nil, &got)
+	if len(got.Images) != 200 {
+		t.Fatalf("images: %d", len(got.Images))
+	}
+	for _, i := range got.Images {
+		if i.SHA256 != hash || i.Width != 3 || i.Height != 2 || i.Mime != "image/png" || images[i.Ref] != hash {
+			t.Fatalf("image: %+v", i)
+		}
+	}
+}
+
+func TestCreateReviewTooManyDifferentImages(t *testing.T) {
+	e := newReviewEnv(t)
+	content, images := manyImages(21, func(i int) string { return e.upload(t, i+1) })
+	var out map[string]string
+	want := "invalid review: the document has 21 different images, more than 20"
+	if c := e.call(t, "POST", "/api/reviews", imageBody(content, images), &out); c != 422 || out["error"] != want {
+		t.Fatalf("create: %d %v", c, out)
+	}
+	var all []model.Review
+	if e.call(t, "GET", "/api/reviews", nil, &all); len(all) != 0 {
+		t.Fatalf("a review was created: %+v", all)
+	}
+}
+
+func TestReviseReviewImageByID(t *testing.T) {
+	e := newReviewEnv(t)
+	a, b := e.upload(t, 3), e.upload(t, 4)
+	var v1, v2, again, got model.Review
+	if c := e.call(t, "POST", "/api/reviews", imageBody(imageSpec, map[string]string{"images/list.png": a}), &v1); c != 201 {
+		t.Fatalf("create: %d", c)
+	}
+	revision := imageBody(imageSpec, map[string]string{"images/list.png": b})
+	revision["review_id"] = v1.ID
+	if c := e.call(t, "POST", "/api/reviews", revision, &v2); c != 201 || v2.Version != 2 || v2.DiffSummary != "1 image changed" {
+		t.Fatalf("revision: %d %+v", c, v2)
+	}
+	if c := e.call(t, "POST", "/api/reviews", revision, &again); c != 200 || again.ID != v2.ID {
+		t.Fatalf("exact retry: %d %+v", c, again)
+	}
+	e.call(t, "GET", "/api/reviews/"+itoa(v2.ID), nil, &got)
+	if len(got.Images) != 1 || got.Images[0].SHA256 != b {
+		t.Fatalf("v2 images: %+v", got.Images)
 	}
 }

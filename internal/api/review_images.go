@@ -20,6 +20,10 @@ import (
 
 const reviewImagesPath = "/api/review-images/"
 
+// maxImageEntries caps the images map of a create request: several references may share a file,
+// so it is well above review.MaxImages.
+const maxImageEntries = 200
+
 var sha256Re = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // putReviewImage is PUT /api/review-images/{sha256} with the file as the body. Repeating it is
@@ -86,6 +90,9 @@ func (s *Server) linkedImages(content string, sent map[string]string) ([]model.R
 	if len(sent) == 0 {
 		return nil, nil
 	}
+	if len(sent) > maxImageEntries {
+		return nil, fmt.Errorf("%w: too many image entries", store.ErrInvalidReview)
+	}
 	local := map[string]bool{}
 	for _, i := range review.Images(content) {
 		if i.Kind == review.RefLocal {
@@ -93,13 +100,19 @@ func (s *Server) linkedImages(content string, sent map[string]string) ([]model.R
 		}
 	}
 	var out []model.ReviewImage
+	used := map[string]model.ReviewImage{} // by hash: each file is read once
 	for _, ref := range slices.Sorted(maps.Keys(sent)) {
-		img, err := s.Store.UseImage(sent[ref])
-		if errors.Is(err, store.ErrNotFound) {
-			return nil, fmt.Errorf("%w: unknown image for %q: send it with PUT %s{sha256} first", store.ErrInvalidReview, ref, reviewImagesPath)
-		}
-		if err != nil {
-			return nil, err
+		img, ok := used[sent[ref]]
+		if !ok {
+			var err error
+			img, err = s.Store.UseImage(sent[ref])
+			if errors.Is(err, store.ErrNotFound) {
+				return nil, fmt.Errorf("%w: unknown image for %q: send it with PUT %s{sha256} first", store.ErrInvalidReview, ref, reviewImagesPath)
+			}
+			if err != nil {
+				return nil, err
+			}
+			used[sent[ref]] = img
 		}
 		if local[ref] {
 			img.Ref = ref
