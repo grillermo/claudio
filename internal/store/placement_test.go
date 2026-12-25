@@ -756,10 +756,14 @@ func TestANewProjectGetsAFinalTask(t *testing.T) {
 	if final.ID != res.Tasks[2].ID || final.Status != model.TaskStatusDraft || final.OrchestratorNeeded || final.Title != finalTaskTitle {
 		t.Fatalf("final task: %+v", final)
 	}
-	for _, want := range []string{"M8", "docs/m8.md", "ntfy", "complete_task"} {
+	for _, want := range []string{"M8", "docs/m8.md", "~/.local/bin/claudio notify", "complete_task",
+		"--failed", "Leave out both --link and --label when there is nothing to open", "attached to this task's deploy push"} {
 		if !strings.Contains(final.Prompt, want) {
 			t.Errorf("the final task's prompt does not mention %q", want)
 		}
+	}
+	if strings.Contains(final.Prompt, "send an ntfy") || strings.Contains(final.Prompt, "ntfy skill") {
+		t.Errorf("the final task's prompt still asks for ntfy: %s", final.Prompt)
 	}
 }
 

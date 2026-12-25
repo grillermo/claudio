@@ -137,7 +137,8 @@ any Mac (`--download` installs the published release instead). See the
 - **Agent cap**: running tasks plus the orchestrator are capped by the `max_agents` setting,
   then `CLAUDIO_MAX_AGENTS`, then a default of 4.
 - **APNs push notifications** for open questions (silent, badge or buzz), document reviews,
-  finished deploys (`project_done`) and errors (`needs_review`, `merge_failed`). Ordinary task
+  finished deploys (`project_done`), errors (`needs_review`, `merge_failed`) and what agents
+  send with [`claudio notify`](#agent-notifications-claudio-notify). Ordinary task
   completions stay quiet.
 - **Async document review**: versioned reviews with annotations, decisions and diffs, served
   as a web page at `/r/{id}`. Old reviews are pruned daily.
@@ -177,8 +178,63 @@ any Mac (`--download` installs the published release instead). See the
 ### Agent tools (`claudio-proxy`, MCP)
 
 `ask_question`, `record_answer`, `open_questions`, `complete_task`, `add_to_queue`,
-`orchestrate_app`, `create_review` and `get_review`. There is also a small `claudio` CLI:
-`claudio done`, `claudio add <app> "<prompt>"` and `claudio review <file>`.
+`orchestrate_app`, `create_review` and `get_review`. There is also a small `claudio` CLI: `claudio done`,
+`claudio add <app> "<prompt>"`, `claudio review <file>` and `claudio notify`.
+
+### Agent notifications (`claudio notify`)
+
+Agents, scripts and terminals on any machine notify the phone and the Mac through the server:
+
+```bash
+~/.local/bin/claudio notify --title "Daisolar Chat" \
+  --link "https://files.example.com/install.html" --label "Install" \
+  "0.9.2 is ready: open it and tap the gear."
+```
+
+`--title` and the message are required. `--link` (up to 3) takes an optional `--label`, given
+after it. A link is `http`, `https` (both with a host) or `itms-services`, has no spaces,
+double quotes, backslashes or control characters, and is at most 1024 bytes, and 2048 once
+JSON-encoded (`&` takes 6). Long titles, messages and labels are cut. `--failed` marks a
+failure. `--task` defaults to `CLAUDIO_TASK_ID`; `0` sends without a task, and a task that
+does not exist is dropped with a warning. The app is the folder under `~/c` (outside it, the
+task's app), the machine `CLAUDIO_MACHINE` or else the short hostname.
+
+**On the phone:** tapping a notification with a link **opens the link**; long press offers
+**Open task** when it has a task. Without a link, tapping opens its task. Each notification
+and its links stay listed on the task. (The apps' side of this lands separately.)
+
+**One notification per event:**
+
+- A success notification from an unfinished deploy task is not pushed on its own: the
+  `project_done` push takes the newest one's text and the newest link. `--failed` pushes at
+  once.
+- The same first link (or, without one, the same task, title and message) within 10 minutes
+  is not sent again; any new links are added to the earlier notification. A failure and a
+  success are never repeats of each other, and one that reached nobody can be sent again. A
+  deploy task's success only counts as a repeat of one already attached to that task.
+- A notification whose first link is a Claudio review page is never pushed: publishing the
+  review already did.
+
+The command exits 0 when the server took it (sent, attached, repeat or review link) and 1 with
+the reason otherwise: bad arguments or link, no answer (it waits 30 s), APNs off, no
+registered device or every push rejected. There is no retry and no other channel.
+
+The API is `POST /api/notifications` (`Content-Type: application/json`):
+
+```json
+{"title": "…", "body": "…", "links": [{"url": "https://…", "label": "Install"}],
+ "failed": false, "task_id": 867, "app": "daisolar-chat", "machine": "pc"}
+```
+
+which answers `{"result": "sent", "devices": 2, "notification": {…}, "warning": "…"}`
+(`result` is `sent`, `attached`, `repeat` or `review_link`; `warning` only when there is one),
+or `{"error": "…"}` with 415 (content type), 400 (bad JSON), 422 (bad field), 503 (APNs off or
+no device) or 502 (every push rejected). `GET /api/tasks/{id}/notifications` answers an array
+of `{id, task_id, app, machine, title, body, links, failed, status, created_at}`, oldest
+first, where `status` is `sent`, `attached`, `review_link` or `undelivered`. The push payload
+has `event: "agent"`; `task_id` and, for a task in a project, `project_id`; and, with a link,
+`url` (the first one) and the category `AGENT_LINK_TASK` (link and task) or `AGENT_LINK` (link
+only). A `project_done` push that took a link has `url` and `AGENT_LINK_TASK` too.
 
 ### Claude connector (`claudio-mcp`, remote MCP)
 
@@ -389,7 +445,7 @@ the tools with their arguments, example prompts and troubleshooting are in
 | `CLAUDIO_PLAN_EFFORT`, `CLAUDIO_EXECUTE_EFFORT` | runner | Claude effort per task kind |
 | `CLAUDIO_AGY_TASK_MODEL`, `CLAUDIO_AGY_PLAN_MODEL`, `CLAUDIO_AGY_EXECUTE_MODEL` | runner | agy models |
 | `CLAUDIO_AGY_PLAN_EFFORT`, `CLAUDIO_AGY_EXECUTE_EFFORT` | runner | agy effort per task kind |
-| `CLAUDIO_MACHINE` | proxy | Machine name shown on Inbox cards (default: hostname) |
+| `CLAUDIO_MACHINE` | proxy, `claudio` CLI | Machine name shown on Inbox cards and notifications (default: hostname) |
 | `CLAUDIO_TASK_ID` | proxy, `claudio` CLI | Set by the runner in each task session |
 | `CLAUDIO_UPLOAD_BASE` | `./deploy` | Where the iOS build is published |
 | `CLAUDIO_MCP_TOKEN` | `claudio-mcp` | Bearer token the Claude connector sends (32+ characters; required). `./serve` starts `claudio-mcp` only when it is set |
@@ -409,7 +465,7 @@ agent cap set from the phone's Settings override the flags and environment for t
 | `claudio-runner` | `cmd/claudio-runner`, `internal/runner` | Orchestrator passes, task launches, test gate, merges, reaper |
 | `claudio-proxy` | `cmd/claudio-proxy`, `internal/proxy` | stdio MCP server each agent session starts |
 | `claudio-mcp` | `cmd/claudio-mcp`, `internal/mcpremote` | Remote MCP server (streamable HTTP, bearer token) for the Claude apps' custom connector; the only part meant for a public tunnel |
-| `claudio` CLI | `cmd/claudio` | `done`, `add`, `review` from any terminal |
+| `claudio` CLI | `cmd/claudio` | `done`, `add`, `review`, `notify` from any terminal |
 | iOS app | `ios/` (`ClaudioCore` + `Claudio`) | SwiftUI client; see [ios/README.md](ios/README.md) |
 
 Design notes live in [docs/ROADMAP.md](docs/ROADMAP.md) and `docs/superpowers/specs/`.

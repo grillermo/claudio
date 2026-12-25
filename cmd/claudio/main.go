@@ -4,6 +4,7 @@
 //	claudio done [--summary "..."] [task-id]
 //	claudio add [--title "..."] <app> "<prompt>"
 //	claudio review <file> [--title T] [--summary S] [--review-id N] [--change-summary C] [--json]
+//	claudio notify --title T [--link URL [--label L]]... [--failed] [--task N] <message>
 package main
 
 import (
@@ -24,8 +25,11 @@ import (
 	"claudio/internal/serverurl"
 )
 
-// stdout is where review prints; tests swap it.
-var stdout io.Writer = os.Stdout
+// stdout and stderr are where review and notify print; tests swap them.
+var (
+	stdout io.Writer = os.Stdout
+	stderr io.Writer = os.Stderr
+)
 
 func main() {
 	baseURL := serverurl.Resolve(os.Getenv("CLAUDIO_URL"))
@@ -37,7 +41,7 @@ func main() {
 
 func run(baseURL string, client *http.Client, args []string, envTaskID string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: claudio <done|add|review> [args...]")
+		return fmt.Errorf("usage: claudio <done|add|review|notify> [args...]")
 	}
 	switch args[0] {
 	case "done":
@@ -81,6 +85,8 @@ func run(baseURL string, client *http.Client, args []string, envTaskID string) e
 
 	case "review":
 		return runReview(baseURL, client, args[1:], envTaskID)
+	case "notify":
+		return runNotify(baseURL, client, args[1:], envTaskID)
 	default:
 		return fmt.Errorf("unknown subcommand %q", args[0])
 	}
@@ -174,11 +180,7 @@ func runReview(baseURL string, client *http.Client, args []string, envTaskID str
 	if app == "" && *reviewID == 0 {
 		return fmt.Errorf("claudio review: %q is not inside an app folder (~/c/<app>)", cwd)
 	}
-	machine := os.Getenv("CLAUDIO_MACHINE")
-	if machine == "" {
-		host, _ := os.Hostname()
-		machine = strings.ToLower(strings.Split(host, ".")[0])
-	}
+	machine := machineName()
 	req := model.PostReviewRequest{
 		ReviewID: *reviewID, Machine: machine, Cwd: cwd, App: app, Path: doc.Path, Summary: strings.TrimSpace(*summary),
 		ChangeSummary: strings.TrimSpace(*changeSummary), Attention: *attention, Content: doc.Content, Title: strings.TrimSpace(*title),

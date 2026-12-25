@@ -187,6 +187,10 @@ func (f *fakeNotifier) NotifyReview(_ context.Context, r model.Review, event str
 	}
 }
 
+func (f *fakeNotifier) NotifyAgent(context.Context, model.Notification, *int64) (int, error) {
+	return 1, nil
+}
+
 type taskNote struct {
 	task  model.Task
 	event string

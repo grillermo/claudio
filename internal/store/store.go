@@ -142,6 +142,10 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if _, err := s.db.Exec(notificationSchema); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("notification schema: %w", err)
+	}
 	return s, nil
 }
 
