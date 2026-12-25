@@ -206,6 +206,7 @@ public struct ModelWarning: Codable, Equatable, Sendable {
 /// (GET /api/settings/models/available, internal/model AvailableModels).
 public struct AvailableModels: Codable, Equatable, Sendable {
     public var claude: [String]
+    public var claudeLabels: [String: String]
     public var agy: [String]
     public var efforts: AgentEfforts
     public var sources: [String: String]
@@ -214,6 +215,7 @@ public struct AvailableModels: Codable, Equatable, Sendable {
 
     public init(
         claude: [String] = [],
+        claudeLabels: [String: String] = [:],
         agy: [String] = [],
         efforts: AgentEfforts = AgentEfforts(),
         sources: [String: String] = [:],
@@ -221,6 +223,7 @@ public struct AvailableModels: Codable, Equatable, Sendable {
         modelWarning: ModelWarning? = nil
     ) {
         self.claude = claude
+        self.claudeLabels = claudeLabels
         self.agy = agy
         self.efforts = efforts
         self.sources = sources
@@ -229,12 +232,13 @@ public struct AvailableModels: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case claude, agy, efforts, sources, fetchedAt, modelWarning
+        case claude, claudeLabels, agy, efforts, sources, fetchedAt, modelWarning
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         claude = try c.decodeIfPresent([String].self, forKey: .claude) ?? []
+        claudeLabels = try c.decodeIfPresent([String: String].self, forKey: .claudeLabels) ?? [:]
         agy = try c.decodeIfPresent([String].self, forKey: .agy) ?? []
         efforts = try c.decodeIfPresent(AgentEfforts.self, forKey: .efforts) ?? AgentEfforts()
         sources = try c.decodeIfPresent([String: String].self, forKey: .sources) ?? [:]
@@ -269,13 +273,20 @@ public enum ModelPicker {
     public static let staleSuffix = "no longer available"
 
     /// Builds picker options for a model field: the empty default option, every non-empty
-    /// model in `available` (deduplicated, preserving order), plus the currently configured
-    /// value marked "no longer available" when it is not in `available`.
-    public static func modelOptions(available: [String], current: String) -> [ModelPickerOption] {
+    /// model in `available` (deduplicated, preserving order, using `labels[model]` when
+    /// provided), plus the currently configured value marked "no longer available" when it
+    /// is not in `available`.
+    public static func modelOptions(
+        available: [String],
+        labels: [String: String] = [:],
+        current: String
+    ) -> [ModelPickerOption] {
         var options = [ModelPickerOption(value: "", label: defaultModelLabel)]
         var seen: Set<String> = [""]
         for model in available where !model.isEmpty && seen.insert(model).inserted {
-            options.append(ModelPickerOption(value: model, label: model))
+            let display = labels[model]?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let label = (display?.isEmpty == false) ? display! : model
+            options.append(ModelPickerOption(value: model, label: label))
         }
         let trimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty && !seen.contains(trimmed) {

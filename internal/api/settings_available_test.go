@@ -74,10 +74,11 @@ func TestAvailableModelsEndpoints(t *testing.T) {
 	<-events
 
 	lists := model.AvailableModels{
-		Claude:  []string{"opus", "sonnet", "haiku"},
-		Agy:     []string{"gemini-4-neon-high", "claude-sonnet-5-5-medium"},
-		Efforts: model.AgentEfforts{Claude: []string{"low", "high"}, Agy: []string{"none", "low"}},
-		Sources: map[string]string{"claude": "fallback", "agy": "agy models"},
+		Claude:       []string{"default", "claude-opus-5-6", "claude-sonnet-5-6"},
+		ClaudeLabels: map[string]string{"default": "Default (recommended)", "claude-opus-5-6": "Opus 5.6", "claude-sonnet-5-6": "Sonnet 5.6"},
+		Agy:          []string{"gemini-4-neon-high", "claude-sonnet-5-5-medium"},
+		Efforts:      model.AgentEfforts{Claude: []string{"low", "high"}, Agy: []string{"none", "low"}},
+		Sources:      map[string]string{"claude": "claude model-catalog", "agy": "agy models"},
 	}
 	resp, data := postJSONBody(t, srv.URL+"/api/settings/models/available", lists)
 	if resp.StatusCode != 200 {
@@ -85,14 +86,14 @@ func TestAvailableModelsEndpoints(t *testing.T) {
 	}
 	select {
 	case ev := <-events:
-		if ev.Type != "settings.updated" || ev.AvailableModels == nil || len(ev.AvailableModels.Agy) != 2 {
+		if ev.Type != "settings.updated" || ev.AvailableModels == nil || len(ev.AvailableModels.Agy) != 2 || ev.AvailableModels.ClaudeLabels["claude-opus-5-6"] != "Opus 5.6" {
 			t.Fatalf("event = %+v", ev)
 		}
 	default:
 		t.Fatal("expected settings.updated after the first POST")
 	}
 	_, got := getAvailable(t, srv.URL)
-	if strings.Join(got.Agy, ",") != "gemini-4-neon-high,claude-sonnet-5-5-medium" || got.FetchedAt == nil || got.Sources["agy"] != "agy models" {
+	if strings.Join(got.Agy, ",") != "gemini-4-neon-high,claude-sonnet-5-5-medium" || got.FetchedAt == nil || got.Sources["agy"] != "agy models" || got.ClaudeLabels["default"] != "Default (recommended)" {
 		t.Fatalf("GET after POST = %+v", got)
 	}
 
@@ -100,6 +101,21 @@ func TestAvailableModelsEndpoints(t *testing.T) {
 	resp, _ = postJSONBody(t, srv.URL+"/api/settings/models/available", lists)
 	if resp.StatusCode != 200 || len(events) != 0 {
 		t.Fatalf("repeat POST status=%d events=%d, want 200 and none", resp.StatusCode, len(events))
+	}
+
+	// Changing only a label publishes settings.updated.
+	lists.ClaudeLabels = map[string]string{"default": "Default (recommended)", "claude-opus-5-6": "Opus 5.6 (new)", "claude-sonnet-5-6": "Sonnet 5.6"}
+	resp, _ = postJSONBody(t, srv.URL+"/api/settings/models/available", lists)
+	if resp.StatusCode != 200 {
+		t.Fatalf("label update POST = %d", resp.StatusCode)
+	}
+	select {
+	case ev := <-events:
+		if ev.AvailableModels == nil || ev.AvailableModels.ClaudeLabels["claude-opus-5-6"] != "Opus 5.6 (new)" {
+			t.Fatalf("label update event = %+v", ev)
+		}
+	default:
+		t.Fatal("expected settings.updated when claude_labels changed")
 	}
 
 	// PUT validates model keys against the lists.
@@ -111,7 +127,8 @@ func TestAvailableModelsEndpoints(t *testing.T) {
 		{map[string]string{"agy_task_model": "sonnet"}, 422},
 		{map[string]string{"plan_model": "gpt-5"}, 422},
 		{map[string]string{"agy_plan_model": "gemini-4-neon-high"}, 200},
-		{map[string]string{"plan_model": "opus"}, 200},
+		{map[string]string{"plan_model": "default"}, 200},
+		{map[string]string{"plan_model": "claude-opus-5-6"}, 200},
 		{map[string]string{"execute_model": "claude-opus-5-5"}, 200}, // full Claude names pass by shape
 		{map[string]string{"agy_execute_model": ""}, 200},            // empty always clears
 	} {

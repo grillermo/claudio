@@ -3,10 +3,13 @@ package runner
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -14,6 +17,7 @@ import (
 	"time"
 
 	"claudio/internal/model"
+	"claudio/internal/usage"
 )
 
 // How the runner learns which models each agent offers. docs/agent-model-lists.md has the
@@ -22,10 +26,15 @@ import (
 //   - agy: `agy models` prints one "<id>\t<label>" line per model. It is the full list
 //     (custom models from agy's settings.json aside), and agy refuses any other --model with
 //     exit 1 ("model X is not recognized"), so the runner checks agy models against it.
-//   - Claude Code has no command that lists models. The runner takes the aliases quoted in
-//     the --model entry of `claude --help` and adds ClaudeFallbackModels. A full model name
-//     (claude-opus-5-5) is not in the list, so before launching with one the runner probes it
-//     with a one-line `claude -p` and caches the answer.
+//   - Claude Code has no command that lists models, but it writes the exact catalog that
+//     drives its interactive `/model` picker to `<claude-config-dir>/cache/model-catalog/*-cc.json`.
+//     The runner reads the newest such cache file across ClaudeConfigDirs (no TUI, no prompt,
+//     no tokens, no side effects) and maps each active option to its `--model` value and
+//     display name, prepending `"default"` ("Default (recommended)"). When no catalog cache is
+//     readable, it falls back to the aliases quoted in `claude --help` plus ClaudeFallbackModels.
+//     A full model name not in the list is probed once with `claude -p` and cached; documented
+//     aliases (ClaudeFallbackModels) are accepted without probing so saved values like
+//     `opusplan` keep working.
 //   - Effort levels come from the parenthesized list on each CLI's --effort help line, with
 //     the documented levels as a fallback.
 
@@ -42,15 +51,114 @@ var (
 
 // Source labels published in AvailableModels.Sources.
 const (
-	sourceAgyModels    = "agy models"
-	sourceClaudeHelp   = "claude --help aliases + fallback aliases"
-	sourceFallback     = "fallback"
-	sourceUnavailable  = "unavailable"
-	defaultModelsTTL   = 5 * time.Minute
-	defaultProbeTTL    = 6 * time.Hour
-	listCommandTimeout = 45 * time.Second
-	probeTimeout       = 90 * time.Second
+	sourceAgyModels     = "agy models"
+	sourceClaudeCatalog = "claude model-catalog"
+	sourceClaudeHelp    = "claude --help aliases + fallback aliases"
+	sourceFallback      = "fallback"
+	sourceUnavailable   = "unavailable"
+	defaultModelsTTL    = 5 * time.Minute
+	defaultProbeTTL     = 6 * time.Hour
+	listCommandTimeout  = 45 * time.Second
+	probeTimeout        = 90 * time.Second
 )
+
+// ClaudePickerOption is one selectable entry from Claude Code's `/model` picker.
+type ClaudePickerOption struct {
+	Value string // value accepted by `claude --model` (e.g. "default", "claude-opus-5-6")
+	Label string // display name shown in `/model` (e.g. "Default (recommended)", "Opus 5.6")
+}
+
+// ParseClaudeModelCatalog parses a Claude Code `<config-dir>/cache/model-catalog/*-cc.json`
+// cache file into the ordered options shown by Claude Code's interactive `/model` picker
+// ("Default (recommended)" followed by every non-disabled, non-deprecated model in order)
+// and returns the catalog's fetchedAt timestamp in milliseconds.
+func ParseClaudeModelCatalog(data []byte) ([]ClaudePickerOption, int64, error) {
+	var doc struct {
+		FetchedAt int64 `json:"fetchedAt"`
+		Catalog   struct {
+			Config struct {
+				Models []struct {
+					ID       string `json:"id"`
+					Name     string `json:"name"`
+					Section  string `json:"section"`
+					Disabled bool   `json:"disabled"`
+				} `json:"models"`
+			} `json:"config"`
+		} `json:"catalog"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil, 0, err
+	}
+	opts := make([]ClaudePickerOption, 0, len(doc.Catalog.Config.Models)+1)
+	seen := map[string]bool{"default": true}
+	for _, m := range doc.Catalog.Config.Models {
+		id := strings.TrimSpace(m.ID)
+		if id == "" || m.Disabled || strings.EqualFold(m.Section, "deprecated") {
+			continue
+		}
+		if !modelIDPattern.MatchString(id) || seen[id] {
+			continue
+		}
+		seen[id] = true
+		label := strings.TrimSpace(m.Name)
+		if label == "" {
+			label = id
+		}
+		opts = append(opts, ClaudePickerOption{Value: id, Label: label})
+	}
+	if len(opts) == 0 {
+		return nil, 0, errors.New("claude model-catalog has no active models")
+	}
+	opts = append([]ClaudePickerOption{{Value: "default", Label: "Default (recommended)"}}, opts...)
+	return opts, doc.FetchedAt, nil
+}
+
+// discoverClaudeCatalog finds the freshest `cache/model-catalog/*-cc.json` across dirs
+// (globs allowed, expanded with usage.ExpandDirs) and returns its `/model` picker options.
+func discoverClaudeCatalog(dirs []string) ([]ClaudePickerOption, bool) {
+	if len(dirs) == 0 {
+		return nil, false
+	}
+	var best []ClaudePickerOption
+	var bestFetched int64
+	var bestMod time.Time
+	var bestPath string
+	for _, dir := range usage.ExpandDirs(dirs) {
+		catDir := filepath.Join(dir, "cache", "model-catalog")
+		entries, err := os.ReadDir(catDir)
+		if err != nil {
+			continue
+		}
+		for _, ent := range entries {
+			if ent.IsDir() || !strings.HasSuffix(ent.Name(), "-cc.json") {
+				continue
+			}
+			path := filepath.Join(catDir, ent.Name())
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				continue
+			}
+			opts, fetchedAt, err := ParseClaudeModelCatalog(raw)
+			if err != nil {
+				continue
+			}
+			var mod time.Time
+			if info, err := ent.Info(); err == nil {
+				mod = info.ModTime()
+			}
+			if best == nil ||
+				fetchedAt > bestFetched ||
+				(fetchedAt == bestFetched && mod.After(bestMod)) ||
+				(fetchedAt == bestFetched && mod.Equal(bestMod) && path < bestPath) {
+				best = opts
+				bestFetched = fetchedAt
+				bestMod = mod
+				bestPath = path
+			}
+		}
+	}
+	return best, len(best) > 0
+}
 
 var modelIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._\[\]-]*$`)
 
@@ -147,10 +255,11 @@ func IsModelRejection(out string) bool {
 
 // ModelCatalog discovers and caches the models each agent CLI offers on this machine.
 type ModelCatalog struct {
-	ClaudeBin string        // claude, for --help and model probes; "" skips Claude discovery
-	AgyBin    string        // agy, for `agy models` and --help; "" skips agy discovery
-	TTL       time.Duration // how long a discovered list is reused; <= 0 means 5 minutes
-	ProbeTTL  time.Duration // how long a Claude model probe is reused; <= 0 means 6 hours
+	ClaudeBin        string        // claude, for --help and model probes; "" skips Claude discovery
+	ClaudeConfigDirs []string      // Claude config dirs (globs allowed) searched for cache/model-catalog/*-cc.json
+	AgyBin           string        // agy, for `agy models` and --help; "" skips agy discovery
+	TTL              time.Duration // how long a discovered list is reused; <= 0 means 5 minutes
+	ProbeTTL         time.Duration // how long a Claude model probe is reused; <= 0 means 6 hours
 
 	mu      sync.Mutex
 	cur     model.AvailableModels
@@ -187,16 +296,26 @@ func (c *ModelCatalog) discover(ctx context.Context) model.AvailableModels {
 	if c.ClaudeBin != "" {
 		help, err := runListCommand(ctx, c.ClaudeBin, "--help")
 		if err != nil {
-			log.Printf("models: %s --help failed, using the fallback aliases: %v", c.ClaudeBin, err)
+			log.Printf("models: %s --help failed: %v", c.ClaudeBin, err)
 		}
-		out.Claude = ParseClaudeHelpModels(help)
-		out.Sources[model.AgentClaude] = sourceClaudeHelp
-		if len(out.Claude) == 0 {
-			out.Sources[model.AgentClaude] = sourceFallback
-		}
-		for _, m := range ClaudeFallbackModels {
-			if !slices.Contains(out.Claude, m) {
-				out.Claude = append(out.Claude, m)
+		if opts, ok := discoverClaudeCatalog(c.ClaudeConfigDirs); ok {
+			out.Claude = make([]string, 0, len(opts))
+			out.ClaudeLabels = make(map[string]string, len(opts))
+			for _, opt := range opts {
+				out.Claude = append(out.Claude, opt.Value)
+				out.ClaudeLabels[opt.Value] = opt.Label
+			}
+			out.Sources[model.AgentClaude] = sourceClaudeCatalog
+		} else {
+			out.Claude = ParseClaudeHelpModels(help)
+			out.Sources[model.AgentClaude] = sourceClaudeHelp
+			if len(out.Claude) == 0 {
+				out.Sources[model.AgentClaude] = sourceFallback
+			}
+			for _, m := range ClaudeFallbackModels {
+				if !slices.Contains(out.Claude, m) {
+					out.Claude = append(out.Claude, m)
+				}
 			}
 		}
 		out.Efforts.Claude = ParseEffortLevels(help)
@@ -255,7 +374,7 @@ func (c *ModelCatalog) Accepts(ctx context.Context, agent, m string) (bool, stri
 		}
 		return false, fmt.Sprintf("agy does not offer model %q (not in `agy models`)", m)
 	}
-	if slices.Contains(lists.Claude, m) || c.ClaudeBin == "" {
+	if slices.Contains(lists.Claude, m) || slices.Contains(ClaudeFallbackModels, m) || c.ClaudeBin == "" {
 		return true, ""
 	}
 	res := c.probe(ctx, m)

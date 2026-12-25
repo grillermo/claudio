@@ -46,12 +46,58 @@ With `--output-format json` the same text is in `"error"` with `"status":"ERROR"
 accepts "custom models in settings" (its `settings.json`), which `agy models` may not list; set
 those through the runner flags rather than the Settings screen if you use any.
 
-## Claude Code: no list command (fallback list)
+## Claude Code: `/model` picker via `model-catalog` cache (with alias fallback)
 
-Claude Code has **no command or flag that lists models**. `claude --help` has no `models`
-subcommand (`claude models` is taken as a prompt), and the docs
-(<https://code.claude.com/docs/en/model-config>) only show models in the interactive `/model`
-picker. What the CLI does report is the alias examples in its `--model` help:
+Claude Code still has **no command or flag that lists models** (`claude models` is taken as a
+prompt). However, Claude Code caches the exact catalog that drives its interactive `/model`
+picker in `<claude-config-dir>/cache/model-catalog/*-cc.json` (excluding `*.badges.json` and
+`published-*.json`).
+
+The runner searches its configured `-claude-config-dirs` (`~/.claude`,
+`~/.local/share/claude-swap/sessions/*`), parses every `*-cc.json` with
+`ParseClaudeModelCatalog`, and picks the freshest one by `fetchedAt` (breaking ties by mtime).
+This requires no interactive TUI, no prompt, no tokens, and never touches the user's saved
+Claude model.
+
+Each non-disabled, non-deprecated model in `catalog.config.models` appears in the exact order
+of the `/model` picker (`main` section first, then `overflow` under "More models"), with
+`"default"` (`Default (recommended)`) prepended. Verified on the PC on 2026-12-25 with
+**Claude Code 2.1.357**:
+
+| `/model` picker label | `--model` value | Section |
+|---|---|---|
+| `Default (recommended)` | `default` | default |
+| `Opus 5.6` | `claude-opus-5-6` | main |
+| `Sonnet 5.6` | `claude-sonnet-5-6` | main |
+| `Fable 5.2` | `claude-fable-5-2` | main |
+| `Haiku 5.5` | `claude-haiku-5-5` | main |
+| `Opus 5.5` | `claude-opus-5-5` | overflow |
+| `Sonnet 5.5` | `claude-sonnet-5-5` | overflow |
+| `Fable 5.1` | `claude-fable-5-1` | overflow |
+| `Haiku 4.5` | `claude-haiku-4-5-20251001` | overflow |
+| `Sonnet 5` | `claude-sonnet-5` | overflow |
+| `Opus 5` | `claude-opus-5` | overflow |
+| `Fable 5` | `claude-fable-5` | overflow |
+| `Opus 4.8` | `claude-opus-4-8` | overflow |
+| `Opus 4.7` | `claude-opus-4-7` | overflow |
+| `Opus 4.6` | `claude-opus-4-6` | overflow |
+
+`claude-sonnet-4-6` has `"section": "deprecated", "disabled": true` and is omitted.
+When read from the cache, `sources.claude` is `"claude model-catalog"`, `claude` carries the
+ordered `--model` values, and the optional `claude_labels` map carries the picker display names
+so the iOS/macOS Settings pickers show e.g. `Opus 5.6` while saving `claude-opus-5-6` (older
+apps and servers ignore `claude_labels` and continue working).
+
+When no `*-cc.json` cache file is readable, the runner falls back to:
+
+1. the quoted aliases in the `--model` entry of `claude --help` (`ParseClaudeHelpModels`:
+   `fable, opus, sonnet`), then
+2. **fallback:** the aliases the docs list, `ClaudeFallbackModels`:
+   `default, best, fable, opus, sonnet, haiku, opusplan, sonnet[1m], opus[1m]`.
+
+In that fallback mode `sources.claude` is `"claude --help aliases + fallback aliases"`, or
+`"fallback"` when `claude --help` could not be read. Efforts always come from the parentheses
+on the `--effort` line of `claude --help` (`low, medium, high, xhigh, max`).
 
 ```bash
 claude --help
@@ -66,20 +112,12 @@ claude --help
                                         model's full name.
 ```
 
-So the Claude list is:
-
-1. the quoted aliases in the `--model` entry of `claude --help` (`ParseClaudeHelpModels`:
-   `fable, opus, sonnet` today), then
-2. **fallback:** the aliases the docs list, `ClaudeFallbackModels`:
-   `default, best, fable, opus, sonnet, haiku, opusplan, sonnet[1m], opus[1m]`.
-
-`sources.claude` says `claude --help aliases + fallback aliases`, or `fallback` when the help
-could not be read. Efforts come from the parentheses on the `--effort` line; fallback
-`low, medium, high, xhigh, max`.
-
-A **full model name** (`claude-opus-5-5`) is not in that list but is valid. The server accepts
-any name shaped `claude-<…>` (`model.IsClaudeModelID`) for the Claude keys. Before launching
-with one, the runner probes it once and caches the answer for 6 hours:
+A **full model name** (`claude-opus-5-5`) is always accepted by shape
+(`model.IsClaudeModelID`) on `PUT /api/settings/models`. At launch, `ModelCatalog.Accepts`
+accepts both the discovered `/model` list and the documented aliases in `ClaudeFallbackModels`
+without probing — so a previously saved alias not shown in `/model` (such as `opusplan`,
+`opus`, or `sonnet[1m]`) keeps working at launch and stays visible in Settings without being
+silently replaced. Any other full model name is probed once and cached for 6 hours:
 
 ```bash
 claude -p --model claude-opus-5-5 --output-format json --tools "" --strict-mcp-config --no-session-persistence "Reply with the single word OK."
@@ -120,11 +158,12 @@ Every `-models-ttl` (default 5 min) the runner rediscovers the lists and posts t
 
 ```
 POST /api/settings/models/available
-{"claude":["fable","opus","sonnet","default","best","haiku","opusplan","sonnet[1m]","opus[1m]"],
+{"claude":["default","claude-opus-5-6","claude-sonnet-5-6","…","claude-opus-4-6"],
+ "claude_labels":{"default":"Default (recommended)","claude-opus-5-6":"Opus 5.6","…":"…"},
  "agy":["gemini-4-neon-high","…","claude-sonnet-5-5-high"],
  "efforts":{"claude":["low","medium","high","xhigh","max"],"agy":["none","low","medium","high","xhigh","max"]},
- "sources":{"claude":"claude --help aliases + fallback aliases","agy":"agy models"},
- "fetched_at":"2026-12-22T18:00:00Z"}
+ "sources":{"claude":"claude model-catalog","agy":"agy models"},
+ "fetched_at":"2026-12-25T16:00:00Z"}
 ```
 
 `GET /api/settings/models/available` returns the same object plus `"model_warning"` (null, or
