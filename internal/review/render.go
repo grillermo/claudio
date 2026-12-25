@@ -43,7 +43,12 @@ var closeFenceRe = regexp.MustCompile("^\\s{0,3}(`{3,}|~{3,})\\s*$")
 // opening fence). A block with no such anchor (a thematic break, an empty fence) starts at the
 // next non-blank line after the previous block. A block ends on the last non-blank line before
 // the next block starts, which also takes in lines goldmark drops, like a table's delimiter row.
-func Render(src string) ([]Block, error) {
+func Render(src string) ([]Block, error) { return RenderImages(src, nil) }
+
+// RenderImages is Render for a document with stored images, keyed by the reference as written.
+// A local reference that is not in stored renders as an "image not available" box.
+func RenderImages(src string, stored map[string]ImageSource) ([]Block, error) {
+	m := newMarkdown(stored)
 	b := []byte(src)
 	doc := md.Parser().Parse(text.NewReader(b))
 	ix := newLineIndex(b)
@@ -79,7 +84,7 @@ func Render(src string) ([]Block, error) {
 		end = max(end, sp.last)
 
 		var buf bytes.Buffer
-		if err := md.Renderer().Render(&buf, b, sp.node); err != nil {
+		if err := m.Renderer().Render(&buf, b, sp.node); err != nil {
 			return nil, err
 		}
 		blk := Block{
@@ -95,7 +100,7 @@ func Render(src string) ([]Block, error) {
 		if f, ok := sp.node.(*ast.FencedCodeBlock); ok {
 			if q, ok := parseQuestion(f, b); ok {
 				q.Block, q.LineStart, q.LineEnd = blk.ID, blk.LineStart, blk.LineEnd
-				form, err := q.html()
+				form, err := q.html(m)
 				if err != nil {
 					return nil, err
 				}

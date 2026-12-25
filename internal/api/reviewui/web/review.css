@@ -70,7 +70,11 @@ textarea { font: inherit; width: 100%; color: var(--fg); background: var(--bg); 
 .blk-body table { border-collapse: collapse; display: block; overflow-x: auto; }
 .blk-body th, .blk-body td { border: 1px solid var(--line); padding: 4px 8px; }
 .blk-body blockquote { margin: 0; padding-left: 12px; border-left: 3px solid var(--line); color: var(--muted); }
-.blk-body img { max-width: 100%; }
+.blk-body img { max-width: 100%; height: auto; }
+/* images the server cannot show (internal/review/images.go); the label adds no text to the block */
+.img-missing, .img-web { display: inline-block; padding: 4px 10px; border: 1px dashed var(--line); border-radius: 8px; }
+.img-missing::before { content: "Image not available: " attr(data-alt); color: var(--muted); }
+.img-web::before { content: "Web image: " attr(data-alt); }
 
 /* questions (web/questions.js): each option is a full-width row, large enough to tap */
 .question { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px 12px; margin: 0.6em 0; background: var(--panel); }

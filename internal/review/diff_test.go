@@ -96,3 +96,24 @@ func TestSummarizeRemovedHeadingCountsUnderItself(t *testing.T) {
 		t.Errorf("got %+v, want 2 removed under B", s)
 	}
 }
+
+func TestSummaryCountsImages(t *testing.T) {
+	old := map[string]string{"a.png": "1", "b.png": "2", "c.png": "3"}
+	if n := ChangedImages(old, map[string]string{"a.png": "1", "b.png": "9", "d.png": "4"}); n != 3 { // b changed, c gone, d new
+		t.Fatalf("ChangedImages = %d, want 3", n)
+	}
+	if n := ChangedImages(old, old); n != 0 {
+		t.Fatalf("same images = %d", n)
+	}
+	for want, s := range map[string]DiffSummary{
+		"no changes":                      {},
+		"1 image changed":                 {ImagesChanged: 1},
+		"2 images changed":                {ImagesChanged: 2},
+		"+3 / -1 lines, 2 images changed": {Added: 3, Removed: 1, ImagesChanged: 2},
+		"+1 / -0 lines across 1 section, 1 image changed": {Added: 1, Headings: []string{"A"}, ImagesChanged: 1},
+	} {
+		if got := s.String(); got != want {
+			t.Errorf("String() = %q, want %q", got, want)
+		}
+	}
+}

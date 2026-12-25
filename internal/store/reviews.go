@@ -6,11 +6,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"claudio/internal/model"
+	"claudio/internal/review"
 )
 
 // ErrReviewNotOpen is returned when a review that must be open (to annotate it, decide it or
@@ -87,6 +90,17 @@ CREATE TABLE IF NOT EXISTS review_answers (
 	updated_at INTEGER NOT NULL,
 	PRIMARY KEY (review_id, block)
 );
+
+CREATE TABLE IF NOT EXISTS review_images (
+	review_id INTEGER NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+	ref TEXT NOT NULL,
+	sha256 TEXT NOT NULL,
+	mime TEXT NOT NULL,
+	width INTEGER NOT NULL,
+	height INTEGER NOT NULL,
+	PRIMARY KEY (review_id, ref)
+);
+CREATE INDEX IF NOT EXISTS review_images_sha ON review_images(sha256);
 `
 
 // migrateReviews creates the review tables. Safe to run on every Open.
@@ -128,6 +142,13 @@ func validateReview(req model.CreateReviewRequest) error {
 	case len(req.Content) > model.MaxReviewContent:
 		return fmt.Errorf("%w: content is over %d bytes", ErrInvalidReview, model.MaxReviewContent)
 	}
+	files := map[string]bool{}
+	for _, i := range req.Images {
+		files[i.SHA256] = true
+	}
+	if len(files) > review.MaxImages {
+		return fmt.Errorf("%w: the document has %d different images, more than %d", ErrInvalidReview, len(files), review.MaxImages)
+	}
 	return nil
 }
 
@@ -142,8 +163,7 @@ func (s *Store) CreateReview(req model.CreateReviewRequest) (model.Review, bool,
 	req.Path = strings.TrimSpace(req.Path)
 	req.Title = strings.TrimSpace(req.Title)
 	req.Attention = reviewAttention(req.Attention)
-	sum := sha256.Sum256([]byte(req.Content))
-	sha := hex.EncodeToString(sum[:])
+	sha := contentSHA(req.Content, req.Images)
 
 	var id int64
 	created := true
@@ -213,6 +233,12 @@ func (s *Store) CreateReview(req model.CreateReviewRequest) (model.Review, bool,
 			return err
 		}
 		id, _ = res.LastInsertId()
+		for _, i := range req.Images {
+			if _, err := tx.db.Exec(`INSERT INTO review_images(review_id, ref, sha256, mime, width, height) VALUES(?,?,?,?,?,?)`,
+				id, i.Ref, i.SHA256, i.Mime, i.Width, i.Height); err != nil {
+				return err
+			}
+		}
 		if req.TaskID != nil {
 			_, err = tx.db.Exec(`UPDATE tasks SET approval_status=? WHERE id=? AND approval_status=''`, model.TaskApprovalPending, *req.TaskID)
 		}
@@ -223,6 +249,18 @@ func (s *Store) CreateReview(req model.CreateReviewRequest) (model.Review, bool,
 	}
 	r, err := s.GetReview(id)
 	return r, created, err
+}
+
+// contentSHA identifies what a version shows: its text and its images. Without images it is the
+// hash of the text alone, so reviews stored before images existed still match.
+func contentSHA(content string, images []model.ReviewImage) string {
+	h := sha256.New()
+	h.Write([]byte(content))
+	hashes := model.ImageHashes(images)
+	for _, ref := range slices.Sorted(maps.Keys(hashes)) {
+		fmt.Fprintf(h, "\x00%s\x00%s", ref, hashes[ref])
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 func cmpOr(a, b string) string {
@@ -267,7 +305,7 @@ func (s *Store) queryReviews(where string, args ...any) ([]model.Review, error) 
 	return out, rows.Err()
 }
 
-// GetReview returns one review with its Content, Annotations (document order) and Answers, or ErrNotFound.
+// GetReview returns one review with its Content, Annotations (document order), Answers and Images, or ErrNotFound.
 func (s *Store) GetReview(id int64) (model.Review, error) {
 	rs, err := s.queryReviews(`WHERE r.id=?`, id)
 	if err != nil {
@@ -284,6 +322,9 @@ func (s *Store) GetReview(id int64) (model.Review, error) {
 		return model.Review{}, err
 	}
 	if r.Answers, err = s.ListAnswers(id); err != nil {
+		return model.Review{}, err
+	}
+	if r.Images, err = s.listReviewImages(id); err != nil {
 		return model.Review{}, err
 	}
 	return r, nil
