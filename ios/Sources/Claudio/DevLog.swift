@@ -10,9 +10,10 @@ import ClaudioCore
 /// field in Settings sets one for any build (DevLogEndpoint). While off, `event` does nothing,
 /// not even build its fields.
 ///
-/// Emitting only appends to a bounded buffer under a lock. Sending happens on a utility queue
-/// once a second, and failed batches are dropped, so the code being observed never waits on
-/// the network.
+/// Emitting writes the record to a journal on disk (DevLogJournal). Sending happens on a utility
+/// queue once a second and a batch is deleted only when the receiver took it, so the code being
+/// observed never waits on the network, and records from a session the user had to force-close
+/// leave on the next launch.
 enum DevLog {
     private static let state = DevLogState()
 
@@ -75,7 +76,10 @@ private final class DevLogState: @unchecked Sendable {
 }
 
 final class DevLogSink: @unchecked Sendable {
-    private static let maxBufferedRecords = 2_000
+    /// One for the process: a reconfigured sink takes over the same files.
+    private static let journal = DevLogJournal(
+        directory: URL.applicationSupportDirectory.appendingPathComponent("devlog", isDirectory: true)
+    )
     private static let flushInterval: DispatchTimeInterval = .seconds(1)
     private static let maxUploadsInFlight = 6
 
@@ -83,7 +87,9 @@ final class DevLogSink: @unchecked Sendable {
     private let session = UUID().uuidString
     private let build: String
     private let lock = NSLock()
-    private var buffer: [[String: Any]] = []
+    private var throttle = LogThrottle()
+    /// Only touched on `queue`.
+    private var sending = false
     private let queue = DispatchQueue(label: "claudio.devlog", qos: .utility)
     private var timer: DispatchSourceTimer?
     private var uploadsInFlight = 0
@@ -105,6 +111,16 @@ final class DevLogSink: @unchecked Sendable {
     }
 
     func append(kind: String, fields: [String: String]) {
+        lock.lock()
+        let verdict = throttle.admit(kind, now: ProcessInfo.processInfo.systemUptime)
+        lock.unlock()
+        if verdict.dropped > 0 {
+            write("log.suppressed", ["kind": kind, "count": String(verdict.dropped)])
+        }
+        if verdict.store { write(kind, fields) }
+    }
+
+    private func write(_ kind: String, _ fields: [String: String]) {
         let record: [String: Any] = [
             "t": DevLogClock.string(from: Date()),
             "kind": kind,
@@ -112,11 +128,8 @@ final class DevLogSink: @unchecked Sendable {
             "session": session,
             "build": build
         ]
-        lock.lock()
-        if buffer.count < Self.maxBufferedRecords {
-            buffer.append(record)
-        }
-        lock.unlock()
+        guard let line = try? JSONSerialization.data(withJSONObject: record) else { return }
+        Self.journal.append(line)
     }
 
     func upload(name: String, data: Data) {
@@ -151,20 +164,25 @@ final class DevLogSink: @unchecked Sendable {
         timer.resume()
     }
 
+    /// Sends the oldest batch, then the next while the receiver keeps taking them; a failed one
+    /// stays for the next tick.
     private func flush() {
-        lock.lock()
-        let records = buffer
-        buffer.removeAll(keepingCapacity: true)
-        lock.unlock()
-        guard !records.isEmpty,
-              let body = try? JSONSerialization.data(withJSONObject: ["records": records]) else {
-            return
-        }
+        guard !sending, let batch = Self.journal.nextBatch() else { return }
+        sending = true
         var request = URLRequest(url: endpoint, timeoutInterval: 5)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = body
-        URLSession.shared.dataTask(with: request).resume()
+        request.httpBody = batch.body
+        URLSession.shared.dataTask(with: request) { [weak self] _, response, _ in
+            guard let self else { return }
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            self.queue.async {
+                self.sending = false
+                guard (200..<300).contains(status) else { return }
+                Self.journal.acknowledge(batch)
+                self.flush()
+            }
+        }.resume()
     }
 }
 
@@ -181,6 +199,7 @@ private final class MainThreadHangWatch: @unchecked Sendable {
     private var monitor = HangMonitor()
     private let lock = NSLock()
     private var lastPong = ProcessInfo.processInfo.systemUptime
+    private var mainThread: thread_act_t?
 
     init(report: @escaping @Sendable (String, [String: String]) -> Void) {
         self.report = report
@@ -188,6 +207,13 @@ private final class MainThreadHangWatch: @unchecked Sendable {
         timer.schedule(deadline: .now() + Self.interval, repeating: Self.interval)
         timer.setEventHandler { [weak self] in self?.tick() }
         timer.resume()
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let thread = pthread_mach_thread_np(pthread_self())
+            self.lock.lock()
+            self.mainThread = thread
+            self.lock.unlock()
+        }
     }
 
     deinit {
@@ -197,10 +223,11 @@ private final class MainThreadHangWatch: @unchecked Sendable {
     private func tick() {
         lock.lock()
         let pong = lastPong
+        let thread = mainThread
         lock.unlock()
         switch monitor.tick(now: ProcessInfo.processInfo.systemUptime, lastPong: pong) {
-        case .began(let seconds): report("hang.start", ["seconds": String(seconds)])
-        case .still(let seconds): report("hang.still", ["seconds": String(seconds)])
+        case .began(let seconds): report("hang.start", Self.hangFields(seconds, thread))
+        case .still(let seconds): report("hang.still", Self.hangFields(seconds, thread))
         case .ended(let seconds): report("hang.end", ["seconds": String(seconds)])
         case nil: break
         }
@@ -210,6 +237,25 @@ private final class MainThreadHangWatch: @unchecked Sendable {
             self.lastPong = ProcessInfo.processInfo.systemUptime
             self.lock.unlock()
         }
+    }
+
+    /// `mainCPU` is the main thread's processor use in percent: high means it is looping, near
+    /// zero that it is waiting (a deadlock).
+    private static func hangFields(_ seconds: Int, _ thread: thread_act_t?) -> [String: String] {
+        var fields = ["seconds": String(seconds)]
+        guard let thread else { return fields }
+        var info = thread_basic_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<thread_basic_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let status = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                thread_info(thread, thread_flavor_t(THREAD_BASIC_INFO), $0, &count)
+            }
+        }
+        if status == KERN_SUCCESS {
+            // cpu_usage is scaled by TH_USAGE_SCALE, 1000.
+            fields["mainCPU"] = String(info.cpu_usage / 10)
+        }
+        return fields
     }
 }
 

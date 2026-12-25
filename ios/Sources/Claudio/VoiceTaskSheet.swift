@@ -108,7 +108,9 @@ struct VoiceTaskSheet: View {
     @State private var activeTextView = ActiveTextViewBox()
 
     var body: some View {
-        NavigationStack {
+        // Every render, so a render loop shows in the DevLog (throttled and counted there).
+        let _ = log("tick.body")
+        return NavigationStack {
             VStack(spacing: 16) {
                 // The editor takes all the height the rest leaves; skill suggestions sit directly
                 // below it so they never cover the text being typed.
@@ -236,7 +238,10 @@ struct VoiceTaskSheet: View {
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(segments.segments) { segment in segmentField(segment) }
                     }
-                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { fieldsHeight = $0 }
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) {
+                        log("tick.fieldsHeight", ["from": "\(fieldsHeight)", "to": "\($0)"])
+                        fieldsHeight = $0
+                    }
                     // The box's empty space below the text: a tap there puts the caret in the
                     // last field, as a tap in one big field would.
                     Color.clear
@@ -247,13 +252,17 @@ struct VoiceTaskSheet: View {
                 }
                 .padding(12)
             }
-            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { editorHeight = $0 }
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) {
+                log("tick.editorHeight", ["from": "\(editorHeight)", "to": "\($0)"])
+                editorHeight = $0
+            }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(RoundedRectangle(cornerRadius: 12).fill(.quaternary.opacity(0.5)))
             .clipShape(RoundedRectangle(cornerRadius: 12))
             // New words keep the tail in view, unless the user is editing somewhere.
             .onChange(of: segments.live?.text) {
                 guard focusedSegment == nil, let id = segments.live?.id else { return }
+                log("tick.scrollToTail")
                 proxy.scrollTo(id, anchor: .bottom)
             }
         }
@@ -271,6 +280,10 @@ struct VoiceTaskSheet: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidEndEditingNotification)) { _ in
             log("field.editingEnded")
+        }
+        // The keyboard's side of typing and autocorrection, and the caret moving.
+        .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidChangeNotification)) { _ in
+            log("field.textChanged", activeTextView.logFields)
         }
         #else
         .onReceive(NotificationCenter.default.publisher(for: NSTextView.didChangeSelectionNotification)) { note in
@@ -1016,6 +1029,15 @@ private final class ActiveTextViewBox {
     var editingText: String? {
         guard let textView, textView.isFirstResponder else { return nil }
         return textView.text
+    }
+
+    var logFields: [String: String] {
+        guard let textView else { return [:] }
+        return [
+            "fieldLength": String(textView.text.utf16.count),
+            "caret": String(textView.selectedRange.location),
+            "marked": String(textView.markedTextRange != nil),
+        ]
     }
 
     func setCaretUTF16(_ offset: Int, expectedText: String) -> Bool {

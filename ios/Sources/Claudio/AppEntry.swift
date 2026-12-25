@@ -113,6 +113,11 @@ struct ClaudioApp: App {
     @State private var updateChecker = UpdateChecker()
     #endif
 
+    init() {
+        // Starts the DevLog at launch, which sends what an earlier session left unsent.
+        DevLog.event("app.launch")
+    }
+
     var body: some Scene {
         #if os(macOS)
         // ClaudioRootView draws MacRootView (the split view) here. Every window and the Settings
