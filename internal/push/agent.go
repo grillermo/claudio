@@ -1,7 +1,6 @@
 package push
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -61,7 +60,7 @@ func BuildAgentNotification(n model.Notification, projectID *int64, topic string
 			subtitle += " · failed"
 		}
 		alert["subtitle"] = truncate(subtitle, maxTaskTitle)
-		aps["thread-id"] = n.App
+		aps["thread-id"] = truncate(n.App, maxTaskTitle)
 	}
 	payload := map[string]any{"aps": aps, "event": model.EventAgent}
 	category := categoryLink
@@ -83,22 +82,13 @@ func BuildAgentNotification(n model.Notification, projectID *int64, topic string
 // link takes from it), and wraps the payload.
 func alertNotification(payload map[string]any, alert map[string]string, body, topic string) *apns2.Notification {
 	alert["body"] = ""
-	alert["body"] = truncate(body, min(maxTaskBody, apnsLimit-len(marshalPlain(payload))-16))
-	b := marshalPlain(payload)
+	b, _ := json.Marshal(payload)
+	alert["body"] = truncate(body, min(maxTaskBody, apnsLimit-len(b)-16))
+	b, _ = json.Marshal(payload)
 	return &apns2.Notification{
 		Topic:    topic,
 		PushType: apns2.PushTypeAlert,
 		Priority: apns2.PriorityHigh,
 		Payload:  b,
 	}
-}
-
-// marshalPlain is json.Marshal without HTML escaping, which would write each "&" of a link's
-// query as 6 bytes and could take a long one past apnsLimit.
-func marshalPlain(v any) []byte {
-	var b bytes.Buffer
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	_ = enc.Encode(v)
-	return bytes.TrimSuffix(b.Bytes(), []byte("\n"))
 }

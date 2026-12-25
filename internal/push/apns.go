@@ -4,9 +4,11 @@ package push
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 	"unicode/utf8"
 
@@ -231,6 +233,11 @@ func (s *Service) sendAll(ctx context.Context, devices []model.Device, base *apn
 		n.DeviceToken = d.Token
 		resp, err := s.Sender.Push(ctx, d.Environment, &n)
 		if err != nil {
+			// A *url.Error spells out the request's URL, which ends in the device token.
+			var ue *url.Error
+			if errors.As(err, &ue) {
+				err = ue.Err
+			}
 			log.Printf("apns push (%s %s): %v", d.Environment, shortToken(d.Token), err)
 			reason = err.Error()
 			continue

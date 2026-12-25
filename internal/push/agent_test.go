@@ -1,10 +1,14 @@
 package push
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
+	"net/url"
+	"os"
 	"strings"
 	"testing"
 
@@ -48,20 +52,23 @@ func TestBuildAgentNotification(t *testing.T) {
 		t.Fatalf("bare: %+v", body)
 	}
 
-	// The longest request stays under APNs's 4096 bytes.
-	long := []model.NotificationLink{{URL: "https://x/" + strings.Repeat("a&", 200) + strings.Repeat("a", 600)}}
-	n := BuildAgentNotification(model.Notification{TaskID: &id, App: strings.Repeat("a", 200), Title: strings.Repeat("<", 1000),
-		Body: strings.Repeat("<", 5000), Links: long}, &project, "topic")
-	if got := len(n.Payload.([]byte)); got > 4096 {
-		t.Fatalf("payload is %d bytes", got)
+	// The longest request stays under APNs's 4096 bytes as sent: apns2 marshals the
+	// notification again. The API takes links of up to 2048 bytes as JSON encodes them.
+	link = []model.NotificationLink{{URL: "https://x/" + strings.Repeat("&", 338)}}
+	encoded, _ := json.Marshal(link[0])
+	link[0].URL += strings.Repeat("a", 2048-len(encoded))
+	if encoded, _ = json.Marshal(link[0]); len(encoded) != 2048 {
+		t.Fatalf("link is %d bytes", len(encoded))
 	}
-
-	// A query string full of "&" counts one byte each, not the six of "\u0026".
-	long = []model.NotificationLink{{URL: "https://x/?" + strings.Repeat("&", model.MaxNotificationURL-12)}}
-	n = BuildAgentNotification(model.Notification{TaskID: &id, App: "x", Title: "T", Body: strings.Repeat("b", 5000), Links: long}, &project, "topic")
+	n := BuildAgentNotification(model.Notification{TaskID: &id, App: strings.Repeat("<", 1000), Title: strings.Repeat("<", 1000),
+		Body: strings.Repeat("<", 5000), Links: link, Failed: true}, &project, "topic")
+	wire, err := json.Marshal(n)
+	if err != nil {
+		t.Fatal(err)
+	}
 	body, _, _ = payloadOf(t, n)
-	if got := len(n.Payload.([]byte)); got > 4096 || body["url"] != long[0].URL {
-		t.Fatalf("payload with a long query is %d bytes", got)
+	if len(wire) > 4096 || body["url"] != link[0].URL {
+		t.Fatalf("payload is %d bytes on the wire", len(wire))
 	}
 }
 
@@ -128,5 +135,24 @@ func TestProjectDoneUsesTheAttachedNotification(t *testing.T) {
 	}
 	if body["url"] != "https://x/install" || aps["category"] != "AGENT_LINK_TASK" {
 		t.Fatalf("attached link: %+v", body)
+	}
+}
+
+// A transport error names the request's URL, which ends in the device token.
+func TestNotifyAgentKeepsTheTokenOutOfTheError(t *testing.T) {
+	st := newTestStore(t)
+	token := "0123456789abcdef0123456789abcdef"
+	_ = st.RegisterDevice(model.Device{Token: token, Environment: "production", Platform: "ios"})
+	svc := &Service{Store: st, Topic: "topic", Sender: &fakeSender{errs: map[string]error{token: &url.Error{
+		Op: "Post", URL: "https://api.push.apple.com/3/device/" + token, Err: errors.New("connection refused")}}}}
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
+	_, err := svc.NotifyAgent(context.Background(), model.Notification{Title: "T", Body: "B"}, nil)
+	if !errors.Is(err, ErrRejected) || err.Error() != "every push was rejected: connection refused" {
+		t.Fatalf("error: %v", err)
+	}
+	if strings.Contains(logged.String(), token) {
+		t.Fatalf("log holds the token: %s", logged.String())
 	}
 }
