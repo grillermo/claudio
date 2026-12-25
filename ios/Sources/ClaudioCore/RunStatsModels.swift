@@ -198,12 +198,22 @@ public struct StatsTaskRef: Codable, Hashable, Sendable, Identifiable {
     public var title: String
     public var app: String
     public var projectTitle: String?
+    /// The task's display status when the server sends it (nil on older servers).
+    public var status: String?
 
-    public init(id: Int64, title: String, app: String, projectTitle: String? = nil) {
+    /// Non-nil when the task is not done (e.g. "running", "needs_review", "cancelled"), so stats
+    /// lists can show a status badge only for unfinished tasks.
+    public var unfinishedStatus: String? {
+        guard let status, !status.isEmpty, status != "done" else { return nil }
+        return status
+    }
+
+    public init(id: Int64, title: String, app: String, projectTitle: String? = nil, status: String? = nil) {
         self.id = id
         self.title = title
         self.app = app
         self.projectTitle = projectTitle
+        self.status = status
     }
 }
 

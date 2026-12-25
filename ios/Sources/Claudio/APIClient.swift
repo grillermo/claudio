@@ -303,9 +303,12 @@ struct APIClient: Sendable {
         try await getOptional([TopTask].self, APIRoutes.statsTop(baseURL, filters: filters, metric: metric, limit: limit, now: now))
     }
 
-    /// One page of finished tasks with their run stats, or nil on an older server.
-    func statsTasks(_ filters: StatsFilters, search: String?, limit: Int, offset: Int, now: Date = Date()) async throws -> StatsTasksPage? {
-        try await getOptional(StatsTasksPage.self, APIRoutes.statsTasks(baseURL, filters: filters, search: search, limit: limit, offset: offset, now: now))
+    /// One page of tasks with their run stats, or nil on an older server.
+    func statsTasks(_ filters: StatsFilters, search: String?, limit: Int, offset: Int,
+                    allStatuses: Bool = false, now: Date = Date()) async throws -> StatsTasksPage? {
+        try await getOptional(StatsTasksPage.self, APIRoutes.statsTasks(baseURL, filters: filters, search: search,
+                                                                        limit: limit, offset: offset,
+                                                                        allStatuses: allStatuses, now: now))
     }
 
     /// GET and decode; nil on a 404 (the server does not have the route yet).

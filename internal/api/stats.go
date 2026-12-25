@@ -68,6 +68,18 @@ func intParam(q url.Values, name string, def, lo int) (int, error) {
 	return n, nil
 }
 
+// boolParam reads an optional boolean parameter ("1"/"true" = true, ""/"0"/"false" = false).
+func boolParam(q url.Values, name string) (bool, error) {
+	switch q.Get(name) {
+	case "", "0", "false":
+		return false, nil
+	case "1", "true":
+		return true, nil
+	default:
+		return false, fmt.Errorf("bad %s", name)
+	}
+}
+
 func writeStatsErr(w http.ResponseWriter, err error) {
 	if errors.Is(err, store.ErrInvalidFilter) {
 		writeErr(w, 400, strings.TrimPrefix(err.Error(), store.ErrInvalidFilter.Error()+": "))
@@ -117,12 +129,17 @@ func (s *Server) getStatsTop(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, top)
 }
 
-// getStatsTasks serves GET /api/stats/tasks?q=&limit=50&offset=0 plus the filters of /api/stats:
-// done tasks that have runs, newest first, with their run_stats.
+// getStatsTasks serves GET /api/stats/tasks?q=&all_statuses=&limit=50&offset=0 plus the filters of
+// /api/stats: tasks that have runs, newest first, with their run_stats. Without all_statuses=1,
+// only done tasks are listed.
 func (s *Server) getStatsTasks(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	f, err := statsFilter(q)
 	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if f.AllStatuses, err = boolParam(q, "all_statuses"); err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}

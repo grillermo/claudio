@@ -18,8 +18,15 @@ struct StatsTaskRow: View {
                     Spacer(minLength: 8)
                     Text(trailing).font(.subheadline.weight(.semibold)).monospacedDigit()
                 }
-                Text([task.app, task.projectTitle].compactMap { $0 }.joined(separator: " · "))
-                    .font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    let subtitle = [task.app, task.projectTitle].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                    if !subtitle.isEmpty {
+                        Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                    }
+                    if let status = task.unfinishedStatus {
+                        StatusPill(text: taskStatusLabel(status), color: taskStatusColor(status))
+                    }
+                }
                 ContextBar(peak: stats.peakContextTokens, window: stats.contextWindow)
                 Text(StatsFormat.contextLabel(peak: stats.peakContextTokens, window: stats.contextWindow))
                     .font(.caption2).foregroundStyle(.secondary).monospacedDigit()

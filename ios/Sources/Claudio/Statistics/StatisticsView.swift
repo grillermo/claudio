@@ -43,7 +43,7 @@ struct StatisticsView: View {
         Section { StatisticsKPIGrid(tiles: model.kpis) }
         UsageChartSection(model: model)
         AgentSplitSection(shares: model.agentShares)
-        ModelTableSection(rows: model.modelRows)
+        ModelTableSection(rows: model.modelRows, filters: model.loadedFilters, now: model.loadedNow)
         ContextHistogramSection(bins: model.bins, rule: model.windowRule, window: model.commonWindow,
                                 sampled: model.peaks.count, total: model.peaksTotal)
         LeaderboardSection(model: model)

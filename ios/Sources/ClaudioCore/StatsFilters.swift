@@ -179,6 +179,13 @@ public struct StatsFilters: Hashable, Sendable {
     /// The same range with every chip cleared.
     public func cleared() -> StatsFilters { StatsFilters(range: range) }
 
+    /// The same range, app, project and agent filters, narrowed to one model.
+    public func forModel(_ model: String) -> StatsFilters {
+        var copy = self
+        copy.model = model
+        return copy
+    }
+
     /// `from`, `app`, `project_id`, `agent`, `model` for the ones that are set.
     public func queryItems(now: Date) -> [URLQueryItem] {
         var items: [URLQueryItem] = []

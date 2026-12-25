@@ -360,7 +360,7 @@ transcript streams it (largest seen: 2 MB); the full backfill reads ~360 MB once
 | `GET /api/runner/stats-pending?machine=&limit=` | runner | `[]Task` needing collection (§6.2). |
 | `GET /api/stats?from=&to=&app=&project_id=&agent=&model=&group_by=hour\|day\|week\|model\|agent\|app` | app, connector | `{"totals":{…},"groups":[{"key":"2026-12-22","tasks":12,"input_tokens":…,"output_tokens":…,"cache_read_tokens":…,"cache_write_tokens":…,"cost_usd":…,"median_peak_context":…,"max_peak_context":…}]}`. `model` filtering and grouping use `task_run_usage`; the rest use `task_runs`. |
 | `GET /api/stats/top?metric=cost\|tokens\|output\|peak_context\|duration&limit=20&from=&to=&app=&project_id=` | app, connector | `[{"task":{id,title,app,project_title},"run_stats":{…}}]` |
-| `GET /api/stats/tasks?q=&app=&project_id=&from=&to=&limit=50&offset=` | app | Finished tasks with their `run_stats`, newest first, for the Statistics screen's task search. |
+| `GET /api/stats/tasks?q=&app=&project_id=&agent=&model=&from=&to=&all_statuses=&limit=50&offset=` | app | Tasks with their `run_stats` (and `task.status`), newest first. Without `all_statuses=1`, only finished tasks are listed (Statistics task search); with `all_statuses=1`, every status counted by `GET /api/stats` is included (model drill-down). |
 
 `run_stats` (agent, models, totals, peak context, window, duration, cost) is computed by the stats
 routes only. The `Task` JSON used by `GET /api/tasks`, details and events does **not** change
@@ -398,7 +398,9 @@ details; there is no link the other way.
 - KPI tiles: tasks run, output tokens, total tokens, API-equivalent cost, median peak context;
 - a stacked bar chart of tokens (or cost) per day (per hour for 6 h and 8 h), stacked by model (Swift Charts `BarMark`),
   with a toggle tokens ⇄ cost;
-- an agent split bar (Claude vs agy: tasks, tokens) and a model table;
+- an agent split bar (Claude vs agy: tasks, tokens) and a model table; tapping a model pushes the
+  list of tasks (all statuses, showing status for unfinished ones) that used that model in the
+  active range and filters, each row opening the task's run page (A);
 - a context histogram: how many tasks peaked in each 50k band, with the window as a rule line.
 
 **C. Leaderboard of the most expensive tasks.** A list sorted by cost (or tokens, peak context,

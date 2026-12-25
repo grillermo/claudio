@@ -98,6 +98,7 @@ func TestStatsRoutesRejectBadParameters(t *testing.T) {
 		"/api/stats/tasks?limit=-1",
 		"/api/stats/tasks?offset=-1",
 		"/api/stats/tasks?offset=x",
+		"/api/stats/tasks?all_statuses=maybe",
 	} {
 		if code := status(t, base+u); code != 400 {
 			t.Errorf("GET %s: %d, want 400", u, code)
@@ -136,6 +137,61 @@ func TestGetStatsTasks(t *testing.T) {
 	getJSON(t, base+"/api/stats/tasks?limit=1&offset=1", &page)
 	if page.Total != 2 || len(page.Tasks) != 1 {
 		t.Fatalf("paging: %+v", page)
+	}
+}
+
+func TestGetStatsTasksAllStatuses(t *testing.T) {
+	base, a, _ := statsServer(t)
+	// Create an unfinished (queued/running) task with an opus run.
+	var unfinished model.Task
+	resp := post(t, base+"/api/tasks", map[string]any{"app": "claudio", "title": "Still running", "prompt": "p"})
+	if resp.StatusCode != 200 {
+		t.Fatalf("create task: %d", resp.StatusCode)
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&unfinished); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	decodeRuns(t, putJSON(t, fmt.Sprintf("%s/api/tasks/%d/runs", base, unfinished.ID),
+		model.PutRunsRequest{Runs: []model.TaskRun{apiRun("u1", apiT0.Add(time.Hour))}}))
+
+	// Without all_statuses, only the done opus task is returned.
+	var page model.StatsTasksPage
+	getJSON(t, base+"/api/stats/tasks?model=claude-opus-5-5", &page)
+	if page.Total != 1 || len(page.Tasks) != 1 || page.Tasks[0].Task.ID != a.ID {
+		t.Fatalf("without all_statuses: %+v", page)
+	}
+
+	// With all_statuses=1, both tasks are returned and the count equals the model group's tasks.
+	var stats model.StatsResponse
+	getJSON(t, base+"/api/stats?group_by=model", &stats)
+	var opusTasks int
+	for _, g := range stats.Groups {
+		if g.Key == "claude-opus-5-5" {
+			opusTasks = g.Tasks
+		}
+	}
+	getJSON(t, base+"/api/stats/tasks?model=claude-opus-5-5&all_statuses=1", &page)
+	if page.Total != opusTasks || page.Total != 2 || len(page.Tasks) != 2 {
+		t.Fatalf("with all_statuses=1: total=%d (group=%d) tasks=%+v", page.Total, opusTasks, page.Tasks)
+	}
+	byID := map[int64]model.TaskRef{}
+	for _, row := range page.Tasks {
+		byID[row.Task.ID] = row.Task
+	}
+	if byID[unfinished.ID].Status == "" || byID[unfinished.ID].Status == model.TaskStatusDone {
+		t.Fatalf("unfinished task should carry its non-done status: %+v", byID[unfinished.ID])
+	}
+	if byID[a.ID].Status != model.TaskStatusDone {
+		t.Fatalf("done task should carry done status: %+v", byID[a.ID])
+	}
+
+	// Range filter applies equally to stats and stats/tasks?all_statuses=1.
+	from := url.QueryEscape(apiT0.Add(30 * time.Minute).UTC().Format(time.RFC3339))
+	getJSON(t, base+"/api/stats?group_by=model&from="+from, &stats)
+	getJSON(t, base+"/api/stats/tasks?model=claude-opus-5-5&all_statuses=1&from="+from, &page)
+	if page.Total != 1 || page.Tasks[0].Task.ID != unfinished.ID {
+		t.Fatalf("range-filtered all_statuses: %+v", page)
 	}
 }
 

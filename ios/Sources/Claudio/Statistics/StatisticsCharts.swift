@@ -92,9 +92,11 @@ struct AgentSplitSection: View {
     }
 }
 
-/// One line per model: tasks, tokens, cost.
+/// One line per model: tasks, tokens, cost. Tapping a model pushes the tasks that used it.
 struct ModelTableSection: View {
     var rows: [StatsGroup]
+    var filters: StatsFilters
+    var now: Date
 
     var body: some View {
         Section("Models") {
@@ -102,14 +104,35 @@ struct ModelTableSection: View {
                 Text("No runs in this range.").foregroundStyle(.secondary)
             }
             ForEach(rows) { row in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(row.key ?? "unknown").font(.subheadline)
-                    Text("\(row.tasks) tasks · \(StatsFormat.tokens(row.totalTokens)) tokens · \(StatsFormat.cost(row.costUsd))")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
+                if let modelName = row.key, !modelName.isEmpty {
+                    NavigationLink {
+                        ModelTasksView(modelName: modelName, filters: filters.forModel(modelName), now: now)
+                    } label: {
+                        HStack {
+                            rowSummary(name: modelName, row: row)
+                            Spacer(minLength: 8)
+                            #if os(macOS)
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                            #endif
+                        }
+                        .contentShape(Rectangle())
+                    }
+                } else {
+                    rowSummary(name: "unknown", row: row)
                 }
             }
+        }
+    }
+
+    private func rowSummary(name: String, row: StatsGroup) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(name).font(.subheadline)
+            Text("\(row.tasks) tasks · \(StatsFormat.tokens(row.totalTokens)) tokens · \(StatsFormat.cost(row.costUsd))")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
         }
     }
 }

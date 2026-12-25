@@ -278,3 +278,86 @@ func TestStatsTasks(t *testing.T) {
 		t.Errorf("only done tasks with runs: %+v", got)
 	}
 }
+
+func TestStatsTasksAllStatuses(t *testing.T) {
+	s, a, _ := statsFixture(t)
+	// Add unfinished tasks that used opus at different times, plus a none-marked task.
+	running := queuedTask(t, s, "daisolar")
+	if _, err := s.UpsertTaskRuns(running.ID, []model.TaskRun{claudeRun("r1", t0.Add(2*time.Hour), opusUsage())}); err != nil {
+		t.Fatal(err)
+	}
+	setStatusAt(t, s, running.ID, model.TaskStatusRunning, t0.Add(2*time.Hour))
+
+	review := queuedTask(t, s, "daisolar")
+	if _, err := s.UpsertTaskRuns(review.ID, []model.TaskRun{claudeRun("rv1", t0.Add(30*time.Minute), opusUsage())}); err != nil {
+		t.Fatal(err)
+	}
+	setStatusAt(t, s, review.ID, model.TaskStatusNeedsReview, t0.Add(30*time.Minute))
+
+	cancelled := queuedTask(t, s, "claudio")
+	if _, err := s.UpsertTaskRuns(cancelled.ID, []model.TaskRun{claudeRun("c1", t0.Add(3*time.Hour), opusUsage())}); err != nil {
+		t.Fatal(err)
+	}
+	setStatusAt(t, s, cancelled.ID, model.TaskStatusCancelled, t0.Add(3*time.Hour))
+
+	noneMarked := queuedTask(t, s, "daisolar")
+	if err := s.MarkRunsNone(noneMarked.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Without AllStatuses, only done tasks are returned (unchanged behavior).
+	doneOnly, err := s.StatsTasks(model.StatsFilter{Model: "claude-opus-5-5"}, "", 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doneOnly.Total != 1 || len(doneOnly.Tasks) != 1 || doneOnly.Tasks[0].Task.ID != a.ID {
+		t.Fatalf("without AllStatuses: %+v, want only done task %d", doneOnly, a.ID)
+	}
+
+	// With AllStatuses, every status with a real run is returned, newest first, with status set.
+	allOpus, err := s.StatsTasks(model.StatsFilter{Model: "claude-opus-5-5", AllStatuses: true}, "", 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOrder := []int64{cancelled.ID, running.ID, a.ID, review.ID}
+	gotOrder := make([]int64, 0, len(allOpus.Tasks))
+	statusByID := map[int64]string{}
+	for _, row := range allOpus.Tasks {
+		gotOrder = append(gotOrder, row.Task.ID)
+		statusByID[row.Task.ID] = row.Task.Status
+	}
+	if allOpus.Total != 4 || !slices.Equal(gotOrder, wantOrder) {
+		t.Fatalf("all statuses opus: total=%d order=%v, want 4 and %v", allOpus.Total, gotOrder, wantOrder)
+	}
+	if statusByID[a.ID] != model.TaskStatusDone || statusByID[running.ID] != model.TaskStatusRunning ||
+		statusByID[review.ID] != model.TaskStatusNeedsReview || statusByID[cancelled.ID] != model.TaskStatusCancelled {
+		t.Fatalf("statuses: %+v", statusByID)
+	}
+
+	// Total must equal the model group's Tasks count for any combination of filters.
+	for _, f := range []model.StatsFilter{
+		{},
+		{App: "daisolar"},
+		{From: t0.Add(time.Hour)},
+		{From: t0, To: t0.Add(2 * time.Hour), App: "daisolar"},
+	} {
+		gf := f
+		gf.GroupBy = model.GroupByModel
+		stats, err := s.Stats(gf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, g := range stats.Groups {
+			tf := f
+			tf.Model = g.Key
+			tf.AllStatuses = true
+			page, err := s.StatsTasks(tf, "", 50, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if page.Total != g.Tasks {
+				t.Errorf("filter %+v model %q: StatsTasks total=%d != StatsGroup.Tasks=%d", f, g.Key, page.Total, g.Tasks)
+			}
+		}
+	}
+}

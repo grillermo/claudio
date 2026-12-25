@@ -34,8 +34,10 @@ final class StatisticsModel {
     private(set) var series: [StatsSeries] = []
     /// The range `series` was fetched for; `filters.range` is already the new one during a reload.
     private(set) var chartRange = StatsFilters().range
+    /// The filters of the loaded reload, so model drill-down matches the rows on screen.
+    private(set) var loadedFilters = StatsFilters()
     /// The clock reading of the loaded reload. Follow-up requests (search, more tasks, another
-    /// leaderboard metric) reuse it, so they cover the same window as the rest of the screen.
+    /// leaderboard metric, model drill-down) reuse it, so they cover the same window as the rest of the screen.
     private(set) var loadedNow = Date()
     private(set) var top: [TopTask] = []
     private(set) var tasks: [StatsTask] = []
@@ -113,6 +115,7 @@ final class StatisticsModel {
             knownModels = Array(Set(knownModels).union(byModel.groups.compactMap(\.key))).sorted()
             series = perModel
             chartRange = filters.range
+            loadedFilters = filters
             loadedNow = now
             top = topResult
             peaks = (sampleResult?.tasks ?? []).map(\.runStats.peakContextTokens)

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"claudio/internal/lifecycle"
 	"claudio/internal/model"
 )
 
@@ -191,7 +192,7 @@ func (s *Store) taskRefs(ids []int64) (map[int64]model.TaskRef, error) {
 	for i, id := range ids {
 		args[i] = id
 	}
-	rows, err := s.db.Query(`SELECT t.id, t.title, t.app, COALESCE(tp.title, '') FROM tasks t
+	rows, err := s.db.Query(`SELECT t.id, t.title, t.app, COALESCE(tp.title, ''), t.status, t.prev_status FROM tasks t
 		LEFT JOIN projects tp ON tp.id=t.project_id
 		WHERE t.id IN (`+strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+`)`, args...)
 	if err != nil {
@@ -200,9 +201,14 @@ func (s *Store) taskRefs(ids []int64) (map[int64]model.TaskRef, error) {
 	defer rows.Close()
 	for rows.Next() {
 		var r model.TaskRef
-		if err := rows.Scan(&r.ID, &r.Title, &r.App, &r.ProjectTitle); err != nil {
+		var status, prevStatus string
+		if err := rows.Scan(&r.ID, &r.Title, &r.App, &r.ProjectTitle, &status, &prevStatus); err != nil {
 			return nil, err
 		}
+		r.Status = string(lifecycle.DisplayStatus(lifecycle.Row{
+			Status:     lifecycle.Status(status),
+			PrevStatus: lifecycle.Status(prevStatus),
+		}))
 		out[r.ID] = r
 	}
 	return out, rows.Err()
@@ -281,15 +287,21 @@ func likePattern(q string) string {
 	return "%" + r.Replace(q) + "%"
 }
 
-// StatsTasks lists done tasks that have at least one run passing f, newest completed first,
-// with their RunStats, for the Statistics screen's task search. q matches the title or app
+// StatsTasks lists tasks that have at least one run passing f, newest first, with their
+// RunStats. Without f.AllStatuses, only done tasks are listed (for the finished-task search);
+// with f.AllStatuses, every status counted by Stats is included. q matches the title or app
 // (case-insensitive, literal). Total counts every match, not only the page.
 func (s *Store) StatsTasks(f model.StatsFilter, q string, limit, offset int) (model.StatsTasksPage, error) {
 	conds, args := runConds(f)
 	if f.Model != "" {
 		conds, args = append(conds, `EXISTS (SELECT 1 FROM task_run_usage u WHERE u.run_id=r.id AND u.model=?)`), append(args, f.Model)
 	}
-	where := `t.status='done' AND EXISTS (SELECT 1 FROM task_runs r WHERE r.task_id=t.id AND ` + strings.Join(conds, " AND ") + `)`
+	where := `EXISTS (SELECT 1 FROM task_runs r WHERE r.task_id=t.id AND ` + strings.Join(conds, " AND ") + `)`
+	orderBy := `COALESCE(t.completed_at, (SELECT MAX(r.started_at) FROM task_runs r WHERE r.task_id=t.id AND r.source!='none'), t.started_at, t.created_at, 0) DESC, t.id DESC`
+	if !f.AllStatuses {
+		where = `t.status='done' AND ` + where
+		orderBy = `COALESCE(t.completed_at, 0) DESC, t.id DESC`
+	}
 	if q = strings.TrimSpace(q); q != "" {
 		where += ` AND (t.title LIKE ? ESCAPE '\' OR t.app LIKE ? ESCAPE '\')`
 		args = append(args, likePattern(q), likePattern(q))
@@ -299,7 +311,7 @@ func (s *Store) StatsTasks(f model.StatsFilter, q string, limit, offset int) (mo
 		return page, err
 	}
 	rows, err := s.db.Query(`SELECT t.id, t.completed_at FROM tasks t WHERE `+where+`
-		ORDER BY COALESCE(t.completed_at, 0) DESC, t.id DESC LIMIT ? OFFSET ?`, append(args, limit, offset)...)
+		ORDER BY `+orderBy+` LIMIT ? OFFSET ?`, append(args, limit, offset)...)
 	if err != nil {
 		return page, err
 	}
