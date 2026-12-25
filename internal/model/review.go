@@ -76,6 +76,7 @@ type Review struct {
 	Blocks           []ReviewBlock      `json:"blocks,omitempty"`
 	Annotations      []ReviewAnnotation `json:"annotations,omitempty"`
 	Answers          []ReviewAnswer     `json:"answers,omitempty"`
+	Images           []ReviewImage      `json:"images,omitempty"`
 	// UndeliveredFeedback is set only in the answer to publishing a new version over one that was
 	// still open: the comments and answers the user had given on it, which no revision task ever got.
 	UndeliveredFeedback string `json:"undelivered_feedback,omitempty"`
@@ -89,6 +90,25 @@ type ReviewBlock struct {
 	LineStart int    `json:"line_start"`
 	LineEnd   int    `json:"line_end"`
 	HTML      string `json:"html"`
+}
+
+// ReviewImage is a stored image: one reference of a review, or the answer to an upload (no Ref).
+type ReviewImage struct {
+	Ref    string `json:"ref,omitempty"` // as written in the document
+	SHA256 string `json:"sha256"`
+	Mime   string `json:"mime"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+	URL    string `json:"url,omitempty"` // filled by the API, never by the store
+}
+
+// ImageHashes maps each reference to its file hash.
+func ImageHashes(images []ReviewImage) map[string]string {
+	out := make(map[string]string, len(images))
+	for _, i := range images {
+		out[i.Ref] = i.SHA256
+	}
+	return out
 }
 
 // ReviewAnnotation is a comment or a deletion anchored to a text range of one review version.
@@ -153,6 +173,7 @@ type CreateReviewRequest struct {
 	DiffSummary      string // computed by the caller; the store does not diff
 	Attention        string // badge | buzz | silent; anything else becomes buzz (spec D6)
 	Content          string
+	Images           []ReviewImage // files already stored (Store.UseImage), one per reference
 }
 
 // AnnotationInput is the body of POST /api/reviews/{id}/annotations.
