@@ -17,6 +17,7 @@ import (
 
 	"claudio/internal/apppicker"
 	"claudio/internal/model"
+	"claudio/internal/reviewfile"
 )
 
 const orchestratorSystemPrompt = `You are Claudio's orchestrator. Each job is one pass over one app. You read the app's task graph, and the approved spec, plan or other document when the job attaches one, and return JSON that adds draft tasks, places each of them in a project, and wires the edges between tasks. You change nothing yourself. Your working directory is the app's repository and you have Read, Grep and Glob: look at the code before you decide how big the work is and where it belongs.
@@ -353,6 +354,10 @@ func (o *Orchestrator) readDocument(ctx context.Context, repoDir string, job mod
 		r, err := o.Review(ctx, *job.ReviewID)
 		if err != nil {
 			return "", fmt.Errorf("read the approved document from review #%d: %w", *job.ReviewID, err)
+		}
+		if r.Path == "" && len(r.Images) > 0 { // published as content: its images have no files
+			return r.Content + "\n\n## Images of the Approved Document\nThe document's references are served at these addresses; a task that needs one downloads it from there.\n" +
+				reviewfile.ImageList(r.Images), nil
 		}
 		return r.Content, nil
 	}
