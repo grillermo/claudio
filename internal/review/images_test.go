@@ -121,3 +121,23 @@ func TestCheckImage(t *testing.T) {
 		t.Error("a bare signature is not an image")
 	}
 }
+
+func TestImagesEdgeCases(t *testing.T) {
+	for name, c := range map[string]struct {
+		src  string
+		want []Image
+	}{
+		// The page shows only the outer image: the inner one is alt text.
+		"image in alt text": {"![o ![i](i.png)](o.png)\n", []Image{{"o.png", "o i", RefLocal, 1}}},
+		// strings.TrimSpace drops a leading no-break space line from the question.
+		"unicode space before question": {
+			"```radio\n\u00a0\nWhich? ![q](q.png)\n- a\n- b\n```\n",
+			[]Image{{"q.png", "q", RefLocal, 3}},
+		},
+		"autolink in alt text": {"![a <http://x.y> b](p.png)\n", []Image{{"p.png", "a http://x.y b", RefLocal, 1}}},
+	} {
+		if got := Images(c.src); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s:\n got %+v\nwant %+v", name, got, c.want)
+		}
+	}
+}

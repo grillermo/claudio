@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/text"
@@ -67,6 +68,7 @@ func Images(src string) []Image {
 			if img, ok := n.(*ast.Image); ok && entering {
 				ref := string(img.Destination)
 				out = append(out, Image{Ref: ref, Alt: plainText(img, source), Kind: RefKind(ref), Line: line(img.Pos())})
+				return ast.WalkSkipChildren, nil // images in alt text are not shown
 			}
 			return ast.WalkContinue, nil
 		})
@@ -85,7 +87,7 @@ func Images(src string) []Image {
 			if q, ok := parseQuestion(f, b); ok {
 				textLines, options := questionParts(f, b)
 				joined, offs := joinLines(textLines)
-				lead := strings.Count(joined[:len(joined)-len(strings.TrimLeft(joined, " \t\r\n"))], "\n")
+				lead := strings.Count(joined[:len(joined)-len(strings.TrimLeftFunc(joined, unicode.IsSpace))], "\n")
 				if q.Text != "" {
 					part(q.Text, offs[lead:])
 				}
@@ -126,6 +128,8 @@ func plainText(n ast.Node, source []byte) string {
 				if t.SoftLineBreak() || t.HardLineBreak() {
 					b.WriteByte(' ')
 				}
+			case *ast.AutoLink:
+				b.Write(t.Label(source))
 			case *ast.String:
 				b.Write(t.Value)
 			default:
