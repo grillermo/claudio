@@ -38,15 +38,19 @@ type errPermanent struct{ msg string }
 
 func (e errPermanent) Error() string { return e.msg }
 
+func (c *Client) maxBackoff() time.Duration {
+	if c.MaxBackoff > 0 {
+		return c.MaxBackoff
+	}
+	return 30 * time.Second
+}
+
 func (c *Client) do(ctx context.Context, method, path string, body, out any, okCodes ...int) (int, error) {
 	var payload []byte
 	if body != nil {
 		payload, _ = json.Marshal(body)
 	}
-	maxBackoff := c.MaxBackoff
-	if maxBackoff <= 0 {
-		maxBackoff = 30 * time.Second
-	}
+	maxBackoff := c.maxBackoff()
 	backoff := min(time.Second, maxBackoff)
 	for {
 		code, err := c.once(ctx, method, path, payload, out, okCodes)
