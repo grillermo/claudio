@@ -115,10 +115,13 @@ const (
 // GET /api/settings/models/available: the model ids and effort levels each agent CLI
 // reports on the runner machine (see docs/agent-model-lists.md). Lists are never null.
 type AvailableModels struct {
-	Claude  []string     `json:"claude"`
-	Agy     []string     `json:"agy"`
-	Efforts AgentEfforts `json:"efforts"`
-	// Sources says where each list came from, e.g. "agy models" or "fallback".
+	Claude []string `json:"claude"`
+	// ClaudeLabels maps Claude model ids in Claude to their `/model` picker display names
+	// (optional; omitted when using the fallback alias list or an older runner/server).
+	ClaudeLabels map[string]string `json:"claude_labels,omitempty"`
+	Agy          []string          `json:"agy"`
+	Efforts      AgentEfforts      `json:"efforts"`
+	// Sources says where each list came from, e.g. "claude model-catalog", "agy models" or "fallback".
 	Sources   map[string]string `json:"sources,omitempty"`
 	FetchedAt *time.Time        `json:"fetched_at"`
 	// ModelWarning is the last configured model an agent rejected (GET only; ignored on POST).

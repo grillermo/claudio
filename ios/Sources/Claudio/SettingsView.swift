@@ -186,14 +186,14 @@ struct ModelsSection: View {
         }
         Group {
             Text("Plan").font(.subheadline.weight(.semibold))
-            modelControl("Claude model", text: $edited.planModel, available: available?.claude ?? [])
+            modelControl("Claude model", text: $edited.planModel, available: available?.claude ?? [], labels: available?.claudeLabels ?? [:])
             effortPicker("Claude effort", selection: $edited.planEffort, available: available?.efforts.claude ?? [])
             modelControl("agy model", text: $edited.agyPlanModel, available: available?.agy ?? [])
             effortPicker("agy effort", selection: $edited.agyPlanEffort, available: available?.efforts.agy ?? [])
         }
         Group {
             Text("Execute").font(.subheadline.weight(.semibold))
-            modelControl("Claude model", text: $edited.executeModel, available: available?.claude ?? [])
+            modelControl("Claude model", text: $edited.executeModel, available: available?.claude ?? [], labels: available?.claudeLabels ?? [:])
             effortPicker("Claude effort", selection: $edited.executeEffort, available: available?.efforts.claude ?? [])
             modelControl("agy model", text: $edited.agyExecuteModel, available: available?.agy ?? [])
             effortPicker("agy effort", selection: $edited.agyExecuteEffort, available: available?.efforts.agy ?? [])
@@ -213,7 +213,7 @@ struct ModelsSection: View {
     }
 
     @ViewBuilder
-    private func modelControl(_ label: String, text: Binding<String>, available: [String]) -> some View {
+    private func modelControl(_ label: String, text: Binding<String>, available: [String], labels: [String: String] = [:]) -> some View {
         if available.isEmpty {
             LabeledContent(label) {
                 TextField(ModelPicker.defaultModelLabel, text: text)
@@ -224,7 +224,7 @@ struct ModelsSection: View {
                     #endif
             }
         } else {
-            let options = ModelPicker.modelOptions(available: available, current: text.wrappedValue)
+            let options = ModelPicker.modelOptions(available: available, labels: labels, current: text.wrappedValue)
             Picker(label, selection: text) {
                 ForEach(options) { option in
                     Text(option.label).tag(option.value)
