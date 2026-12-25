@@ -44,3 +44,24 @@ private let now = ISO8601DateFormatter().date(from: "2026-12-23T12:00:00Z")!
     #expect(APIRoutes.statsTop(base, filters: f, metric: .cost, limit: 5, now: now).absoluteString == "http://h:1/api/stats/top?\(from)&metric=cost&limit=5")
     #expect(APIRoutes.statsTasks(base, filters: f, search: nil, limit: 5, offset: 0, now: now).absoluteString == "http://h:1/api/stats/tasks?\(from)&limit=5&offset=0")
 }
+
+@Test func statsTasksRouteIncludesAllStatusesWhenRequested() {
+    let f = StatsFilters(range: .sixHours, app: "claudio", projectID: 7, agent: "claude").forModel("claude-opus-5-5")
+    let exactNow = ISO8601DateFormatter().date(from: "2026-12-24T12:34:56Z")!
+    let url = APIRoutes.statsTasks(base, filters: f, search: nil, limit: 50, offset: 0, allStatuses: true, now: exactNow)
+    #expect(url.absoluteString == "http://192.168.1.1:4610/api/stats/tasks?from=2026-12-24T06%3A34%3A56Z&app=claudio&project_id=7&agent=claude&model=claude-opus-5-5&all_statuses=1&limit=50&offset=0")
+
+    // Without allStatuses (default), the parameter is omitted so existing callers stay unchanged.
+    let doneOnly = APIRoutes.statsTasks(base, filters: f, search: nil, limit: 50, offset: 0, now: exactNow)
+    #expect(!doneOnly.absoluteString.contains("all_statuses"))
+}
+
+@Test func statsFiltersForModelKeepsOtherFiltersAndOverridesModel() {
+    let base = StatsFilters(range: .eightHours, app: "claudio", projectID: 3, agent: "agy", model: "old-model")
+    let narrowed = base.forModel("gemini-4-neon")
+    #expect(narrowed.range == .eightHours)
+    #expect(narrowed.app == "claudio")
+    #expect(narrowed.projectID == 3)
+    #expect(narrowed.agent == "agy")
+    #expect(narrowed.model == "gemini-4-neon")
+}

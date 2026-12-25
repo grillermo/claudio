@@ -22,11 +22,17 @@ extension APIRoutes {
         return withQuery(base.appending(path: "api/stats/top"), items)
     }
 
-    /// GET: a `StatsTasksPage` of finished tasks, newest first, narrowed by a non-blank `search`.
-    public static func statsTasks(_ base: URL, filters: StatsFilters, search: String?, limit: Int, offset: Int, now: Date = Date()) -> URL {
+    /// GET: a `StatsTasksPage` of tasks, newest first, narrowed by a non-blank `search`.
+    /// Without `allStatuses`, only finished tasks are returned; with it, every status counted in
+    /// `GET /api/stats` is included (an older server ignores the parameter).
+    public static func statsTasks(_ base: URL, filters: StatsFilters, search: String?, limit: Int, offset: Int,
+                                  allStatuses: Bool = false, now: Date = Date()) -> URL {
         var items = filters.queryItems(now: now)
         if let q = search?.trimmingCharacters(in: .whitespacesAndNewlines), !q.isEmpty {
             items.append(URLQueryItem(name: "q", value: q))
+        }
+        if allStatuses {
+            items.append(URLQueryItem(name: "all_statuses", value: "1"))
         }
         items.append(URLQueryItem(name: "limit", value: String(limit)))
         items.append(URLQueryItem(name: "offset", value: String(offset)))

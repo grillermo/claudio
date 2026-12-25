@@ -76,4 +76,25 @@ private let runJSON = #"""
     #expect(p.tasks[0].task.projectTitle == nil)
     #expect(p.tasks[0].runStats.costUsd == nil)
     #expect(p.tasks[0].completedAt != nil)
+    #expect(p.tasks[0].task.status == nil)
+    #expect(p.tasks[0].task.unfinishedStatus == nil)
+}
+
+@Test func statsTaskRefDecodesStatusAndIdentifiesUnfinishedTasks() throws {
+    let json = #"""
+    {"tasks":[
+        {"task":{"id":1,"title":"Done","app":"claudio","status":"done"},
+         "run_stats":{"agent":"claude","model":"claude-opus-5-5","effort":"medium","total_tokens":10,"output_tokens":1,"peak_context_tokens":0,"context_window":0,"cost_usd":null,"duration_ms":0,"runs":1}},
+        {"task":{"id":2,"title":"Still going","app":"claudio","status":"running"},
+         "run_stats":{"agent":"claude","model":"claude-opus-5-5","effort":"medium","total_tokens":10,"output_tokens":1,"peak_context_tokens":0,"context_window":0,"cost_usd":null,"duration_ms":0,"runs":1}},
+        {"task":{"id":3,"title":"Stuck","app":"claudio","status":"needs_review"},
+         "run_stats":{"agent":"claude","model":"claude-opus-5-5","effort":"medium","total_tokens":10,"output_tokens":1,"peak_context_tokens":0,"context_window":0,"cost_usd":null,"duration_ms":0,"runs":1}}
+    ],"total":3}
+    """#
+    let p = try JSON.decoder.decode(StatsTasksPage.self, from: Data(json.utf8))
+    #expect(p.tasks[0].task.status == "done")
+    #expect(p.tasks[0].task.unfinishedStatus == nil)
+    #expect(p.tasks[1].task.status == "running")
+    #expect(p.tasks[1].task.unfinishedStatus == "running")
+    #expect(p.tasks[2].task.unfinishedStatus == "needs_review")
 }
