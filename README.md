@@ -210,7 +210,8 @@ and its links stay listed on the task. (The apps' side of this lands separately.
   once.
 - The same first link (or, without one, the same task, title and message) within 10 minutes
   is not sent again; any new links are added to the earlier notification. A failure and a
-  success are never repeats of each other, and one that reached nobody can be sent again.
+  success are never repeats of each other, and one that reached nobody can be sent again. A
+  deploy task's success only counts as a repeat of one already attached to that task.
 - A notification whose first link is a Claudio review page is never pushed: publishing the
   review already did.
 
