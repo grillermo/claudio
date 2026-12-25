@@ -7,11 +7,12 @@ import AppKit
 #endif
 
 /// "New Task" by voice: records the moment it opens and writes what is said into the text box
-/// live (mema's stream), and queues the task for the orchestrator to place. The box stays
-/// editable while dictating: it is a stack of fields (`DictationSegments`) that look like one,
-/// and speech only ever writes the last one, the live tail. Tapping any field to edit freezes
-/// the tail as it stands and starts a fresh one below, so new words keep arriving under the
-/// text being edited. Pause stops listening (Resume dictates again below the text). The App
+/// live (mema's stream), and queues the task for the orchestrator to place.
+///
+/// On iOS, the editor is one native `UITextView` (`VoiceTextEditor` + `DictationDocument`) that
+/// updates a tracked dictation range at the bottom through `NSTextStorage`, so focus never
+/// juggles and the user's caret stays put. On macOS, it keeps the stacked SwiftUI fields
+/// (`DictationSegments`). Pause stops listening (Resume dictates again below the text). The App
 /// dropdown follows the server's pick as soon as the text says "project" or "app", until the
 /// user chooses one by hand; with no app selected, Send asks the server (or which app, when it
 /// can't tell).
@@ -69,8 +70,34 @@ struct VoiceTaskSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var dictation = LiveDictation()
     @State private var phase: Phase = .starting
+    #if os(iOS)
+    /// Single native UITextView controller and mirrored prompt text on iOS.
+    @State private var iosEditor = VoiceTextEditorController()
+    @State private var iosPromptText = ""
+    @State private var iosEditing = false
+    @State private var iosRestoreFocus = false
+    /// Caret position in the single text view (UTF-16 offset) for `/skill` autocomplete.
+    @State private var iosSkillCaret: Int?
+    #else
     /// The prompt: the user's segments and, while recording, the live tail.
     @State private var segments = DictationSegments()
+    /// The segment field with the caret, by segment id.
+    @FocusState private var focusedSegment: Int?
+    /// The segment that had focus before the App dropdown opened, so closing it can restore focus.
+    @State private var restoreFocus: Int?
+    /// Focus the sheet moved by itself (restoring it, or after Pause): not a tap to edit, so it
+    /// doesn't split the live tail.
+    @State private var programmaticFocus: Int?
+    /// Shift+Return was pressed: the line break it types stays in the field.
+    @State private var allowNewline = false
+    /// The text box's visible height, so its empty space below the text still takes taps.
+    @State private var editorHeight: CGFloat = 0
+    @State private var fieldsHeight: CGFloat = 0
+    /// Caret position in the focused segment (UTF-16 offset), updated by user edits and selection moves.
+    @State private var skillCaret: (segmentID: Int, offsetUTF16: Int)?
+    /// Platform text-view bridge to restore the caret after inserting a `/skill-name `.
+    @State private var activeTextView = ActiveTextViewBox()
+    #endif
     @State private var apps: [String] = []
     @State private var filter = ""
     /// The App dropdown is open.
@@ -83,29 +110,13 @@ struct VoiceTaskSheet: View {
     @State private var selectedApp: String?
     @State private var autoPick = VoiceAppAutoPick.State()
     @State private var autoPickWait: Task<Void, Never>?
-    /// The segment field with the caret, by segment id.
-    @FocusState private var focusedSegment: Int?
     @FocusState private var appFilterFocused: Bool
-    /// The segment that had focus before the App dropdown opened, so closing it can restore focus.
-    @State private var restoreFocus: Int?
-    /// Focus the sheet moved by itself (restoring it, or after Pause): not a tap to edit, so it
-    /// doesn't split the live tail.
-    @State private var programmaticFocus: Int?
-    /// Shift+Return was pressed: the line break it types stays in the field.
-    @State private var allowNewline = false
-    /// The text box's visible height, so its empty space below the text still takes taps.
-    @State private var editorHeight: CGFloat = 0
-    @State private var fieldsHeight: CGFloat = 0
     /// Skills loaded from `GET /api/skills` for `/skill` autocomplete.
     @State private var skills: [Skill] = []
-    /// Caret position in the focused segment (UTF-16 offset), updated by user edits and selection moves.
-    @State private var skillCaret: (segmentID: Int, offsetUTF16: Int)?
     /// Currently highlighted skill id for hardware keyboard navigation.
     @State private var highlightedSkillID: String?
     /// True after pressing Esc to dismiss the list until the user edits or moves the caret again.
     @State private var skillAutocompleteDismissed = false
-    /// Platform text-view bridge to restore the caret after inserting a `/skill-name `.
-    @State private var activeTextView = ActiveTextViewBox()
 
     var body: some View {
         // Every render, so a render loop shows in the DevLog (throttled and counted there).
@@ -148,7 +159,11 @@ struct VoiceTaskSheet: View {
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
                     Button("Done") {
+                        #if os(iOS)
+                        iosEditor.resignFocus()
+                        #else
                         focusedSegment = nil
+                        #endif
                         appFilterFocused = false
                     }
                 }
@@ -160,9 +175,17 @@ struct VoiceTaskSheet: View {
                minHeight: 440, idealHeight: NewTaskLayout.panelSize.height)
         #endif
         .interactiveDismissDisabled(isBusy)
-        .onAppear { log("voice.appear") }
+        .onAppear {
+            #if os(iOS)
+            wireIOSEditor()
+            #endif
+            log("voice.appear")
+        }
         .onChange(of: phase) { _, phase in log("voice.phase", ["phase": phase.logName]) }
         .task {
+            #if os(iOS)
+            wireIOSEditor()
+            #endif
             if apps.isEmpty {
                 let cached = store.cachedAppFolders
                 if !cached.isEmpty { applyAppFolders(cached) }
@@ -185,6 +208,9 @@ struct VoiceTaskSheet: View {
             // The Mac panel's close button and Esc get here without Cancel.
             if !isCreating { sending?.cancel() }
             dictation.cancel()
+            #if os(iOS)
+            iosEditor.stopRecording()
+            #endif
             autoPickWait?.cancel()
         }
     }
@@ -205,7 +231,13 @@ struct VoiceTaskSheet: View {
     }
 
     /// The joined prompt: what Send validates and sends, and what the app picker reads.
-    private var text: String { segments.text }
+    private var text: String {
+        #if os(iOS)
+        iosPromptText
+        #else
+        segments.text
+        #endif
+    }
 
     /// The phase as Pause/Resume and Send see it.
     private var listening: VoiceListening.Phase {
@@ -218,6 +250,73 @@ struct VoiceTaskSheet: View {
         }
     }
 
+    #if os(iOS)
+    private var iosPlaceholder: String {
+        switch phase {
+        case .recording: return "Listening… say what the task is"
+        case .paused: return "Paused: type what the task is…"
+        default: return "Say what the task is…"
+        }
+    }
+
+    private func wireIOSEditor() {
+        iosEditor.onTextChanged = { updated in
+            if iosPromptText != updated {
+                iosPromptText = updated
+            }
+            scheduleAutoPick()
+            syncHighlightedSkill()
+        }
+        iosEditor.onCaretChanged = { caret in
+            if iosSkillCaret != caret {
+                iosSkillCaret = caret
+                skillAutocompleteDismissed = false
+                syncHighlightedSkill()
+            }
+        }
+        iosEditor.onEditingChanged = { editing in
+            if iosEditing != editing {
+                iosEditing = editing
+            }
+        }
+        iosEditor.onReturnPressed = {
+            returnPressed()
+        }
+        iosEditor.onCommandReturn = {
+            commandReturn()
+        }
+        iosEditor.onSkillKey = { key in
+            guard skillSuggestionsOpen else { return false }
+            switch key {
+            case .down:
+                highlightedSkillID = SkillAutocomplete.moveSelection(current: highlightedSkillID, step: 1, in: matchingSkills)
+            case .up:
+                highlightedSkillID = SkillAutocomplete.moveSelection(current: highlightedSkillID, step: -1, in: matchingSkills)
+            case .tab, .return:
+                pickHighlightedSkill()
+            case .escape:
+                dismissSkillSuggestions()
+            }
+            return true
+        }
+        iosEditor.onLog = { kind, extra in
+            log(kind, extra)
+        }
+    }
+
+    /// One native `UITextView` that stays editable while recording; speech updates only the
+    /// tracked dictation range at the bottom through `NSTextStorage`.
+    private var editor: some View {
+        VoiceTextEditor(
+            controller: iosEditor,
+            placeholder: iosPlaceholder,
+            isEditable: !isBusy
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: 12).fill(.quaternary.opacity(0.5)))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+    #else
     /// The first field's placeholder while the whole box is empty; the others have none.
     private func placeholder(for segment: DictationSegments.Segment) -> String {
         guard segment.id == segments.segments.first?.id, text.isEmpty else { return "" }
@@ -267,25 +366,6 @@ struct VoiceTaskSheet: View {
             }
         }
         .disabled(isBusy)
-        #if os(iOS)
-        .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidBeginEditingNotification)) { note in
-            if let field = note.object as? UITextView {
-                activeTextView.textView = field
-                log("field.editingBegan", [
-                    "fieldLength": String(field.text.utf16.count),
-                    "showsTail": String(field.text == segments.live?.text),
-                ])
-                holdDictation(showing: field.text)
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidEndEditingNotification)) { _ in
-            log("field.editingEnded")
-        }
-        // The keyboard's side of typing and autocorrection, and the caret moving.
-        .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidChangeNotification)) { _ in
-            log("field.textChanged", activeTextView.logFields)
-        }
-        #else
         .onReceive(NotificationCenter.default.publisher(for: NSTextView.didChangeSelectionNotification)) { note in
             guard let tv = note.object as? NSTextView,
                   let focused = focusedSegment,
@@ -302,7 +382,6 @@ struct VoiceTaskSheet: View {
                 syncHighlightedSkill()
             }
         }
-        #endif
         .onChange(of: focusedSegment) { _, focused in focusChanged(to: focused) }
         .onChange(of: text) { scheduleAutoPick() }
     }
@@ -383,7 +462,26 @@ struct VoiceTaskSheet: View {
             }
         )
     }
+    #endif
 
+    #if os(iOS)
+    /// The active `/skill` token at the caret in the single text view, or nil when none applies.
+    private var activeSkillToken: SkillAutocomplete.Token? {
+        guard !skillAutocompleteDismissed,
+              !isBusy,
+              !skills.isEmpty,
+              let caret = iosSkillCaret,
+              let token = SkillAutocomplete.token(in: iosPromptText, caretUTF16: caret) else {
+            return nil
+        }
+        return token
+    }
+
+    private var matchingSkills: [Skill] {
+        guard let token = activeSkillToken else { return [] }
+        return SkillAutocomplete.matching(skills, query: token.query)
+    }
+    #else
     /// The active `/skill` token at the caret in the focused segment, or nil when none applies.
     private var activeSkillToken: (segmentID: Int, token: SkillAutocomplete.Token)? {
         guard !skillAutocompleteDismissed,
@@ -403,6 +501,7 @@ struct VoiceTaskSheet: View {
         guard let active = activeSkillToken else { return [] }
         return SkillAutocomplete.matching(skills, query: active.token.query)
     }
+    #endif
 
     private var skillSuggestionsOpen: Bool {
         !matchingSkills.isEmpty
@@ -438,9 +537,26 @@ struct VoiceTaskSheet: View {
         pickSkill(chosen)
     }
 
-    /// Replaces the active `/skill` token with `/<name> ` in the focused segment without touching
-    /// dictation or the live tail, and keeps the caret immediately after the inserted space.
+    /// Replaces the active `/skill` token with `/<name> ` without touching dictation or the live
+    /// tail, and keeps the caret immediately after the inserted space.
     private func pickSkill(_ skill: Skill) {
+        #if os(iOS)
+        guard let token = activeSkillToken else { return }
+        let replacement = SkillAutocomplete.replacing(token, in: iosPromptText, with: skill)
+        let utf16 = iosPromptText.utf16
+        let endOffset = max(0, min(token.rangeUTF16.upperBound, utf16.count))
+        let endIdx = utf16.index(utf16.startIndex, offsetBy: endOffset)
+        let hasTrailingSpace = endIdx < iosPromptText.endIndex && iosPromptText[endIdx] == " "
+        let inserted = hasTrailingSpace ? "/\(skill.name)" : "/\(skill.name) "
+        log("field.replace", [
+            "reason": "skill",
+            "oldLength": String(iosPromptText.utf16.count),
+            "newLength": String(replacement.text.utf16.count),
+        ])
+        highlightedSkillID = nil
+        skillAutocompleteDismissed = false
+        iosEditor.replaceRange(token.rangeUTF16, with: inserted, caretUTF16: replacement.caretUTF16)
+        #else
         guard let active = activeSkillToken,
               let seg = segments.segments.first(where: { $0.id == active.segmentID }) else { return }
         let replacement = SkillAutocomplete.replacing(active.token, in: seg.text, with: skill)
@@ -461,13 +577,16 @@ struct VoiceTaskSheet: View {
                 }
             }
         }
+        #endif
     }
 
+    #if os(macOS)
     private func moveCaret(to offset: Int, expectedText: String) -> Bool {
         let set = activeTextView.setCaretUTF16(offset, expectedText: expectedText)
         log("field.caret", ["offset": String(offset), "set": String(set)])
         return set
     }
+    #endif
 
     @ViewBuilder
     private var skillSuggestions: some View {
@@ -519,6 +638,7 @@ struct VoiceTaskSheet: View {
         }
     }
 
+    #if os(macOS)
     /// A tap to edit while recording freezes the live tail, so new speech goes into a fresh
     /// field below the text being edited. Tapping the tail itself freezes it even when empty:
     /// the user is about to type there. Empty fields the caret left are dropped.
@@ -541,48 +661,37 @@ struct VoiceTaskSheet: View {
         }
     }
 
-    #if os(iOS)
-    /// A field has just become first responder. `focusedSegment` only says so a little later, and
-    /// until then the tapped field may still be the live tail. Speech written into it in that gap
-    /// can land while the keyboard computes an autocorrection, and UIKit then waits forever on its
-    /// own task queue: the app locks up until iOS kills it. So speech waits for `focusChanged`,
-    /// or for a moment when the focus turns out not to change.
-    private func holdDictation(showing shown: String) {
-        guard let ticket = segments.hold(showing: shown) else { return }
-        log("speech.holdStarted")
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(500))
-            let outcome = segments.holdExpired(ticket, editing: activeTextView.editingText)
-            if outcome != .stale { log("speech.holdExpired", ["outcome": outcome.rawValue]) }
-        }
-    }
-    #endif
-
-    /// A transcript update, logged by size only: whether it was held or written, and where.
-    private func applySpeech(_ transcript: MemaLiveTranscript) {
-        let held = segments.isHeld
-        let before = segments.live?.text
-        segments.apply(transcript)
-        guard held || segments.live?.text != before else { return }
-        log(held ? "speech.held" : "speech.written", ["words": String(transcript.wordCount)])
-    }
-
-    /// A DevLog record with the box's shape (never its words).
-    private func log(_ kind: String, _ extra: [String: String] = [:]) {
-        guard DevLog.isEnabled else { return }
-        var fields = segments.logFields(focused: focusedSegment).merging(extra) { _, new in new }
-        #if os(iOS)
-        fields["editing"] = String(activeTextView.editingText != nil)
-        #endif
-        DevLog.event(kind, fields)
-    }
-
     /// Puts the caret in segment `id` without counting it as a tap to edit.
     private func focus(_ id: Int?) {
         guard let id, focusedSegment != id, segments.segments.contains(where: { $0.id == id }) else { return }
         log("field.programmaticFocus", ["to": String(id)])
         programmaticFocus = id
         focusedSegment = id
+    }
+    #endif
+
+    /// A transcript update, logged by size only: whether it was held or written, and where.
+    private func applySpeech(_ transcript: MemaLiveTranscript) {
+        #if os(iOS)
+        iosEditor.applySpeech(transcript)
+        #else
+        let held = segments.isHeld
+        let before = segments.live?.text
+        segments.apply(transcript)
+        guard held || segments.live?.text != before else { return }
+        log(held ? "speech.held" : "speech.written", ["words": String(transcript.wordCount)])
+        #endif
+    }
+
+    /// A DevLog record with the box's shape (never its words).
+    private func log(_ kind: String, _ extra: [String: String] = [:]) {
+        guard DevLog.isEnabled else { return }
+        #if os(iOS)
+        let fields = iosEditor.logFields().merging(extra) { _, new in new }
+        #else
+        let fields = segments.logFields(focused: focusedSegment).merging(extra) { _, new in new }
+        #endif
+        DevLog.event(kind, fields)
     }
 
     private var appMenu: some View {
@@ -597,7 +706,13 @@ struct VoiceTaskSheet: View {
                 selected: selectedApp,
                 isOpen: $appPickerOpen,
                 filterFocused: $appFilterFocused,
-                onOpen: { restoreFocus = focusedSegment },
+                onOpen: {
+                    #if os(iOS)
+                    iosRestoreFocus = iosEditor.isFocused
+                    #else
+                    restoreFocus = focusedSegment
+                    #endif
+                },
                 onClose: restoreEditorFocus,
                 onPick: pickFromDropdown
             )
@@ -605,9 +720,18 @@ struct VoiceTaskSheet: View {
         }
     }
 
-    /// Closing the dropdown gives the caret back to the segment that had it, without
+    /// Closing the dropdown gives the caret back to the editor if it had focus, without
     /// interrupting dictation.
     private func restoreEditorFocus() {
+        #if os(iOS)
+        let restore = iosRestoreFocus
+        iosRestoreFocus = false
+        guard restore, !isBusy else { return }
+        Task { @MainActor in
+            await Task.yield()
+            if !appPickerOpen && !isBusy { iosEditor.focus() }
+        }
+        #else
         let restore = restoreFocus
         restoreFocus = nil
         guard restore != nil, !isBusy else { return }
@@ -615,6 +739,7 @@ struct VoiceTaskSheet: View {
             await Task.yield()
             if !appPickerOpen && !isBusy { focus(restore) }
         }
+        #endif
     }
 
     /// A row tapped in the dropdown.
@@ -723,13 +848,21 @@ struct VoiceTaskSheet: View {
             .accessibilityHidden(true)
     }
 
+    private var isEditorFocused: Bool {
+        #if os(iOS)
+        iosEditing
+        #else
+        focusedSegment != nil
+        #endif
+    }
+
     /// Plain Return while dictating with no field focused (the sheet opens recording, with no
     /// caret): stops the recording and sends, like the Send button. Off whenever a field has
     /// the caret, so Return reaches the field and its own handling.
     private var unfocusedReturnShortcut: some View {
         Button("Send") { _ = returnPressed() }
             .keyboardShortcut(.return, modifiers: [])
-            .disabled(phase != .recording || focusedSegment != nil
+            .disabled(phase != .recording || isEditorFocused
                       || VoiceReturnKey.action(state: .recording, text: text) == .ignore)
             .opacity(0)
             .frame(width: 0, height: 0)
@@ -839,7 +972,11 @@ struct VoiceTaskSheet: View {
     /// Starts dictating into a fresh live tail below the text.
     private func startRecording() async {
         phase = .starting
+        #if os(iOS)
+        iosEditor.startRecording()
+        #else
         segments.startRecording()
+        #endif
         do {
             try await dictation.start(vocabulary: {
                 let folders = await store.appFolders()
@@ -848,7 +985,11 @@ struct VoiceTaskSheet: View {
             }, onTranscript: { applySpeech($0) })
             phase = .recording
         } catch {
+            #if os(iOS)
+            iosEditor.stopRecording()
+            #else
             segments.stopRecording()
+            #endif
             phase = .recordError(error.localizedDescription)
         }
     }
@@ -859,10 +1000,18 @@ struct VoiceTaskSheet: View {
         do {
             let spoken = try await dictation.finishSpoken()
             log("voice.finishing")
+            #if os(iOS)
+            iosEditor.finishDictation(merging: spoken)
+            #else
             segments.finish(merging: spoken)
+            #endif
             log("voice.finished")
         } catch {
+            #if os(iOS)
+            iosEditor.stopRecording()
+            #else
             segments.stopRecording()
+            #endif
             throw error
         }
     }
@@ -882,7 +1031,11 @@ struct VoiceTaskSheet: View {
             }
             guard phase == .pausing else { return }
             phase = .paused
+            #if os(iOS)
+            if !iosEditor.isFocused { iosEditor.focus(atEnd: true) }
+            #else
             if focusedSegment == nil { focus(segments.segments.last?.id) }
+            #endif
         }
     }
 
@@ -907,7 +1060,11 @@ struct VoiceTaskSheet: View {
 
     private func send() {
         guard phase == .recording else { return }
+        #if os(iOS)
+        iosEditor.resignFocus()
+        #else
         focusedSegment = nil
+        #endif
         phase = .transcribing
         sending = Task {
             do {
@@ -926,9 +1083,13 @@ struct VoiceTaskSheet: View {
         guard phase == .recording || phase == .paused else { return }
         guard let clipboard = clipboardText(),
               VoicePrompt.appendingClipboard(clipboard, to: text) != nil else { return }
+        #if os(iOS)
+        iosEditor.resignFocus()
+        #else
         focusedSegment = nil
+        #endif
         if phase == .paused {
-            segments.reset(to: VoicePrompt.appendingClipboard(clipboard, to: text) ?? text)
+            resetPrompt(to: VoicePrompt.appendingClipboard(clipboard, to: text) ?? text)
             sendText()
             return
         }
@@ -940,9 +1101,17 @@ struct VoiceTaskSheet: View {
                 phase = .recordError(error.localizedDescription)
                 return
             }
-            segments.reset(to: VoicePrompt.appendingClipboard(clipboard, to: text) ?? text)
+            resetPrompt(to: VoicePrompt.appendingClipboard(clipboard, to: text) ?? text)
             await submit(text)
         }
+    }
+
+    private func resetPrompt(to newText: String) {
+        #if os(iOS)
+        iosEditor.reset(to: newText)
+        #else
+        segments.reset(to: newText)
+        #endif
     }
 
     private func clipboardText() -> String? {
@@ -976,7 +1145,7 @@ struct VoiceTaskSheet: View {
             phase = .recordError(problem.localizedDescription)
             return
         }
-        if prompt != text { segments.reset(to: prompt) }
+        if prompt != text { resetPrompt(to: prompt) }
         autoPickWait?.cancel()
         autoPick.invalidate()
         if let app = selectedApp {
@@ -1018,35 +1187,11 @@ final class NewTaskEscapeHandler {
     var dismissIfOpen: (() -> Bool)?
 }
 
+#if os(macOS)
 /// Holds the active platform text view so picking a `/skill` restores the caret right after the
 /// inserted `/name ` without disturbing dictation.
 @MainActor
 private final class ActiveTextViewBox {
-    #if os(iOS)
-    weak var textView: UITextView?
-
-    /// The text of the field with the caret, or nil when the last one edited no longer has it.
-    var editingText: String? {
-        guard let textView, textView.isFirstResponder else { return nil }
-        return textView.text
-    }
-
-    var logFields: [String: String] {
-        guard let textView else { return [:] }
-        return [
-            "fieldLength": String(textView.text.utf16.count),
-            "caret": String(textView.selectedRange.location),
-            "marked": String(textView.markedTextRange != nil),
-        ]
-    }
-
-    func setCaretUTF16(_ offset: Int, expectedText: String) -> Bool {
-        guard let tv = textView, tv.text == expectedText else { return false }
-        let clamped = max(0, min(offset, (tv.text as NSString).length))
-        tv.selectedRange = NSRange(location: clamped, length: 0)
-        return true
-    }
-    #else
     func setCaretUTF16(_ offset: Int, expectedText: String) -> Bool {
         guard let tv = NSApp.keyWindow?.firstResponder as? NSTextView,
               tv.string == expectedText else { return false }
@@ -1054,5 +1199,5 @@ private final class ActiveTextViewBox {
         tv.setSelectedRange(NSRange(location: clamped, length: 0))
         return true
     }
-    #endif
 }
+#endif

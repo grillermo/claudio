@@ -108,29 +108,31 @@ empty graph and not recomputed.
 
 ## Instrumented: the New Task text box and main-thread hangs
 
-For the New Task sheet freezing while a word is edited during dictation. No record carries
-dictated or typed text, only ids, lengths, counts and flags.
+For diagnosing focus, caret, and keyboard-deadlock issues while editing during dictation. No
+record carries dictated or typed text, only lengths, UTF-16 offsets, counts and flags.
 
 | Kind | When |
 |---|---|
 | `voice.appear` / `.disappear` | The sheet opens or closes |
 | `voice.phase` | The sheet's phase changes (`phase`: `recording`, `pausing`, `paused`, …) |
 | `voice.pause` / `.resume` / `.finishing` / `.finished` | Pause, Resume, and merging the last words |
-| `field.editingBegan` / `.editingEnded` | iOS only: a text view gains or loses the caret (`fieldLength`, `showsTail`: it shows the live tail) |
-| `field.focus` / `.focusDone` | SwiftUI reports the focus change, before and after freezing the tail |
-| `field.programmaticFocus` | The sheet moves the caret itself |
-| `field.typed` | A keystroke or autocorrection reaches a field |
-| `field.replace` / `.caret` | A picked `/skill` replaces text, then moves the caret |
-| `speech.written` / `.held` | A transcript update changed the live tail, or waited |
-| `speech.holdStarted` / `.holdExpired` | Speech held because editing began; released by the 500 ms timeout (`outcome`: `released`, or `froze` when the field still showed the tail) |
-| `field.textChanged` | iOS only: the text view's own change from the keyboard (`fieldLength`, `caret`, `marked`) |
-| `tick.body` / `.fieldsHeight` / `.editorHeight` / `.scrollToTail` | Every render, layout size change and scroll of the sheet, to show a loop |
+| `field.editingBegan` / `.editingEnded` | iOS: the single `UITextView` gains or loses first responder |
+| `field.textChanged` / `.selectionChanged` | iOS: user/keyboard edit or caret/selection move in the `UITextView` |
+| `field.writingTools` | iOS: Writing Tools session started or ended (`active`: `true`/`false`) |
+| `field.focus` / `.focusDone` | macOS: SwiftUI reports a segment focus change, before and after freezing the tail |
+| `field.programmaticFocus` | The sheet moves focus itself (App dropdown close, Pause) |
+| `field.typed` | macOS: a keystroke reaches a segment field |
+| `field.replace` / `.caret` | A picked `/skill` replaces text and sets the caret |
+| `speech.written` / `.held` / `.flushed` / `.frozen` | A transcript update wrote into the dictation range, waited (`reason`: `markedText`, `writingTools`, `userInteracting`, `keyboardSettle`), flushed after a hold, or froze the dictation range (`reason`: `editingBegan`, `userEdit`, `selection`) |
+| `tick.body` / `.scrollToTail` | Every render of the sheet, and auto-scrolls to new speech while unfocused (macOS also logs `.fieldsHeight` / `.editorHeight`) |
 | `app.launch` | The app starts, DevLog on |
 | `log.suppressed` | A kind passed 50 records in a second; `count` more were not stored |
 | `hang.start` / `.still` / `.end` | The main thread has not answered for 2 s, every 5 s after, and when it recovers (all screens, not only this sheet). `mainCPU` high means a loop, near zero a deadlock |
 
-The box's records also carry `live` (tail id), `liveLength`, `segments`, `held`, `focused`,
-`focusedIsLive`, `focusedLength` and, on iOS, `editing`.
+On iOS (`DictationDocument`), the box's records carry `length`, `recording`, `dictationStart`,
+`dictationLength`, `consumedWords`, `pending`, `held`, `holdReason`, `focused`, `caret`,
+`selectionLength` and `marked`. On macOS (`DictationSegments`), they carry `live`, `liveLength`,
+`segments`, `held`, `focused`, `focusedIsLive` and `focusedLength`.
 
 **Records are saved on the device first.** Each one is written to a journal in the app's
 Application Support folder as it happens, and deleted only when the receiver accepts it. So a
@@ -148,5 +150,6 @@ curl -s "http://<runner-host>:19480/api/devlog/tail?n=500" \
 ```
 
 Reading it: `hang.start` marks the freeze, and the records just before it say what the box did.
-A `speech.written` with `editing` true and `focusedIsLive` true is speech written into the field
-being edited.
+On iOS, a `speech.written` or `speech.flushed` immediately before `hang.start` with `focused`
+true points at a `UITextView` / `UIKeyboardTaskQueue` interaction during a programmatic
+`NSTextStorage` write.
