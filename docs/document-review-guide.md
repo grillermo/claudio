@@ -75,8 +75,8 @@ claudio review <file> [--title T] [--summary S] [--review-id N] [--change-summar
 - The server is `CLAUDIO_URL`, default `http://192.168.1.3:4610` (the PC). `CLAUDIO_MACHINE` (else the
   host name) is recorded as the machine.
 
-Publishing the same file again unchanged returns the same review, not a new version. Publishing
-a changed file while a review of the same app and path is still open or revising makes it the
+Publishing the same file again with the same text and images returns the same review, not a new
+version. Publishing a changed file while a review of the same app and path is still open or revising makes it the
 next version of that review, even without `--review-id`.
 
 ## The notification
@@ -154,6 +154,87 @@ skipped. An approval stores the same text in the task's `approval_note` (and so 
 
 Try it: [examples/sample-doc-with-questions.md](examples/sample-doc-with-questions.md).
 
+## Images
+
+A document can show real images: screenshots, mockups, diagrams. Use them for any screen, layout
+or visual choice, never ASCII drawings. Reference a PNG or JPEG with ordinary markdown, and put one
+in each option to choose between proposals:
+
+````markdown
+![The template list, with two templates](images/message-templates/list.png)
+
+```radio
+How should a template's messages look while editing?
+- **A. Bubbles** (recommended)
+  Same look as the chat.
+  ![A: messages as chat bubbles](images/message-templates/a-bubbles.png)
+- **B. Rows**
+  More messages fit on the screen.
+  ![B: messages as compact rows](images/message-templates/b-rows.png)
+```
+````
+
+Keep the files in `images/<document name>/` beside the document and **commit them with it**: a
+revision task works in another checkout, where an uncommitted image is missing.
+
+`create_review` and `claudio review` upload the images, and `claudio-server` stores and serves them.
+
+| Reference | What happens |
+|---|---|
+| Relative path | Resolved from the document's folder; for a review sent as `content`, from the session's directory |
+| Absolute path | Accepted under the same path rules |
+| `http://` or `https://` | Not downloaded. The page shows a link with the alt text, and the publish warns |
+| `data:` | PNG and JPEG work and count toward the 1 MiB document; an SVG `data:` image shows nothing |
+| Inside a normal code block | Ignored: it is code. `radio` and `checkbox` blocks are read |
+
+Percent-encoded names work (`my%20list.png`, or `<my list.png>`).
+
+| Rule | Value |
+|---|---|
+| Formats | PNG and JPEG, checked by content and by extension (`.png`, `.jpg`, `.jpeg`) |
+| Size | 5 MiB per image |
+| Dimensions | 25 megapixels per image |
+| Count | 20 different images per document |
+| Location | After symlinks, inside the session's directory or `~/c` |
+| Kind of file | Regular and not empty |
+
+SVG, WebP, GIF and HEIC are refused. Convert an SVG with
+`rsvg-convert -w 1200 -o flow.png flow.svg`. If any image breaks a rule, **no review is created**
+and one message lists every unusable image with its line number. More than 20 different images is
+refused too.
+
+### On the page
+
+A question with an image in any option shows image cards: two per row in a window 700 px wide or
+more (the Mac), one per row below that (the iPhone).
+
+- **Tap the text, the radio button or the card's margin** to pick the option.
+- **Tap the image** to open it full screen. That never changes your pick. A picture wrapped in a
+  link stays a link.
+
+In the full-screen view, tap the image to switch between fit and actual size (on the phone, pinch
+works too). **Previous** and **Next** (arrow keys on the Mac) move between the images of the same
+question, **Choose** picks the option whose image you are looking at (**Chosen** when it already
+is; tap to clear), **Comment** comments on that image, and **Close** or Escape goes back. An image
+outside a question has only Comment and Close; one in the question's own text has no Choose. Once
+the review is no longer open (decided, revising or superseded), Choose and Comment are hidden.
+
+A comment on an image covers the whole image. It appears in **Notes** and in the agent's feedback
+with the quote `Image <path>: <alt text>` (`Image (inline)` for a `data:` image), and the page
+outlines the image.
+
+### Versions of images
+
+A redrawn image with the same file name is a new version, and the change summary counts it
+(`+3 / -1 lines, 2 images changed`). Each version keeps its own images. `get_review` returns
+`images`: reference, full URL, width and height. A revision of a `content` review may repeat a
+reference whose file is gone, and the previous version's image is reused; for a file review a
+missing image is an error.
+
+Stored images live in `data/review-images/` next to the database and are **not backed up**; the
+originals are in git. A lost image shows as "Image not available". The daily job that prunes old
+reviews also deletes images more than a day old that no review uses.
+
 ## The four decisions
 
 The bar at the bottom has **Note** (opens a general note sent with your decision), then
@@ -210,4 +291,11 @@ It returns at once; use it after a resume or while revising, never in a polling 
 - Raw HTML in the markdown is not rendered.
 - If the revision task fails, the review stays in **revising**; there is no Reopen button in the
   app yet.
-- Code or PR diffs, images and live web pages are not supported; use Plannotator for those.
+- **Images:** PNG and JPEG only, 5 MiB and 25 megapixels each, 20 per document; see
+  [Images](#images).
+- Not supported: drawing on images, video, PDF, HTML pages, image-to-image diffs, thumbnails, and
+  attaching images to your own comments. Code or PR diffs and live web pages are not supported
+  either.
+- A session open since before images shipped keeps its old `claudio-proxy`, and its local images
+  show "Image not available" until it restarts. A new proxy with an old server says to update
+  `claudio-server`.
