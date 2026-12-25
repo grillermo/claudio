@@ -139,6 +139,9 @@ func pruneReviews(st *store.Store) func() (int, error) {
 		if files > 0 {
 			log.Printf("deleted %d unused review image(s)", files)
 		}
+		if err != nil { // the prune worked: say so, and name what did not
+			err = fmt.Errorf("pruned %d old reviews, then sweeping review images: %w", n, err)
+		}
 		return n, err
 	}
 }

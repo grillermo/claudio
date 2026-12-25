@@ -241,7 +241,7 @@ func TestCreateReviewImageEntryCap(t *testing.T) {
 
 	var out map[string]string
 	content, images := manyImages(201, same)
-	if c := e.call(t, "POST", "/api/reviews", imageBody(content, images), &out); c != 422 || out["error"] != "invalid review: too many image entries" {
+	if c := e.call(t, "POST", "/api/reviews", imageBody(content, images), &out); c != 422 || out["error"] != "invalid review: more than 200 image entries" {
 		t.Fatalf("201 entries: %d %v", c, out)
 	}
 

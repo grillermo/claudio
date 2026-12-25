@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"image"
 	"image/png"
 	"os"
@@ -220,5 +221,53 @@ func TestOpenUpgradesDatabaseWithoutImageTable(t *testing.T) {
 	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The sweep holds imageMu while it queries the only database connection, so uploads and review
+// creation running beside it must never wait for each other the other way round.
+func TestSweepBesideUploadsAndCreates(t *testing.T) {
+	s, _ := newStore(t)
+	done := make(chan error, 2)
+	go func() {
+		for i := range 50 {
+			if _, err := s.SweepImages(); err != nil {
+				done <- fmt.Errorf("sweep %d: %w", i, err)
+				return
+			}
+		}
+		done <- nil
+	}()
+	go func() {
+		for i := range 50 {
+			hash, data := testImage(t, i+1)
+			if err := s.PutImage(hash, data); err != nil {
+				done <- err
+				return
+			}
+			img, err := s.UseImage(hash)
+			if err != nil {
+				done <- err
+				return
+			}
+			img.Ref = "a.png"
+			req := reviewReq(fmt.Sprintf("%d.md", i), "![a](a.png)\n")
+			req.Images = []model.ReviewImage{img}
+			if _, _, err := s.CreateReview(req); err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+	for range 2 {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("deadlock")
+		}
 	}
 }

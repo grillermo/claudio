@@ -91,7 +91,7 @@ func (s *Server) linkedImages(content string, sent map[string]string) ([]model.R
 		return nil, nil
 	}
 	if len(sent) > maxImageEntries {
-		return nil, fmt.Errorf("%w: too many image entries", store.ErrInvalidReview)
+		return nil, fmt.Errorf("%w: more than %d image entries", store.ErrInvalidReview, maxImageEntries)
 	}
 	local := map[string]bool{}
 	for _, i := range review.Images(content) {
