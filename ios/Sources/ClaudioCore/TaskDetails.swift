@@ -12,7 +12,7 @@ public enum TaskDetailsContext: Hashable, Sendable {
     case list
 }
 
-/// One label/value row of the Runtime (or Review Details) section.
+/// One label/value runtime row of the Summary section.
 public struct TaskDetailsRow: Hashable, Sendable {
     public enum Field: Hashable, Sendable {
         case runner, model, branch, worktree, plan, tmux
@@ -29,7 +29,7 @@ public struct TaskDetailsRow: Hashable, Sendable {
     }
 }
 
-/// One timestamp row of the Status section.
+/// One timestamp row of the Summary section.
 public struct TaskDetailsTime: Hashable, Sendable {
     public var label: String
     public var date: Date
@@ -45,9 +45,6 @@ public struct TaskDetailsLayout: Hashable, Sendable {
     /// Title and prompt are text fields with Save (draft and queued); otherwise read-only text.
     public var isEditable: Bool
     public var actions: [TaskAction]
-    /// The runtime section's title: "Review Details" for a task that needs review, else "Runtime".
-    public var runtimeTitle: String
-    public var showsRuntime: Bool
     public var showsSummary: Bool
     public var showsShowInGraph: Bool
     public var showsFollowUp: Bool
@@ -61,9 +58,6 @@ public struct TaskDetailsLayout: Hashable, Sendable {
     public init(task: ClaudioTask, context: TaskDetailsContext) {
         isEditable = task.holdable
         actions = task.actions
-        runtimeTitle = task.status == "needs_review" ? "Review Details" : "Runtime"
-        let hasError = !(task.error ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        showsRuntime = task.status == "needs_review" || hasError || !TaskDetails.runtimeRows(for: task).isEmpty
         showsSummary = !(task.summary ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         showsShowInGraph = context == .list && GraphFocusTarget(task: task) != nil
         showsFollowUp = FollowUpContext.offersFollowUp(for: task)
