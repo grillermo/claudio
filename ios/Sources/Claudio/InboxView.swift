@@ -267,6 +267,7 @@ struct InboxView: View {
         // A new Claudio: same path as the banner's Install button, which quits so iOS can
         // replace the app, and keeps the automatic prompt from raising a second alert.
         if AppQuickAction.installsThisApp(link, infoDictionary: Bundle.main.infoDictionary) {
+            updateChecker.suppressAutoPrompt()
             updateChecker.markPrompted()
             updateInstaller.install(link, using: openURL)
             return

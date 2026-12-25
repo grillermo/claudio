@@ -99,6 +99,7 @@ final class UpdateChecker {
 
     #if os(iOS)
     private static let promptedVersionKey = "autoPromptedUpdateVersion"
+    private var installTapped = false
 
     /// The server announced the latest published version: shows the banner at once, without
     /// fetching the manifest.
@@ -111,6 +112,12 @@ final class UpdateChecker {
                   dismissed: UserDefaults.standard.string(forKey: Self.dismissedVersionKey)) else { return }
         self.installURL = installURL
         availableVersion = version
+    }
+
+    /// A tapped link is installing Claudio: no automatic prompt for the rest of this launch.
+    /// The banner stays, for installing by hand.
+    func suppressAutoPrompt() {
+        installTapped = true
     }
 
     /// Remembers that the install link of the offered version was opened, so the app does not
@@ -132,7 +139,8 @@ final class UpdateChecker {
             prompted: UserDefaults.standard.string(forKey: Self.promptedVersionKey),
             sceneActive: sceneActive,
             installing: installing,
-            blockers: blockers)
+            blockers: blockers,
+            installTapped: installTapped)
     }
     #endif
 
