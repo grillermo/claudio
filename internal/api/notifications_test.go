@@ -53,6 +53,7 @@ type notifyEnv struct {
 	st   *store.Store
 	apns *apnsFake
 	now  *time.Time
+	hub  *hub.Hub
 }
 
 func newNotifyEnv(t *testing.T, apnsOn, device bool) notifyEnv {
@@ -77,7 +78,7 @@ func newNotifyEnv(t *testing.T, apnsOn, device bool) notifyEnv {
 	}
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
-	return notifyEnv{srv.URL, st, f, &now}
+	return notifyEnv{srv.URL, st, f, &now, s.Hub}
 }
 
 // send posts and returns the status, the decoded response and the error text.
@@ -166,6 +167,23 @@ func TestPostNotificationSendsAndCuts(t *testing.T) {
 	}
 	if got := e.apns.sent(); len(got) != 1 || got[0]["event"] != "agent" || got[0]["url"] != req.Links[0].URL {
 		t.Fatalf("pushed: %+v", got)
+	}
+}
+
+// An open task screen refetches on task.updated: once when the notification is recorded, as
+// undelivered, and again once it is saved as sent.
+func TestPostNotificationAnnouncesTheSentStatus(t *testing.T) {
+	e := newNotifyEnv(t, true, true)
+	task := startTask(t, e.url, model.TaskKindTask)
+	events, cancel := e.hub.Subscribe()
+	defer cancel()
+	req := note("b", "https://x/1")
+	req.TaskID = &task.ID
+	if code, out, _ := e.send(t, req); code != 200 || out.Result != "sent" {
+		t.Fatalf("%d %+v", code, out)
+	}
+	if got := updateCounts(events); got[task.ID] != 2 || len(got) != 1 {
+		t.Fatalf("task.updated: %v", got)
 	}
 }
 
