@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=390, initial-scale=1">
+<title>Option C: Chat-Style Thread Reply</title>
+<style>
+  :root {
+    --bg: #f6f7fb;
+    --surface: #ffffff;
+    --surface-var: #eef0f7;
+    --ink: #1a1c22;
+    --ink-muted: #5a6070;
+    --outline: #dde1ec;
+    --primary: #3b5bdb;
+    --primary-container: #e3e8ff;
+    --on-primary-container: #142a7a;
+    --green-bg: #e3f5ea;
+    --green-ink: #156536;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 390px;
+    height: 844px;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "Roboto", "Inter", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .screen {
+    display: flex;
+    flex-direction: column;
+    height: 844px;
+  }
+  .status-bar {
+    height: 36px;
+    padding: 0 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 13px;
+    font-weight: 600;
+    background: var(--surface);
+  }
+  .status-icons {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+  }
+  .battery {
+    width: 20px;
+    height: 10px;
+    border: 1.5px solid var(--ink);
+    border-radius: 2.5px;
+    padding: 1px;
+    position: relative;
+  }
+  .battery::after {
+    content: "";
+    position: absolute;
+    right: -3.5px;
+    top: 2px;
+    width: 2px;
+    height: 4px;
+    background: var(--ink);
+    border-radius: 0 1px 1px 0;
+  }
+  .battery-fill {
+    width: 78%;
+    height: 100%;
+    background: var(--ink);
+    border-radius: 1px;
+  }
+  .app-bar {
+    height: 56px;
+    padding: 0 12px 0 8px;
+    background: var(--surface);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    border-bottom: 1px solid var(--outline);
+  }
+  .icon-btn {
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+    display: grid;
+    place-items: center;
+    font-size: 20px;
+  }
+  .app-bar-title {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+  }
+  .app-bar-title .eyebrow {
+    font-size: 11px;
+    color: var(--ink-muted);
+    font-weight: 500;
+  }
+  .app-bar-title .title {
+    font-size: 16px;
+    font-weight: 600;
+  }
+  .thread {
+    flex: 1;
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    overflow: hidden;
+  }
+  .day-sep {
+    align-self: center;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--ink-muted);
+    background: var(--surface-var);
+    padding: 3px 10px;
+    border-radius: 999px;
+  }
+  .user-msg {
+    align-self: flex-end;
+    max-width: 84%;
+  }
+  .bubble-user {
+    background: var(--primary-container);
+    color: var(--on-primary-container);
+    padding: 11px 14px;
+    border-radius: 18px 18px 4px 18px;
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  .bubble-meta {
+    font-size: 11px;
+    color: var(--ink-muted);
+    margin-top: 4px;
+    text-align: right;
+  }
+  .bubble-agent {
+    align-self: flex-start;
+    max-width: 92%;
+    background: var(--surface);
+    border: 1px solid var(--outline);
+    padding: 13px 14px;
+    border-radius: 18px 18px 18px 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .agent-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+  }
+  .agent-name {
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .done-pill {
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--green-bg);
+    color: var(--green-ink);
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .agent-body {
+    font-size: 13.8px;
+    line-height: 1.48;
+    color: var(--ink);
+  }
+  .agent-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .mini-chip {
+    font-size: 11.5px;
+    padding: 3px 8px;
+    border-radius: 7px;
+    background: var(--surface-var);
+    color: var(--ink-muted);
+    font-weight: 500;
+  }
+  .suggestions {
+    display: flex;
+    gap: 8px;
+    padding: 0 16px 10px;
+    overflow: hidden;
+  }
+  .sugg-chip {
+    white-space: nowrap;
+    padding: 7px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--outline);
+    background: var(--surface);
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--ink);
+  }
+  /* Docked Composer */
+  .composer-dock {
+    background: var(--surface);
+    border-top: 1px solid var(--outline);
+    padding: 10px 14px 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .dock-options {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+  }
+  .dock-tag {
+    padding: 4px 9px;
+    border-radius: 8px;
+    background: var(--surface-var);
+    color: var(--ink-muted);
+    font-weight: 600;
+  }
+  .dock-tag.primary {
+    background: var(--primary-container);
+    color: var(--on-primary-container);
+  }
+  .input-row {
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+  }
+  .input-box {
+    flex: 1;
+    border: 1.5px solid var(--primary);
+    border-radius: 20px;
+    padding: 10px 14px;
+    background: #fff;
+    font-size: 14.5px;
+    line-height: 1.42;
+    color: var(--ink);
+  }
+  .cursor {
+    display: inline-block;
+    width: 2px;
+    height: 16px;
+    background: var(--primary);
+    vertical-align: -3px;
+    margin-left: 1px;
+  }
+  .send-col {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    align-items: center;
+  }
+  .circle-btn {
+    width: 42px;
+    height: 42px;
+    border-radius: 21px;
+    display: grid;
+    place-items: center;
+    font-size: 18px;
+  }
+  .circle-btn.mic {
+    background: var(--surface-var);
+    color: var(--ink);
+  }
+  .circle-btn.send {
+    background: var(--primary);
+    color: #fff;
+    box-shadow: 0 3px 10px rgba(59, 91, 219, 0.3);
+  }
+  .nav-bar {
+    height: 22px;
+    display: grid;
+    place-items: center;
+  }
+  .nav-pill {
+    width: 112px;
+    height: 4px;
+    border-radius: 999px;
+    background: #9aa1b2;
+  }
+</style>
+</head>
+<body>
+<div class="screen">
+  <div class="status-bar">
+    <span>9:41</span>
+    <div class="status-icons">
+      <span>5G</span>
+      <span>Wi-Fi</span>
+      <div class="battery"><div class="battery-fill"></div></div>
+    </div>
+  </div>
+
+  <div class="app-bar">
+    <div class="icon-btn">&#8592;</div>
+    <div class="app-bar-title">
+      <span class="eyebrow">sprout-notes · #412</span>
+      <span class="title">Add watering reminder badges</span>
+    </div>
+    <div class="icon-btn">&#8942;</div>
+  </div>
+
+  <div class="thread">
+    <div class="day-sep">Today · 9:25 AM</div>
+
+    <div class="user-msg">
+      <div class="bubble-user">
+        Add a due-today badge count to plant cards and group overdue plants first on the weekly schedule.
+      </div>
+      <div class="bubble-meta">You · Task #412</div>
+    </div>
+
+    <div class="bubble-agent">
+      <div class="agent-head">
+        <span class="agent-name">Claudio · Sonnet</span>
+        <span class="done-pill">&#10003; Merged to main</span>
+      </div>
+      <div class="agent-body">
+        Added amber due-within-24h badges to <strong>PlantCard</strong> and overdue grouping in <strong>ScheduleHeader</strong>. All 14 unit and UI tests pass.
+      </div>
+      <div class="agent-chips">
+        <span class="mini-chip">3 files (+153 -13)</span>
+        <span class="mini-chip">14 tests ok</span>
+        <span class="mini-chip">4m 18s</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="suggestions">
+    <span class="sugg-chip">Add tests</span>
+    <span class="sugg-chip">Tweak UI</span>
+    <span class="sugg-chip">Fix an edge case</span>
+  </div>
+
+  <div class="composer-dock">
+    <div class="dock-options">
+      <span class="dock-tag primary">&#8618; Follow-up #412</span>
+      <span class="dock-tag">Sonnet &#9662;</span>
+      <span class="dock-tag">Normal &#9662;</span>
+      <span class="dock-tag">&#128206;</span>
+    </div>
+    <div class="input-row">
+      <div class="input-box">
+        Also show a muted icon when a plant is snoozed for the weekend, and add a swipe action to snooze from the list.<span class="cursor"></span>
+      </div>
+      <div class="send-col">
+        <div class="circle-btn mic">&#127908;</div>
+        <div class="circle-btn send">&#8593;</div>
+      </div>
+    </div>
+    <div class="nav-bar"><div class="nav-pill"></div></div>
+  </div>
+</div>
+</body>
+</html>

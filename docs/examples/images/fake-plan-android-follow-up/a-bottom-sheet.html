@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=390, initial-scale=1">
+<title>Option A: Material 3 Bottom Sheet</title>
+<style>
+  :root {
+    --bg: #f6f7fb;
+    --surface: #ffffff;
+    --surface-var: #eef0f7;
+    --ink: #1a1c22;
+    --ink-muted: #5a6070;
+    --outline: #dde1ec;
+    --primary: #3b5bdb;
+    --primary-container: #e3e8ff;
+    --on-primary-container: #142a7a;
+    --green-bg: #e3f5ea;
+    --green-ink: #156536;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 390px;
+    height: 844px;
+    overflow: hidden;
+    background: #1a1c22;
+    color: var(--ink);
+    font-family: "Roboto", "Inter", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .screen {
+    width: 390px;
+    height: 844px;
+    position: relative;
+    background: var(--bg);
+    overflow: hidden;
+  }
+  /* Dimmed background task screen */
+  .backdrop-layer {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .status-bar {
+    height: 36px;
+    padding: 0 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink);
+    background: var(--surface);
+  }
+  .status-icons {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+  }
+  .battery {
+    width: 20px;
+    height: 10px;
+    border: 1.5px solid var(--ink);
+    border-radius: 2.5px;
+    padding: 1px;
+    position: relative;
+  }
+  .battery::after {
+    content: "";
+    position: absolute;
+    right: -3.5px;
+    top: 2px;
+    width: 2px;
+    height: 4px;
+    background: var(--ink);
+    border-radius: 0 1px 1px 0;
+  }
+  .battery-fill {
+    width: 78%;
+    height: 100%;
+    background: var(--ink);
+    border-radius: 1px;
+  }
+  .app-bar {
+    height: 52px;
+    padding: 0 16px;
+    background: var(--surface);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    border-bottom: 1px solid var(--outline);
+  }
+  .app-bar-title { font-size: 16px; font-weight: 600; }
+  .bg-card {
+    margin: 14px 16px;
+    background: var(--surface);
+    border-radius: 16px;
+    padding: 14px;
+    border: 1px solid var(--outline);
+  }
+  .bg-badge {
+    display: inline-block;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    background: var(--green-bg);
+    color: var(--green-ink);
+    margin-bottom: 6px;
+  }
+  .bg-title {
+    font-size: 17px;
+    font-weight: 700;
+    margin-bottom: 4px;
+  }
+  .bg-sub {
+    font-size: 13px;
+    color: var(--ink-muted);
+  }
+  .scrim {
+    position: absolute;
+    inset: 0;
+    background: rgba(15, 19, 32, 0.48);
+  }
+  /* Bottom Sheet */
+  .sheet {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 628px;
+    background: var(--surface);
+    border-radius: 28px 28px 0 0;
+    box-shadow: 0 -10px 32px rgba(10, 14, 28, 0.25);
+    display: flex;
+    flex-direction: column;
+    padding: 10px 18px 0;
+  }
+  .drag-handle {
+    width: 36px;
+    height: 4px;
+    border-radius: 999px;
+    background: #c7cddb;
+    margin: 2px auto 12px;
+  }
+  .sheet-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+  }
+  .sheet-title {
+    font-size: 19px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+  .close-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 17px;
+    background: var(--surface-var);
+    display: grid;
+    place-items: center;
+    font-size: 17px;
+    color: var(--ink-muted);
+  }
+  .context-pill {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 12px;
+    border-radius: 12px;
+    background: var(--bg);
+    border: 1px solid var(--outline);
+    margin-bottom: 14px;
+    font-size: 12.5px;
+    color: var(--ink-muted);
+  }
+  .context-pill strong {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .context-id {
+    background: var(--primary-container);
+    color: var(--on-primary-container);
+    font-weight: 700;
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 6px;
+    flex-shrink: 0;
+  }
+  .editor-box {
+    border: 2px solid var(--primary);
+    border-radius: 16px;
+    padding: 13px 14px 10px;
+    background: #fff;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 158px;
+    margin-bottom: 14px;
+  }
+  .editor-text {
+    font-size: 15px;
+    line-height: 1.48;
+    color: var(--ink);
+    flex: 1;
+  }
+  .cursor {
+    display: inline-block;
+    width: 2px;
+    height: 17px;
+    background: var(--primary);
+    vertical-align: -3px;
+    margin-left: 1px;
+  }
+  .editor-tools {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-top: 1px solid var(--surface-var);
+    padding-top: 8px;
+  }
+  .tool-left {
+    display: flex;
+    gap: 8px;
+  }
+  .mini-tool {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    background: var(--surface-var);
+    color: var(--ink);
+    font-size: 12px;
+    font-weight: 500;
+  }
+  .mini-tool.mic {
+    background: var(--primary-container);
+    color: var(--on-primary-container);
+    font-weight: 600;
+  }
+  .char-count {
+    font-size: 11.5px;
+    color: var(--ink-muted);
+  }
+  .chips-label {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--ink-muted);
+    margin-bottom: 8px;
+  }
+  .chip-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 14px;
+  }
+  .filter-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--outline);
+    background: var(--surface);
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--ink);
+  }
+  .filter-chip.selected {
+    background: var(--primary-container);
+    border-color: #b7c5ff;
+    color: var(--on-primary-container);
+    font-weight: 600;
+  }
+  .branch-note {
+    font-size: 12.5px;
+    color: var(--ink-muted);
+    background: var(--bg);
+    border-radius: 12px;
+    padding: 10px 12px;
+    line-height: 1.4;
+    margin-bottom: 16px;
+  }
+  .branch-note code {
+    font-family: "Roboto Mono", ui-monospace, monospace;
+    font-size: 12px;
+    color: var(--ink);
+  }
+  .cta-wrap {
+    margin-top: auto;
+    padding-bottom: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .cta-btn {
+    height: 50px;
+    border-radius: 14px;
+    background: var(--primary);
+    color: #fff;
+    font-size: 15.5px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    box-shadow: 0 4px 12px rgba(59, 91, 219, 0.28);
+  }
+  .nav-bar {
+    height: 24px;
+    display: grid;
+    place-items: center;
+  }
+  .nav-pill {
+    width: 112px;
+    height: 4px;
+    border-radius: 999px;
+    background: #9aa1b2;
+  }
+</style>
+</head>
+<body>
+<div class="screen">
+  <div class="backdrop-layer">
+    <div class="status-bar">
+      <span>9:41</span>
+      <div class="status-icons">
+        <span>5G</span>
+        <span>Wi-Fi</span>
+        <div class="battery"><div class="battery-fill"></div></div>
+      </div>
+    </div>
+    <div class="app-bar">
+      <span>&#8592;</span>
+      <span class="app-bar-title">Task #412 · sprout-notes</span>
+    </div>
+    <div class="bg-card">
+      <span class="bg-badge">Completed · 12m ago</span>
+      <div class="bg-title">Add watering reminder badges</div>
+      <div class="bg-sub">14 tests passing · merged into main</div>
+    </div>
+  </div>
+
+  <div class="scrim"></div>
+
+  <div class="sheet">
+    <div class="drag-handle"></div>
+    <div class="sheet-header">
+      <div class="sheet-title">Follow-up task</div>
+      <div class="close-btn">&#10005;</div>
+    </div>
+
+    <div class="context-pill">
+      <span class="context-id">#412</span>
+      <span>Follows <strong>Add watering reminder badges</strong></span>
+    </div>
+
+    <div class="editor-box">
+      <div class="editor-text">
+        Also show a muted icon when a plant is snoozed for the weekend, and add a swipe action to snooze from the list.<span class="cursor"></span>
+      </div>
+      <div class="editor-tools">
+        <div class="tool-left">
+          <span class="mini-tool mic">&#127908; Dictate</span>
+          <span class="mini-tool">&#128206; Image</span>
+        </div>
+        <span class="char-count">114 chars</span>
+      </div>
+    </div>
+
+    <div class="chips-label">Options</div>
+    <div class="chip-row">
+      <span class="filter-chip selected">&#10003; After #412</span>
+      <span class="filter-chip">Model: Sonnet &#9662;</span>
+      <span class="filter-chip">Priority: Normal &#9662;</span>
+      <span class="filter-chip">Plan first</span>
+    </div>
+
+    <div class="branch-note">
+      Inherits context from <code>#412</code> and starts from <code>main</code> in <code>sprout-notes</code>.
+    </div>
+
+    <div class="cta-wrap">
+      <div class="cta-btn">
+        <span>Queue follow-up</span>
+        <span>&#8594;</span>
+      </div>
+      <div class="nav-bar"><div class="nav-pill"></div></div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

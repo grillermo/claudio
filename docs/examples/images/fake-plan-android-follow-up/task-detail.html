@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=390, initial-scale=1">
+<title>Android Task Detail (Entry Point)</title>
+<style>
+  :root {
+    --bg: #f6f7fb;
+    --surface: #ffffff;
+    --surface-var: #eef0f7;
+    --ink: #1a1c22;
+    --ink-muted: #5a6070;
+    --outline: #dde1ec;
+    --primary: #3b5bdb;
+    --primary-container: #e3e8ff;
+    --on-primary-container: #142a7a;
+    --green-bg: #e3f5ea;
+    --green-ink: #156536;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 390px;
+    height: 844px;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "Roboto", "Inter", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .screen {
+    display: flex;
+    flex-direction: column;
+    height: 844px;
+    position: relative;
+  }
+  /* Android Status Bar */
+  .status-bar {
+    height: 36px;
+    padding: 0 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink);
+    background: var(--surface);
+  }
+  .status-icons {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+    color: var(--ink);
+  }
+  .battery {
+    width: 20px;
+    height: 10px;
+    border: 1.5px solid var(--ink);
+    border-radius: 2.5px;
+    padding: 1px;
+    position: relative;
+  }
+  .battery::after {
+    content: "";
+    position: absolute;
+    right: -3.5px;
+    top: 2px;
+    width: 2px;
+    height: 4px;
+    background: var(--ink);
+    border-radius: 0 1px 1px 0;
+  }
+  .battery-fill {
+    width: 78%;
+    height: 100%;
+    background: var(--ink);
+    border-radius: 1px;
+  }
+  /* Top App Bar */
+  .app-bar {
+    height: 56px;
+    padding: 0 12px 0 8px;
+    background: var(--surface);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    border-bottom: 1px solid var(--outline);
+  }
+  .icon-btn {
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+    display: grid;
+    place-items: center;
+    color: var(--ink);
+    font-size: 20px;
+  }
+  .app-bar-title {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+  }
+  .app-bar-title .eyebrow {
+    font-size: 11px;
+    color: var(--ink-muted);
+    font-weight: 500;
+    letter-spacing: 0.02em;
+  }
+  .app-bar-title .title {
+    font-size: 17px;
+    font-weight: 600;
+  }
+  /* Content */
+  .content {
+    flex: 1;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    overflow: hidden;
+  }
+  .hero-card {
+    background: var(--surface);
+    border: 1px solid var(--outline);
+    border-radius: 18px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .status-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    background: var(--green-bg);
+    color: var(--green-ink);
+  }
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--green-ink);
+  }
+  .meta-time {
+    font-size: 12px;
+    color: var(--ink-muted);
+  }
+  .task-heading {
+    font-size: 19px;
+    line-height: 1.28;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+  .meta-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .chip {
+    font-size: 11.5px;
+    font-weight: 500;
+    padding: 4px 9px;
+    border-radius: 8px;
+    background: var(--surface-var);
+    color: var(--ink-muted);
+    font-family: "Roboto Mono", ui-monospace, monospace;
+  }
+  .section-card {
+    background: var(--surface);
+    border: 1px solid var(--outline);
+    border-radius: 18px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .section-label {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--ink-muted);
+  }
+  .summary-text {
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--ink);
+  }
+  .check-list {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    margin-top: 2px;
+  }
+  .check-list li {
+    font-size: 13.5px;
+    color: var(--ink);
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    line-height: 1.4;
+  }
+  .check-icon {
+    color: var(--green-ink);
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+  .files-row {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .file-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12.5px;
+    font-family: "Roboto Mono", ui-monospace, monospace;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: var(--bg);
+    color: var(--ink);
+  }
+  .diff-stat {
+    font-weight: 600;
+    color: var(--green-ink);
+  }
+  /* Extended FAB */
+  .fab {
+    position: absolute;
+    right: 18px;
+    bottom: 42px;
+    height: 54px;
+    padding: 0 20px;
+    border-radius: 16px;
+    background: var(--primary);
+    color: #fff;
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 15px;
+    font-weight: 600;
+    box-shadow: 0 6px 18px rgba(59, 91, 219, 0.34);
+  }
+  .fab-callout {
+    position: absolute;
+    right: 18px;
+    bottom: 106px;
+    background: var(--on-primary-container);
+    color: #fff;
+    font-size: 12px;
+    font-weight: 500;
+    padding: 6px 11px;
+    border-radius: 10px;
+    box-shadow: 0 4px 12px rgba(20, 42, 122, 0.22);
+  }
+  .fab-callout::after {
+    content: "";
+    position: absolute;
+    right: 26px;
+    bottom: -5px;
+    width: 10px;
+    height: 10px;
+    background: var(--on-primary-container);
+    transform: rotate(45deg);
+  }
+  /* Android Gesture Bar */
+  .nav-bar {
+    height: 24px;
+    display: grid;
+    place-items: center;
+    background: var(--bg);
+  }
+  .nav-pill {
+    width: 112px;
+    height: 4px;
+    border-radius: 999px;
+    background: #9aa1b2;
+  }
+</style>
+</head>
+<body>
+<div class="screen">
+  <div class="status-bar">
+    <span>9:41</span>
+    <div class="status-icons">
+      <span>5G</span>
+      <span>Wi-Fi</span>
+      <div class="battery"><div class="battery-fill"></div></div>
+    </div>
+  </div>
+
+  <div class="app-bar">
+    <div class="icon-btn">&#8592;</div>
+    <div class="app-bar-title">
+      <span class="eyebrow">sprout-notes</span>
+      <span class="title">Task #412</span>
+    </div>
+    <div class="icon-btn">&#8942;</div>
+  </div>
+
+  <div class="content">
+    <div class="hero-card">
+      <div class="status-row">
+        <span class="badge"><span class="dot"></span>Completed</span>
+        <span class="meta-time">12m ago · 4m 18s</span>
+      </div>
+      <div class="task-heading">Add watering reminder badges</div>
+      <div class="meta-chips">
+        <span class="chip">feat/watering-badges</span>
+        <span class="chip">merged → main</span>
+        <span class="chip">Sonnet</span>
+      </div>
+    </div>
+
+    <div class="section-card">
+      <div class="section-label">Summary</div>
+      <p class="summary-text">
+        Added due-today badge counts to plant cards and the weekly schedule header, with a helper for overdue styling.
+      </p>
+      <ul class="check-list">
+        <li><span class="check-icon">&#10003;</span><span>PlantCard shows amber pill when due within 24h</span></li>
+        <li><span class="check-icon">&#10003;</span><span>Weekly schedule groups overdue plants first</span></li>
+        <li><span class="check-icon">&#10003;</span><span>14 unit &amp; UI tests passing on main</span></li>
+      </ul>
+    </div>
+
+    <div class="section-card">
+      <div class="section-label">Changed files (3)</div>
+      <div class="files-row">
+        <div class="file-item"><span>ui/PlantCard.kt</span><span class="diff-stat">+48 -9</span></div>
+        <div class="file-item"><span>ui/ScheduleHeader.kt</span><span class="diff-stat">+31 -4</span></div>
+        <div class="file-item"><span>test/BadgeRulesTest.kt</span><span class="diff-stat">+74</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="fab-callout">Tap opens the follow-up screen</div>
+  <div class="fab">
+    <span>&#8618;</span>
+    <span>Follow up</span>
+  </div>
+
+  <div class="nav-bar"><div class="nav-pill"></div></div>
+</div>
+</body>
+</html>

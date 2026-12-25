@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=390, initial-scale=1">
+<title>Option B: Full-Screen Composer</title>
+<style>
+  :root {
+    --bg: #f6f7fb;
+    --surface: #ffffff;
+    --surface-var: #eef0f7;
+    --ink: #1a1c22;
+    --ink-muted: #5a6070;
+    --outline: #dde1ec;
+    --primary: #3b5bdb;
+    --primary-container: #e3e8ff;
+    --on-primary-container: #142a7a;
+    --green-bg: #e3f5ea;
+    --green-ink: #156536;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 390px;
+    height: 844px;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "Roboto", "Inter", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .screen {
+    display: flex;
+    flex-direction: column;
+    height: 844px;
+  }
+  .status-bar {
+    height: 36px;
+    padding: 0 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 13px;
+    font-weight: 600;
+    background: var(--surface);
+  }
+  .status-icons {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+  }
+  .battery {
+    width: 20px;
+    height: 10px;
+    border: 1.5px solid var(--ink);
+    border-radius: 2.5px;
+    padding: 1px;
+    position: relative;
+  }
+  .battery::after {
+    content: "";
+    position: absolute;
+    right: -3.5px;
+    top: 2px;
+    width: 2px;
+    height: 4px;
+    background: var(--ink);
+    border-radius: 0 1px 1px 0;
+  }
+  .battery-fill {
+    width: 78%;
+    height: 100%;
+    background: var(--ink);
+    border-radius: 1px;
+  }
+  .app-bar {
+    height: 58px;
+    padding: 0 14px 0 8px;
+    background: var(--surface);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    border-bottom: 1px solid var(--outline);
+  }
+  .icon-btn {
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+    display: grid;
+    place-items: center;
+    font-size: 19px;
+    color: var(--ink);
+  }
+  .app-bar-title {
+    flex: 1;
+    font-size: 17px;
+    font-weight: 600;
+  }
+  .queue-pill {
+    padding: 8px 16px;
+    border-radius: 999px;
+    background: var(--primary);
+    color: #fff;
+    font-size: 13.5px;
+    font-weight: 600;
+  }
+  .content {
+    flex: 1;
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .parent-card {
+    background: var(--surface);
+    border: 1px solid var(--outline);
+    border-radius: 16px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .parent-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--ink-muted);
+  }
+  .parent-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 600;
+    color: var(--on-primary-container);
+  }
+  .parent-id {
+    background: var(--primary-container);
+    padding: 2px 7px;
+    border-radius: 6px;
+    font-size: 11px;
+  }
+  .parent-title {
+    font-size: 14.5px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .parent-summary {
+    font-size: 12.5px;
+    color: var(--ink-muted);
+    line-height: 1.4;
+  }
+  .editor-card {
+    background: var(--surface);
+    border: 1.5px solid var(--primary);
+    border-radius: 16px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    flex: 1;
+    min-height: 220px;
+  }
+  .field-label {
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--primary);
+  }
+  .editor-text {
+    font-size: 15.5px;
+    line-height: 1.52;
+    color: var(--ink);
+    flex: 1;
+  }
+  .cursor {
+    display: inline-block;
+    width: 2px;
+    height: 18px;
+    background: var(--primary);
+    vertical-align: -3px;
+    margin-left: 1px;
+  }
+  .toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-top: 10px;
+    border-top: 1px solid var(--surface-var);
+  }
+  .toolbar-left {
+    display: flex;
+    gap: 8px;
+  }
+  .tool-btn {
+    padding: 6px 11px;
+    border-radius: 10px;
+    background: var(--surface-var);
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--ink);
+  }
+  .tool-btn.active {
+    background: var(--primary-container);
+    color: var(--on-primary-container);
+    font-weight: 600;
+  }
+  .settings-group {
+    background: var(--surface);
+    border: 1px solid var(--outline);
+    border-radius: 16px;
+    overflow: hidden;
+  }
+  .setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 13px 14px;
+    border-bottom: 1px solid var(--surface-var);
+  }
+  .setting-row:last-child { border-bottom: none; }
+  .setting-left {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .setting-name {
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .setting-sub {
+    font-size: 12px;
+    color: var(--ink-muted);
+  }
+  .setting-val {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--primary);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .toggle {
+    width: 44px;
+    height: 26px;
+    border-radius: 999px;
+    background: #d3d8e6;
+    padding: 3px;
+    display: flex;
+    align-items: center;
+  }
+  .toggle-knob {
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+  }
+  .nav-bar {
+    height: 24px;
+    display: grid;
+    place-items: center;
+    background: var(--bg);
+  }
+  .nav-pill {
+    width: 112px;
+    height: 4px;
+    border-radius: 999px;
+    background: #9aa1b2;
+  }
+</style>
+</head>
+<body>
+<div class="screen">
+  <div class="status-bar">
+    <span>9:41</span>
+    <div class="status-icons">
+      <span>5G</span>
+      <span>Wi-Fi</span>
+      <div class="battery"><div class="battery-fill"></div></div>
+    </div>
+  </div>
+
+  <div class="app-bar">
+    <div class="icon-btn">&#10005;</div>
+    <div class="app-bar-title">New follow-up</div>
+    <div class="queue-pill">Queue</div>
+  </div>
+
+  <div class="content">
+    <div class="parent-card">
+      <div class="parent-top">
+        <span class="parent-tag"><span class="parent-id">#412</span> sprout-notes</span>
+        <span>Show full summary &#9662;</span>
+      </div>
+      <div class="parent-title">Add watering reminder badges</div>
+      <div class="parent-summary">Completed 12m ago · 14 tests passing · merged into main</div>
+    </div>
+
+    <div class="editor-card">
+      <div class="field-label">What should happen next?</div>
+      <div class="editor-text">
+        Also show a muted icon when a plant is snoozed for the weekend, and add a swipe action to snooze from the list.<span class="cursor"></span>
+      </div>
+      <div class="toolbar">
+        <div class="toolbar-left">
+          <span class="tool-btn active">&#127908; Voice</span>
+          <span class="tool-btn">&#128206; Attach</span>
+          <span class="tool-btn">@ File</span>
+        </div>
+        <span style="font-size:12px;color:var(--ink-muted)">114 chars</span>
+      </div>
+    </div>
+
+    <div class="settings-group">
+      <div class="setting-row">
+        <div class="setting-left">
+          <span class="setting-name">Base branch</span>
+          <span class="setting-sub">Start from merged main after #412</span>
+        </div>
+        <span class="setting-val">main &#8250;</span>
+      </div>
+      <div class="setting-row">
+        <div class="setting-left">
+          <span class="setting-name">Model</span>
+          <span class="setting-sub">Default for sprout-notes</span>
+        </div>
+        <span class="setting-val">Sonnet &#8250;</span>
+      </div>
+      <div class="setting-row">
+        <div class="setting-left">
+          <span class="setting-name">Priority</span>
+          <span class="setting-sub">Runs in normal queue order</span>
+        </div>
+        <span class="setting-val">Normal &#8250;</span>
+      </div>
+      <div class="setting-row">
+        <div class="setting-left">
+          <span class="setting-name">Ask for plan review first</span>
+          <span class="setting-sub">Pause before editing code</span>
+        </div>
+        <div class="toggle"><div class="toggle-knob"></div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="nav-bar"><div class="nav-pill"></div></div>
+</div>
+</body>
+</html>
