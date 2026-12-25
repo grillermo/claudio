@@ -171,8 +171,8 @@ any Mac (`--download` installs the published release instead). See the
   without waiting on a question, goes to *needs review* and frees its slot.
 - **DevLog receiver** for debugging the iOS app: records the app sends (off until you set a
   DevLog URL in its Settings) land in `~/.cache/claudio/devlog.log`. It listens on
-  `-devlog-addr` (`:19480`; empty disables), LAN peers only and unauthenticated. See
-  [docs/devlog.md](docs/devlog.md).
+  `-devlog-addr` (`:19480`; empty disables), LAN and tailnet peers only (refusing Cloudflare
+  tunnel requests) and unauthenticated. See [docs/devlog.md](docs/devlog.md).
 
 ### Agent tools (`claudio-proxy`, MCP)
 

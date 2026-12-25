@@ -113,10 +113,17 @@ func TestPostRecordsRejectsBadPayloads(t *testing.T) {
 	}
 }
 
-func TestRefusesPeersOutsideTheLAN(t *testing.T) {
+func TestRefusesNonPrivateAndTunnelledPeers(t *testing.T) {
 	r := newReceiver(t)
 	h := r.Handler()
-	for _, peer := range []string{"8.8.8.8:1234", "100.100.1.2:1234", "[2001:db8::1]:1234"} {
+	for _, peer := range []string{
+		"8.8.8.8:1234",
+		"100.63.255.255:1234", // just before 100.64.0.0/10
+		"100.128.0.0:1234",    // just past 100.64.0.0/10
+		"100.128.0.1:1234",
+		"[2001:db8::1]:1234",
+		"",
+	} {
 		if rec := do(t, h, "GET", "/api/devlog/health", peer, nil); rec.Code != http.StatusForbidden {
 			t.Errorf("%s: status %d", peer, rec.Code)
 		}
@@ -124,9 +131,38 @@ func TestRefusesPeersOutsideTheLAN(t *testing.T) {
 			t.Errorf("%s POST: status %d", peer, rec.Code)
 		}
 	}
-	for _, peer := range []string{"127.0.0.1:1", "[::1]:1", "10.0.0.5:1", "172.16.3.4:1", "192.168.1.3:1", "[fe80::1]:1", "[::ffff:192.168.1.9]:1"} {
+	for _, peer := range []string{
+		"127.0.0.1:1",
+		"[::1]:1",
+		"10.0.0.5:1",
+		"172.16.3.4:1",
+		"192.168.1.3:1",
+		"[fe80::1]:1",
+		"[::ffff:192.168.1.9]:1",
+		"100.64.0.1:1",
+		"100.88.253.119:1234",
+		"100.108.139.62:1234",
+		"100.127.255.254:1",
+		"[::ffff:100.88.253.119]:1",
+		"[fd7a:115c:a1e0::7630:fd78]:1",
+	} {
 		if rec := do(t, h, "GET", "/api/devlog/health", peer, nil); rec.Code != http.StatusOK || rec.Body.String() != "ok\n" {
 			t.Errorf("%s: status %d %q", peer, rec.Code, rec.Body)
+		}
+		if rec := do(t, h, "POST", "/api/devlog", peer, swiftBatch("x")); rec.Code != http.StatusNoContent {
+			t.Errorf("%s POST: status %d", peer, rec.Code)
+		}
+	}
+	for _, header := range []string{"CF-Ray", "CF-Connecting-IP"} {
+		for _, peer := range []string{"127.0.0.1:1", "[::1]:1"} {
+			req := httptest.NewRequest("GET", "/api/devlog/health", nil)
+			req.RemoteAddr = peer
+			req.Header.Set(header, "x")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusForbidden {
+				t.Errorf("%s with %s: status %d, want 403", peer, header, rec.Code)
+			}
 		}
 	}
 }
