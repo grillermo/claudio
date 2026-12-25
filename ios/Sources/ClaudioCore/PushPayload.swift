@@ -13,12 +13,13 @@ public struct DeviceRegistration: Codable, Hashable, Sendable {
     }
 }
 
-/// What a task push reports: its "event" key, set by claudio-server's NotifyTask.
+/// What a push reports: its "event" key, set by claudio-server.
 public enum TaskPushEvent: String, Sendable {
     case needsReview = "needs_review" // a task could not start, or stopped without completing
     case mergeFailed = "merge_failed" // a completed task could not be merged
     case taskDone = "task_done"       // a task completed
     case projectDone = "project_done" // a deploy task was merged: the project is live
+    case agent                        // an agent ran `claudio notify`
 }
 
 /// Where tapping a push should take the app.
