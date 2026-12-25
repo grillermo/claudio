@@ -720,10 +720,14 @@ func TestOrchestratorSystemPromptStatesTheRules(t *testing.T) {
 		"State 2-4 options with the recommended one first and a short recommendation, batch related questions in one call, pass a 2-4 sentence summary so the user can answer from their phone",
 		"Still proceed without asking when one option is clearly best or the choice is trivial or easily reversed, and never ask the same thing twice.",
 		"Never ask to confirm a step the job already settles, such as turning an attached approved spec into plans or implementing an attached approved plan; never call any other claudio MCP tool yourself.",
+		"when the user's draft includes a /skill-name",
 	} {
 		if !strings.Contains(orchestratorSystemPrompt, want) {
 			t.Errorf("system prompt is missing %q", want)
 		}
+	}
+	if !strings.Contains(orchestratorAgentFile, "keep /skill-name in the prompts of the tasks") {
+		t.Error("agy orchestrator agent does not say to keep /skill-name in task prompts")
 	}
 }
 
