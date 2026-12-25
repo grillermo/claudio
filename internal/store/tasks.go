@@ -797,6 +797,9 @@ func (s *Store) deleteTask(task model.Task) ([]model.Question, []int64, error) {
 	if _, err := s.db.Exec(`DELETE FROM task_holds WHERE task_id=?`, id); err != nil {
 		return nil, nil, err
 	}
+	if _, err := s.db.Exec(`DELETE FROM notifications WHERE task_id=?`, id); err != nil {
+		return nil, nil, err
+	}
 	if _, err := s.db.Exec(`DELETE FROM tasks WHERE id=?`, id); err != nil {
 		return nil, nil, err
 	}
