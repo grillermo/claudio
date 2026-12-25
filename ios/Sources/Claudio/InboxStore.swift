@@ -996,8 +996,9 @@ final class InboxStore {
         try await client.statsTop(filters, metric: metric, limit: limit, now: now)
     }
 
-    func statsTasks(_ filters: StatsFilters, search: String?, limit: Int, offset: Int, now: Date = Date()) async throws -> StatsTasksPage? {
-        try await client.statsTasks(filters, search: search, limit: limit, offset: offset, now: now)
+    func statsTasks(_ filters: StatsFilters, search: String?, limit: Int, offset: Int,
+                    allStatuses: Bool = false, now: Date = Date()) async throws -> StatsTasksPage? {
+        try await client.statsTasks(filters, search: search, limit: limit, offset: offset, allStatuses: allStatuses, now: now)
     }
 
     /// The per-task run page.
