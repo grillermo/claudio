@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -49,5 +50,32 @@ func TestDevServerRoundTrip(t *testing.T) {
 	}
 	if code, _ := do("POST", "/api/reviews/2/annotations", ann); code != 409 {
 		t.Fatalf("annotation after decision: %d, want 409", code)
+	}
+}
+
+func TestDevServerServesImagesOfTheDocument(t *testing.T) {
+	s := newServer()
+	if err := s.addDoc("../../../../docs/examples/sample-doc-with-images.md"); err != nil {
+		t.Fatal(err)
+	}
+	html := ""
+	for _, b := range s.revs[3].Blocks {
+		html += b.HTML
+	}
+	srcs := regexp.MustCompile(`src="(/api/review-images/[0-9a-f]{64})"`).FindAllStringSubmatch(html, -1)
+	if len(srcs) != 3 || !strings.Contains(html, `class="img-missing"`) || !strings.Contains(html, `class="img-web"`) {
+		t.Fatalf("want 3 stored images, a missing one and a web one: %d\n%s", len(srcs), html)
+	}
+	ts := httptest.NewServer(s.handler())
+	defer ts.Close()
+	for _, m := range srcs {
+		res, err := http.Get(ts.URL + m[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != 200 || res.Header.Get("Content-Type") != "image/png" {
+			t.Errorf("%s: %d %s", m[1], res.StatusCode, res.Header.Get("Content-Type"))
+		}
 	}
 }

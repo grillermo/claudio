@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="780" height="400" viewBox="0 0 780 400" font-family="sans-serif">
+  <rect width="780" height="400" fill="#ffffff"/>
+  <text x="24" y="70" font-size="24" fill="#1d1d1f" font-weight="700">Kite club messages</text>
+  <rect x="20" y="110" width="740" height="76" rx="12" fill="#f2f2f5"/>
+  <text x="40" y="142" font-size="20" fill="#1d1d1f" font-weight="700">Wind warning</text>
+  <text x="40" y="168" font-size="16" fill="#6b6b73">Template 1</text>
+  <rect x="20" y="202" width="740" height="76" rx="12" fill="#f2f2f5"/>
+  <text x="40" y="234" font-size="20" fill="#1d1d1f" font-weight="700">Practice moved</text>
+  <text x="40" y="260" font-size="16" fill="#6b6b73">Template 2</text>
+  <rect x="20" y="294" width="740" height="76" rx="12" fill="#f2f2f5"/>
+  <text x="40" y="326" font-size="20" fill="#1d1d1f" font-weight="700">Bring spare line</text>
+  <text x="40" y="352" font-size="16" fill="#6b6b73">Template 3</text>
+</svg>
