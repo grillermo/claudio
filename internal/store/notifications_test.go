@@ -33,7 +33,7 @@ func TestNotifications(t *testing.T) {
 	}
 
 	list, err := s.ListNotifications(task.ID)
-	if err != nil || len(list) != 1 || list[0].ID != a.ID || *list[0].TaskID != task.ID {
+	if err != nil || len(list) != 1 || list[0].ID != a.ID || *list[0].TaskID != task.ID || len(list[0].Links) != 2 {
 		t.Fatalf("list: %+v, %v", list, err)
 	}
 	recent, err := s.RecentNotifications(now.Add(-30 * time.Second))

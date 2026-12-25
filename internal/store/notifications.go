@@ -82,7 +82,7 @@ func (s *Store) AddNotificationLinks(id int64, links []model.NotificationLink) (
 
 // RecentNotifications returns those created at or after since, oldest first.
 func (s *Store) RecentNotifications(since time.Time) ([]model.Notification, error) {
-	return s.queryNotifications(`WHERE created_at>=? ORDER BY id ASC`, since.UnixMilli())
+	return s.queryNotifications(`WHERE created_at>=? ORDER BY created_at ASC, id ASC`, since.UnixMilli())
 }
 
 // ListNotifications returns a task's notifications, oldest first. ErrNotFound when the task
