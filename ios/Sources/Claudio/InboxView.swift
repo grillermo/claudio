@@ -263,6 +263,15 @@ struct InboxView: View {
     private func openPendingLink() {
         guard scenePhase == .active, let link = PushManager.shared.pendingLink else { return }
         PushManager.shared.pendingLink = nil
+        #if os(iOS)
+        // A new Claudio: same path as the banner's Install button, which quits so iOS can
+        // replace the app, and keeps the automatic prompt from raising a second alert.
+        if AppQuickAction.installsThisApp(link, infoDictionary: Bundle.main.infoDictionary) {
+            updateChecker.markPrompted()
+            updateInstaller.install(link, using: openURL)
+            return
+        }
+        #endif
         openURL(link) { accepted in
             if !accepted { store.notice = "Couldn't open \(link.absoluteString)" }
         }

@@ -116,6 +116,8 @@ final class UpdateChecker {
     /// Remembers that the install link of the offered version was opened, so the app does not
     /// open it by itself again.
     func markPrompted() {
+        // A tapped notification's link can be opened before any version is known.
+        guard let availableVersion else { return }
         UserDefaults.standard.set(availableVersion, forKey: Self.promptedVersionKey)
     }
 

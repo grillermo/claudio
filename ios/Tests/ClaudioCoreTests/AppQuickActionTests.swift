@@ -35,6 +35,28 @@ struct AppQuickActionTests {
     }
 
     @Test
+    func aLinkToThePinnedManifestInstallsThisApp() throws {
+        let manifest = "https://files.example.com/files/claudio-manifest.plist"
+        let encoded = "https%3A%2F%2Ffiles.example.com%2Ffiles%2Fclaudio-manifest.plist"
+        for value in [manifest, encoded] {
+            let link = try #require(URL(string: "itms-services://?action=download-manifest&url=\(value)"))
+            #expect(AppQuickAction.installsThisApp(link, infoDictionary: deployedInfo))
+            #expect(!AppQuickAction.installsThisApp(link, infoDictionary: nil))
+        }
+    }
+
+    @Test
+    func otherLinksDoNotInstallThisApp() throws {
+        for string in [
+            "itms-services://?action=download-manifest&url=https://files.example.com/files/other-manifest.plist",
+            "https://files.example.com/files/claudio-manifest.plist",
+        ] {
+            let link = try #require(URL(string: string))
+            #expect(!AppQuickAction.installsThisApp(link, infoDictionary: deployedInfo))
+        }
+    }
+
+    @Test
     func unknownShortcutTypeIsIgnored() {
         #expect(AppQuickAction(shortcutType: "com.example.unknown") == nil)
     }
