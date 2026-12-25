@@ -30,6 +30,8 @@ func (s *Server) mountReviews(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/reviews/{id}/answers/{block}", jsonOnly(s.putAnswer))
 	mux.HandleFunc("POST /api/reviews/{id}/decision", jsonOnly(s.decideReview))
 	mux.HandleFunc("DELETE /api/reviews/{id}", s.deleteReview)
+	mux.HandleFunc("PUT /api/review-images/{sha256}", s.putReviewImage)
+	mux.HandleFunc("GET /api/review-images/{sha256}", s.getReviewImage)
 }
 
 // jsonOnly rejects a request whose Content-Type is not application/json (spec section 12).
