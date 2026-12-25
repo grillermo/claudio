@@ -94,6 +94,8 @@ textarea { font: inherit; width: 100%; color: var(--fg); background: var(--bg); 
 .img-btn { display: inline-block; max-width: 100%; margin: 0; padding: 0; border: 0; background: none; vertical-align: top; cursor: zoom-in; }
 .img-btn img { display: block; border: 1px solid var(--line); border-radius: 6px; }
 .img-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.img-btn.img-commented img { outline: 3px solid var(--hl-comment); outline-offset: 1px; }
+.img-btn.pulse img { outline: 3px solid var(--accent); outline-offset: 1px; }
 .question.has-images { display: grid; grid-template-columns: minmax(0, 1fr); column-gap: 8px; }
 .has-images > .q-text, .has-images > .q-hint { grid-column: 1 / -1; }
 .has-images .q-opt { min-width: 0; }

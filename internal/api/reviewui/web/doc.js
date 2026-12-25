@@ -146,6 +146,7 @@
         wrapRange(bodies[i], Math.min(s, len), Math.min(e, len), cls, a.id);
       }
     }
+    RV.markImages(); // web/images.js
   };
 
   RV.refresh = function () {

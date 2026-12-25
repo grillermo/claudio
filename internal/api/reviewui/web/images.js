@@ -10,7 +10,15 @@
     return words ? name + ': ' + words : name;
   }
 
-  if (typeof module !== 'undefined' && module.exports) module.exports = { imageQuote };
+  // The comments made on a picture: its block and quote, and an empty range, so none of the
+  // text is marked. A text selection has a length, or covers the whole block (-1).
+  function commentsOn(annotations, block, quote, pos = null) {
+    return annotations.filter((a) => a.start_block === block && a.end_block === block
+      && a.start_offset >= 0 && a.start_offset === a.end_offset && a.quote === quote
+      && (pos == null || a.start_offset === pos)).map((a) => a.id);
+  }
+
+  if (typeof module !== 'undefined' && module.exports) module.exports = { imageQuote, commentsOn };
   if (typeof window === 'undefined' || !window.RV) return;
   const RV = window.RV;
   const { el } = RV;
@@ -68,5 +76,22 @@
       list.push(item);
     }
     if (list.length) byBlock.set(b.id, list);
+  };
+
+  // Outlines the pictures that have comments; data-aids lets the panel find them (web/panel.js).
+  RV.markImages = function () {
+    for (const btn of RV.$$('#doc .img-btn')) {
+      const item = RV.imagesOf(btn.dataset.block)[Number(btn.dataset.n)];
+      const ids = item ? commentsOn(RV.state.annotations, item.block, item.quote, item.pos) : [];
+      btn.classList.toggle('img-commented', ids.length > 0);
+      btn.dataset.aids = ids.join(' ');
+    }
+  };
+
+  // Opens the comment box for a picture. False when another comment is still being written.
+  RV.commentImage = function (item) {
+    if (!RV.$('#composer').hidden) { RV.toast('Save or discard your comment first.'); return false; }
+    const anchor = RV.makeAnchor(item.index, item.pos, item.index, item.pos);
+    return RV.compose({ kind: 'comment', anchor: { ...anchor, quote: item.quote } }) !== false;
   };
 })();

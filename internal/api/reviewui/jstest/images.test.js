@@ -7,7 +7,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const src = fs.readFileSync(path.join(__dirname, '../web/images.js'), 'utf8');
-const { imageQuote } = require('../web/images.js');
+const { imageQuote, commentsOn } = require('../web/images.js');
 
 // A rendered <img>. opt is the option holding it ({ value, text }), linked one inside a link.
 function img(attrs, { opt = null, linked = false, before = '' } = {}) {
@@ -26,7 +26,16 @@ function img(attrs, { opt = null, linked = false, before = '' } = {}) {
 
 function page({ withViewer = true } = {}) {
   const opened = [];
+  const composed = [];
+  const toasts = [];
+  const composer = { hidden: true };
+  const buttons = [];
   const RV = {
+    state: { annotations: [] },
+    $: () => composer, $$: () => buttons,
+    toast: (t) => toasts.push(t),
+    compose: (c) => composed.push(c),
+    makeAnchor: (si, so, ei, eo) => ({ start_block: 'b' + si, end_block: 'b' + ei, start_offset: so, end_offset: eo, quote: '' }),
     el: (tag, attrs) => {
       const on = {};
       return { tag, attrs, on, kids: [], append(k) { this.kids.push(k); }, addEventListener: (k, f) => { on[k] = f; } };
@@ -55,7 +64,7 @@ function page({ withViewer = true } = {}) {
     RV.wireImages(body, { id, kind }, 3);
     return classes;
   };
-  return { RV, opened, wire };
+  return { RV, opened, wire, composed, toasts, composer, buttons };
 }
 
 // Values made inside the vm context have that context's prototypes; compare them as plain data.
@@ -126,4 +135,69 @@ test('empty alt, image-only option fallback, non-positive dimensions, and absent
   let stopped = 0;
   noAlt.button.on.click({ preventDefault: () => { stopped++; } });
   assert.equal(stopped, 1);
+});
+
+const comment = (id, extra) => ({ id, start_block: 'b3', end_block: 'b3', start_offset: 6, end_offset: 6, quote: 'Image a.png: A', ...extra });
+
+test('commentsOn matches the block, the quote and an empty range', () => {
+  const list = [
+    comment(1), comment(2, { start_block: 'b4', end_block: 'b4' }), comment(3, { quote: 'Image b.png' }),
+    comment(4, { end_offset: 20 }), comment(5, { start_offset: -1, end_offset: -1 }), comment(6),
+  ];
+  assert.deepEqual(commentsOn(list, 'b3', 'Image a.png: A'), [1, 6]);
+});
+
+test('a comment on a picture quotes it and marks none of the text', () => {
+  const { RV, wire, composed } = page();
+  wire('question', [img({ alt: 'A', 'data-ref': 'a.png' }, { opt: { value: 0, text: 'A' }, before: 'Choose' })]);
+  assert.equal(RV.commentImage(RV.imagesOf('b3')[0]), true);
+  assert.deepEqual(plain(composed), [{
+    kind: 'comment',
+    anchor: { start_block: 'b3', end_block: 'b3', start_offset: 6, end_offset: 6, quote: 'Image a.png: A' },
+  }]);
+});
+
+test('a comment being written is not replaced by one on a picture', () => {
+  const { RV, composed, toasts, composer } = page();
+  composer.hidden = false;
+  assert.equal(RV.commentImage({ index: 0, pos: 0, quote: 'Image a.png' }), false);
+  assert.deepEqual(composed, []);
+  assert.deepEqual(toasts, ['Save or discard your comment first.']);
+});
+
+test('a commented picture is outlined and carries the comment ids', () => {
+  const { RV, wire, buttons } = page();
+  wire('paragraph', [img({ alt: 'A', 'data-ref': 'a.png' }), img({ alt: 'B', 'data-ref': 'b.png' })]);
+  for (const n of ['0', '1']) {
+    const classes = new Set();
+    buttons.push({ classes, dataset: { block: 'b3', n }, classList: { toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)) } });
+  }
+  RV.state.annotations = [comment(1, { start_offset: 0, end_offset: 0 }), comment(7, { start_offset: 0, end_offset: 0 })];
+  RV.markImages();
+  assert.deepEqual(buttons.map((b) => [[...b.classes], b.dataset.aids]), [[['img-commented'], '1 7'], [[], '']]);
+
+  RV.state.annotations = [];
+  RV.markImages();
+  assert.deepEqual(buttons.map((b) => [[...b.classes], b.dataset.aids]), [[[], ''], [[], '']]);
+});
+
+test('duplicate pictures in the same block are distinguished by position', () => {
+  const { RV, wire, buttons } = page();
+  wire('paragraph', [
+    img({ alt: 'A', 'data-ref': 'a.png' }, { before: 'first ' }),
+    img({ alt: 'A', 'data-ref': 'a.png' }, { before: 'first second ' }),
+  ]);
+  for (const n of ['0', '1']) {
+    const classes = new Set();
+    buttons.push({ classes, dataset: { block: 'b3', n }, classList: { toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)) } });
+  }
+  RV.state.annotations = [comment(9, { start_offset: 13, end_offset: 13 })];
+  RV.markImages();
+  assert.deepEqual(buttons.map((b) => [[...b.classes], b.dataset.aids]), [[[], ''], [['img-commented'], '9']]);
+});
+
+test('commentImage returns false when compose aborts', () => {
+  const { RV } = page();
+  RV.compose = () => false;
+  assert.equal(RV.commentImage({ index: 0, pos: 0, quote: 'Image a.png' }), false);
 });
