@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -84,5 +85,24 @@ func TestBackfillConflictFixesAtStartIsIdempotent(t *testing.T) {
 	backfillConflictFixes(st)
 	if fixes, _ = st.ListTaskFixes(task.ID); len(fixes) != 1 {
 		t.Fatalf("backfill duplicated the fix: %+v", fixes)
+	}
+}
+
+func TestDailyPruneSweepsReviewImages(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "c.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	hash := strings.Repeat("a", 64)
+	if err := st.PutImage(hash, []byte("unused")); err != nil {
+		t.Fatal(err)
+	}
+	st.Now = func() time.Time { return time.Now().Add(25 * time.Hour) }
+	if n, err := pruneReviews(st)(); err != nil || n != 0 {
+		t.Fatalf("prune = %d %v", n, err)
+	}
+	if st.HasImage(hash) {
+		t.Fatal("the unused file was not swept")
 	}
 }

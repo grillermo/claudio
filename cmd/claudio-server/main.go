@@ -76,7 +76,7 @@ func main() {
 	}
 	log.Printf("claudio-server listening on %s (agent cap: the max_agents setting, else CLAUDIO_MAX_AGENTS=%s, else %d; the orchestrator counts as one)", *addr, envCap, api.DefaultMaxAgents)
 	go srv.ReleaseHolds(context.Background())
-	go pruneEvery(24*time.Hour, nil, st.PruneReviews)
+	go pruneEvery(24*time.Hour, nil, pruneReviews(st))
 	log.Fatal(http.ListenAndServe(*addr, api.PrivateOnly(srv.Handler())))
 }
 
@@ -126,6 +126,21 @@ func maxAgentsFromEnv(getenv func(string) string) (int, error) {
 		return 0, fmt.Errorf("CLAUDIO_MAX_AGENTS=%q is not a whole number of at least 1", v)
 	}
 	return n, nil
+}
+
+// pruneReviews is the daily job: old reviews go, then the image files nothing uses any more.
+func pruneReviews(st *store.Store) func() (int, error) {
+	return func() (int, error) {
+		n, err := st.PruneReviews()
+		if err != nil {
+			return n, err
+		}
+		files, err := st.SweepImages()
+		if files > 0 {
+			log.Printf("deleted %d unused review image(s)", files)
+		}
+		return n, err
+	}
 }
 
 // pruneEvery runs prune now and then every interval until stop is closed, logging what it removed.
