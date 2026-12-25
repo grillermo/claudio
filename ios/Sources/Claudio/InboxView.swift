@@ -752,15 +752,23 @@ struct CompletedTasksView: View {
         let tagged = filter == .all
         switch item {
         case .task(let task):
+            let rowState = store.completedRowState(task)
+            let wash = CompletedRowWash.of(
+                taskID: task.id,
+                kind: task.taskKind,
+                state: rowState,
+                selection: selection?.wrappedValue
+            )
             NavigationLink(value: CompletedRoute.taskDetail(task.id)) {
                 CompletedTaskRow(
                     task: task,
                     projectTitle: store.projectTitle(for: task),
-                    state: store.completedRowState(task),
+                    state: rowState,
                     kindTag: tagged ? .tasks : nil,
                     onViewed: { store.markViewed(task.id) }
                 )
             }
+            .listRowBackground(wash.backgroundColor)
             .id(item.id)
             .onAppear {
                 if searching {
