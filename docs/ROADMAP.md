@@ -190,6 +190,7 @@ Execute wave by wave (tasks in the same wave can run in parallel in isolated wor
 - [x] **Ten seconds before a new task is picked up (task #765, not deployed yet):** `POST /api/tasks` creates a task on hold for 10 s (`model.NewTaskHold`) and `Server.ReleaseHolds` releases every hold on a timer; see [`task-lifecycle.md`](task-lifecycle.md#the-first-ten-seconds-of-a-new-task).
 - [x] **New Task `/skills` autocomplete (task #779, not deployed yet):** `GET /api/skills` reads `agents-configs/skills/*/SKILL.md` under `CLAUDIO_APPS_DIR`, New Task suggests matching `/skill-name` completions (`SkillAutocomplete` in `ClaudioCore`, keyboard arrows/Return/Tab/Esc, safe while dictating), and the orchestrator keeps `/skill-name` in the prompts it writes.
 - [x] **Statistics model drill-down (task #788, not deployed yet):** tapping a model row in Statistics pushes the paged list of tasks that used that model in the active range and filters (`GET /api/stats/tasks?all_statuses=1` with `task.status`, showing status pills for unfinished tasks), on both iOS and macOS.
+- [x] **iOS single `UITextView` New Task editor (task #852, not deployed yet):** replaced the stacked SwiftUI `TextField`s in the iOS New Task sheet with one native `UITextView` (`VoiceTextEditor` + `DictationDocument` / `DictationWriteGuard` in `ClaudioCore`) that updates a tracked bottom dictation range via `NSTextStorage` without focus juggling; macOS keeps stacked fields.
 
 ---
 
