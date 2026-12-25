@@ -35,8 +35,10 @@ final class NewTaskPanel: NSObject, NSWindowDelegate {
         p.titlebarAppearsTransparent = true
         p.isReleasedWhenClosed = false
         p.delegate = self
+        let escapeHandler = NewTaskEscapeHandler()
+        p.handleEscape = { escapeHandler.dismissIfOpen?() ?? false }
         let host = NSHostingView(rootView:
-            VoiceTaskSheet(origin: nil, onCancel: { [weak self] in self?.close() }) { [weak self] task in
+            VoiceTaskSheet(origin: nil, onCancel: { [weak self] in self?.close() }, escapeHandler: escapeHandler) { [weak self] task in
                 self?.close()
                 onCreated(task)
             }
@@ -70,10 +72,13 @@ final class NewTaskPanel: NSObject, NSWindowDelegate {
 /// A non-activating panel that still takes the keyboard, so the composer's field gets typing
 /// and Esc closes it.
 private final class KeyablePanel: NSPanel {
+    var handleEscape: (() -> Bool)?
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 
     override func cancelOperation(_ sender: Any?) {
+        if handleEscape?() == true { return }
         close()
     }
 }

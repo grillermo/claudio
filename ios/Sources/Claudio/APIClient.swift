@@ -214,6 +214,11 @@ struct APIClient: Sendable {
         return try JSON.decoder.decode(AppFolders.self, from: data).apps
     }
 
+    /// The user's skills from `GET /api/skills`, or empty on an older server (404).
+    func skills() async throws -> [Skill] {
+        try await getOptional(SkillList.self, APIRoutes.skills(baseURL))?.skills ?? []
+    }
+
     func pickApp(text: String) async throws -> PickAppResult {
         var req = URLRequest(url: APIRoutes.pickApp(baseURL), timeoutInterval: 12)
         req.httpMethod = "POST"

@@ -58,6 +58,7 @@ final class InboxStore {
             savedModelSettings = SavedSetting()
             savedAvailableModels = SavedSetting()
             savedAgentSettings = SavedSetting()
+            cachedSkills = []
             // Rows still waiting to be written belong to the old server.
             if viewedFlush != nil { saveViewed(server: oldValue) }
             // Not for the new server; a full sync with the old one sends its marks anyway.
@@ -781,6 +782,20 @@ final class InboxStore {
             return apps
         }
         return cachedAppFolders
+    }
+
+    /// The last skills fetched from the current server, cached in memory for New Task autocomplete.
+    private(set) var cachedSkills: [Skill] = []
+
+    /// Fetches skills from `GET /api/skills`. An older server without the route returns `[]`;
+    /// a network failure falls back to `cachedSkills`.
+    func skills() async -> [Skill] {
+        let server = serverURL
+        if let list = try? await client.skills() {
+            if server == serverURL { cachedSkills = list }
+            return list
+        }
+        return server == serverURL ? cachedSkills : []
     }
 
     /// The app a spoken request is about. Any failure is no pick, with the reason.
