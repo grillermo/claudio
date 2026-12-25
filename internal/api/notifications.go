@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"mime"
 	"net/http"
 	"net/url"
@@ -47,6 +48,8 @@ func (s *Server) postNotification(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.notifyMu.Lock()
+	defer s.notifyMu.Unlock()
 	var task *model.Task
 	var warning string
 	if n.TaskID != nil {
@@ -66,8 +69,6 @@ func (s *Server) postNotification(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	s.notifyMu.Lock()
-	defer s.notifyMu.Unlock()
 	result, devices, stored, err := s.deliver(n, task, r.Host)
 	switch {
 	case errors.Is(err, errPushOff), errors.Is(err, push.ErrNoDevices):
@@ -159,7 +160,11 @@ func (s *Server) deliver(n model.Notification, task *model.Task, host string) (r
 		return "", 0, out, err
 	}
 	out.Status = model.NotificationSent
-	return model.NotificationSent, devices, out, s.Store.SetNotificationStatus(out.ID, out.Status)
+	// The push is out: an error here would make the sender push it again.
+	if err := s.Store.SetNotificationStatus(out.ID, out.Status); err != nil {
+		log.Printf("notification #%d: sent, but its status was not saved: %v", out.ID, err)
+	}
+	return model.NotificationSent, devices, out, nil
 }
 
 // publishNotified tells open apps that a task has a new notification or link.
@@ -219,6 +224,7 @@ func newNotification(req model.PostNotificationRequest) (model.Notification, err
 		Links: links, Failed: req.Failed}
 	n.Title, n.Body = push.Cut(title, body)
 	n.App, _ = push.Cut(n.App, "")
+	n.Machine, _ = push.Cut(n.Machine, "")
 	if n.TaskID != nil && *n.TaskID <= 0 {
 		n.TaskID = nil
 	}

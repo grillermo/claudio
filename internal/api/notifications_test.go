@@ -1,12 +1,14 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -24,9 +26,11 @@ type apnsFake struct {
 	mu       sync.Mutex
 	payloads []map[string]any
 	reject   bool
+	delay    time.Duration
 }
 
 func (f *apnsFake) Push(_ context.Context, _ string, n *apns2.Notification) (*apns2.Response, error) {
+	time.Sleep(f.delay)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var p map[string]any
@@ -222,6 +226,41 @@ func TestPostNotificationRepeats(t *testing.T) {
 	}
 	if got := len(e.apns.sent()); got != 5 {
 		t.Fatalf("pushes: %d", got)
+	}
+}
+
+func TestPostNotificationConcurrentRepeat(t *testing.T) {
+	e := newNotifyEnv(t, true, true)
+	e.apns.delay = 200 * time.Millisecond
+	results := make(chan string, 2)
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			b, _ := json.Marshal(note("one", "https://x/install"))
+			r, err := http.Post(e.url+"/api/notifications", "application/json", bytes.NewReader(b))
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer r.Body.Close()
+			var out model.PostNotificationResponse
+			if err := json.NewDecoder(r.Body).Decode(&out); err != nil {
+				t.Error(err)
+			}
+			results <- out.Result
+		}()
+	}
+	wg.Wait()
+	close(results)
+	var got []string
+	for r := range results {
+		got = append(got, r)
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"repeat", "sent"}) || len(e.apns.sent()) != 1 {
+		t.Fatalf("results %v, pushes %d", got, len(e.apns.sent()))
 	}
 }
 
