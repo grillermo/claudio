@@ -9,9 +9,10 @@
 //	GET  /api/devlog/health       -> "ok"
 //	GET  /api/devlog/tail?n=200   -> the last n lines of the log (newest last)
 //
-// It is unauthenticated debugging only. Requests from anything but a loopback, private or
-// link-local address get 403, sizes are capped instead of trusting the client, and the log
-// rotates to <file>.1 at MaxLogBytes so at most two generations exist.
+// It is unauthenticated debugging only. Requests from anything but a loopback, private,
+// link-local or tailnet address (or carried by a Cloudflare tunnel) get 403, sizes are capped
+// instead of trusting the client, and the log rotates to <file>.1 at MaxLogBytes so at most
+// two generations exist.
 package devlog
 
 import (
@@ -85,7 +86,8 @@ func (r *Receiver) ScreensDir() string {
 	return filepath.Join(filepath.Dir(r.File), "devlog-screens")
 }
 
-// Handler serves the DevLog routes, refusing clients outside the LAN.
+// Handler serves the DevLog routes, refusing clients outside the LAN and tailnet (or behind
+// a Cloudflare tunnel).
 func (r *Receiver) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/devlog/health", func(w http.ResponseWriter, _ *http.Request) {
@@ -94,7 +96,7 @@ func (r *Receiver) Handler() http.Handler {
 	mux.HandleFunc("GET /api/devlog/tail", r.handleTail)
 	mux.HandleFunc("POST /api/devlog", r.handleRecords)
 	mux.HandleFunc("POST /api/devlog/screen", r.handleScreen)
-	return lanOnly(mux)
+	return privateOnly(mux)
 }
 
 // Serve listens on addr until ctx is done. It returns the listen error, or nil after a
@@ -119,7 +121,7 @@ func (r *Receiver) Serve(ctx context.Context, addr string) error {
 		defer cancel()
 		_ = srv.Shutdown(shutdownCtx)
 	}()
-	log.Printf("devlog: listening on %s (LAN only, unauthenticated), writing %s", ln.Addr(), r.File)
+	log.Printf("devlog: listening on %s (LAN and tailnet only, unauthenticated), writing %s", ln.Addr(), r.File)
 	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
@@ -319,20 +321,35 @@ func lastLines(path string, n int) ([]string, error) {
 	return all, nil
 }
 
-// lanOnly refuses requests whose peer is not on this machine or the local network.
-func lanOnly(next http.Handler) http.Handler {
+// tailnet is the range Tailscale gives its machines (carrier-grade NAT, never routed on the
+// internet).
+var tailnet = netip.MustParsePrefix("100.64.0.0/10")
+
+// privateOnly refuses requests whose peer is not on this machine, the local network or the
+// tailnet, or that arrived through a Cloudflare tunnel.
+func privateOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if !IsLANAddr(req.RemoteAddr) {
-			reply(w, http.StatusForbidden, "devlog is LAN only\n")
+		if !IsPrivateRequest(req) {
+			reply(w, http.StatusForbidden, "devlog is private: LAN and tailnet only\n")
 			return
 		}
 		next.ServeHTTP(w, req)
 	})
 }
 
-// IsLANAddr reports whether a "host:port" peer address is loopback, private (RFC 1918,
-// fc00::/7) or link-local.
-func IsLANAddr(remote string) bool {
+// IsPrivateRequest reports whether req came directly from a private peer (loopback, LAN,
+// link-local or tailnet) and not through a Cloudflare tunnel. A tunnel connects from loopback,
+// so requests carrying Cloudflare's headers are refused too.
+func IsPrivateRequest(req *http.Request) bool {
+	if !IsPrivateAddr(req.RemoteAddr) {
+		return false
+	}
+	return req.Header.Get("Cf-Ray") == "" && req.Header.Get("Cf-Connecting-Ip") == ""
+}
+
+// IsPrivateAddr reports whether a "host:port" peer address is loopback, private (RFC 1918,
+// fc00::/7), link-local or in Tailscale's range (100.64.0.0/10).
+func IsPrivateAddr(remote string) bool {
 	host, _, err := net.SplitHostPort(remote)
 	if err != nil {
 		host = remote
@@ -342,7 +359,7 @@ func IsLANAddr(remote string) bool {
 		return false
 	}
 	addr = addr.Unmap()
-	return addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast()
+	return addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() || tailnet.Contains(addr)
 }
 
 func reply(w http.ResponseWriter, status int, body string) {
