@@ -225,7 +225,7 @@ outlines the image.
 
 ### Versions of images
 
-A redrawn image with the same file name is a new version, and the change summary counts it
+A redrawn image with the same file name is a new version, and the diff summary counts it
 (`+3 / -1 lines, 2 images changed`). Each version keeps its own images. `get_review` returns
 `images`: reference, full URL, width and height. A revision of a `content` review may repeat a
 reference whose file is gone, and the previous version's image is reused; for a file review a
