@@ -191,6 +191,7 @@ Execute wave by wave (tasks in the same wave can run in parallel in isolated wor
 - [x] **New Task `/skills` autocomplete (task #779, not deployed yet):** `GET /api/skills` reads `agents-configs/skills/*/SKILL.md` under `CLAUDIO_APPS_DIR`, New Task suggests matching `/skill-name` completions (`SkillAutocomplete` in `ClaudioCore`, keyboard arrows/Return/Tab/Esc, safe while dictating), and the orchestrator keeps `/skill-name` in the prompts it writes.
 - [x] **Statistics model drill-down (task #788, not deployed yet):** tapping a model row in Statistics pushes the paged list of tasks that used that model in the active range and filters (`GET /api/stats/tasks?all_statuses=1` with `task.status`, showing status pills for unfinished tasks), on both iOS and macOS.
 - [x] **Deleting a task hides its questions (task #849, not deployed yet):** `DELETE /api/tasks/{id}` soft-deletes the task's open and answered questions in the same transaction, drops their dependency edges, publishes `question.deleted` and refreshes the badge, wakes `/api/wait` callers with `done: true, deleted: true`, and `claudio-server` prunes older `.worktrees/task-N` orphans at start (`PruneOrphanedTaskQuestions`).
+- [x] **DevLog over Tailscale (task #856, not deployed yet):** `internal/devlog` and `internal/api` share `devlog.IsPrivateRequest` so the DevLog receiver admits Tailscale (`100.64.0.0/10`) peers and refuses Cloudflare tunnel headers, matching `claudio-server`.
 
 ---
 

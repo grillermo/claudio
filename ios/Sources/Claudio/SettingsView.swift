@@ -503,7 +503,7 @@ struct DevLogSection: View {
         } header: {
             Text("Debug Logging")
         } footer: {
-            Text("A runner's DevLog receiver on the home network, e.g. <runner-host>:19480. Unauthenticated debugging only; leave empty to turn it off.")
+            Text("A runner's DevLog receiver on the home network or tailnet, e.g. 192.168.1.3:19480 (or 100.88.253.119:19480 over Tailscale). Unauthenticated debugging only; leave empty to turn it off.")
         }
         .onChange(of: devLogURL) {
             DevLog.reconfigure()

@@ -7,7 +7,8 @@ runner, so no separate server has to run.
 
 > **Unauthenticated debugging only.** Anyone who can reach the port can write to the log and
 > read it back. The receiver refuses peers that are not loopback, private (10/8, 172.16/12,
-> 192.168/16, fc00::/7) or link-local, but never forward the port or publish it through a
+> 192.168/16, fc00::/7), link-local or on Tailscale (100.64.0.0/10), as well as requests
+> carried by a Cloudflare tunnel, but never forward the port or publish it through a
 > tunnel or proxy. Set `-devlog-addr ""` on a runner that should not listen at all.
 
 ## The receiver (claudio-runner)
@@ -39,8 +40,11 @@ curl http://<runner-host>:19480/api/devlog/health
 Off by default. Either of these turns it on (the build's URL wins):
 
 - **Settings → Debug Logging → DevLog URL** on the phone, for any build: type the runner's
-  address, e.g. `<runner-host>:19480` (`http://` and `/api/devlog` are filled in). It takes
-  effect at once, and *Sending to* shows the URL in use. Clear the field to turn it off.
+  address, e.g. `192.168.1.3:19480` (works at home and away over Tailscale via the PC's
+  advertised `192.168.1.3/32` route; use `100.88.253.119:19480` if away and the route is
+  unavailable or conflicts with a local `192.168.1.0/24` Wi-Fi). `http://` and `/api/devlog`
+  are filled in automatically. It takes effect at once, and *Sending to* shows the URL in
+  use. Clear the field to turn it off.
 - **`./deploy --devlog`** bakes `ClaudioDevLogURL` into Info.plist, pointing at the runner on
   the Mac that builds (`http://<LocalHostName>.local:19480/api/devlog`), or at
   `CLAUDIO_DEVLOG_URL` when set.
