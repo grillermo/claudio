@@ -74,6 +74,7 @@ func main() {
 		envCap = strconv.Itoa(maxAgents)
 	}
 	log.Printf("claudio-server listening on %s (agent cap: the max_agents setting, else CLAUDIO_MAX_AGENTS=%s, else %d; the orchestrator counts as one)", *addr, envCap, api.DefaultMaxAgents)
+	go srv.ReleaseHolds(context.Background())
 	go pruneEvery(24*time.Hour, nil, st.PruneReviews)
 	log.Fatal(http.ListenAndServe(*addr, api.PrivateOnly(srv.Handler())))
 }

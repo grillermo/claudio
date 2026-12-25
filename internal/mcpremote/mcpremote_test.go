@@ -528,18 +528,17 @@ func TestAddTask(t *testing.T) {
 
 	var out TaskOutput
 	h.call(t, "add_task", map[string]any{"app": "Claudio", "prompt": "Add a list_apps tool", "title": "list_apps"}, &out)
-	if out.Task.App != "claudio" || out.Task.Status != model.TaskStatusDraft || out.Task.Title != "list_apps" || out.Task.ProjectID != nil {
-		t.Fatalf("want a draft in claudio, got %+v", out.Task)
+	if out.Task.App != "claudio" || out.Task.Status != model.TaskStatusOnHold || out.Task.HeldFrom != model.TaskStatusDraft ||
+		out.Task.Title != "list_apps" || out.Task.ProjectID != nil || !strings.Contains(out.Message, "as a draft, on hold for about 10 seconds") {
+		t.Fatalf("want a new draft in claudio, got %q %+v", out.Message, out.Task)
+	}
+	if msg := h.callErr(t, "approve_task", map[string]any{"id": out.Task.ID}); !strings.Contains(msg, "just added") {
+		t.Fatalf("approving a task that was just added: %q", msg)
 	}
 	stored, err := h.store.GetTask(out.Task.ID)
 	if err != nil || !stored.OrchestratorNeeded {
 		t.Fatalf("want a task waiting for the orchestrator, got %+v %v", stored, err)
 	}
-	jobs, err := h.store.ListOrchestrateJobs()
-	if err != nil || len(jobs) == 0 || jobs[len(jobs)-1].App != "claudio" {
-		t.Fatalf("want an orchestrator pass queued for claudio, got %+v %v", jobs, err)
-	}
-
 	for _, app := range []string{"new-app", "New App"} {
 		h.call(t, "add_task", map[string]any{"app": app, "prompt": "a new app called recipes"}, &out)
 		if out.Task.App != apppicker.NewAppName {

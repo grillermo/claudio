@@ -22,6 +22,7 @@ func TestProjectRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	st.NewTaskHold = 0 // tests act on a new task at once; newtask_hold_test.go covers the window
 	t.Cleanup(func() { st.Close() })
 	srv := httptest.NewServer((&Server{Store: st, Hub: hub.New(), MaxWait: 5 * time.Second}).Handler())
 	t.Cleanup(srv.Close)
@@ -111,6 +112,7 @@ func TestSuggestionsPlaceTasksAndReportSkippedEdges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	st.NewTaskHold = 0 // tests act on a new task at once; newtask_hold_test.go covers the window
 	t.Cleanup(func() { st.Close() })
 	srv := httptest.NewServer((&Server{Store: st, Hub: hub.New(), MaxWait: 5 * time.Second}).Handler())
 	t.Cleanup(srv.Close)
@@ -176,6 +178,7 @@ func TestApproveProjectRoute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	st.NewTaskHold = 0 // tests act on a new task at once; newtask_hold_test.go covers the window
 	t.Cleanup(func() { st.Close() })
 	srv := httptest.NewServer((&Server{Store: st, Hub: hub.New(), MaxWait: 5 * time.Second}).Handler())
 	t.Cleanup(srv.Close)

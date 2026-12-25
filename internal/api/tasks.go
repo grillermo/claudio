@@ -627,8 +627,8 @@ func transitionErrCode(err error) int {
 	return 0
 }
 
-// releaseExpiredHolds releases the holds whose lease ran out and tells the app. Reads and
-// the runner call it, so a hold from an app that went away does not outlive its lease.
+// releaseExpiredHolds releases the holds whose lease ran out and tells the app and the runner's
+// long poll. ReleaseHolds, reads and the runner call it, so a hold from an app that went away does not outlive its lease.
 func (s *Server) releaseExpiredHolds() error {
 	released, err := s.Store.ReleaseExpiredHolds()
 	for i := range released {

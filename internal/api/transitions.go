@@ -73,6 +73,10 @@ func (s *Server) transition(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "bad actor "+strconv.Quote(req.Actor))
 		return
 	}
+	if req.Holder == model.NewTaskHolder {
+		writeErr(w, 400, "holder "+strconv.Quote(req.Holder)+" is reserved")
+		return
+	}
 	args, err := transitionArgs(trigger, req)
 	switch {
 	case errors.Is(err, errMissingArgs):

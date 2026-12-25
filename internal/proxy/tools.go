@@ -112,7 +112,7 @@ type AddToQueueOutput struct {
 const addToQueueDescription = `Add a prompt to an app's Claudio task queue, to be done later by a queued Claudio task, not now.
 Rule: after calling this, do not implement the task, start it, plan it, or change any code or files for it in this session. The queue runs it in its own session; doing it here would do the work twice. Report the task id and stop.
 Define the task before calling: the queued session runs unattended and cannot ask the user anything, so settle every open point first. Ask the user through this server's ask_question tool, never in plain text or with another question tool: one card per open point, with options when you can name them. Wait for its answers, then put them in the prompt with the context the task needs. Skip ask_question only when the request leaves nothing to guess.
-The prompt becomes a draft task with no project, and the orchestrator's next pass places it: as a dependency of an existing project's unstarted tasks, as a follow-up to one, or as a new project. A small project (a new project of one or two tasks, nothing outside it that they wait on and nothing outside it waiting on them) is approved and queued at once; a task with dependencies or dependents outside its project waits for the user's approval, unless it lands in an approved project. A project ends with a deploy task that ships it, except a very simple one: a single task that ships no code (a research question, a docs-only change) runs alone, with no deploy task.`
+The prompt becomes a draft task with no project. It is on hold for a few seconds, so the user can still change it, and then the orchestrator's next pass places it: as a dependency of an existing project's unstarted tasks, as a follow-up to one, or as a new project. A small project (a new project of one or two tasks, nothing outside it that they wait on and nothing outside it waiting on them) is approved and queued at once; a task with dependencies or dependents outside its project waits for the user's approval, unless it lands in an approved project. A project ends with a deploy task that ships it, except a very simple one: a single task that ships no code (a research question, a docs-only change) runs alone, with no deploy task.`
 
 const askDescription = `Ask the user one or more questions through their Claudio inbox (phone and Mac app) and wait for the answers. Use this instead of AskUserQuestion for every question to the user.
 Before calling, print each question with its options in the terminal and say you are waiting on the inbox. The call blocks until the user answers every question, from the app or the terminal. Do not continue the task until it returns.
@@ -204,8 +204,12 @@ func addToQueue(ctx context.Context, c *Client, in AddToQueueInput) (AddToQueueO
 	if err != nil {
 		return AddToQueueOutput{}, err
 	}
+	hold := ""
+	if task.Status == model.TaskStatusOnHold {
+		hold = fmt.Sprintf(" It is on hold for about %d seconds, so the user can still open and change it.", int(model.NewTaskHold.Seconds()))
+	}
 	return AddToQueueOutput{Task: task, Message: fmt.Sprintf(
-		"Added task %d to %s. The orchestrator's next pass places it: in a small new project (one or two tasks, no edges to other projects) it is queued at once; as a dependency or follow-up of other tasks it waits for approval. Do not implement it in this session: the queue runs it. Report the task id and stop.", task.ID, app)}, nil
+		"Added task %d to %s.%s The orchestrator's next pass places it: in a small new project (one or two tasks, no edges to other projects) it is queued at once; as a dependency or follow-up of other tasks it waits for approval. Do not implement it in this session: the queue runs it. Report the task id and stop.", task.ID, app, hold)}, nil
 }
 
 // appFromCwd names the app a session runs in; see reviewfile.AppFromCwd.

@@ -86,9 +86,28 @@ task still `on_hold`, and only ends the caller's lease. `approve` and `move_to_d
 runs out. No history row is written until then. `cancel` and delete end every lease. The legacy
 routes send no `holder`, so they act as the shared one.
 
-The apps hold a task while its title or prompt is being edited, and an unplaced draft (see "Moving
-an unplaced draft to another app") for as long as its details are open in the foreground
-(`TaskHold.isNeeded`).
+The apps hold a task while its title or prompt is being edited, and a draft that waits for its
+orchestrator pass (`orchestrator_needed`, in a project or not) for as long as its details are open
+in the foreground (`TaskHold.isNeeded`).
+
+### The first ten seconds of a new task
+
+A task created through `POST /api/tasks` that needs an orchestrator pass starts `on_hold`
+(`prev_status` `draft`) for 10 seconds (`model.NewTaskHold`), so the user can still open it and add
+what they forgot. This holds for every client; none has to ask for it.
+
+- The lease has a holder of its own, `server:new-task` (`model.NewTaskHolder`), so the rules of
+  "Several editors" apply: an editor that opens the task extends the hold, and one that leaves
+  early does not end the ten seconds. A transition sent with that holder answers 400.
+- Nothing queues a pass until the hold ends, and a pass that is already running leaves the task
+  alone. An `approve` during the window takes effect when the hold ends.
+- When the last lease ends the task goes back to `draft`, `task.updated` is published and the pass is
+  queued. `Server.ReleaseHolds` does this on a timer set to the next `hold_until`, for every hold, and
+  the event wakes the runner's long poll. The lease is in the database, so a restart during the
+  window changes nothing.
+- A repeated `client_key` returns the first task and starts no new window.
+- Tasks the server or a pass creates (deploy tasks, conflict fixes, suggestions) and a deploy task
+  added to a project get no window.
 
 ### The runner's claim
 
@@ -113,7 +132,9 @@ the app's other unplaced drafts keep waiting for the next pass.
 
 While a draft is held, a pass never gives it a project or approves it. It may still add an edge to
 or from it: an edge is not a placement, and the pass that later replaces the draft hands it on. A
-release (or a lease that runs out) queues a pass for a draft that still waits for one. Retrying a
+release (or a lease that runs out) queues a pass for a draft that still waits for one. A draft that
+was on hold when a pass was claimed keeps waiting for the next one, even if it was released before
+that pass ended. Retrying a
 failed pass makes the held drafts it failed wait again too.
 
 ### Moving an unplaced draft to another app

@@ -294,7 +294,7 @@ func Register(s *mcp.Server, c *Client) {
 			return nil, out, err
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "add_task", Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
-		Description: "Add a task to an app's Claudio queue. It starts as a draft; the orchestrator places it (in the given project, or as a dependency, follow-up or new project) and queues it or leaves it for approval. The prompt must stand alone: an unattended session runs it."},
+		Description: "Add a task to an app's Claudio queue. It starts as a draft, on hold for a few seconds so the user can still change it; then the orchestrator places it (in the given project, or as a dependency, follow-up or new project) and queues it or leaves it for approval. The prompt must stand alone: an unattended session runs it."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in AddTaskInput) (*mcp.CallToolResult, TaskOutput, error) {
 			out, err := addTask(ctx, c, in)
 			return nil, out, err
@@ -306,7 +306,7 @@ func Register(s *mcp.Server, c *Client) {
 			return nil, out, err
 		})
 	mcp.AddTool(s, &mcp.Tool{Name: "approve_task", Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)},
-		Description: "Approve a draft task so it runs (draft -> queued), as approving it on the app's graph does. Refuses tasks that are not drafts, that the user is editing (on_hold), or that the orchestrator has not placed yet."},
+		Description: "Approve a draft task so it runs (draft -> queued), as approving it on the app's graph does. Refuses tasks that are not drafts, that are on_hold (just added, or the user is editing them), or that the orchestrator has not placed yet."},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in ApproveTaskInput) (*mcp.CallToolResult, TaskOutput, error) {
 			out, err := approveTask(ctx, c, in.ID)
 			return nil, out, err
@@ -569,11 +569,20 @@ func addTask(ctx context.Context, c *Client, in AddTaskInput) (TaskOutput, error
 	if err != nil {
 		return TaskOutput{}, err
 	}
-	msg := fmt.Sprintf("Added task %d to %s as a draft; the orchestrator will place it and queue it or leave it for approval.", t.ID, t.App)
+	as := addedAs(t)
+	msg := fmt.Sprintf("Added task %d to %s %s; the orchestrator will place it and queue it or leave it for approval.", t.ID, t.App, as)
 	if req.ProjectID != nil {
-		msg = fmt.Sprintf("Added task %d to project %d of %s as a draft; the orchestrator will wire it in, and it runs once the project is approved.", t.ID, *req.ProjectID, t.App)
+		msg = fmt.Sprintf("Added task %d to project %d of %s %s; the orchestrator will wire it in, and it runs once the project is approved.", t.ID, *req.ProjectID, t.App, as)
 	}
 	return TaskOutput{Task: detail(t, false), Message: msg}, nil
+}
+
+// addedAs says how a task just created starts. It may be on hold first (model.NewTaskHold).
+func addedAs(t model.Task) string {
+	if t.Status == model.TaskStatusOnHold {
+		return fmt.Sprintf("as a draft, on hold for about %d seconds so the user can still open and change it", int(model.NewTaskHold.Seconds()))
+	}
+	return "as a " + t.Status
 }
 
 func approveTask(ctx context.Context, c *Client, id int64) (TaskOutput, error) {
@@ -582,6 +591,8 @@ func approveTask(ctx context.Context, c *Client, id int64) (TaskOutput, error) {
 		return TaskOutput{}, notFound(err, "task", id)
 	}
 	switch {
+	case t.Status == model.TaskStatusOnHold && t.OrchestratorNeeded:
+		return TaskOutput{}, fmt.Errorf("task %d is on hold: it was just added, or the user has it open in the app. The orchestrator places it once the hold ends; then it is queued or asks for approval", id)
 	case t.Status == model.TaskStatusOnHold:
 		return TaskOutput{}, fmt.Errorf("task %d is on hold: the user is editing it in the app; approve it there once they are done", id)
 	case t.Status != model.TaskStatusDraft:

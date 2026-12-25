@@ -19,6 +19,8 @@ review the documents they write, from an inbox in your pocket.
 
 1. **Dictate a New Task.** Tap **+** in the iOS app and talk. Your words stream into the field
    as you speak. Pick the app, or let the server guess it from what you said.
+   A new task is on hold for ten seconds: if you forgot something, open its details, which keep
+   it on hold until you leave them.
 2. **The orchestrator places it.** A planning agent reads the app's code and its task graph,
    then puts the task in a project: a new one, a dependency of unfinished work, or a follow-up
    to work that is done. An approved spec becomes **plan/execute task pairs**, plus one
@@ -86,8 +88,8 @@ flowchart LR
   timestamps, summary, runner machine and tmux session, plus editing, dependencies, Mark Done,
   Delete and floating *Show in Graph* (only that task's project or linked tasks) and
   *Add follow-up* buttons. A task you are editing is put **on hold**, so the runner
-  doesn't start it under you. A draft the orchestrator has not placed yet is on hold for as long
-  as its details are open, and its app can be changed there.
+  doesn't start it under you. A draft that waits for the orchestrator is on hold for its first ten
+  seconds and for as long as its details are open. Until it is placed, its app can be changed there.
 - **Add follow-up** on any task but a cancelled one (the new task waits for the original
   to complete), and **Fix this problem** on a task that needs review or failed, each opening a New Task with the context filled in.
 - **Open in VVTerm** jumps into the agent's tmux session from the phone (through a Shortcut).
