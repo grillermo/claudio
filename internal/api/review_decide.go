@@ -68,6 +68,9 @@ func (s *Server) decideReview(w http.ResponseWriter, r *http.Request) {
 	}
 	project := s.revisionProject(before)
 	revision := func(frozen model.Review) (model.CreateTaskRequest, error) {
+		for i := range frozen.Images { // the store leaves the address to the API
+			frozen.Images[i].URL = s.ReviewBaseURL + reviewImagesPath + frozen.Images[i].SHA256
+		}
 		return model.CreateTaskRequest{
 			App:       frozen.App,
 			Title:     fmt.Sprintf("Revise %s (v%d)", frozen.Title, frozen.Version+1),

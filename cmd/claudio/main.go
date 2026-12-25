@@ -9,6 +9,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -30,6 +31,12 @@ var (
 	stdout io.Writer = os.Stdout
 	stderr io.Writer = os.Stderr
 )
+
+// An image upload is retried for up to uploadTimeout, waiting at most uploadBackoff between
+// attempts; tests shorten the backoff.
+var uploadBackoff = 30 * time.Second
+
+const uploadTimeout = 2 * time.Minute
 
 func main() {
 	baseURL := serverurl.Resolve(os.Getenv("CLAUDIO_URL"))
@@ -180,6 +187,10 @@ func runReview(baseURL string, client *http.Client, args []string, envTaskID str
 	if app == "" && *reviewID == 0 {
 		return fmt.Errorf("claudio review: %q is not inside an app folder (~/c/<app>)", cwd)
 	}
+	images, err := reviewfile.ReadImages(cwd, doc.Dir, home, doc.Content, nil)
+	if err != nil {
+		return fmt.Errorf("claudio review: %w", err)
+	}
 	machine := machineName()
 	req := model.PostReviewRequest{
 		ReviewID: *reviewID, Machine: machine, Cwd: cwd, App: app, Path: doc.Path, Summary: strings.TrimSpace(*summary),
@@ -192,6 +203,17 @@ func runReview(baseURL string, client *http.Client, args []string, envTaskID str
 		req.TaskID = taskID
 	} else if id, err := strconv.ParseInt(envTaskID, 10, 64); err == nil && id > 0 {
 		req.TaskID = &id
+	}
+	req.Images = images.Refs
+	ctx, cancel := context.WithTimeout(context.Background(), uploadTimeout)
+	defer cancel()
+	uploader := *client
+	uploader.Timeout = 0 // a 5 MiB file over a slow link needs more than the client's timeout; ctx bounds it
+	if err := reviewfile.Upload(ctx, &uploader, baseURL, images.Files, uploadBackoff); err != nil {
+		return fmt.Errorf("claudio review: %w", err)
+	}
+	for _, w := range images.Warnings {
+		fmt.Fprintln(stderr, "warning: "+w)
 	}
 	var out model.Review
 	if err := postJSON(client, baseURL+"/api/reviews", req, &out); err != nil {

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"claudio/internal/model"
+	"claudio/internal/reviewfile"
 )
 
 var (
@@ -97,6 +98,9 @@ func (c *Client) AppGraph(ctx context.Context, app string) (model.AppGraph, erro
 func (c *Client) Review(ctx context.Context, id int64) (model.Review, error) {
 	var out model.Review
 	err := c.doJSON(ctx, http.MethodGet, fmt.Sprintf("/api/reviews/%d", id), nil, &out)
+	for i := range out.Images { // relative when the server has no public URL
+		out.Images[i].URL = reviewfile.AbsURL(c.BaseURL, out.Images[i].URL)
+	}
 	return out, err
 }
 
