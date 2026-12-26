@@ -558,6 +558,13 @@ func (r *Runner) launchClautonWithSettings(ctx context.Context, worktreePath str
 	args := []string{
 		"--unattended", "--detached",
 		"-e", fmt.Sprintf("CLAUDIO_TASK_ID=%d", taskID),
+		// Belt and braces alongside the task prompt's own rule: nothing launched here may block
+		// on a typed reply. clauton is `clauto --new-session "$@"` and clauto is `claude --auto
+		// "$@"` (~/c/claude-menu/claude-menu.zsh); claude-menu strips only the flags it owns
+		// (--auto, --last, --unattended, --no-tmux, --new-session, --detached, -e/--env,
+		// --dangerously-skip-permissions) and forwards the rest, in order and ahead of the `--`
+		// added below, straight to the real claude binary.
+		"--disallowedTools", "AskUserQuestion",
 	}
 	effective := mergeTaskModels(r.TaskModels, overrides)
 	mdl, effort := claudeConfigForKind(taskKind, effective)
@@ -650,6 +657,7 @@ func ComposeTaskPrompt(task model.Task, upTasks []model.Task, upQs []model.Quest
 			b.WriteString("\n")
 		}
 	}
+	b.WriteString("\n\n## If you need to ask something\nYou run unattended: never assume the user is in front of the terminal to answer a typed question. Never use AskUserQuestion, and never end a turn waiting for a typed reply. Put every question or decision through the claudio MCP server's `ask_question` tool, a document review (`create_review`), or a Claudio notification (`~/.local/bin/claudio notify --title ...`, never ntfy).\n")
 	b.WriteString(fmt.Sprintf("\n\nWhen finished and all changes are committed, call `complete_task` (or run `claudio done --summary \"...\" %d`).\n", task.ID))
 	return b.String()
 }

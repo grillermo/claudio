@@ -44,6 +44,24 @@ func TestComposeTaskPromptIncludesUpstreamContext(t *testing.T) {
 	}
 }
 
+func TestComposeTaskPromptNeverWaitsOnATypedReply(t *testing.T) {
+	task := model.Task{ID: 5, Title: "Frontend", Prompt: "Build the view."}
+	p := ComposeTaskPrompt(task, nil, nil)
+	for _, want := range []string{
+		"never assume the user is in front of the terminal",
+		"Never use AskUserQuestion",
+		"never end a turn waiting for a typed reply",
+		"`ask_question`",
+		"`create_review`",
+		"~/.local/bin/claudio notify",
+		"never ntfy",
+	} {
+		if !strings.Contains(p, want) {
+			t.Fatalf("missing %q in prompt:\n%s", want, p)
+		}
+	}
+}
+
 func TestReconcileFlagsOrphanedTmuxSessionsAndCountsLiveSlots(t *testing.T) {
 	st, ts := newTestAPI(t)
 	t1, _ := st.CreateTask(model.CreateTaskRequest{App: "demo", Title: "Alive", Prompt: "a"})
@@ -320,7 +338,7 @@ echo claude-task-42
 				t.Fatalf("launchTask = %q, %v", session, err)
 			}
 			got := readNUL(t, filepath.Join(bin, "args"))
-			want := []string{"--unattended", "--detached", "-e", "CLAUDIO_TASK_ID=42"}
+			want := []string{"--unattended", "--detached", "-e", "CLAUDIO_TASK_ID=42", "--disallowedTools", "AskUserQuestion"}
 			if c.wantModel != "" {
 				want = append(want, "--model", c.wantModel)
 			}
@@ -375,7 +393,7 @@ echo claude-task-7
 		t.Fatalf("launchTask plan: %v", err)
 	}
 	got := readNUL(t, filepath.Join(bin, "args"))
-	want := []string{"--unattended", "--detached", "-e", "CLAUDIO_TASK_ID=7", "--model", "claude-opus-4-6", "--effort", "high", "--", "plan it"}
+	want := []string{"--unattended", "--detached", "-e", "CLAUDIO_TASK_ID=7", "--disallowedTools", "AskUserQuestion", "--model", "claude-opus-4-6", "--effort", "high", "--", "plan it"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("clauton plan args = %q, want %q", got, want)
 	}
@@ -385,7 +403,7 @@ echo claude-task-7
 		t.Fatalf("launchTask execute: %v", err)
 	}
 	got = readNUL(t, filepath.Join(bin, "args"))
-	want = []string{"--unattended", "--detached", "-e", "CLAUDIO_TASK_ID=8", "--model", "sonnet", "--", "exec it"}
+	want = []string{"--unattended", "--detached", "-e", "CLAUDIO_TASK_ID=8", "--disallowedTools", "AskUserQuestion", "--model", "sonnet", "--", "exec it"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("clauton execute args = %q, want %q", got, want)
 	}
@@ -396,7 +414,7 @@ echo claude-task-7
 		t.Fatalf("launchTask offline: %v", err)
 	}
 	got = readNUL(t, filepath.Join(bin, "args"))
-	want = []string{"--unattended", "--detached", "-e", "CLAUDIO_TASK_ID=9", "--model", "opus", "--", "plan offline"}
+	want = []string{"--unattended", "--detached", "-e", "CLAUDIO_TASK_ID=9", "--disallowedTools", "AskUserQuestion", "--model", "opus", "--", "plan offline"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("clauton offline args = %q, want %q", got, want)
 	}

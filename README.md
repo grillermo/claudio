@@ -262,9 +262,10 @@ server's API like any other client. See [Connect the Claude apps](#7-optional-co
   through two wrapper commands it expects on `PATH`, `clauto` and `clauton` (point at others
   with `-clauto` and `-clauton`):
   - `clauto --unattended -p --model <m> … ` runs one headless orchestrator pass.
-  - `clauton --unattended --detached -e CLAUDIO_TASK_ID=<id> [--model <m>] [--effort <e>] -- "<prompt>"`
+  - `clauton --unattended --detached -e CLAUDIO_TASK_ID=<id> --disallowedTools AskUserQuestion [--model <m>] [--effort <e>] -- "<prompt>"`
     starts Claude in a new detached tmux session in the current directory and prints the
-    session's name as its last line of output.
+    session's name as its last line of output. `--disallowedTools AskUserQuestion` backs up the
+    task prompt's own rule that a task must never wait on a typed reply.
 - **For the iOS app**: a Mac with Xcode and `xcodegen` to sign and publish the over-the-air
   build, an Apple developer team with your iPhone registered for ad hoc builds, and a file
   host to publish it to. On Linux you can build-check the app with
