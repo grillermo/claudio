@@ -296,9 +296,9 @@ func (s *Store) insertTaskWithStatus(req model.CreateTaskRequest, needsOrchestra
 	switch req.Kind {
 	case "":
 		req.Kind = model.TaskKindTask
-	case model.TaskKindTask, model.TaskKindPlan, model.TaskKindExecute, model.TaskKindDeploy:
+	case model.TaskKindTask, model.TaskKindPlan, model.TaskKindExecute, model.TaskKindDeploy, model.TaskKindExplainer:
 	default:
-		return model.Task{}, fmt.Errorf("%w: kind must be task, plan, execute or deploy, got %q", ErrInvalidTask, req.Kind)
+		return model.Task{}, fmt.Errorf("%w: kind must be task, plan, execute, deploy or explainer, got %q", ErrInvalidTask, req.Kind)
 	}
 	if req.Kind == model.TaskKindDeploy && req.ProjectID == nil {
 		return model.Task{}, fmt.Errorf("%w: a deploy task belongs to a project", ErrInvalidTask)

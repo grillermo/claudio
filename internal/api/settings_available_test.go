@@ -183,7 +183,7 @@ func TestAvailableModelsEndpoints(t *testing.T) {
 	var keys map[string]any
 	json.NewDecoder(r2.Body).Decode(&keys)
 	r2.Body.Close()
-	if len(keys) != 9 {
+	if len(keys) != 11 {
 		t.Fatalf("GET /api/settings/models keys = %v", keys)
 	}
 }

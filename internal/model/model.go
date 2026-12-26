@@ -190,6 +190,21 @@ type ModelSettings struct {
 	AgyExecuteModel  string `json:"agy_execute_model"`
 	AgyExecuteEffort string `json:"agy_execute_effort"`
 	AgyTaskModel     string `json:"agy_task_model"`
+	// Explainer tasks run on agy only, so they have no Claude pair.
+	AgyExplainerModel  string `json:"agy_explainer_model"`
+	AgyExplainerEffort string `json:"agy_explainer_effort"`
+}
+
+// ExplainerSettings is GET/PUT /api/settings/explainer. Profile describes the person explainer
+// tasks explain things to; the runner adds it to the launched prompt, never to Task.Prompt.
+type ExplainerSettings struct {
+	Profile string `json:"profile"`
+}
+
+// UpdateExplainerSettingsRequest is the body of PUT /api/settings/explainer; an empty Profile
+// clears it.
+type UpdateExplainerSettingsRequest struct {
+	Profile *string `json:"profile"`
 }
 
 // Where the effective cap on running agents comes from, in resolution order.
@@ -225,6 +240,9 @@ type UpdateModelSettingsRequest struct {
 	AgyExecuteModel  *string `json:"agy_execute_model,omitempty"`
 	AgyExecuteEffort *string `json:"agy_execute_effort,omitempty"`
 	AgyTaskModel     *string `json:"agy_task_model,omitempty"`
+
+	AgyExplainerModel  *string `json:"agy_explainer_model,omitempty"`
+	AgyExplainerEffort *string `json:"agy_explainer_effort,omitempty"`
 }
 
 const (
@@ -273,6 +291,9 @@ const (
 	TaskKindPlan    = "plan"    // writes the plan at PlanPath
 	TaskKindExecute = "execute" // carries out the plan at PlanPath
 	TaskKindDeploy  = "deploy"  // the project's final task: integrate, deploy, notify
+	// TaskKindExplainer explains something to the user and changes nothing. It runs on agy, or on
+	// Claude when agy cannot run it.
+	TaskKindExplainer = "explainer"
 
 	ProjectStatusDraft  = "draft"  // nothing approved yet
 	ProjectStatusActive = "active" // work left before the final task

@@ -138,3 +138,33 @@ func (s *Server) updateAgentSettings(w http.ResponseWriter, r *http.Request) {
 	// A higher cap may free a slot for a waiting runner; Publish wakes its long poll.
 	writeJSON(w, 200, out)
 }
+
+// getExplainerSettings: GET /api/settings/explainer returns the profile explainer tasks are
+// tailored to, "" when unset.
+func (s *Server) getExplainerSettings(w http.ResponseWriter, r *http.Request) {
+	out, err := s.Store.GetExplainerSettings()
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
+// updateExplainerSettings: PUT /api/settings/explainer replaces the profile ("" clears it). It
+// publishes no event: the profile is personal, and only the next explainer launch reads it.
+func (s *Server) updateExplainerSettings(w http.ResponseWriter, r *http.Request) {
+	var req model.UpdateExplainerSettingsRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.Profile == nil {
+		writeErr(w, 422, `profile is required ("" clears it)`)
+		return
+	}
+	out, err := s.Store.SetExplainerProfile(*req.Profile)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, out)
+}
