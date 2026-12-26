@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -554,6 +555,36 @@ func (r *Runner) launchClauton(ctx context.Context, worktreePath string, taskID 
 	return l.Session, err
 }
 
+// stopHookCommand is the absolute path to this machine's own claudio binary, which `activate`
+// builds into ~/.local/bin on every runner machine, followed by the stop-hook subcommand. It
+// falls back to the bare name (trusting PATH) when the home directory cannot be resolved.
+func stopHookCommand() string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return "claudio stop-hook"
+	}
+	return filepath.Join(home, ".local", "bin", "claudio") + " stop-hook"
+}
+
+// stopHookSettings is the --settings value every launched Claude session gets: a Stop hook
+// that blocks the agent from ending its turn silently while CLAUDIO_TASK_ID's task is still
+// running on the server (see cmd/claudio's `stop-hook` subcommand). Claude Code's hooks merge
+// across settings sources rather than one replacing another, so this adds to the user's own
+// ~/.claude/settings.json hooks instead of overriding them.
+func stopHookSettings() string {
+	b, _ := json.Marshal(map[string]any{
+		"hooks": map[string]any{
+			"Stop": []map[string]any{{
+				"hooks": []map[string]any{{
+					"type":    "command",
+					"command": stopHookCommand(),
+				}},
+			}},
+		},
+	})
+	return string(b)
+}
+
 func (r *Runner) launchClautonWithSettings(ctx context.Context, worktreePath string, taskID int64, taskKind, prompt string, overrides model.ModelSettings) (launched, error) {
 	arg, err := launchPrompt(ctx, worktreePath, taskID, prompt)
 	if err != nil {
@@ -569,6 +600,7 @@ func (r *Runner) launchClautonWithSettings(ctx context.Context, worktreePath str
 		// --dangerously-skip-permissions) and forwards the rest, in order and ahead of the `--`
 		// added below, straight to the real claude binary.
 		"--disallowedTools", "AskUserQuestion",
+		"--settings", stopHookSettings(),
 	}
 	effective := mergeTaskModels(r.TaskModels, overrides)
 	mdl, effort := claudeConfigForKind(taskKind, effective)
