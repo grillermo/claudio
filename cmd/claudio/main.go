@@ -5,6 +5,7 @@
 //	claudio add [--title "..."] <app> "<prompt>"
 //	claudio review <file> [--title T] [--summary S] [--review-id N] [--change-summary C] [--json]
 //	claudio notify --title T [--link URL [--label L]]... [--failed] [--task N] <message>
+//	claudio stop-hook
 package main
 
 import (
@@ -30,6 +31,7 @@ import (
 var (
 	stdout io.Writer = os.Stdout
 	stderr io.Writer = os.Stderr
+	stdin  io.Reader = os.Stdin
 )
 
 // An image upload is retried for up to uploadTimeout, waiting at most uploadBackoff between
@@ -48,7 +50,7 @@ func main() {
 
 func run(baseURL string, client *http.Client, args []string, envTaskID string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: claudio <done|add|review|notify> [args...]")
+		return fmt.Errorf("usage: claudio <done|add|review|notify|stop-hook> [args...]")
 	}
 	switch args[0] {
 	case "done":
@@ -94,6 +96,8 @@ func run(baseURL string, client *http.Client, args []string, envTaskID string) e
 		return runReview(baseURL, client, args[1:], envTaskID)
 	case "notify":
 		return runNotify(baseURL, client, args[1:], envTaskID)
+	case "stop-hook":
+		return runStopHook(baseURL, client, envTaskID)
 	default:
 		return fmt.Errorf("unknown subcommand %q", args[0])
 	}

@@ -338,7 +338,7 @@ echo claude-task-42
 				t.Fatalf("launchTask = %q, %v", session, err)
 			}
 			got := readNUL(t, filepath.Join(bin, "args"))
-			want := []string{"--unattended", "--detached", "-e", "CLAUDIO_TASK_ID=42", "--disallowedTools", "AskUserQuestion"}
+			want := []string{"--unattended", "--detached", "-e", "CLAUDIO_TASK_ID=42", "--disallowedTools", "AskUserQuestion", "--settings", stopHookSettings()}
 			if c.wantModel != "" {
 				want = append(want, "--model", c.wantModel)
 			}
@@ -393,7 +393,7 @@ echo claude-task-7
 		t.Fatalf("launchTask plan: %v", err)
 	}
 	got := readNUL(t, filepath.Join(bin, "args"))
-	want := []string{"--unattended", "--detached", "-e", "CLAUDIO_TASK_ID=7", "--disallowedTools", "AskUserQuestion", "--model", "claude-opus-4-6", "--effort", "high", "--", "plan it"}
+	want := []string{"--unattended", "--detached", "-e", "CLAUDIO_TASK_ID=7", "--disallowedTools", "AskUserQuestion", "--settings", stopHookSettings(), "--model", "claude-opus-4-6", "--effort", "high", "--", "plan it"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("clauton plan args = %q, want %q", got, want)
 	}
@@ -403,7 +403,7 @@ echo claude-task-7
 		t.Fatalf("launchTask execute: %v", err)
 	}
 	got = readNUL(t, filepath.Join(bin, "args"))
-	want = []string{"--unattended", "--detached", "-e", "CLAUDIO_TASK_ID=8", "--disallowedTools", "AskUserQuestion", "--model", "sonnet", "--", "exec it"}
+	want = []string{"--unattended", "--detached", "-e", "CLAUDIO_TASK_ID=8", "--disallowedTools", "AskUserQuestion", "--settings", stopHookSettings(), "--model", "sonnet", "--", "exec it"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("clauton execute args = %q, want %q", got, want)
 	}
@@ -414,7 +414,7 @@ echo claude-task-7
 		t.Fatalf("launchTask offline: %v", err)
 	}
 	got = readNUL(t, filepath.Join(bin, "args"))
-	want = []string{"--unattended", "--detached", "-e", "CLAUDIO_TASK_ID=9", "--disallowedTools", "AskUserQuestion", "--model", "opus", "--", "plan offline"}
+	want = []string{"--unattended", "--detached", "-e", "CLAUDIO_TASK_ID=9", "--disallowedTools", "AskUserQuestion", "--settings", stopHookSettings(), "--model", "opus", "--", "plan offline"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("clauton offline args = %q, want %q", got, want)
 	}
