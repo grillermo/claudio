@@ -13,6 +13,7 @@ struct SettingsView: View {
             ServerSection()
             AgentsSection()
             ModelsSection()
+            ExplainerProfileSection()
             VoiceInputSection()
             #if canImport(UIKit)
             notificationsSection

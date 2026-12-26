@@ -288,6 +288,30 @@ struct APIClient: Sendable {
         return try JSON.decoder.decode(AgentSettings.self, from: data)
     }
 
+    /// The profile explainer tasks get, or nil when the server is too old to have it.
+    func explainerSettings() async throws -> ExplainerSettings? {
+        let (data, response) = try await URLSession.shared.data(from: APIRoutes.explainerSettings(baseURL))
+        if let http = response as? HTTPURLResponse, ModelSettingsEdit.isMissingEndpoint(statusCode: http.statusCode) {
+            return nil
+        }
+        try check(response, data)
+        return try JSON.decoder.decode(ExplainerSettings.self, from: data)
+    }
+
+    /// Replaces the profile (empty clears it); the server answers what it saved.
+    func updateExplainerSettings(_ settings: ExplainerSettings) async throws -> ExplainerSettings {
+        var req = URLRequest(url: APIRoutes.explainerSettings(baseURL))
+        req.httpMethod = "PUT"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSON.encoder.encode(settings)
+        let (data, response) = try await send(req)
+        if let http = response as? HTTPURLResponse, ModelSettingsEdit.isMissingEndpoint(statusCode: http.statusCode) {
+            throw APIError(message: "This server doesn't support an explainer profile yet. Update claudio-server.")
+        }
+        try check(response, data)
+        return try JSON.decoder.decode(ExplainerSettings.self, from: data)
+    }
+
     /// The task's runs, oldest first. An older server without the route answers 404: no runs.
     func taskRuns(_ id: Int64) async throws -> [TaskRun] {
         try await getOptional([TaskRun].self, APIRoutes.taskRuns(baseURL, id: id)) ?? []
