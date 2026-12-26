@@ -53,6 +53,33 @@ echo '{"structured_output":{"summary":"ok","new_tasks":[{"client_id":"a","title"
 	}
 }
 
+// claude -p --output-format json still writes its JSON result envelope to stdout when it exits
+// non-zero (e.g. a request rejected as too long, task #1025/#1027); stderr alone is just the
+// account picker's banner and says nothing about why. The error must surface that result.
+func TestRunClautoErrorIncludesTheCLIsOwnResult(t *testing.T) {
+	tmp := t.TempDir()
+	fake := filepath.Join(tmp, "clauto")
+	script := `#!/bin/sh
+echo "Launching as test@example.com (20% 5h, 43% 7d)" >&2
+echo '{"is_error":true,"result":"Prompt is too long"}'
+exit 1
+`
+	if err := os.WriteFile(fake, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	o := &Orchestrator{ClautoBin: fake, Model: "sonnet"}
+	_, err := o.Run(context.Background(), tmp, model.AppGraph{App: "claudio"}, model.OrchestrateJob{ID: 4, App: "claudio"})
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	if !strings.Contains(err.Error(), "Launching as test@example.com") {
+		t.Errorf("err = %v, want the stderr banner kept", err)
+	}
+	if !strings.Contains(err.Error(), "result: Prompt is too long") {
+		t.Errorf("err = %v, want the CLI's own result", err)
+	}
+}
+
 // What the new prompt asks for: a project from the spec, a plan/execute pair, its deploy task.
 const specOutput = `{"structured_output":{
   "summary": "One plan is enough.",
@@ -578,6 +605,34 @@ func TestBuildOrchestratorPromptWithoutASpec(t *testing.T) {
 	}
 	if !strings.Contains(got, "No spec is attached: place the oldest draft task that has no project, and title untitled drafts.") || strings.Contains(got, "## Approved Spec") {
 		t.Fatalf("prompt without a spec:\n%s", got)
+	}
+}
+
+// A long-lived, self-hosting app accumulates hundreds of done tasks; without a cap, re-sending
+// their full prompt and summary every pass grew claudio's own graph past clauto's token limit and
+// every pass failed outright (task #1025, #1027). Done tasks' text must be capped; everyone
+// else's must not.
+func TestBuildOrchestratorPromptTrimsDoneTasksButKeepsOthersInFull(t *testing.T) {
+	long := strings.Repeat("a long and detailed prompt body ", 50)
+	g := model.AppGraph{
+		App: "claudio",
+		Nodes: []model.GraphNode{
+			{Kind: "task", ID: 1, Task: &model.Task{ID: 1, App: "claudio", Title: "Old work", Status: model.TaskStatusDone, Prompt: long, Summary: long}},
+			{Kind: "task", ID: 2, Task: &model.Task{ID: 2, App: "claudio", Title: "In flight", Status: model.TaskStatusRunning, Prompt: long, Summary: long}},
+		},
+	}
+	got, err := promptFor(t.TempDir(), g, model.OrchestrateJob{App: "claudio"}, "2026-12-21")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(got, long) != 2 {
+		t.Fatalf("want the running task's prompt and summary both kept in full (2 occurrences) and the done task's truncated, got:\n%s", got)
+	}
+	if !strings.Contains(got, "… [truncated]") {
+		t.Fatalf("done task's prompt/summary was not marked truncated:\n%s", got)
+	}
+	if !strings.Contains(g.Nodes[0].Task.Prompt, long) {
+		t.Fatalf("trimming must not mutate the caller's graph, but task #1's prompt is now %q", g.Nodes[0].Task.Prompt)
 	}
 }
 
