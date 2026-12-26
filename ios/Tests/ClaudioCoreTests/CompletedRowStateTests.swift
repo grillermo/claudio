@@ -102,7 +102,7 @@ private let before = base.addingTimeInterval(-60)
     )
 
     @Test func nonDeployTasksNeverGetAWash() {
-        let nonDeployKinds: [TaskKind] = [.task, .plan, .execute]
+        let nonDeployKinds: [TaskKind] = [.task, .plan, .execute, .explainer]
         let states: [CompletedRowState] = [.unseen, .unopened, .opened]
         for kind in nonDeployKinds {
             for state in states {

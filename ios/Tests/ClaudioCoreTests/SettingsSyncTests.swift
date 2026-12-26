@@ -36,6 +36,19 @@ import ClaudioCore
     #expect(form.executeModel == "haiku")
 }
 
+@Test func explainerModelFieldsFollowTheServerUntilEdited() {
+    var original = ModelSettings()
+    original.agyExplainerModel = "gemini-pro"
+    var edited = original
+    edited.agyExplainerEffort = "low"
+    var saved = original
+    saved.agyExplainerModel = "gemini-flash"
+    saved.agyExplainerEffort = "high"
+    let form = ModelSettingsEdit.following(edited, from: original, to: saved)
+    #expect(form.agyExplainerModel == "gemini-flash")
+    #expect(form.agyExplainerEffort == "low")
+}
+
 /// The value went 3, 5 (missed, then fetched), 3: the last event must still be a change.
 @Test func aFetchedSettingIsRememberedSoAReturnToAnOldValueShows() {
     var setting = SavedSetting<Int>()

@@ -27,6 +27,48 @@ import ClaudioCore
     #expect(s == want)
 }
 
+@Test func explainerModelSettingsRoundTrip() throws {
+    let json = #"{"plan_model":"opus","agy_explainer_model":"gemini-pro","agy_explainer_effort":"high"}"#
+    let s = try JSON.decoder.decode(ModelSettings.self, from: Data(json.utf8))
+    #expect(s.agyExplainerModel == "gemini-pro")
+    #expect(s.agyExplainerEffort == "high")
+
+    let encoded = try JSON.encoder.encode(s)
+    #expect(try JSON.decoder.decode(ModelSettings.self, from: encoded) == s)
+    let body = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: String])
+    #expect(body["agy_explainer_model"] == "gemini-pro")
+    #expect(body["agy_explainer_effort"] == "high")
+    #expect(body["supports_explainer"] == nil)
+}
+
+/// An unset key is still sent ("") by a server that knows it; an older server leaves it out.
+@Test func explainerSupportIsReadFromTheServersKeys() throws {
+    let new = try JSON.decoder.decode(ModelSettings.self, from: Data(#"{"agy_explainer_model":"","agy_explainer_effort":""}"#.utf8))
+    #expect(new.supportsExplainer)
+    let old = try JSON.decoder.decode(ModelSettings.self, from: Data(#"{"plan_model":"opus","agy_task_model":""}"#.utf8))
+    #expect(!old.supportsExplainer)
+    #expect(old.agyExplainerModel == "" && old.agyExplainerEffort == "")
+}
+
+@Test func explainerEditsSendOnlyTheirChangedKeys() throws {
+    var old = ModelSettings()
+    old.agyExplainerModel = "gemini-pro"
+    old.agyExplainerEffort = "high"
+    var new = old
+    new.agyExplainerModel = " gemini-flash "
+    let model = try ModelSettingsEdit.update(from: old, to: new).get()
+    let body = try #require(JSONSerialization.jsonObject(with: JSON.encoder.encode(model)) as? [String: String])
+    #expect(body == ["agy_explainer_model": "gemini-flash"])
+
+    new = old
+    new.agyExplainerEffort = ""
+    let effort = try ModelSettingsEdit.update(from: old, to: new).get()
+    #expect(effort.agyExplainerModel == nil && effort.agyExplainerEffort == "")
+
+    new.agyExplainerEffort = "extreme"
+    #expect(ModelSettingsEdit.update(from: old, to: new) == .failure(.invalidEffort(field: "Explain agy effort", value: "extreme")))
+}
+
 @Test func unchangedSettingsGiveAnEmptyUpdate() throws {
     var s = ModelSettings()
     s.planModel = "opus"

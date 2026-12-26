@@ -60,7 +60,7 @@ struct StatusPill: View {
     }
 }
 
-/// An icon for a plan, execute or deploy task. A plain task gets none, so the card's header
+/// An icon for a plan, execute, deploy or explainer task. A plain task gets none, so the card's header
 /// row keeps its room for the Approve button.
 struct TaskKindBadge: View {
     var kind: TaskKind
@@ -70,6 +70,7 @@ struct TaskKindBadge: View {
         case .plan: return "doc.text"
         case .execute: return "hammer"
         case .deploy: return "shippingbox"
+        case .explainer: return "text.bubble"
         case .task: return nil
         }
     }
