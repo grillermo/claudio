@@ -131,6 +131,11 @@ private func question(id: Int64, taskId: Int64?, status: String = "open") -> Que
     #expect(!TaskDetailsLayout(task: task(status: "running", tmux: "claudio-1"), context: .list).showsOpenInVVTerm)
 }
 
+@Test func openInHerdrNeedsARunnerAndASession() {
+    #expect(TaskDetailsLayout(task: task(status: "running", runner: "pc", tmux: "claudio-1"), context: .list).showsOpenInHerdr)
+    #expect(!TaskDetailsLayout(task: task(status: "running", tmux: "claudio-1"), context: .list).showsOpenInHerdr)
+}
+
 @Test func summaryShowsWhenPresentInAnyStatus() {
     #expect(TaskDetailsLayout(task: task(status: "done", summary: "did it"), context: .list).showsSummary)
     #expect(TaskDetailsLayout(task: task(status: "needs_review", summary: "did it"), context: .appGraph).showsSummary)

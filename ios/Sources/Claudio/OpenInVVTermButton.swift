@@ -1,12 +1,12 @@
+#if os(iOS)
 import SwiftUI
 import ClaudioCore
-#if os(iOS)
 import UIKit
-#endif
 
 /// "Open in VVTerm": runs the Shortcut that opens the task's tmux session on its
 /// runner machine in VVTerm. Renders nothing for a task without a runner machine
-/// and tmux session.
+/// and tmux session. iOS only: VVTerm has no Mac app, so the Mac build shows
+/// OpenInHerdrButton instead.
 struct OpenInVVTermButton: View {
     var task: ClaudioTask
 
@@ -32,12 +32,10 @@ struct OpenInVVTermButton: View {
     }
 
     private func open(_ url: URL) {
-        #if os(iOS)
         guard UIApplication.shared.canOpenURL(VVTermLink.appProbeURL) else {
             problem = "VVTerm isn't installed on this device. Install VVTerm to open the task's tmux session."
             return
         }
-        #endif
         openURL(url) { accepted in
             if !accepted {
                 problem = "Couldn't run the \"\(VVTermLink.shortcutName)\" Shortcut. Check that the Shortcuts app is installed and the Shortcut exists."
@@ -45,3 +43,4 @@ struct OpenInVVTermButton: View {
         }
     }
 }
+#endif

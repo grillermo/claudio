@@ -369,9 +369,15 @@ struct TaskDetailsView: View {
             headerRow(for: task)
             errorRows(for: task)
             runnerAndModelRows(for: task)
+            #if os(macOS)
+            if layout.showsOpenInHerdr {
+                OpenInHerdrButton(task: task)
+            }
+            #else
             if layout.showsOpenInVVTerm {
                 OpenInVVTermButton(task: task)
             }
+            #endif
             technicalDetailsDisclosure(for: task)
             timesRow(for: task)
         }
