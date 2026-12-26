@@ -610,8 +610,8 @@ func TestBuildOrchestratorPromptWithoutASpec(t *testing.T) {
 
 // A long-lived, self-hosting app accumulates hundreds of done tasks; without a cap, re-sending
 // their full prompt and summary every pass grew claudio's own graph past clauto's token limit and
-// every pass failed outright (task #1025, #1027). Done tasks' text must be capped; everyone
-// else's must not.
+// every pass failed outright (task #1025, #1027). A done task kept in the graph (here, a
+// prerequisite of the running one) must still have its text capped; the running one must not.
 func TestBuildOrchestratorPromptTrimsDoneTasksButKeepsOthersInFull(t *testing.T) {
 	long := strings.Repeat("a long and detailed prompt body ", 50)
 	g := model.AppGraph{
@@ -619,6 +619,9 @@ func TestBuildOrchestratorPromptTrimsDoneTasksButKeepsOthersInFull(t *testing.T)
 		Nodes: []model.GraphNode{
 			{Kind: "task", ID: 1, Task: &model.Task{ID: 1, App: "claudio", Title: "Old work", Status: model.TaskStatusDone, Prompt: long, Summary: long}},
 			{Kind: "task", ID: 2, Task: &model.Task{ID: 2, App: "claudio", Title: "In flight", Status: model.TaskStatusRunning, Prompt: long, Summary: long}},
+		},
+		Edges: []model.GraphEdge{
+			{FromKind: "task", FromID: 1, ToKind: "task", ToID: 2, Source: model.DepSourceOrchestrator, Reason: "builds on 1"},
 		},
 	}
 	got, err := promptFor(t.TempDir(), g, model.OrchestrateJob{App: "claudio"}, "2026-12-21")
@@ -633,6 +636,61 @@ func TestBuildOrchestratorPromptTrimsDoneTasksButKeepsOthersInFull(t *testing.T)
 	}
 	if !strings.Contains(g.Nodes[0].Task.Prompt, long) {
 		t.Fatalf("trimming must not mutate the caller's graph, but task #1's prompt is now %q", g.Nodes[0].Task.Prompt)
+	}
+}
+
+// Narrowing (task #1040) drops a done task that nothing unfinished depends on: the orchestrator
+// no longer carries the app's entire history, only what a running task or a follow-up edge
+// actually reaches.
+func TestBuildOrchestratorPromptDropsUnrelatedFinishedWork(t *testing.T) {
+	g := model.AppGraph{
+		App: "claudio",
+		Projects: []model.Project{
+			{ID: 1, App: "claudio", Title: "Old feature", Status: model.ProjectStatusDone},
+		},
+		Nodes: []model.GraphNode{
+			{Kind: "task", ID: 1, Task: &model.Task{ID: 1, App: "claudio", ProjectID: ptr(1), Title: "Unrelated old work", Status: model.TaskStatusDone}},
+			{Kind: "task", ID: 2, Task: &model.Task{ID: 2, App: "claudio", Title: "In flight", Status: model.TaskStatusRunning}},
+		},
+	}
+	got, err := promptFor(t.TempDir(), g, model.OrchestrateJob{App: "claudio"}, "2026-12-21")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(got, "Unrelated old work") || strings.Contains(got, "Old feature") {
+		t.Fatalf("finished project nothing points at should be dropped, got:\n%s", got)
+	}
+	if !strings.Contains(got, "In flight") {
+		t.Fatalf("running task should stay, got:\n%s", got)
+	}
+}
+
+// A follow-up's done parent task, and the finished project it belongs to, must survive the
+// narrowing: the "Add follow-up task" button wires a real edge from the parent into the new
+// draft (internal/mcpremote/followup.go), so the orchestrator needs to see the parent to decide
+// whether to join its project (if active) or link a new one to it (if done).
+func TestBuildOrchestratorPromptKeepsAFollowUpsFinishedParent(t *testing.T) {
+	g := model.AppGraph{
+		App: "claudio",
+		Projects: []model.Project{
+			{ID: 5, App: "claudio", Title: "Shipped feature", Status: model.ProjectStatusDone},
+		},
+		Nodes: []model.GraphNode{
+			{Kind: "task", ID: 100, Task: &model.Task{ID: 100, App: "claudio", ProjectID: ptr(5), Title: "Finished parent", Status: model.TaskStatusDone}},
+			{Kind: "task", ID: 101, Task: &model.Task{ID: 101, App: "claudio", Title: "Follow-up draft", Status: model.TaskStatusDraft}},
+		},
+		Edges: []model.GraphEdge{
+			{FromKind: "task", FromID: 100, ToKind: "task", ToID: 101, Source: model.DepSourceUser, Reason: "Follow-up to task #100"},
+		},
+	}
+	got, err := promptFor(t.TempDir(), g, model.OrchestrateJob{App: "claudio"}, "2026-12-21")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Finished parent", "Shipped feature", "Follow-up draft"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q from a follow-up's kept parent chain:\n%s", want, got)
+		}
 	}
 }
 

@@ -470,34 +470,130 @@ func buildOrchestratorPrompt(graph model.AppGraph, job model.OrchestrateJob, doc
 // failed outright.
 const orchestratorDoneTaskTextCap = 500
 
-// trimGraphForPrompt returns a copy of graph whose done tasks have their prompt and summary
-// truncated (see orchestratorDoneTaskTextCap), leaving every other field, and every other
-// task's text, untouched. The caller's graph is never mutated: CheckSuggestions and the move-task
-// lookups after this pass still need the real tasks.
+// trimGraphForPrompt returns a copy of graph narrowed to what the orchestrator needs to place new
+// work: every unfinished task and open question, the whole cluster of any project that has at
+// least one unfinished task (task #1035), and — reached by walking edges backward from there —
+// every node a kept task or question depends on, however old or finished. That backward walk is
+// what keeps a follow-up's history visible without keeping the rest of the app's: the "Add
+// follow-up task" button records a follow-up as a real edge from the original task, done or not,
+// into the new draft (see internal/mcpremote/followup.go's addFollowUpTask), so a draft's done
+// parent, and that parent's own project, is always an edge away from an unfinished task and
+// survives the narrowing. A finished project that nothing currently points at does not: the
+// orchestrator no longer scans all-time history for plans or documents it might duplicate (task
+// #1040 dropped that in favor of only the graphs a running or follow-up task actually touches).
 //
-// This only truncates; it never drops a done task, or the done projects they belong to, from the
-// graph entirely, even when every task in a project is done. Narrowing the graph to just the
-// unfinished tasks and the project clusters still in progress (task #1035) would save more tokens,
-// but the orchestrator prompt relies on seeing finished work app-wide, not just the active
-// clusters: it must leave out a plan "already implemented or under way" by "a task in the graph,
-// of any status" (and the same for an approved document that "already does the work it calls
-// for"), and a follow-up to a finished project is placed by linking to that project's id and
-// wiring edges from its tasks. A plan or document can duplicate work from a project that finished
-// long ago and has no unfinished task of its own; dropping that project's tasks from the graph
-// would make the orchestrator blind to it and redo the work (see
-// TestBuildOrchestratorPromptTrimsDoneTasksButKeepsOthersInFull).
+// Every kept done task still has its prompt and summary capped (orchestratorDoneTaskTextCap): a
+// long-lived, self-hosting app accumulates hundreds of done tasks, and the ones a long follow-up
+// chain keeps visible can still be many (task #1025, #1027). The caller's graph is never mutated:
+// CheckSuggestions and the move-task lookups after this pass still need the real tasks.
 func trimGraphForPrompt(graph model.AppGraph) model.AppGraph {
-	trimmed := graph
-	trimmed.Nodes = make([]model.GraphNode, len(graph.Nodes))
-	for i, n := range graph.Nodes {
-		if n.Task != nil && n.Task.Status == model.TaskStatusDone {
-			t := *n.Task
-			t.Prompt = truncateRunes(t.Prompt, orchestratorDoneTaskTextCap)
-			t.Summary = truncateRunes(t.Summary, orchestratorDoneTaskTextCap)
-			n.Task = &t
+	keepTask := map[int64]bool{}
+	keepQuestion := map[int64]bool{}
+	tasksByProject := map[int64][]int64{}
+	projectHasActiveTask := map[int64]bool{}
+
+	for _, n := range graph.Nodes {
+		switch {
+		case n.Task != nil:
+			t := n.Task
+			if t.ProjectID != nil {
+				tasksByProject[*t.ProjectID] = append(tasksByProject[*t.ProjectID], t.ID)
+			}
+			if slices.Contains(model.ActiveTaskStatuses, t.Status) {
+				keepTask[t.ID] = true
+				if t.ProjectID != nil {
+					projectHasActiveTask[*t.ProjectID] = true
+				}
+			}
+		case n.Question != nil:
+			if n.Question.Status != model.StatusAnswered {
+				keepQuestion[n.Question.ID] = true
+			}
 		}
-		trimmed.Nodes[i] = n
 	}
+
+	// A project cluster with at least one unfinished task is kept whole: a done sibling still
+	// carries context an unfinished one needs, such as a finished dependency.
+	for projectID := range projectHasActiveTask {
+		for _, id := range tasksByProject[projectID] {
+			keepTask[id] = true
+		}
+	}
+
+	// Walk edges backward until nothing new is reached: a prerequisite of a kept task or
+	// question is kept too, however it finished, including a follow-up's done parent task.
+	for changed := true; changed; {
+		changed = false
+		for _, e := range graph.Edges {
+			toKept := (e.ToKind == model.DepKindTask && keepTask[e.ToID]) ||
+				(e.ToKind == model.DepKindQuestion && keepQuestion[e.ToID])
+			if !toKept {
+				continue
+			}
+			switch e.FromKind {
+			case model.DepKindTask:
+				if !keepTask[e.FromID] {
+					keepTask[e.FromID] = true
+					changed = true
+				}
+			case model.DepKindQuestion:
+				if !keepQuestion[e.FromID] {
+					keepQuestion[e.FromID] = true
+					changed = true
+				}
+			}
+		}
+	}
+
+	trimmed := graph
+	trimmed.Nodes = []model.GraphNode{}
+	for _, n := range graph.Nodes {
+		switch {
+		case n.Task != nil:
+			if !keepTask[n.Task.ID] {
+				continue
+			}
+			if n.Task.Status == model.TaskStatusDone {
+				t := *n.Task
+				t.Prompt = truncateRunes(t.Prompt, orchestratorDoneTaskTextCap)
+				t.Summary = truncateRunes(t.Summary, orchestratorDoneTaskTextCap)
+				n.Task = &t
+			}
+		case n.Question != nil:
+			if !keepQuestion[n.Question.ID] {
+				continue
+			}
+		}
+		trimmed.Nodes = append(trimmed.Nodes, n)
+	}
+
+	trimmed.Edges = []model.GraphEdge{}
+	for _, e := range graph.Edges {
+		fromKept := (e.FromKind == model.DepKindTask && keepTask[e.FromID]) ||
+			(e.FromKind == model.DepKindQuestion && keepQuestion[e.FromID])
+		toKept := (e.ToKind == model.DepKindTask && keepTask[e.ToID]) ||
+			(e.ToKind == model.DepKindQuestion && keepQuestion[e.ToID])
+		if fromKept && toKept {
+			trimmed.Edges = append(trimmed.Edges, e)
+		}
+	}
+
+	trimmed.Projects = []model.Project{}
+	for _, p := range graph.Projects {
+		keep := p.Status != model.ProjectStatusDone
+		if !keep {
+			for _, id := range tasksByProject[p.ID] {
+				if keepTask[id] {
+					keep = true
+					break
+				}
+			}
+		}
+		if keep {
+			trimmed.Projects = append(trimmed.Projects, p)
+		}
+	}
+
 	return trimmed
 }
 
