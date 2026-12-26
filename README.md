@@ -459,7 +459,7 @@ the tools with their arguments, example prompts and troubleshooting are in
 Runner flags worth knowing: `-check-timeout` (10m), `-reap-interval` (5m), `-idle-timeout`
 (45m), `-orchestrator-model` (`sonnet`, the Claude Code alias), `-machine`, `-apps-dir`, `-claude-config-dirs` and
 `-agy-dir` (`CLAUDIO_AGY_DIR`, default `~/.gemini/antigravity-cli`, opened read-only: where the runner reads
-token usage for run statistics; a sweep every 10 minutes collects it for finished tasks that have none, and a check every 30 seconds reports the model each running task is using), and `-devlog-addr` /
+token usage for run statistics; a sweep every 10 minutes collects it for finished tasks that have none, and a check every 30 seconds reports the model each running task is using; an explainer's quota check also reads agy's default model from `settings.json` there), and `-devlog-addr` /
 `-devlog-file` (`CLAUDIO_DEVLOG_ADDR`, `CLAUDIO_DEVLOG_FILE`; see [docs/devlog.md](docs/devlog.md)). Models, effort and the
 agent cap set from the phone's Settings override the flags and environment for the next launch.
 
