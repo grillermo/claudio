@@ -58,6 +58,21 @@ func PrepareWorktree(ctx context.Context, repoDir string, taskID int64) (worktre
 	return worktreePath, branch, nil
 }
 
+// BranchCommits lists the commits unique to branch that a merge into main will add to it
+// (oldest first): what MergeAndCleanup, called right after, is about to bring in. Call it
+// before that merge runs: main..branch is empty once branch is an ancestor of main.
+func BranchCommits(ctx context.Context, repoDir, branch string) ([]string, error) {
+	out, err := gitCmd(ctx, repoDir, "log", "--reverse", "--format=%H", "main.."+branch)
+	if err != nil {
+		return nil, fmt.Errorf("git log main..%s: %v (%s)", branch, err, strings.TrimSpace(out))
+	}
+	out = strings.TrimSpace(out)
+	if out == "" {
+		return nil, nil
+	}
+	return strings.Split(out, "\n"), nil
+}
+
 // MergeAndCleanup verifies the worktree is clean, runs the app's .claudio/check if it has one
 // (see gateBranch), merges branch into main, and removes the worktree and branch on success.
 // On a conflict or a failing check, main is untouched and the worktree and branch are kept

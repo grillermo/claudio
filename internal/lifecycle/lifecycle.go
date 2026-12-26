@@ -135,6 +135,7 @@ type Args struct {
 	Summary string        // complete, retry_merge
 	Error   string        // launch_failed, merge_failed, session_lost
 	Claim   ClaimArgs     // claim
+	Commits []string      // merged: the commit hashes the merge added to main, oldest first
 }
 
 // Hooks are the side effects the machine calls. The store implements them on the transaction
@@ -148,7 +149,7 @@ type Hooks interface {
 	OnClaim(ctx context.Context, a ClaimArgs) error
 	OnCompleting(ctx context.Context, summary string) error
 	OnNeedsReview(ctx context.Context, errText string) error
-	OnDone(ctx context.Context) error
+	OnDone(ctx context.Context, commits []string) error
 	OnCancelled(ctx context.Context) error
 	OnReleased(ctx context.Context, to Status) error
 	ClearError(ctx context.Context) error
@@ -163,7 +164,7 @@ func (NopHooks) OnExitHold(context.Context) error                { return nil }
 func (NopHooks) OnClaim(context.Context, ClaimArgs) error        { return nil }
 func (NopHooks) OnCompleting(context.Context, string) error      { return nil }
 func (NopHooks) OnNeedsReview(context.Context, string) error     { return nil }
-func (NopHooks) OnDone(context.Context) error                    { return nil }
+func (NopHooks) OnDone(context.Context, []string) error          { return nil }
 func (NopHooks) OnCancelled(context.Context) error               { return nil }
 func (NopHooks) OnReleased(context.Context, Status) error        { return nil }
 func (NopHooks) ClearError(context.Context) error                { return nil }

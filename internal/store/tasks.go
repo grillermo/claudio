@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -157,6 +158,7 @@ func (s *Store) addTaskColumns() error {
 		{"model", "TEXT NOT NULL DEFAULT ''"},          // claim: the --model the runner passed
 		{"effort", "TEXT NOT NULL DEFAULT ''"},         // claim: the effort the runner passed
 		{"model_observed", "TEXT NOT NULL DEFAULT ''"}, // the model the live session uses (ReportTaskModel)
+		{"commits", "TEXT NOT NULL DEFAULT '[]'"},      // JSON []string; model.Task.Commits, set by OnDone
 	} {
 		if cols[c.name] {
 			continue
@@ -953,7 +955,7 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 	rows, err := s.db.Query(`SELECT t.id, t.revision, t.app, t.project_id, COALESCE(tp.title, ''), t.kind, t.plan_path, t.title, t.prompt, t.status, t.prev_status, t.hold_until, t.orchestrator_needed, t.app_confirmed,
 		t.orchestrator_error, t.runner_machine, t.worktree_path, t.branch, t.tmux_session,
 		t.summary, t.error, t.created_at, t.started_at, t.completed_at,
-		t.approval_status, t.approval_note, t.approved_at, t.agent, t.model, t.model_observed,
+		t.approval_status, t.approval_note, t.approved_at, t.agent, t.model, t.model_observed, t.commits,
 		EXISTS(SELECT 1 FROM questions q WHERE q.task_id=t.id AND q.status='open' AND q.deleted_at IS NULL),
 		COALESCE(tp.approved, 0)
 		FROM tasks t LEFT JOIN projects tp ON tp.id=t.project_id `+where, args...)
@@ -965,13 +967,17 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 	for rows.Next() {
 		var t model.Task
 		var created int64
+		var commits string
 		var projectID, started, completed, holdUntil, approved sql.NullInt64
 		var waiting, projectApproved bool
 		if err := rows.Scan(&t.ID, &t.Revision, &t.App, &projectID, &t.ProjectTitle, &t.Kind, &t.PlanPath, &t.Title, &t.Prompt, &t.Status, &t.PrevStatus, &holdUntil, &t.OrchestratorNeeded, &t.AppConfirmed,
 			&t.OrchestratorError, &t.RunnerMachine, &t.WorktreePath, &t.Branch, &t.TmuxSession,
 			&t.Summary, &t.Error, &created, &started, &completed, &t.ApprovalStatus, &t.ApprovalNote, &approved,
-			&t.Agent, &t.ModelRequested, &t.ModelObserved, &waiting, &projectApproved); err != nil {
+			&t.Agent, &t.ModelRequested, &t.ModelObserved, &commits, &waiting, &projectApproved); err != nil {
 			return nil, err
+		}
+		if err := json.Unmarshal([]byte(commits), &t.Commits); err != nil {
+			return nil, fmt.Errorf("task %d: bad commits column: %w", t.ID, err)
 		}
 		if projectID.Valid {
 			t.ProjectID = &projectID.Int64

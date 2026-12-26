@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -180,7 +181,8 @@ func copyFixture(t *testing.T, cfg, worktree, name, id string) {
 	}
 }
 
-// mergeStub answers every request with 200 and records them; PUT bodies are kept.
+// mergeStub answers every request with 200 and records them; PUT bodies and the merged
+// transition's request are kept.
 type mergeStub struct {
 	*httptest.Server
 	mu    sync.Mutex
@@ -188,7 +190,8 @@ type mergeStub struct {
 	puts  []struct {
 		Runs []model.TaskRun `json:"runs"`
 	}
-	putCode int // status for PUT /runs; 0 means 200
+	merged  model.TransitionRequest // the body posted to /transitions/merged
+	putCode int                     // status for PUT /runs; 0 means 200
 }
 
 func newMergeStub(t *testing.T, putCode int) *mergeStub {
@@ -207,6 +210,9 @@ func newMergeStub(t *testing.T, putCode int) *mergeStub {
 			if s.putCode != 0 {
 				code = s.putCode
 			}
+		}
+		if r.Method == http.MethodPost && r.URL.Path == "/api/tasks/9/transitions/merged" {
+			json.NewDecoder(r.Body).Decode(&s.merged)
 		}
 		s.mu.Unlock()
 		w.WriteHeader(code)
@@ -242,6 +248,7 @@ func mergeReadyRepo(t *testing.T, taskID int64) (appsDir, wtPath, branch string)
 
 func TestHandleMergePostsClaudeRunsThenMerges(t *testing.T) {
 	appsDir, wt, branch := mergeReadyRepo(t, 9)
+	wantCommit := runGit(t, wt, "rev-parse", "HEAD")
 	cfg := t.TempDir()
 	copyFixture(t, cfg, wt, "costed.jsonl", "sess-1")
 	srv := newMergeStub(t, 0)
@@ -261,6 +268,9 @@ func TestHandleMergePostsClaudeRunsThenMerges(t *testing.T) {
 	run := srv.puts[0].Runs[0]
 	if run.Agent != "claude" || run.SourceRef != "sess-1" || run.CostUSD == nil || *run.CostUSD != 0.75 {
 		t.Fatalf("posted run = %+v", run)
+	}
+	if !slices.Equal(srv.merged.Commits, []string{wantCommit}) {
+		t.Fatalf("merged transition commits = %v, want [%s]", srv.merged.Commits, wantCommit)
 	}
 	// The runs are posted before the task is marked merged.
 	want := []string{"PUT /api/tasks/9/runs", "POST /api/tasks/9/transitions/merged"}

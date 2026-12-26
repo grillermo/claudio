@@ -93,7 +93,7 @@ func New(row Row, hooks Hooks) *stateless.StateMachine {
 		OnExit(func(ctx context.Context, _ ...any) error { return hooks.ClearError(ctx) })
 
 	sm.Configure(Done).
-		OnEntry(func(ctx context.Context, _ ...any) error { return hooks.OnDone(ctx) })
+		OnEntry(func(ctx context.Context, a ...any) error { return hooks.OnDone(ctx, argsOf(a).Commits) })
 
 	sm.Configure(Cancelled).
 		OnEntry(func(ctx context.Context, _ ...any) error { return hooks.OnCancelled(ctx) })

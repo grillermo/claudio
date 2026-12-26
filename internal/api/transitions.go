@@ -39,6 +39,7 @@ func transitionArgs(t lifecycle.Trigger, req model.TransitionRequest) (lifecycle
 		Lease:   min(time.Duration(req.LeaseSeconds)*time.Second, model.MaxHoldLease),
 		Summary: req.Summary,
 		Error:   req.Error,
+		Commits: req.Commits,
 	}
 	if t == lifecycle.Claim {
 		if req.RunnerMachine == "" || req.TmuxSession == "" {
