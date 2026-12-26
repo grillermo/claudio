@@ -4,10 +4,12 @@ import SwiftUI
 import AppKit
 private typealias PlatformFont = NSFont
 private typealias PlatformColor = NSColor
+private typealias PlatformImage = NSImage
 #else
 import UIKit
 private typealias PlatformFont = UIFont
 private typealias PlatformColor = UIColor
+private typealias PlatformImage = UIImage
 #endif
 
 /// Read-only Markdown whose text can be selected and copied by range, also across blocks.
@@ -15,7 +17,9 @@ private typealias PlatformColor = UIColor
 /// SwiftUI's `.textSelection(.enabled)` only copies a whole `Text` on iOS, and MarkdownTextView
 /// has one `Text` per block. This is a single UITextView / NSTextView with every block of
 /// MarkdownText.blocks in one attributed string. Don't add `.copyOnTap`: it fights selecting.
-/// Each code block has a copy button over its top right corner (CodeCopyButton).
+/// Each code block has a copy button over its top right corner (CodeCopyButton), and each
+/// inline code span, link and plain command line has an inline copy button right beside it
+/// (InlineCopyButton).
 @MainActor struct SelectableMarkdownView {
     var source: String
     /// Paragraphs, lists and quotes in the headline font instead of the body one.
@@ -96,6 +100,7 @@ final class MarkdownPlatformTextView: NSTextView {
     /// NSTextView does not own the storage of a stack built by hand.
     private(set) var markdownStorage = NSTextStorage()
     fileprivate var copyButtons: [CodeCopyButton] = []
+    fileprivate var inlineCopyButtons: [InlineCopyButton] = []
 
     override func layout() {
         super.layout()
@@ -105,6 +110,18 @@ final class MarkdownPlatformTextView: NSTextView {
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         needsLayout = true
+    }
+
+    override func copy(_ sender: Any?) {
+        super.copy(sender)
+        let pb = NSPasteboard.general
+        if let text = pb.string(forType: .string) {
+            let cleaned = CopyableText.strippingInlineArtifacts(text)
+            if cleaned != text {
+                pb.clearContents()
+                pb.setString(cleaned, forType: .string)
+            }
+        }
     }
 
     static func make() -> MarkdownPlatformTextView {
@@ -152,10 +169,21 @@ extension SelectableMarkdownView.Coordinator: UITextViewDelegate {
 final class MarkdownPlatformTextView: UITextView {
     private(set) var markdownStorage = NSTextStorage()
     fileprivate var copyButtons: [CodeCopyButton] = []
+    fileprivate var inlineCopyButtons: [InlineCopyButton] = []
 
     override func layoutSubviews() {
         super.layoutSubviews()
         placeCopyButtons()
+    }
+
+    override func copy(_ sender: Any?) {
+        super.copy(sender)
+        if let text = UIPasteboard.general.string {
+            let cleaned = CopyableText.strippingInlineArtifacts(text)
+            if cleaned != text {
+                UIPasteboard.general.string = cleaned
+            }
+        }
     }
 
     static func make() -> MarkdownPlatformTextView {
@@ -186,18 +214,79 @@ final class MarkdownPlatformTextView: UITextView {
 extension NSAttributedString.Key {
     /// On a code block's text: what its copy button copies.
     fileprivate static let codeToCopy = NSAttributedString.Key("claudio.codeToCopy")
+    /// On an inline spacer attachment: what its inline copy button copies.
+    fileprivate static let inlineCopyTarget = NSAttributedString.Key("claudio.inlineCopyTarget")
+}
+
+/// What an inline copy button copies and how VoiceOver names it. Reference type so two adjacent
+/// buttons never merge their attributed-string ranges.
+private final class InlineCopyTarget: NSObject {
+    let text: String
+    let name: String
+
+    init(text: String, name: String) {
+        self.text = text
+        self.name = name
+    }
+}
+
+/// Reserves inline horizontal space in the attributed text for an InlineCopyButton subview.
+private final class InlineCopySpacerAttachment: NSTextAttachment {
+    private let buttonSize: CGSize
+    private let baselineOffset: CGFloat
+
+    @MainActor
+    private static let transparentPixel: PlatformImage = {
+        #if os(macOS)
+        NSImage(size: NSSize(width: 1, height: 1))
+        #else
+        UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1)).image { _ in }
+        #endif
+    }()
+
+    @MainActor
+    init(font: PlatformFont) {
+        let height = max(InlineCopyButton.height, ceil(font.capHeight + 6))
+        self.buttonSize = CGSize(width: InlineCopyButton.width, height: height)
+        self.baselineOffset = (font.capHeight - height) / 2
+        super.init(data: nil, ofType: nil)
+        self.image = Self.transparentPixel
+    }
+
+    required init?(coder: NSCoder) {
+        self.buttonSize = CGSize(width: InlineCopyButton.width, height: InlineCopyButton.height)
+        self.baselineOffset = 0
+        super.init(coder: coder)
+    }
+
+    override func attachmentBounds(
+        for textContainer: NSTextContainer?,
+        proposedLineFragment lineFrag: CGRect,
+        glyphPosition position: CGPoint,
+        characterIndex charIndex: Int
+    ) -> CGRect {
+        CGRect(x: 0, y: baselineOffset, width: buttonSize.width, height: buttonSize.height)
+    }
 }
 
 extension MarkdownPlatformTextView {
-    /// One button per code block of the new text; layout places them.
+    /// One button per code block and one inline button per inline code span, link or command.
     fileprivate func resetCopyButtons() {
         copyButtons.forEach { $0.removeFromSuperview() }
         copyButtons = []
+        inlineCopyButtons.forEach { $0.removeFromSuperview() }
+        inlineCopyButtons = []
         let all = NSRange(location: 0, length: markdownStorage.length)
         markdownStorage.enumerateAttribute(.codeToCopy, in: all) { value, range, _ in
             guard let code = value as? String else { return }
             let button = CodeCopyButton.make(code: code, range: range)
             copyButtons.append(button)
+            addSubview(button)
+        }
+        markdownStorage.enumerateAttribute(.inlineCopyTarget, in: all) { value, range, _ in
+            guard let target = value as? InlineCopyTarget else { return }
+            let button = InlineCopyButton.make(text: target.text, name: target.name, range: range)
+            inlineCopyButtons.append(button)
             addSubview(button)
         }
         #if os(macOS)
@@ -207,11 +296,13 @@ extension MarkdownPlatformTextView {
         #endif
     }
 
-    /// Puts each button in the top right corner of its block's background, over the room the
-    /// text leaves there (CodeCopyButton.width).
+    /// Puts each code-block button in the top right corner of its block's background and each
+    /// inline copy button directly over its spacer attachment.
     fileprivate func placeCopyButtons() {
-        guard !copyButtons.isEmpty, let layout = markdownStorage.layoutManagers.first,
+        guard (!copyButtons.isEmpty || !inlineCopyButtons.isEmpty),
+              let layout = markdownStorage.layoutManagers.first,
               let container = layout.textContainers.first else { return }
+        layout.ensureLayout(for: container)
         #if os(macOS)
         let origin = textContainerOrigin
         #else
@@ -228,6 +319,13 @@ extension MarkdownPlatformTextView {
                 y: origin.y + line.minY - MarkdownText.codePadding,
                 width: size.width, height: size.height
             )
+            if button.frame != frame { button.frame = frame }
+        }
+        for button in inlineCopyButtons {
+            let glyphs = layout.glyphRange(forCharacterRange: button.range, actualCharacterRange: nil)
+            guard glyphs.length > 0 else { continue }
+            let rect = layout.boundingRect(forGlyphRange: glyphs, in: container)
+            let frame = rect.offsetBy(dx: origin.x, dy: origin.y)
             if button.frame != frame { button.frame = frame }
         }
     }
@@ -332,6 +430,77 @@ private final class CodeCopyButton: PlatformButton {
     }
 }
 
+/// A compact copy icon placed inline right after an inline code span, link or command line.
+/// Switches to a green checkmark in-place after copying so it never covers surrounding text.
+private final class InlineCopyButton: PlatformButton {
+    nonisolated static let width: CGFloat = 24
+    nonisolated static let height: CGFloat = 20
+
+    private(set) var range = NSRange()
+    private var text = ""
+    private var showsCopied = false
+    private var reset: Task<Void, Never>?
+
+    static func make(text: String, name: String, range: NSRange) -> InlineCopyButton {
+        let button = InlineCopyButton(frame: .zero)
+        button.text = text
+        button.range = range
+        #if os(macOS)
+        button.isBordered = false
+        button.target = button
+        button.action = #selector(copyText)
+        button.toolTip = "Copy \(name)"
+        button.setAccessibilityLabel("Copy \(name)")
+        #else
+        button.addTarget(button, action: #selector(copyText), for: .touchUpInside)
+        button.accessibilityLabel = "Copy \(name)"
+        #endif
+        button.show()
+        return button
+    }
+
+    #if os(iOS)
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        let dx = min(0, (bounds.width - 36) / 2)
+        let dy = min(0, (bounds.height - 36) / 2)
+        return bounds.insetBy(dx: dx, dy: dy).contains(point)
+    }
+    #endif
+
+    @objc private func copyText() {
+        Pasteboard.copy(text)
+        #if os(iOS)
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        #endif
+        showsCopied = true
+        show()
+        reset?.cancel()
+        reset = Task { [weak self] in
+            try? await Task.sleep(for: copiedBadgeDuration)
+            guard !Task.isCancelled else { return }
+            self?.showsCopied = false
+            self?.show()
+        }
+    }
+
+    private func show() {
+        let symbol = showsCopied ? "checkmark" : "doc.on.doc"
+        #if os(macOS)
+        let config = NSImage.SymbolConfiguration(textStyle: .caption1)
+        image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(config)
+        imagePosition = .imageOnly
+        contentTintColor = showsCopied ? .systemGreen : .controlAccentColor
+        #else
+        var look = UIButton.Configuration.plain()
+        look.image = UIImage(systemName: symbol)
+        look.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .caption1)
+        look.contentInsets = .zero
+        look.baseForegroundColor = showsCopied ? .systemGreen : nil
+        configuration = look
+        #endif
+    }
+}
+
 // MARK: Drawing
 
 /// What MarkdownLayoutManager draws behind a block's text.
@@ -410,12 +579,12 @@ private final class MarkdownLayoutManager: NSLayoutManager {
         case let .heading(level, text):
             add(inline(text, font: headingFont(level)), gap: gap, to: out)
         case let .paragraph(text):
-            add(inline(text, font: body), gap: gap, to: out)
+            add(paragraphOrCommands(text, font: body), gap: gap, to: out)
         case let .listItem(marker, indent, text):
             let item = NSMutableAttributedString(string: marker + " ", attributes: [.font: body, .foregroundColor: PlatformColor.primaryText])
             let start = CGFloat(indent) * 16
             let hanging = start + ceil(item.size().width)
-            item.append(inline(text, font: body))
+            item.append(paragraphOrCommands(text, font: body))
             add(item, gap: gap, to: out) { style, isFirst in
                 style.firstLineHeadIndent = isFirst ? start : hanging
                 style.headIndent = hanging
@@ -512,11 +681,34 @@ private final class MarkdownLayoutManager: NSLayoutManager {
         }
     }
 
-    /// Inline Markdown (MarkdownTextView.inline, so links are sanitized) in platform attributes.
+    /// Renders a paragraph or list item's text, placing an inline copy button at the end of
+    /// each plain shell command line when the whole block is commands (CopyableText.commandLines).
+    private static func paragraphOrCommands(_ text: String, font: PlatformFont) -> NSAttributedString {
+        guard let lines = CopyableText.commandLines(in: text) else {
+            return inline(text, font: font)
+        }
+        let out = NSMutableAttributedString()
+        for (index, item) in lines.enumerated() {
+            if index > 0 { out.append(NSAttributedString(string: "\n", attributes: [.font: font])) }
+            switch item {
+            case let .intro(line):
+                out.append(inline(line, font: font))
+            case let .command(line, command):
+                out.append(inline(line, font: font))
+                out.append(inlineCopyAttachment(text: command, name: "command", font: font))
+            }
+        }
+        return out
+    }
+
+    /// Inline Markdown (MarkdownTextView.inline, so links are sanitized) in platform attributes,
+    /// with an inline copy button right after each link and inline code span.
     private static func inline(_ text: String, font: PlatformFont, color: PlatformColor = .primaryText) -> NSAttributedString {
         let parsed = MarkdownTextView.inline(text)
+        let runs = Array(parsed.runs)
         let out = NSMutableAttributedString()
-        for run in parsed.runs {
+        var pendingCode = ""
+        for (index, run) in runs.enumerated() {
             let intent = run.inlinePresentationIntent ?? []
             var runFont = font
             if intent.contains(.code) {
@@ -527,8 +719,40 @@ private final class MarkdownLayoutManager: NSLayoutManager {
             if intent.contains(.code) { attributes[.backgroundColor] = PlatformColor.secondaryText.withAlphaComponent(0.12) }
             if intent.contains(.strikethrough) { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
             if let link = run.link { attributes[.link] = link }
-            out.append(NSAttributedString(string: String(parsed[run.range].characters), attributes: attributes))
+            let slice = String(parsed[run.range].characters)
+            out.append(NSAttributedString(string: slice, attributes: attributes))
+
+            let next = index + 1 < runs.count ? runs[index + 1] : nil
+            if let link = run.link {
+                pendingCode = ""
+                if next?.link != link {
+                    out.append(inlineCopyAttachment(text: link.absoluteString, name: "link", font: font))
+                }
+            } else if intent.contains(.code) {
+                pendingCode += slice
+                let nextIsPlainCode = next != nil && next?.link == nil && (next?.inlinePresentationIntent ?? []).contains(.code)
+                if !nextIsPlainCode {
+                    if !CopyableText.isBlank(pendingCode) {
+                        out.append(inlineCopyAttachment(text: pendingCode, name: "code", font: font))
+                    }
+                    pendingCode = ""
+                }
+            } else {
+                pendingCode = ""
+            }
         }
+        return out
+    }
+
+    private static func inlineCopyAttachment(text: String, name: String, font: PlatformFont) -> NSAttributedString {
+        let out = NSMutableAttributedString(string: "\u{2060}", attributes: [.font: font])
+        let attachment = InlineCopySpacerAttachment(font: font)
+        let placeholder = NSMutableAttributedString(attachment: attachment)
+        placeholder.addAttributes([
+            .inlineCopyTarget: InlineCopyTarget(text: text, name: name),
+            .font: font,
+        ], range: NSRange(location: 0, length: placeholder.length))
+        out.append(placeholder)
         return out
     }
 

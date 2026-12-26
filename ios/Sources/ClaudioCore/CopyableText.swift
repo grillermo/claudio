@@ -2,8 +2,8 @@ import Foundation
 
 /// Finds the strings in an agent's Markdown that the user may have to paste somewhere else:
 /// fenced code blocks, inline code, URLs and lines that are plainly a shell command. The app
-/// gives each one a copy button (CopyButton, CopyChips). Built on MarkdownText's parser, so
-/// what a button copies is what the screen shows as code or as a link.
+/// places an inline copy button beside each one. Built on MarkdownText's parser, so what a
+/// button copies is what the screen shows as code or as a link.
 public enum CopyableText {
     public enum Kind: Hashable, Sendable {
         /// A fenced block's content: no fences, language or added line break.
@@ -57,6 +57,22 @@ public enum CopyableText {
     /// Whether there is nothing to copy.
     public static func isBlank(_ text: String) -> Bool { text.allSatisfy(\.isWhitespace) }
 
+    /// A line of a paragraph or list item that consists of shell commands, after an optional
+    /// intro line ending in ":".
+    public enum CommandLine: Hashable, Sendable {
+        case intro(String)
+        /// `line` is the text as written (including any `$ ` prompt or line continuations);
+        /// `command` is what the copy button puts on the clipboard.
+        case command(line: String, command: String)
+    }
+
+    /// Removes the invisible characters used to anchor inline copy buttons in attributed text,
+    /// so a manual text selection copies clean text.
+    public static func strippingInlineArtifacts(_ text: String) -> String {
+        text.replacingOccurrences(of: "\u{2060}", with: "")
+            .replacingOccurrences(of: "\u{FFFC}", with: "")
+    }
+
     /// A question option as text to copy: its label, then its description.
     public static func text(for option: Option) -> String {
         [option.label, option.description ?? ""].filter { !$0.isEmpty }.joined(separator: "\n\n")
@@ -89,10 +105,10 @@ public enum CopyableText {
 
     // MARK: Command lines
 
-    /// The commands (and URLs) of a text whose lines are all commands, after an optional
-    /// "Run this:" line. Nil when any other line is there: the text may be a command wrapped
-    /// over two lines, and half a command must never be offered.
-    private static func commandSnippets(in text: String) -> [Snippet]? {
+    /// Splits a paragraph or list item into an optional intro line and its command lines, or
+    /// returns nil when any non-intro line is not a command (so a wrapped command is never
+    /// offered in half).
+    public static func commandLines(in text: String) -> [CommandLine]? {
         var lines: [String] = []
         for line in text.components(separatedBy: "\n") {
             // A trailing backslash continues the command on the next line.
@@ -102,18 +118,29 @@ public enum CopyableText {
                 lines.append(line)
             }
         }
-        var intro: [Snippet] = []
+        var result: [CommandLine] = []
         if lines.count > 1, let first = lines.first, first.trimmingCharacters(in: .whitespaces).hasSuffix(":") {
-            intro = inlineSnippets(in: first)
+            result.append(.intro(first))
             lines.removeFirst()
         }
-        var found: [Snippet] = []
         for line in lines {
-            guard let command = command(line) else { return nil }
-            found.append(Snippet(kind: .command, text: command))
-            found += inlineSnippets(in: line)
+            guard let cmd = command(line) else { return nil }
+            result.append(.command(line: line, command: cmd))
         }
-        return intro + found
+        return result
+    }
+
+    /// The commands (and URLs) of a text whose lines are all commands, after an optional
+    /// "Run this:" line. Nil when any other line is there: the text may be a command wrapped
+    /// over two lines, and half a command must never be offered.
+    private static func commandSnippets(in text: String) -> [Snippet]? {
+        guard let lines = commandLines(in: text) else { return nil }
+        return lines.flatMap { item -> [Snippet] in
+            switch item {
+            case let .intro(line): inlineSnippets(in: line)
+            case let .command(line, cmd): [Snippet(kind: .command, text: cmd)] + inlineSnippets(in: line)
+            }
+        }
     }
 
     /// Words that start a sentence about a command rather than the command itself.

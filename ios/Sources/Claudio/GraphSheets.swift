@@ -98,10 +98,10 @@ struct EdgeDetailSheet: View {
                 }
 
                 if let reason = edge.reason, !reason.isEmpty {
-                    Section("Reason") {
-                        Text(reason)
-                            .textSelection(.enabled)
-                        CopyChips(source: reason, includesCode: true, all: reason)
+                    Section {
+                        SelectableMarkdownView(source: reason)
+                    } header: {
+                        CopyableSectionHeader("Reason", copyText: reason)
                     }
                 }
 

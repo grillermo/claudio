@@ -48,13 +48,17 @@ struct FixProblemSheet: View {
                     }
                     if let error = FixProblemSheetModel.errorPreview(for: task) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Error").foregroundStyle(.secondary)
+                            HStack {
+                                Text("Error").foregroundStyle(.secondary)
+                                Spacer()
+                                if let fullError = task.error, !CopyableText.isBlank(fullError) {
+                                    CopyButton(text: fullError, compact: true, name: "error")
+                                }
+                            }
                             Text(error)
                                 .font(.callout.monospaced())
                                 .foregroundStyle(.red)
                                 .textSelection(.enabled)
-                            // The whole error: the text above is cut short.
-                            CopyChips(source: task.error ?? "", includesCode: true, all: task.error)
                         }
                     }
                 }

@@ -276,11 +276,10 @@ struct TaskDetailsView: View {
             }
             detailsSection(for: task, editable: layout.isEditable)
             if layout.showsSummary, let summary = task.summary {
-                Section("Result") {
-                    MarkdownTextView(source: summary)
-                        .textSelection(.enabled)
-                        .copyOnTap(CopyOnTap.text(for: summary, field: .summary, editable: false), linkAware: true)
-                    CopyChips(source: summary, all: summary)
+                Section {
+                    SelectableMarkdownView(source: summary)
+                } header: {
+                    CopyableSectionHeader("Result", copyText: summary)
                 }
             }
             TaskNotificationsSection(notifications: notifications, closeToInstall: closeToInstall, open: openLink)
@@ -408,19 +407,25 @@ struct TaskDetailsView: View {
     @ViewBuilder
     private func errorRows(for task: ClaudioTask) -> some View {
         if let err = task.error, !err.isEmpty {
-            Label(err, systemImage: "xmark.octagon.fill")
-                .font(.callout)
-                .foregroundStyle(.red)
-                .textSelection(.enabled)
-                .copyOnTap(CopyOnTap.text(for: err, field: .error, editable: false))
-            CopyChips(source: err, includesCode: true, all: err)
+            HStack(alignment: .top, spacing: 6) {
+                Label(err, systemImage: "xmark.octagon.fill")
+                    .font(.callout)
+                    .foregroundStyle(.red)
+                    .textSelection(.enabled)
+                    .copyOnTap(CopyOnTap.text(for: err, field: .error, editable: false))
+                Spacer(minLength: 0)
+                CopyButton(text: err, compact: true, name: "error")
+            }
         }
         if let orchErr = task.orchestratorError, !orchErr.isEmpty {
-            Label(orchErr, systemImage: "exclamationmark.triangle")
-                .font(.caption)
-                .foregroundStyle(.orange)
-                .copyOnTap(CopyOnTap.text(for: orchErr, field: .orchestratorError, editable: false))
-            CopyChips(source: orchErr, includesCode: true, all: orchErr)
+            HStack(alignment: .top, spacing: 6) {
+                Label(orchErr, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .copyOnTap(CopyOnTap.text(for: orchErr, field: .orchestratorError, editable: false))
+                Spacer(minLength: 0)
+                CopyButton(text: orchErr, compact: true, name: "orchestrator error")
+            }
         }
     }
 
@@ -544,7 +549,7 @@ struct TaskDetailsView: View {
             if edit.hasChanges {
                 unsavedSection(why: lockedMessage ?? "This task can no longer be edited.")
             }
-            Section("Details") {
+            Section {
                 let trimmedTitle = task.title.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmedTitle.isEmpty {
                     Text(trimmedTitle)
@@ -553,11 +558,10 @@ struct TaskDetailsView: View {
                         .copyOnTap(CopyOnTap.text(for: trimmedTitle, field: .title, editable: editable))
                 }
                 if !task.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    MarkdownTextView(source: task.prompt, font: .body)
-                        .textSelection(.enabled)
-                        .copyOnTap(CopyOnTap.text(for: task.prompt, field: .prompt, editable: editable), linkAware: true)
-                    CopyChips(source: task.prompt, all: task.prompt)
+                    SelectableMarkdownView(source: task.prompt)
                 }
+            } header: {
+                CopyableSectionHeader("Details", copyText: task.prompt, name: "prompt")
             }
         }
     }

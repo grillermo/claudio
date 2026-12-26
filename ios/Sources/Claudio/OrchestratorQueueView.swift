@@ -152,13 +152,15 @@ private struct OrchestrateJobRow: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             if let error = job.error, !error.isEmpty {
-                Text(error)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-                    .lineLimit(3)
-                    .textSelection(.enabled)
-                // The whole error: the text above is cut to three lines.
-                CopyChips(source: error, includesCode: true, all: error)
+                HStack(alignment: .top, spacing: 6) {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .lineLimit(3)
+                        .textSelection(.enabled)
+                    Spacer(minLength: 0)
+                    CopyButton(text: error, compact: true, name: "error")
+                }
             }
             if job.canRetry {
                 Button(retrying ? "Retrying…" : "Retry", action: onRetry)

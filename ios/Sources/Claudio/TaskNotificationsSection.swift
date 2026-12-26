@@ -37,22 +37,29 @@ struct TaskNotificationsSection: View {
 
     private func message(_ notification: TaskNotification) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(verbatim: notification.title)
-                .font(.subheadline.weight(.semibold))
-                .textSelection(.enabled)
-                .copyOnTap(CopyOnTap.text(for: notification.title, field: .summary, editable: false))
-            Text(notification.createdAt, format: .relative(presentation: .named))
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            HStack(alignment: .top, spacing: 6) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: notification.title)
+                        .font(.subheadline.weight(.semibold))
+                        .textSelection(.enabled)
+                        .copyOnTap(CopyOnTap.text(for: notification.title, field: .summary, editable: false))
+                    Text(notification.createdAt, format: .relative(presentation: .named))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                if !CopyableText.isBlank(notification.body) {
+                    CopyButton(text: notification.body, compact: true, name: "notification")
+                }
+            }
             if let note = notification.note {
                 Label(note, systemImage: "exclamationmark.triangle")
                     .font(.caption)
                     .foregroundStyle(.orange)
             }
-            Text(verbatim: notification.body)
-                .textSelection(.enabled)
-                .copyOnTap(CopyOnTap.text(for: notification.body, field: .summary, editable: false))
-            CopyChips(source: notification.body, all: notification.body)
+            if !CopyableText.isBlank(notification.body) {
+                SelectableMarkdownView(source: notification.body)
+            }
         }
     }
 }
