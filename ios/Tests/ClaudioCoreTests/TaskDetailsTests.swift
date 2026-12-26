@@ -85,7 +85,7 @@ private func question(id: Int64, taskId: Int64?, status: String = "open") -> Que
 }
 
 @Test func runtimeRowsSkipEmptyValues() {
-    let t = task(status: "running", runner: "pc", branch: " ", worktree: "/w", tmux: "claudio-1")
+    let t = task(status: "running", runner: "pc", worktree: "/w", plan: " ", tmux: "claudio-1")
     #expect(TaskDetails.runtimeRows(for: t).map(\.field) == [.runner, .model, .worktree, .tmux])
     #expect(TaskDetails.runtimeRows(for: t).last?.value == "claudio-1")
     #expect(TaskDetails.runtimeRows(for: task(status: "draft")).isEmpty)

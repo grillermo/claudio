@@ -48,6 +48,9 @@ struct TaskDetailsView: View {
     /// The action waiting for the user's confirmation.
     @State private var confirming: PendingAction?
     @State private var showingFollowUp = false
+    /// The Summary section's "Technical details" accordion (worktree, plan, tmux session):
+    /// collapsed by default, since these are rarely needed.
+    @State private var showsTechnicalDetails = false
     /// Names this editor's hold on the server.
     @State private var holder = UUID().uuidString
     /// Which editable field has the keyboard.
@@ -357,41 +360,60 @@ struct TaskDetailsView: View {
 
     // MARK: Sections
 
-    /// Where the task stands and where it runs, in one section.
+    /// Where the task stands and where it runs, in one section. Status and app are the most
+    /// important facts and sit together at the top; kind is shown small alongside them, since it
+    /// rarely matters but should not take a tap to find. Runner and model are de-emphasized
+    /// below; worktree, plan and tmux session (rarely needed) are hidden behind an accordion;
+    /// the created/started/completed dates are the least important and sit at the bottom.
     private func summarySection(for task: ClaudioTask, layout: TaskDetailsLayout) -> some View {
         Section("Summary") {
-            statusRows(for: task)
-            runtimeRows(for: task, layout: layout)
+            headerRow(for: task)
+            errorRows(for: task)
+            runnerAndModelRows(for: task)
+            if layout.showsOpenInVVTerm {
+                OpenInVVTermButton(task: task)
+            }
+            technicalDetailsDisclosure(for: task)
+            timesRow(for: task)
         }
     }
 
     @ViewBuilder
-    private func statusRows(for task: ClaudioTask) -> some View {
+    private func headerRow(for task: ClaudioTask) -> some View {
         let statusText = TaskStatusText.detailsPill(task.status == TaskHold.onHoldStatus ? TaskHold.onHoldStatus : task.badgeStatus)
-        LabeledContent("State") {
+        HStack(spacing: 8) {
             StatusPill(text: statusText, color: taskStatusColor(task.badgeStatus))
-        }
-        .copyOnTap(CopyOnTap.text(for: statusText, field: .status, editable: false))
-        if TaskAppChange.isOffered(for: task) {
-            LabeledContent("App") {
-                HStack(spacing: 6) {
-                    AwaitingOrchestratorTag(task: task)
-                    if moving { ProgressView().controlSize(.small) }
-                    TaskAppDropdown(task: task) { moveTask(task, to: $0) }
-                        .disabled(busy)
-                }
+                .copyOnTap(CopyOnTap.text(for: statusText, field: .status, editable: false))
+            if TaskAppChange.isOffered(for: task) {
+                AwaitingOrchestratorTag(task: task)
+                if moving { ProgressView().controlSize(.small) }
+                TaskAppDropdown(task: task) { moveTask(task, to: $0) }
+                    .font(.headline)
+                    .disabled(busy)
+            } else {
+                Text(task.app)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .copyOnTap(CopyOnTap.text(for: task.app, field: .app, editable: false))
             }
-        } else {
-            LabeledContent("App", value: task.app)
-                .copyOnTap(CopyOnTap.text(for: task.app, field: .app, editable: false))
+            Spacer(minLength: 8)
+            Text(task.taskKind.rawValue)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .copyOnTap(CopyOnTap.text(for: task.taskKind.rawValue, field: .kind, editable: false))
         }
-        LabeledContent("Kind", value: task.taskKind.rawValue)
-            .copyOnTap(CopyOnTap.text(for: task.taskKind.rawValue, field: .kind, editable: false))
-        ForEach(TaskDetails.times(for: task), id: \.label) { time in
-            LabeledContent(time.label) {
-                Text(time.date, format: .relative(presentation: .named))
-            }
-            .copyOnTap(CopyOnTap.text(for: time.date))
+    }
+
+    @ViewBuilder
+    private func errorRows(for task: ClaudioTask) -> some View {
+        if let err = task.error, !err.isEmpty {
+            Label(err, systemImage: "xmark.octagon.fill")
+                .font(.callout)
+                .foregroundStyle(.red)
+                .textSelection(.enabled)
+                .copyOnTap(CopyOnTap.text(for: err, field: .error, editable: false))
+            CopyChips(source: err, includesCode: true, all: err)
         }
         if let orchErr = task.orchestratorError, !orchErr.isEmpty {
             Label(orchErr, systemImage: "exclamationmark.triangle")
@@ -402,40 +424,76 @@ struct TaskDetailsView: View {
         }
     }
 
-    @ViewBuilder
-    private func runtimeRows(for task: ClaudioTask, layout: TaskDetailsLayout) -> some View {
-        if let err = task.error, !err.isEmpty {
-            Label(err, systemImage: "xmark.octagon.fill")
-                .font(.callout)
-                .foregroundStyle(.red)
-                .textSelection(.enabled)
-                .copyOnTap(CopyOnTap.text(for: err, field: .error, editable: false))
-            CopyChips(source: err, includesCode: true, all: err)
+    /// Runner and model, de-emphasized: the runner is almost always the same machine.
+    private func runnerAndModelRows(for task: ClaudioTask) -> some View {
+        ForEach(TaskDetails.runtimeRows(for: task).filter { $0.field == .runner || $0.field == .model }, id: \.field) { row in
+            LabeledContent(row.label, value: row.value)
+                .font(.footnote)
+                .copyOnTap(CopyOnTap.text(for: row.value, field: CopyOnTap.field(for: row.field), editable: false))
         }
-        ForEach(TaskDetails.runtimeRows(for: task), id: \.field) { row in
-            if row.field == .tmux {
-                LabeledContent(row.label) {
-                    HStack(spacing: 6) {
-                        Text(row.value)
-                            .font(.callout.monospaced())
-                            .textSelection(.enabled)
-                            .copyOnTap(CopyOnTap.text(for: row.value, field: .tmux, editable: false))
-                        Button {
-                            copySessionName(row.value)
-                        } label: {
-                            Image(systemName: "doc.on.doc")
+    }
+
+    /// Worktree, plan and tmux session, collapsed by default: rarely needed, so they are tucked
+    /// behind an accordion instead of taking up room on their own.
+    @ViewBuilder
+    private func technicalDetailsDisclosure(for task: ClaudioTask) -> some View {
+        let rows = TaskDetails.runtimeRows(for: task).filter { [.worktree, .plan, .tmux].contains($0.field) }
+        if !rows.isEmpty {
+            DisclosureGroup(isExpanded: $showsTechnicalDetails) {
+                ForEach(rows, id: \.field) { row in
+                    if row.field == .tmux {
+                        LabeledContent(row.label) {
+                            HStack(spacing: 6) {
+                                Text(row.value)
+                                    .font(.callout.monospaced())
+                                    .textSelection(.enabled)
+                                    .copyOnTap(CopyOnTap.text(for: row.value, field: .tmux, editable: false))
+                                Button {
+                                    copySessionName(row.value)
+                                } label: {
+                                    Image(systemName: "doc.on.doc")
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("Copy session name")
+                            }
                         }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel("Copy session name")
+                    } else {
+                        LabeledContent(row.label, value: row.value)
+                            .copyOnTap(CopyOnTap.text(for: row.value, field: CopyOnTap.field(for: row.field), editable: false))
                     }
                 }
-            } else {
-                LabeledContent(row.label, value: row.value)
-                    .copyOnTap(CopyOnTap.text(for: row.value, field: CopyOnTap.field(for: row.field), editable: false))
+            } label: {
+                HStack {
+                    Text("Technical details")
+                    Spacer()
+                    Text(rows.map(\.label).joined(separator: " · "))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
         }
-        if layout.showsOpenInVVTerm {
-            OpenInVVTermButton(task: task)
+    }
+
+    /// Created, started and completed: the least important facts, shown small at the bottom.
+    @ViewBuilder
+    private func timesRow(for task: ClaudioTask) -> some View {
+        let times = TaskDetails.times(for: task)
+        if !times.isEmpty {
+            HStack(alignment: .top, spacing: 12) {
+                ForEach(times, id: \.label) { time in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(time.label)
+                        Text(time.date, format: .relative(presentation: .named))
+                    }
+                    .copyOnTap(CopyOnTap.text(for: time.date))
+                    if time.label != times.last?.label {
+                        Spacer(minLength: 0)
+                    }
+                }
+            }
+            .font(.caption2)
+            .foregroundStyle(.secondary)
         }
     }
 
