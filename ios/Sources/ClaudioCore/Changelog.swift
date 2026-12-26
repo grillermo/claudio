@@ -1,0 +1,58 @@
+import Foundation
+
+/// One release's published notes. `./deploy` and `./deploy-mac` add an entry on every release
+/// (`scripts/deploy/release.rb`'s `append_changelog_entry`, editing the JSON at the bottom of
+/// this file in place); `ChangeLogView` shows them, newest first, split by platform.
+public struct ChangelogEntry: Codable, Hashable, Sendable {
+    public var platform: String
+    public var version: String
+    public var build: String?
+    /// yyyy-MM-dd.
+    public var date: String
+    public var notes: String
+
+    public init(platform: String, version: String, build: String? = nil, date: String, notes: String) {
+        self.platform = platform
+        self.version = version
+        self.build = build
+        self.date = date
+        self.notes = notes
+    }
+}
+
+public enum Changelog {
+    /// Entries kept per platform, and shown in the sheet: generous enough for a real history,
+    /// small enough that the committed JSON and the list both stay a reasonable size.
+    public static let limit = 50
+
+    /// Every entry below, decoded once. Empty if the JSON a release script wrote is somehow
+    /// broken, rather than a crash over something the app itself never writes.
+    public static let all: [ChangelogEntry] = decode(embeddedJSON) ?? []
+
+    /// `all`, filtered to one platform ("ios" or "macos") and sorted newest version first.
+    public static func entries(platform: String) -> [ChangelogEntry] {
+        filtered(all, platform: platform)
+    }
+
+    /// `entries`, pulled out so a test can check the filter/sort against its own sample data
+    /// instead of whatever `./deploy` has written into `all` so far.
+    public static func filtered(_ entries: [ChangelogEntry], platform: String) -> [ChangelogEntry] {
+        entries.filter { $0.platform == platform }
+            .sorted { AppUpdateCheck.compareVersions($0.version, $1.version) == .orderedDescending }
+    }
+
+    static func decode(_ json: String) -> [ChangelogEntry]? {
+        try? JSONDecoder().decode([ChangelogEntry].self, from: Data(json.utf8))
+    }
+}
+
+// Edited in place by scripts/deploy/release.rb (append_changelog_entry) on every release: it
+// matches these exact marker comments, so keep them as they are.
+// CHANGELOG-JSON-START
+private let embeddedJSON = #"""
+[
+  {"platform":"ios","version":"0.60.0","build":"95","date":"2026-12-26","notes":"Current release."},
+  {"platform":"macos","version":"0.7.6","build":"20","date":"2026-12-26","notes":"Current release."}
+]
+"""#
+// CHANGELOG-JSON-END

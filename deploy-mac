@@ -25,7 +25,7 @@
 #   ./deploy-mac --yes            # skip the confirmation prompt
 #   ./deploy-mac --no-install     # publish without replacing /Applications/Claudio.app here
 #
-# Release notes (in the manifest; the update banner shows them):
+# Release notes (in the manifest, the update banner, and the app's own Change Log, MoreMenu):
 #
 #   ./deploy-mac minor --summary "Command palette" --note "⌘K searches tasks"
 #
@@ -57,6 +57,8 @@ APP_NAME        = B::APP_NAME
 REPO_ROOT       = B::REPO_ROOT
 PROJECT_YML_REL = B::PROJECT_YML
 PROJECT_YML     = File.join(REPO_ROOT, PROJECT_YML_REL)
+CHANGELOG_REL   = "ios/Sources/ClaudioCore/Changelog.swift"
+CHANGELOG       = File.join(REPO_ROOT, CHANGELOG_REL)
 REMOTE          = B::GIT_REMOTE
 
 Release.load_dotenv(File.join(REPO_ROOT, ".env"))
@@ -126,15 +128,23 @@ end
 # (same reasoning as ./deploy). at_exit covers every way out, Ctrl-C included.
 
 original_yml = File.read(PROJECT_YML)
+original_changelog = File.read(CHANGELOG)
 committed = false
 work = Dir.mktmpdir("#{APP_NAME}-mac-")
 
 at_exit do
-  File.write(PROJECT_YML, original_yml) unless committed
+  unless committed
+    File.write(PROJECT_YML, original_yml)
+    File.write(CHANGELOG, original_changelog)
+  end
   FileUtils.remove_entry(work) if File.directory?(work)
 end
 
 File.write(PROJECT_YML, M.bump_versions(original_yml, version))
+
+# What the in-app Change Log (MoreMenu) shows; DESCRIPTION is this release's notes.
+Release.append_changelog_entry(CHANGELOG, platform: "macos", version: version, build: build,
+                               date: Time.now.strftime("%Y-%m-%d"), notes: DESCRIPTION)
 
 # --- build -------------------------------------------------------------------
 
@@ -158,7 +168,7 @@ puts "    #{Uploader.upload(manifest, name: M::MANIFEST_NAME)}"
 # --- commit ------------------------------------------------------------------
 
 B.step "Committing + pushing"
-B.run("git add #{PROJECT_YML_REL.shellescape}", chdir: REPO_ROOT)
+B.run("git add #{PROJECT_YML_REL.shellescape} #{CHANGELOG_REL.shellescape}", chdir: REPO_ROOT)
 B.run("git commit -m #{"Release #{APP_NAME} for Mac #{tag}".shellescape}", chdir: REPO_ROOT)
 committed = true
 

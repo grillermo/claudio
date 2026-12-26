@@ -13,6 +13,8 @@ struct MacRootView: View {
     @State private var window = MacWindowModel()
     @Environment(UpdateChecker.self) private var updateChecker
     @State private var installingUpdate = false
+    /// The three-dot menu's Change Log item.
+    @State private var showingChangeLog = false
     /// The task on screen in the detail column, for ⌫ in the list (Edit › Delete).
     @FocusedValue(\.focusedTask) private var focusedTask
 
@@ -22,6 +24,16 @@ struct MacRootView: View {
             .toolbar { toolbar }
             .overlay(alignment: .top) { palette }
             .newTaskSheet(isPresented: $window.showingNewTask) { window.showCreated($0, store: store) }
+            .sheet(isPresented: $showingChangeLog) {
+                NavigationStack {
+                    ChangeLogView()
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Done") { showingChangeLog = false }
+                            }
+                        }
+                }
+            }
             .focusedSceneValue(\.macWindow, window)
             .task { await updateChecker.checkIfNeeded() }
             .onAppear { MacRouter.shared.openWindow = openWindow }
@@ -184,6 +196,7 @@ struct MacRootView: View {
         ToolbarItem(placement: .primaryAction) {
             MoreMenu(
                 onSettings: { openSettings() },
+                onChangeLog: { showingChangeLog = true },
                 onQueue: { window.state.sidebar = .queue },
                 onRefresh: { Task { try? await store.refresh() } }
             )

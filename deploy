@@ -21,7 +21,7 @@
 #   ./deploy --yes            # skip the confirmation prompt
 #   ./deploy --devlog         # instrumented build: DevLog -> claudio-runner on this Mac
 #
-# Release notes (shown on the install page):
+# Release notes (shown on the install page, and in the app's own Change Log, MoreMenu):
 #
 #   ./deploy minor --summary "Faster sync" \
 #            --note "Retries back off 2/5/10s"
@@ -60,6 +60,8 @@ REPO_ROOT       = B::REPO_ROOT
 PROJECT_YML_REL = B::PROJECT_YML
 PROJECT_YML     = File.join(REPO_ROOT, PROJECT_YML_REL)
 INFO_PLIST      = File.join(REPO_ROOT, "ios", "App", "Info.plist")
+CHANGELOG_REL   = "ios/Sources/ClaudioCore/Changelog.swift"
+CHANGELOG       = File.join(REPO_ROOT, CHANGELOG_REL)
 REMOTE          = B::GIT_REMOTE
 
 # The app target this script releases; ios/project.yml also holds ClaudioMac (./deploy-mac).
@@ -155,7 +157,7 @@ end
 # B.die exits, so at_exit is the one hook that covers every way out -- a failed
 # build, a failed upload, an uncaught exception, or Ctrl-C.
 
-MUTATED_FILES = [PROJECT_YML, INFO_PLIST].freeze
+MUTATED_FILES = [PROJECT_YML, INFO_PLIST, CHANGELOG].freeze
 
 originals = MUTATED_FILES.to_h { |p| [p, File.exist?(p) ? File.read(p) : nil] }
 committed = false
@@ -170,6 +172,10 @@ end
 
 # Only the iOS target: a whole-file substitution would bump ClaudioMac too.
 File.write(PROJECT_YML, Release.set_target_versions(File.read(PROJECT_YML), TARGET, version: version, build: build.to_s))
+
+# What the in-app Change Log (MoreMenu) shows; DESCRIPTION is this release's notes.
+Release.append_changelog_entry(CHANGELOG, platform: "ios", version: version, build: build.to_s,
+                               date: Time.now.strftime("%Y-%m-%d"), notes: DESCRIPTION)
 
 # --- build -------------------------------------------------------------------
 
@@ -282,7 +288,7 @@ FileUtils.remove_entry(File.dirname(ipa))
 # --- commit ------------------------------------------------------------------
 
 B.step "Committing + pushing"
-B.run("git add #{PROJECT_YML_REL.shellescape}", chdir: REPO_ROOT)
+B.run("git add #{PROJECT_YML_REL.shellescape} #{CHANGELOG_REL.shellescape}", chdir: REPO_ROOT)
 B.run("git commit -m #{"Release #{APP_NAME} OTA #{tag}".shellescape}", chdir: REPO_ROOT)
 # The bump lives in a commit now; the at_exit restore must not undo it.
 committed = true
