@@ -8,6 +8,7 @@
 #
 # Plain Ruby 2.6 (the macmini's system Ruby): no endless defs, no pattern matching.
 
+require "json"
 require "shellwords"
 
 require_relative "ipa_builder"
@@ -126,6 +127,44 @@ module Release
     lines << "" unless bullets.empty?
     lines.concat(bullets.map { |b| "• #{b}" })
     lines.join("\n")
+  end
+
+  # --- change log (ios/Sources/ClaudioCore/Changelog.swift) --------------------
+
+  CHANGELOG_MARKERS = /\/\/ CHANGELOG-JSON-START\n(.*?)\n\/\/ CHANGELOG-JSON-END\n/m
+
+  # The JSON array ChangeLogView reads at runtime (ClaudioCore's Changelog.all), out of the
+  # raw Swift string literal it is embedded in so no bundled resource or network fetch is
+  # needed to show it.
+  def read_changelog(path)
+    block = File.read(path)[CHANGELOG_MARKERS, 1]
+    raise "no changelog JSON block in #{path}" unless block
+
+    # First line opens the raw string literal (`private let embeddedJSON = #"""`), last line
+    # closes it (`"""#`); only what's between is JSON.
+    JSON.parse(block.lines[1..-2].join)
+  end
+
+  def write_changelog(path, entries)
+    json = JSON.pretty_generate(entries)
+    replacement = "// CHANGELOG-JSON-START\n" \
+                  "private let embeddedJSON = \#\"\"\"\n#{json}\n\"\"\"\#\n" \
+                  "// CHANGELOG-JSON-END\n"
+    File.write(path, File.read(path).sub(CHANGELOG_MARKERS, replacement))
+  end
+
+  # Adds one release's notes to `path`'s embedded JSON (ChangeLogView's data), newest first
+  # within `platform`, trimmed to `limit` so neither the committed file nor the sheet grows
+  # without bound. A re-run for the same version (e.g. after `./deploy` dies later in the
+  # script and is retried) replaces that entry instead of duplicating it.
+  def append_changelog_entry(path, platform:, version:, build:, date:, notes:, limit: 50)
+    entries = read_changelog(path)
+    mine, others = entries.partition { |e| e["platform"] == platform }
+    mine.reject! { |e| e["version"] == version }
+    mine.unshift(
+      "platform" => platform, "version" => version, "build" => build, "date" => date, "notes" => notes
+    )
+    write_changelog(path, others + mine.first(limit))
   end
 
   # --- push -----------------------------------------------------------------------

@@ -5,6 +5,7 @@
 
 require "minitest/autorun"
 require "json"
+require "tmpdir"
 require_relative "mac_builder"
 require_relative "release"
 
@@ -100,5 +101,77 @@ class MacBuilderTest < Minitest::Test
     assert_equal "Hi\n\n• a\n• b", Release.release_notes_text("1.0", summary: "Hi", bullets: %w[a b])
     assert_equal "What's new in 1.0:\n\n• a", Release.release_notes_text("1.0", summary: nil, bullets: ["a"])
     assert_equal "Release 1.0.", Release.release_notes_text("1.0", summary: nil, bullets: [])
+  end
+
+  FIXTURE = <<~SWIFT
+    import Foundation
+
+    // unrelated code before the markers, left alone
+    public let x = 1
+
+    // CHANGELOG-JSON-START
+    private let embeddedJSON = #"""
+    [
+      {"platform":"ios","version":"0.1.0","build":"1","date":"2026-01-01","notes":"First."}
+    ]
+    """#
+    // CHANGELOG-JSON-END
+
+    // unrelated code after the markers, left alone
+    public let y = 2
+  SWIFT
+
+  def with_changelog_fixture
+    Dir.mktmpdir do |dir|
+      path = File.join(dir, "Changelog.swift")
+      File.write(path, FIXTURE)
+      yield path
+    end
+  end
+
+  def test_read_changelog_parses_the_embedded_json
+    with_changelog_fixture do |path|
+      assert_equal [{ "platform" => "ios", "version" => "0.1.0", "build" => "1",
+                       "date" => "2026-01-01", "notes" => "First." }], Release.read_changelog(path)
+    end
+  end
+
+  def test_append_changelog_entry_adds_newest_first_and_keeps_other_code_intact
+    with_changelog_fixture do |path|
+      Release.append_changelog_entry(path, platform: "ios", version: "0.2.0", build: "2",
+                                     date: "2026-01-02", notes: "Second.")
+      text = File.read(path)
+      assert_includes text, "public let x = 1"
+      assert_includes text, "public let y = 2"
+      versions = Release.read_changelog(path).select { |e| e["platform"] == "ios" }.map { |e| e["version"] }
+      assert_equal %w[0.2.0 0.1.0], versions
+    end
+  end
+
+  def test_append_changelog_entry_replaces_a_rerun_of_the_same_version
+    with_changelog_fixture do |path|
+      Release.append_changelog_entry(path, platform: "ios", version: "0.1.0", build: "1",
+                                     date: "2026-01-03", notes: "First, corrected.")
+      entries = Release.read_changelog(path)
+      assert_equal 1, entries.length
+      assert_equal "First, corrected.", entries.first["notes"]
+    end
+  end
+
+  def test_append_changelog_entry_keeps_other_platforms_and_trims_to_the_limit
+    with_changelog_fixture do |path|
+      Release.append_changelog_entry(path, platform: "macos", version: "0.9.0", build: "9",
+                                     date: "2026-01-04", notes: "Mac too.")
+      entries = Release.read_changelog(path)
+      assert_equal %w[ios macos], entries.map { |e| e["platform"] }.sort
+
+      5.times do |i|
+        Release.append_changelog_entry(path, platform: "ios", version: "0.#{3 + i}.0", build: "x",
+                                       date: "2026-02-01", notes: "n", limit: 3)
+      end
+      ios_versions = Release.read_changelog(path).select { |e| e["platform"] == "ios" }
+      assert_equal 3, ios_versions.length
+      assert_equal %w[0.7.0 0.6.0 0.5.0], ios_versions.map { |e| e["version"] }
+    end
   end
 end

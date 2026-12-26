@@ -19,6 +19,8 @@ struct InboxView: View {
     @State private var showingSettings = false
     /// The three-dot menu's Statistics item opens StatisticsView in a sheet.
     @State private var showingStatistics = false
+    /// The three-dot menu's Change Log item opens ChangeLogView in a sheet.
+    @State private var showingChangeLog = false
     /// The tab bar's New Task item opens the voice New Task sheet.
     @State private var showingNewTask = false
     #if canImport(UIKit)
@@ -80,7 +82,8 @@ struct InboxView: View {
             }
             .tabStackScreens(
                 showSettings: { showingSettings = true },
-                showStatistics: { showingStatistics = true }
+                showStatistics: { showingStatistics = true },
+                showChangeLog: { showingChangeLog = true }
             )
             #if canImport(UIKit)
             .background(TabBarBadgeTint(count: store.inboxSections.itemCount))
@@ -109,6 +112,17 @@ struct InboxView: View {
             }
             .sheetScreens()
             .environment(store)
+        }
+        .sheet(isPresented: $showingChangeLog) {
+            NavigationStack {
+                ChangeLogView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showingChangeLog = false }
+                        }
+                    }
+            }
+            .sheetScreens()
         }
         .task {
             await updateChecker.checkIfNeeded()
@@ -1189,6 +1203,7 @@ struct QuestionRow: View {
 /// The three-dot menu next to the plug icon. Add new items here.
 struct MoreMenu: View {
     var onSettings: () -> Void
+    var onChangeLog: () -> Void
     /// iOS only: the Mac shows Statistics as a tab of its Settings window.
     var onStatistics: (() -> Void)? = nil
     /// The Mac window's extra items; iOS passes neither.
@@ -1197,6 +1212,7 @@ struct MoreMenu: View {
     var body: some View {
         Menu {
             Button("Settings", systemImage: "gear", action: onSettings)
+            Button("Change Log", systemImage: "doc.text", action: onChangeLog)
             if let onStatistics {
                 Button("Statistics", systemImage: "chart.bar.xaxis", action: onStatistics)
             }
