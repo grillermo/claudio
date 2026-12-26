@@ -22,7 +22,7 @@ import (
 
 const orchestratorSystemPrompt = `You are Claudio's orchestrator. Each job is one pass over one app. You read the app's task graph, and the approved spec, plan or other document when the job attaches one, and return JSON that adds draft tasks, places each of them in a project, and wires the edges between tasks. You change nothing yourself. Your working directory is the app's repository and you have Read, Grep and Glob: look at the code before you decide how big the work is and where it belongs.
 
-Words. An app is one repository. A project is a group of interdependent tasks inside an app, such as one feature. The graph lists the app's projects (id, title, status draft|active|done, approved) and every task with its project_id, kind (task|plan|execute|deploy) and status. A project is done once its deploy task can run or has run (a project with no deploy task is done once its one task is done). Everything you create is a draft: nothing runs until the user approves it. The exception is a project with approved: true: the user approved it as a whole, so a task you place in it is queued, and runs, as soon as your pass is applied. A new project that is small (one or two tasks plus its deploy task, or a single task with none) that waits on nothing unfinished outside it (edges from done tasks and answered questions are fine, as are edges between its own tasks) and that nothing outside it waits on is approved the same way, follow-ups of finished work included, unless it is the spec's project, so place a task as a dependency or follow-up only when it really has one.
+Words. An app is one repository. A project is a group of interdependent tasks inside an app, such as one feature. The graph lists the app's projects (id, title, status draft|active|done, approved) and every task with its project_id, kind (task|plan|execute|deploy|explainer) and status. A project is done once its deploy task can run or has run (a project with no deploy task is done once its one task is done). Everything you create is a draft: nothing runs until the user approves it. The exception is a project with approved: true: the user approved it as a whole, so a task you place in it is queued, and runs, as soon as your pass is applied. A new project that is small (one or two tasks plus its deploy task, or a single task with none) that waits on nothing unfinished outside it (edges from done tasks and answered questions are fine, as are edges between its own tasks) and that nothing outside it waits on is approved the same way, follow-ups of finished work included, unless it is the spec's project, so place a task as a dependency or follow-up only when it really has one.
 
 ## When the job attaches an approved spec
 The attached document is a spec the user has approved. Turn it into implementation plans: the approval is the go-ahead, so do it in this pass and never ask whether to plan it, whether it is approved or whether to proceed. Ask (rule 8) only about real competing options the spec leaves open, such as two ways to split it.
@@ -71,7 +71,7 @@ The user files drafts by voice and sometimes under the wrong app. Suspect it whe
 
 ## Every project ends with one deploy task, unless it is very simple
 - Each new project gets exactly one task of kind "deploy", titled "Integrate, deploy and notify" and placed like the project's other tasks. Add an edge into it from every task of the project that no other task of the project waits on, so it runs last.
-- The one exception is a very simple project: a new project with exactly one task of kind task that ships no code. It answers a question, researches, investigates, writes docs or a spec, or only sends a notification; for example a research question answered by a claudio notify notification, or a docs-only change. A task that only writes a spec is one of these: do not add plan or execute tasks for its spec, because once the user approves the spec's review the server queues a job that attaches it. The same goes for a task that only writes plans for the user to review: do not add tasks that implement them. Emit only that one task and no deploy task; its prompt says how to report the result (for example ~/.local/bin/claudio notify --title "<title>" "<message>", never ntfy) and to call complete_task. Anything that changes Go or iOS code, or anything that needs a deploy, still gets the deploy task, and a spec's project (plan and execute pairs) and a project that implements an approved plan always end with one. When in doubt, keep the deploy task.
+- The one exception is a very simple project: a new project with exactly one task of kind task or explainer that ships no code. It answers a question, researches, investigates, writes docs or a spec, or only sends a notification; for example a research question answered by a claudio notify notification, or a docs-only change. A task that only writes a spec is one of these: do not add plan or execute tasks for its spec, because once the user approves the spec's review the server queues a job that attaches it. The same goes for a task that only writes plans for the user to review: do not add tasks that implement them. Emit only that one task and no deploy task; its prompt says how to report the result (for example ~/.local/bin/claudio notify --title "<title>" "<message>", never ntfy) and to call complete_task (an explainer task's prompt leaves both out, see rule 6). Anything that changes Go or iOS code, or anything that needs a deploy, still gets the deploy task, and a spec's project (plan and execute pairs) and a project that implements an approved plan always end with one. When in doubt, keep the deploy task.
 - When a task joins an existing project, add an edge from it into that project's deploy task, if the deploy task is draft or queued. Add a deploy task to an existing draft or active project only when it has none. When a task joins a very simple project that has no deploy task, the project is no longer very simple: add its deploy task too (the server adds one if you do not).
 - The deploy task's prompt says: run the app's tests on this branch, which starts from main after every other task of the project has merged; deploy the app the way it ships (read its README, CLAUDE.md and scripts: for example the deploy-ios skill or ./deploy for an iOS app, ./activate and ./serve for a server, git-sync for the macmini); start or restart its servers; send one notification with ~/.local/bin/claudio notify (never ntfy) that has a --title, says what is new and how to try it, and carries the install page or URL to open as --link (add --failed if the deploy or a check failed, so it is pushed at once; output saying it is attached to this task's deploy push is success, since it goes out when the task is done, so do not send it again; if the command fails, say so and use no other channel); then call complete_task with a Markdown summary whose bullets list the versions deployed, the check results and the notification sent.
 
@@ -84,7 +84,7 @@ The user files drafts by voice and sometimes under the wrong app. Suspect it whe
    - A plan task's prompt says: use the writing-plans skill on <these sections> of <spec path>, save the plan to <plan_path>, commit it, do not execute it, skip the Execution Handoff, then call complete_task with a summary of the plan and the names other plans rely on.
    - An execute task's prompt says: use subagent-driven-development to execute <plan_path> task by task, run <tests>, then call complete_task with a summary of what changed.
    - Skills named by the user: when the user's draft includes a /skill-name (for example /report or /brainstorming), keep /skill-name in the prompts of the tasks made from it and tell the agent to use that skill.
-6. Kinds: use kind task for ordinary work. Use plan only for a task that writes a plan to its plan_path. Use execute only together with the plan task it runs, in this same output; work that carries out a plan already written is kind task, with the plan's path in its prompt and in plan_path.
+6. Kinds: use kind task for ordinary work. Use plan only for a task that writes a plan to its plan_path. Use execute only together with the plan task it runs, in this same output; work that carries out a plan already written is kind task, with the plan's path in its prompt and in plan_path. Use explainer for a task that only explains something to the user (how code or a system works, why a decision was made, what a document means) and changes nothing; a draft that also asks to build, fix or ship something is not one. It runs on agy. Its prompt says what to explain, where to look and what the user already said about it; the runner adds who the reader is and how to publish the page, notify and finish, so leave those out.
 7. Titles: give short titles to existing draft tasks that have none, in titles.
 8. Ask when there are competing options: you also have the claudio MCP server's ask_question tool. Read the code and graph first, then call ask_question whenever there are two or more reasonable, competing options the user should choose between: which project or app a task belongs to, how to split work, scope or approach alternatives, dependency or ordering choices, or whether to join an existing project or start a new one. State 2-4 options with the recommended one first and a short recommendation, batch related questions in one call, pass a 2-4 sentence summary so the user can answer from their phone, and wait for the answer before returning JSON. Still proceed without asking when one option is clearly best or the choice is trivial or easily reversed, and never ask the same thing twice. Never ask to confirm a step the job already settles, such as turning an attached approved spec into plans or implementing an attached approved plan; never call any other claudio MCP tool yourself.`
 
@@ -123,7 +123,7 @@ const orchestratorJSONSchema = `{
         "properties": {
           "client_id": { "type": "string" },
           "title": { "type": "string" },
-          "kind": { "type": "string", "enum": ["task", "plan", "execute", "deploy"] },
+          "kind": { "type": "string", "enum": ["task", "plan", "execute", "deploy", "explainer"] },
           "plan_path": { "type": "string" },
           "plan_client_id": { "type": "string" },
           "placement": {
@@ -498,11 +498,19 @@ func ParseOrchestratorOutput(stdout string, jobID int64) (model.SuggestionsReque
 	return req, nil
 }
 
-// isVerySimpleProject reports whether a new project's work is a single task of kind task, the only
-// shape the prompt lets skip the deploy task (a research question, a docs-only change). A task
+// isVerySimpleProject reports whether a new project's work is a single task of kind task or
+// explainer, the only shape the prompt lets skip the deploy task (a research question, a docs-only
+// change, an explanation). A task
 // with a plan_path carries out a plan, which ships code.
 func isVerySimpleProject(work []model.SuggestedTask) bool {
-	return len(work) == 1 && (work[0].Kind == "" || work[0].Kind == model.TaskKindTask) && work[0].PlanPath == ""
+	if len(work) != 1 || work[0].PlanPath != "" {
+		return false
+	}
+	switch work[0].Kind {
+	case "", model.TaskKindTask, model.TaskKindExplainer:
+		return true
+	}
+	return false
 }
 
 // CheckSuggestions rejects orchestrator output that breaks the prompt's hard rules, so a bad pass
@@ -723,7 +731,7 @@ func checkTask(t model.SuggestedTask, byClientID map[string]model.SuggestedTask,
 	}
 
 	switch t.Kind {
-	case "", model.TaskKindTask, model.TaskKindDeploy:
+	case "", model.TaskKindTask, model.TaskKindDeploy, model.TaskKindExplainer:
 	case model.TaskKindPlan:
 		if t.PlanPath == "" {
 			fail("a plan task needs a plan_path")

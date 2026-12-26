@@ -153,7 +153,7 @@ func TestOrchestratorSchemaAsksForTheContract(t *testing.T) {
 			t.Errorf("new_tasks[] has no %s", f)
 		}
 	}
-	kinds := []string{model.TaskKindTask, model.TaskKindPlan, model.TaskKindExecute, model.TaskKindDeploy}
+	kinds := []string{model.TaskKindTask, model.TaskKindPlan, model.TaskKindExecute, model.TaskKindDeploy, model.TaskKindExplainer}
 	if got := task.Properties["kind"].Enum; !slices.Equal(got, kinds) {
 		t.Errorf("kind enum = %v, want %v", got, kinds)
 	}
@@ -255,7 +255,7 @@ func TestCheckSuggestionsAcceptsPlacementsIntoExistingProjects(t *testing.T) {
 
 // A very simple project, one task of kind task that ships no code, needs no deploy task.
 func TestCheckSuggestionsAcceptsASingleTaskWithoutDeploy(t *testing.T) {
-	for _, kind := range []string{model.TaskKindTask, ""} {
+	for _, kind := range []string{model.TaskKindTask, "", model.TaskKindExplainer} {
 		req := model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
 			{ClientID: "a", Title: "Research", Prompt: "answer by claudio notify", Kind: kind,
 				Placement: &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "React research", Reason: "a question"}},
@@ -700,7 +700,8 @@ func TestOrchestratorSystemPromptStatesTheRules(t *testing.T) {
 		"- follow_up: it waits on some of an existing project's tasks",
 		"If it is done, start a new project linked to it",
 		`exactly one task of kind "deploy"`,
-		"The one exception is a very simple project: a new project with exactly one task of kind task that ships no code.",
+		"The one exception is a very simple project: a new project with exactly one task of kind task or explainer that ships no code.",
+		"Use explainer for a task that only explains something to the user",
 		"Anything that changes Go or iOS code, or anything that needs a deploy, still gets the deploy task, and a spec's project (plan and execute pairs) and a project that implements an approved plan always end with one. When in doubt, keep the deploy task.",
 		"at most 50% of an agent's context window",
 		"Every edge has a one-line reason. Never make a cycle.",

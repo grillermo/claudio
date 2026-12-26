@@ -80,6 +80,7 @@ line with the results. A deploy task's summary lists the versions deployed, the 
 the notification sent, as Markdown bullets.
 When the user's draft names a skill as /skill-name, keep /skill-name in the prompts of the tasks
 made from it and tell the agent to use that skill.
+Use kind explainer for a task that only explains something to the user and changes nothing.
 Never call any other MCP server or tool.
 `
 
