@@ -460,6 +460,10 @@ func (r *Runner) failLaunch(ctx context.Context, id int64, cause error) error {
 func (r *Runner) handleMerge(ctx context.Context, task model.Task) error {
 	defer r.freeSlot(task.ID)
 	repoDir := filepath.Join(r.AppsDir, task.App)
+	commits, cerr := BranchCommits(ctx, repoDir, task.Branch)
+	if cerr != nil {
+		log.Printf("task #%d: could not list branch commits: %v", task.ID, cerr)
+	}
 	if err := MergeAndCleanup(ctx, repoDir, task.WorktreePath, task.Branch, r.CheckTimeout); err != nil {
 		_, ferr := r.fireOrMoved(ctx, task.ID, triggerMergeFailed, model.TransitionRequest{Actor: actorRunner, Error: err.Error()})
 		return ferr
@@ -468,7 +472,7 @@ func (r *Runner) handleMerge(ctx context.Context, task model.Task) error {
 		r.tmuxKillSession(ctx, task.TmuxSession)
 	}
 	r.postRunsForMerge(ctx, task)
-	_, ferr := r.fireOrMoved(ctx, task.ID, triggerMerged, model.TransitionRequest{Actor: actorRunner})
+	_, ferr := r.fireOrMoved(ctx, task.ID, triggerMerged, model.TransitionRequest{Actor: actorRunner, Commits: commits})
 	return ferr
 }
 

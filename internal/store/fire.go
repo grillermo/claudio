@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -258,8 +259,21 @@ func (h *fireHooks) ClearError(context.Context) error {
 	return err
 }
 
-func (h *fireHooks) OnDone(context.Context) error {
-	_, err := h.tx.db.Exec(`UPDATE tasks SET completed_at=COALESCE(completed_at, ?) WHERE id=?`, h.tx.Now().UnixMilli(), h.before.ID)
+// OnDone records when the task finished and, for one reached by merging (as opposed to a
+// needs_review resolved by hand), the commit hashes the merge added to main: so a follow-up
+// task can point an agent at exactly what changed, instead of a fuzzy summary.
+func (h *fireHooks) OnDone(_ context.Context, commits []string) error {
+	if _, err := h.tx.db.Exec(`UPDATE tasks SET completed_at=COALESCE(completed_at, ?) WHERE id=?`, h.tx.Now().UnixMilli(), h.before.ID); err != nil {
+		return err
+	}
+	if commits == nil {
+		commits = []string{}
+	}
+	encoded, err := json.Marshal(commits)
+	if err != nil {
+		return err
+	}
+	_, err = h.tx.db.Exec(`UPDATE tasks SET commits=? WHERE id=?`, string(encoded), h.before.ID)
 	return err
 }
 

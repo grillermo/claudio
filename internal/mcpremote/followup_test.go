@@ -33,6 +33,21 @@ func TestFollowUpContextBlockWithoutSummaryOrBranch(t *testing.T) {
 	}
 }
 
+func TestFollowUpContextBlockListsCommits(t *testing.T) {
+	orig := model.Task{ID: 39, Title: "Connector", App: "claudio", Status: model.TaskStatusDone,
+		Summary: "Did it.", Commits: []string{"aaa111", "bbb222"}}
+	want := "Follow-up to task #39 \"Connector\" (app claudio)\n\n" +
+		"Previous task summary:\nDid it.\n\n" +
+		"Commits task #39 merged to main (oldest first; git show <hash> for each):\naaa111\nbbb222"
+	if got := followUpContextBlock(orig); got != want {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
+	}
+	// No commits (not merged through Claudio, or not done yet): no section at all.
+	if got := followUpContextBlock(model.Task{ID: 7, Title: "T", App: "a", Status: model.TaskStatusDone}); strings.Contains(got, "Commits") {
+		t.Fatalf("got %q, want no commits section", got)
+	}
+}
+
 func TestFollowUpContextBlockTruncates(t *testing.T) {
 	orig := model.Task{ID: 1, Title: "T", App: "a", Status: model.TaskStatusDone,
 		Summary: strings.Repeat("é", followUpSummaryChars+10), Prompt: strings.Repeat("p", followUpPromptChars+1)}

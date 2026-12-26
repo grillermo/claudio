@@ -338,13 +338,17 @@ type Task struct {
 	Branch             string     `json:"branch,omitempty"`
 	TmuxSession        string     `json:"tmux_session,omitempty"`
 	Summary            string     `json:"summary,omitempty"`
-	Error              string     `json:"error,omitempty"`
-	CreatedAt          time.Time  `json:"created_at"`
-	StartedAt          *time.Time `json:"started_at,omitempty"`
-	CompletedAt        *time.Time `json:"completed_at,omitempty"`
-	ApprovalStatus     string     `json:"approval_status,omitempty"` // TaskApproval*; set by a review decision
-	ApprovalNote       string     `json:"approval_note,omitempty"`
-	ApprovedAt         *time.Time `json:"approved_at,omitempty"`
+	// Commits are the hashes a successful merge added to main, oldest first; empty for a task
+	// not merged that way (not done yet, or a needs_review resolved by hand). A follow-up task
+	// can point an agent at exactly these, instead of a fuzzy summary of what changed.
+	Commits        []string   `json:"commits,omitempty"`
+	Error          string     `json:"error,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
+	StartedAt      *time.Time `json:"started_at,omitempty"`
+	CompletedAt    *time.Time `json:"completed_at,omitempty"`
+	ApprovalStatus string     `json:"approval_status,omitempty"` // TaskApproval*; set by a review decision
+	ApprovalNote   string     `json:"approval_note,omitempty"`
+	ApprovedAt     *time.Time `json:"approved_at,omitempty"`
 	// Which agent and model work on the task, for the details of a running one (task #673; no
 	// other run data belongs here, see decision D9 of the run statistics spec). ModelRequested
 	// is the --model the runner passed at claim, often an alias and empty for the agent's
@@ -412,6 +416,8 @@ type TransitionRequest struct {
 	Agent         string `json:"agent,omitempty"`  // claim only; see ClaimRequest
 	Model         string `json:"model,omitempty"`  // claim only
 	Effort        string `json:"effort,omitempty"` // claim only
+	// Commits are the hashes a merge added to main, oldest first; merged only.
+	Commits []string `json:"commits,omitempty"`
 	// ExpectedRevision is the revision the caller acted on; a task that has moved past it answers
 	// 409 with code "stale". 0 (older clients) skips the check.
 	ExpectedRevision int64 `json:"expected_revision,omitempty"`

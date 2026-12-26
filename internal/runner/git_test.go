@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -57,6 +58,56 @@ func TestPrepareWorktreeAndCleanMerge(t *testing.T) {
 	}
 	if _, err := os.Stat(wtPath); !os.IsNotExist(err) {
 		t.Fatalf("worktree should be removed, stat err=%v", err)
+	}
+}
+
+func TestBranchCommitsListsOnlyTheBranchsOwnCommits(t *testing.T) {
+	repo := initTestRepo(t)
+	ctx := context.Background()
+	wtPath, branch, err := PrepareWorktree(ctx, repo, 9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(wtPath, "a.txt"), []byte("1\n"), 0644)
+	runGit(t, wtPath, "add", "a.txt")
+	runGit(t, wtPath, "commit", "-m", "first")
+	sha1 := runGit(t, wtPath, "rev-parse", "HEAD")
+	os.WriteFile(filepath.Join(wtPath, "b.txt"), []byte("2\n"), 0644)
+	runGit(t, wtPath, "add", "b.txt")
+	runGit(t, wtPath, "commit", "-m", "second")
+	sha2 := runGit(t, wtPath, "rev-parse", "HEAD")
+
+	got, err := BranchCommits(ctx, repo, branch)
+	if err != nil {
+		t.Fatalf("BranchCommits: %v", err)
+	}
+	if want := []string{sha1, sha2}; !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v (oldest first)", got, want)
+	}
+
+	if err := MergeAndCleanup(ctx, repo, wtPath, branch, time.Minute); err != nil {
+		t.Fatalf("MergeAndCleanup: %v", err)
+	}
+	// Once branch is merged and gone, main..branch no longer resolves; callers must ask
+	// before the merge, which is what handleMerge does.
+	if _, err := BranchCommits(ctx, repo, branch); err == nil {
+		t.Fatal("want an error once the branch is gone")
+	}
+}
+
+func TestBranchCommitsEmptyWhenBranchAddedNothing(t *testing.T) {
+	repo := initTestRepo(t)
+	ctx := context.Background()
+	_, branch, err := PrepareWorktree(ctx, repo, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := BranchCommits(ctx, repo, branch)
+	if err != nil {
+		t.Fatalf("BranchCommits: %v", err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("got %v, want none", got)
 	}
 }
 

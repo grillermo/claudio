@@ -82,6 +82,10 @@ func followUpContextBlock(original model.Task) string {
 	} else if !done {
 		sections = append(sections, "Previous task summary:\n"+followUpNoSummary)
 	}
+	if len(original.Commits) > 0 {
+		sections = append(sections, fmt.Sprintf("Commits task #%d merged to main (oldest first; git show <hash> for each):\n%s",
+			original.ID, strings.Join(original.Commits, "\n")))
+	}
 	if p := strings.TrimSpace(original.Prompt); p != "" {
 		sections = append(sections, "Original task prompt:\n"+truncateFollowUp(p, followUpPromptChars))
 	}

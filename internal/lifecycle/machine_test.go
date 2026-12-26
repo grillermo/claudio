@@ -161,7 +161,7 @@ type failingDone struct {
 	err error
 }
 
-func (f *failingDone) OnDone(context.Context) error { return f.err }
+func (f *failingDone) OnDone(context.Context, []string) error { return f.err }
 
 // hookLog records which hooks ran and what they received.
 type hookLog struct {
@@ -175,6 +175,8 @@ type hookLog struct {
 	cleared    int
 	cancelled  int
 	holds      int
+	done       int
+	commits    []string
 }
 
 func (h *hookLog) OnClaim(_ context.Context, a ClaimArgs) error { h.claims++; h.claim = a; return nil }
@@ -191,6 +193,11 @@ func (h *hookLog) OnNeedsReview(_ context.Context, e string) error {
 func (h *hookLog) ClearError(context.Context) error            { h.cleared++; return nil }
 func (h *hookLog) OnCancelled(context.Context) error           { h.cancelled++; return nil }
 func (h *hookLog) OnHold(context.Context, time.Duration) error { h.holds++; return nil }
+func (h *hookLog) OnDone(_ context.Context, commits []string) error {
+	h.done++
+	h.commits = commits
+	return nil
+}
 
 func TestHooksReceiveTheirArguments(t *testing.T) {
 	ctx := context.Background()
@@ -223,5 +230,9 @@ func TestHooksReceiveTheirArguments(t *testing.T) {
 		if h := fire(Row{Status: from}, Hold, Args{Lease: time.Minute}); h.holds != 1 {
 			t.Errorf("OnHold calls=%d entering on_hold from %s, want 1", h.holds, from)
 		}
+	}
+	commits := []string{"a1b2c3", "d4e5f6"}
+	if h := fire(Row{Status: Completing}, Merged, Args{Commits: commits}); h.done != 1 || !slices.Equal(h.commits, commits) {
+		t.Errorf("OnDone calls=%d commits=%v, want 1 and %v", h.done, h.commits, commits)
 	}
 }

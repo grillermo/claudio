@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -107,6 +108,28 @@ func TestFireCompleteAndRetryKeepSummary(t *testing.T) {
 	out, _ = s.Fire(task.ID, lifecycle.Merged, FireOpts{})
 	if out.Status != "done" || out.CompletedAt == nil {
 		t.Fatalf("%+v", out)
+	}
+}
+
+func TestFireMergedRecordsCommits(t *testing.T) {
+	s, _ := newStore(t)
+	task := taskIn(t, s, "completing", "")
+	commits := []string{"aaa111", "bbb222"}
+	out, err := s.Fire(task.ID, lifecycle.Merged, FireOpts{Args: lifecycle.Args{Commits: commits}})
+	if err != nil || out.Status != "done" || !slices.Equal(out.Commits, commits) {
+		t.Fatalf("%+v, %v", out, err)
+	}
+	// Reading the task back goes through the same column.
+	got, err := s.GetTask(task.ID)
+	if err != nil || !slices.Equal(got.Commits, commits) {
+		t.Fatalf("%+v, %v", got, err)
+	}
+
+	// A needs_review task resolved by hand (no merge of ours) reaches done with no commits.
+	other := taskIn(t, s, "needs_review", "")
+	out, err = s.Fire(other.ID, lifecycle.Resolve, FireOpts{})
+	if err != nil || out.Status != "done" || len(out.Commits) != 0 {
+		t.Fatalf("%+v, %v", out, err)
 	}
 }
 
