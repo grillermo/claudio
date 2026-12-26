@@ -411,6 +411,9 @@ func TestMergeAgyConfig(t *testing.T) {
 		PlanEffort:    "low",
 		ExecuteModel:  "flag-exec",
 		ExecuteEffort: "medium",
+
+		ExplainerModel:  "flag-explainer",
+		ExplainerEffort: "low",
 	}
 	fb, got := mergeAgyConfig("flag-fallback", base, model.ModelSettings{
 		AgyPlanModel:     "db-plan",
