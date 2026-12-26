@@ -36,7 +36,7 @@ func main() {
 	appsDir := appsDirFlag(flag.CommandLine, os.Getenv, home)
 	machine := flag.String("machine", host, "runner machine name")
 	agentCmd := flag.String("agent-cmd", cmp.Or(os.Getenv("CLAUDIO_AGENT_CMD"), runner.AgentCmdAgent),
-		"agent to run: agent (each task on Claude or agy by headroom, orchestrator on Claude), agy (everything on agy) or clauto (everything on Claude); env CLAUDIO_AGENT_CMD")
+		"agent to run: agent (each task on Claude or agy by headroom, orchestrator on Claude), agy (everything on agy) or clauto (everything on Claude); explainer tasks always try agy first; env CLAUDIO_AGENT_CMD")
 	clautoBin := flag.String("clauto", "clauto", "path to clauto executable")
 	clautonBin := flag.String("clauton", "clauton", "path to clauton executable")
 	claudeBin := flag.String("claude", "claude", "path to claude, asked for its model aliases and effort levels (`claude --help`) and to probe full model names; empty disables")
@@ -81,7 +81,7 @@ func main() {
 			if agent == runner.AgentCmdAgy {
 				log.Fatalf("claudio-runner: agy is not ready: %v", err)
 			}
-			log.Printf("agy is not ready, so every task runs on Claude: %v", err)
+			log.Printf("agy is not ready, so every task but explainers, which check again, runs on Claude: %v", err)
 			agent = runner.AgentCmdClauto
 		}
 	}
@@ -142,6 +142,7 @@ func main() {
 		IdleTimeout:      *idleTimeout,
 		ClaudeConfigDirs: claudeDirs,
 		AgyDir:           *agyDir,
+		AgyConfigDir:     *geminiConfig,
 	}
 	// Re-exec a rebuilt binary on its own (./activate replaces it), so a deploy of the
 	// orchestrator prompt or its checks takes effect even when the runner was busy then.

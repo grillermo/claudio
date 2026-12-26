@@ -97,6 +97,10 @@ func (r *Runner) stuckReason(ctx context.Context, t model.Task) (string, error) 
 				Agent: agent, Model: cmp.Or(rejectedModel(line), "unknown"), TaskID: t.ID,
 				Message: fmt.Sprintf("Task #%d stopped because %s rejected its model: %s. Pick another model in Settings.", t.ID, agent, line),
 			})
+		} else if strings.HasPrefix(t.TmuxSession, "agy-") {
+			if why := agyPaneFailure(r.capturePane(ctx, t.TmuxSession)); why != "" {
+				reason += ": " + why
+			}
 		}
 		return reason, nil
 	}
