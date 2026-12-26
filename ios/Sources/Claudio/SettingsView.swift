@@ -198,6 +198,13 @@ struct ModelsSection: View {
             modelControl("agy model", text: $edited.agyExecuteModel, available: available?.agy ?? [])
             effortPicker("agy effort", selection: $edited.agyExecuteEffort, available: available?.efforts.agy ?? [])
         }
+        if edited.supportsExplainer {
+            Group {
+                Text("Explain").font(.subheadline.weight(.semibold))
+                modelControl("agy model", text: $edited.agyExplainerModel, available: available?.agy ?? [])
+                effortPicker("agy effort", selection: $edited.agyExplainerEffort, available: available?.efforts.agy ?? [])
+            }
+        }
         Group {
             Text("Other tasks").font(.subheadline.weight(.semibold))
             modelControl("agy default model", text: $edited.agyTaskModel, available: available?.agy ?? [])

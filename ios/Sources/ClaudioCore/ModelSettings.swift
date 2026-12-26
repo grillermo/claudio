@@ -14,12 +14,19 @@ public struct ModelSettings: Codable, Equatable, Sendable {
     public var agyExecuteEffort = ""
     /// agy's default model, for tasks that are neither plan nor execute.
     public var agyTaskModel = ""
+    /// Explainer tasks always run on agy, so there is no Claude pair.
+    public var agyExplainerModel = ""
+    public var agyExplainerEffort = ""
+    /// Whether the server sent the explainer keys. An older one would ignore a saved value, so
+    /// Settings hides the controls. Never sent back.
+    public private(set) var supportsExplainer = false
 
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
         case planModel, planEffort, executeModel, executeEffort
         case agyPlanModel, agyPlanEffort, agyExecuteModel, agyExecuteEffort, agyTaskModel
+        case agyExplainerModel, agyExplainerEffort
     }
 
     /// Missing keys decode as unset, so an older or newer server still loads.
@@ -35,6 +42,9 @@ public struct ModelSettings: Codable, Equatable, Sendable {
         agyExecuteModel = try s(.agyExecuteModel)
         agyExecuteEffort = try s(.agyExecuteEffort)
         agyTaskModel = try s(.agyTaskModel)
+        agyExplainerModel = try s(.agyExplainerModel)
+        agyExplainerEffort = try s(.agyExplainerEffort)
+        supportsExplainer = c.contains(.agyExplainerModel) && c.contains(.agyExplainerEffort)
     }
 }
 
@@ -50,6 +60,8 @@ public struct ModelSettingsUpdate: Codable, Equatable, Sendable {
     public var agyExecuteModel: String?
     public var agyExecuteEffort: String?
     public var agyTaskModel: String?
+    public var agyExplainerModel: String?
+    public var agyExplainerEffort: String?
 
     public init() {}
 
@@ -101,6 +113,8 @@ public enum ModelSettingsEdit {
             u.agyExecuteModel = model(original.agyExecuteModel, edited.agyExecuteModel)
             u.agyExecuteEffort = try effort("Execute agy effort", original.agyExecuteEffort, edited.agyExecuteEffort)
             u.agyTaskModel = model(original.agyTaskModel, edited.agyTaskModel)
+            u.agyExplainerModel = model(original.agyExplainerModel, edited.agyExplainerModel)
+            u.agyExplainerEffort = try effort("Explain agy effort", original.agyExplainerEffort, edited.agyExplainerEffort)
         } catch {
             return .failure(error)
         }
@@ -113,6 +127,7 @@ public enum ModelSettingsEdit {
         let fields: [WritableKeyPath<ModelSettings, String>] = [
             \.planModel, \.planEffort, \.executeModel, \.executeEffort, \.agyPlanModel,
             \.agyPlanEffort, \.agyExecuteModel, \.agyExecuteEffort, \.agyTaskModel,
+            \.agyExplainerModel, \.agyExplainerEffort,
         ]
         var result = saved
         for field in fields where edited[keyPath: field] != original[keyPath: field] {
