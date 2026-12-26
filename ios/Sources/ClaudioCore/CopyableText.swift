@@ -66,13 +66,6 @@ public enum CopyableText {
         case command(line: String, command: String)
     }
 
-    /// Removes the invisible characters used to anchor inline copy buttons in attributed text,
-    /// so a manual text selection copies clean text.
-    public static func strippingInlineArtifacts(_ text: String) -> String {
-        text.replacingOccurrences(of: "\u{2060}", with: "")
-            .replacingOccurrences(of: "\u{FFFC}", with: "")
-    }
-
     /// A question option as text to copy: its label, then its description.
     public static func text(for option: Option) -> String {
         [option.label, option.description ?? ""].filter { !$0.isEmpty }.joined(separator: "\n\n")

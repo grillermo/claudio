@@ -41,16 +41,16 @@ page (`internal/api/reviewui/web/mic.js`) decides the target field and what a pr
 the app what to show (`mic.state`). The app announces the button with `window.claudioNativeMic`;
 an app that doesn't, one from before it, gets a mic in the page's footer instead.
 
-Text written by an agent must be copyable: show it with `SelectableMarkdownView` (which puts
-inline copy buttons on code blocks, inline code, links and command lines) and a
-`CopyableSectionHeader` or trailing `CopyButton`. Never put a copy button inside another button.
-See `docs/copy-audit.md`.
+Text written by an agent must be copyable: show it with `SelectableMarkdownView` (selectable, so
+any part can be copied by hand) paired with a single `CopyableSectionHeader` or trailing
+`CopyButton` that copies the whole text. Never put more than one copy button on the same text, and
+never put a copy button inside another button. See `docs/copy-audit.md`.
 
 ## Markdown text
 
 - `SelectableMarkdownView`: agent Markdown across questions, task summary/prompt, notifications
   and dependency reasons. One text view (`UITextView` / `NSTextView`), so a selection can span
-  blocks, with inline copy buttons on code blocks, inline code, links and plain command lines.
+  blocks. It has no copy button of its own; pair it with one.
 - `MarkdownTextView`: static Markdown inside interactive buttons (option descriptions), where
   every tap belongs to the button.
 
