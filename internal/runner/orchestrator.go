@@ -474,6 +474,18 @@ const orchestratorDoneTaskTextCap = 500
 // truncated (see orchestratorDoneTaskTextCap), leaving every other field, and every other
 // task's text, untouched. The caller's graph is never mutated: CheckSuggestions and the move-task
 // lookups after this pass still need the real tasks.
+//
+// This only truncates; it never drops a done task, or the done projects they belong to, from the
+// graph entirely, even when every task in a project is done. Narrowing the graph to just the
+// unfinished tasks and the project clusters still in progress (task #1035) would save more tokens,
+// but the orchestrator prompt relies on seeing finished work app-wide, not just the active
+// clusters: it must leave out a plan "already implemented or under way" by "a task in the graph,
+// of any status" (and the same for an approved document that "already does the work it calls
+// for"), and a follow-up to a finished project is placed by linking to that project's id and
+// wiring edges from its tasks. A plan or document can duplicate work from a project that finished
+// long ago and has no unfinished task of its own; dropping that project's tasks from the graph
+// would make the orchestrator blind to it and redo the work (see
+// TestBuildOrchestratorPromptTrimsDoneTasksButKeepsOthersInFull).
 func trimGraphForPrompt(graph model.AppGraph) model.AppGraph {
 	trimmed := graph
 	trimmed.Nodes = make([]model.GraphNode, len(graph.Nodes))
