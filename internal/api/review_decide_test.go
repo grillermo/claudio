@@ -172,6 +172,121 @@ func TestRevisionTaskInheritsLiveProjectButNotDoneOne(t *testing.T) {
 	}
 }
 
+// finishWork drives a task queued -> merged -> done, in place for finishProject's work tasks.
+func finishWork(t *testing.T, e *reviewEnv, id int64) {
+	t.Helper()
+	queued, done := model.TaskStatusQueued, model.TaskStatusDone
+	if _, err := e.st.UpdateTask(id, model.UpdateTaskRequest{Status: &queued}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.MarkMerged(id, model.MergedRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.UpdateTask(id, model.UpdateTaskRequest{Status: &done}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// finishProject makes a project of n tasks (no deploy task) done: every task is queued, merged,
+// then resolved.
+func finishProject(t *testing.T, e *reviewEnv, title string, n int) (model.Project, []model.Task) {
+	t.Helper()
+	p, err := e.st.CreateProject(model.CreateProjectRequest{App: "claudio", Title: title})
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := make([]model.Task, n)
+	for i := range work {
+		wk, err := e.st.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "do it", ProjectID: &p.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		work[i] = wk
+	}
+	for _, wk := range work {
+		finishWork(t, e, wk.ID)
+	}
+	after, err := e.st.GetProject(p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Status != model.ProjectStatusDone {
+		t.Fatalf("setup: project should be done, is %s", after.Status)
+	}
+	return after, work
+}
+
+// openReviewOn posts a review of path linked to an existing task and returns it.
+func openReviewOn(t *testing.T, e *reviewEnv, taskID int64, path string) model.Review {
+	t.Helper()
+	body := newReviewBody(specV1)
+	body["task_id"] = taskID
+	body["path"] = path
+	var r model.Review
+	if c := e.call(t, "POST", "/api/reviews", body, &r); c != 201 {
+		t.Fatalf("create: %d", c)
+	}
+	e.wantPush(t)
+	return r
+}
+
+// A review whose originating task's project has since finished must not leave the revision task
+// projectless (the Completed tab would group it under "No project" forever, since a task that
+// bypasses the orchestrator is never picked up by a later pass).
+func TestRevisionTaskFollowsUpWhenProjectIsDone(t *testing.T) {
+	e := newReviewEnv(t)
+	done, work := finishProject(t, e, "Welcome screen", 1)
+	r := openReviewOn(t, e, work[0].ID, "docs/spec.md")
+	var got model.Review
+	e.call(t, "POST", decisionPath(r), map[string]string{"decision": "changes_requested", "note": "Fix.", "source": "web"}, &got)
+	rev, _ := e.st.GetTask(*got.RevisionTaskID)
+	if rev.ProjectID == nil {
+		t.Fatalf("revision task should follow up the done project, got none: %+v", rev)
+	}
+	follow, err := e.st.GetProject(*rev.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if follow.Title != "Follow-up to Welcome screen" || follow.LinkedProjectID == nil || *follow.LinkedProjectID != done.ID {
+		t.Fatalf("follow-up project: %+v", follow)
+	}
+}
+
+// Two documents that both trace back to the same done project, revised one after the other
+// before the first revision ships, should land in the same follow-up project rather than each
+// starting its own.
+func TestRevisionTaskReusesOpenFollowUpProject(t *testing.T) {
+	e := newReviewEnv(t)
+	_, work := finishProject(t, e, "Welcome screen", 2)
+
+	r1 := openReviewOn(t, e, work[0].ID, "docs/a.md")
+	var got1 model.Review
+	e.call(t, "POST", decisionPath(r1), map[string]string{"decision": "changes_requested", "note": "Fix A.", "source": "web"}, &got1)
+	rev1, _ := e.st.GetTask(*got1.RevisionTaskID)
+
+	r2 := openReviewOn(t, e, work[1].ID, "docs/b.md")
+	var got2 model.Review
+	e.call(t, "POST", decisionPath(r2), map[string]string{"decision": "changes_requested", "note": "Fix B.", "source": "web"}, &got2)
+	rev2, _ := e.st.GetTask(*got2.RevisionTaskID)
+
+	if rev1.ProjectID == nil || rev2.ProjectID == nil || *rev1.ProjectID != *rev2.ProjectID {
+		t.Fatalf("both revisions should join the same follow-up project: %+v, %+v", rev1, rev2)
+	}
+	ps, err := e.st.ListProjects("claudio")
+	if err != nil {
+		t.Fatal(err)
+	}
+	follow := 0
+	for _, p := range ps {
+		if p.LinkedProjectID != nil {
+			follow++
+		}
+	}
+	if follow != 1 {
+		t.Fatalf("want exactly one follow-up project, got %+v", ps)
+	}
+}
+
 func TestDecisionIsFirstWins(t *testing.T) {
 	e := newReviewEnv(t)
 	r, _ := openReview(t, e, nil)

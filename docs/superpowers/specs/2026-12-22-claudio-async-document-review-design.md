@@ -204,7 +204,9 @@ When the user taps **Send feedback**, `claudio-server` atomically:
      asks the agent to call `create_review(review_id=<id>, content=<revised>, change_summary=...)`.
 3. Inserts a new `Task`:
    - `app`: from `review.app`
-   - `project_id`: inherited from the originating `task_id` (if set and the project is not `done`)
+   - `project_id`: inherited from the originating `task_id`'s project; once that project is
+     `done`, a project that follows up on it instead (one already open for that, else a new
+     "Follow-up to \<title\>" project linked to it), so the revision is never left projectless
    - `kind`: `TaskKindTask` (`"task"`)
    - `title`: `fmt.Sprintf("Revise %s (v%d)", review.Title, review.Version+1)`
    - `status`: `TaskStatusQueued` (`"queued"`), `orchestrator_needed = false` (runs immediately on

@@ -358,6 +358,30 @@ func (s *Store) canStillJoin(projectID int64) (bool, error) {
 	return final == nil || canStillWait(*final), nil
 }
 
+// JoinOrStartFollowUp returns a project of p's app that a task following up p may join: one
+// already linked to p that can still take a task, oldest first, else a new project titled
+// "Follow-up to <p.Title>" and linked to it. Outside a pass, callers (a review's revision task)
+// that keep sending p follow-up work this way land in the same project instead of a fresh one
+// each time.
+func (s *Store) JoinOrStartFollowUp(p model.Project) (int64, error) {
+	linked, err := s.queryProjects(`WHERE p.app=? AND p.linked_project_id=?`, p.App, p.ID)
+	if err != nil {
+		return 0, err
+	}
+	for _, cand := range linked {
+		if ok, err := s.canStillJoin(cand.ID); err != nil {
+			return 0, err
+		} else if ok {
+			return cand.ID, nil
+		}
+	}
+	np, err := s.CreateProject(model.CreateProjectRequest{App: p.App, Title: "Follow-up to " + p.Title, LinkedProjectID: &p.ID})
+	if err != nil {
+		return 0, err
+	}
+	return np.ID, nil
+}
+
 // pass is one orchestrator pass being applied. Its Store is bound to the pass's transaction.
 type pass struct {
 	s            *Store
