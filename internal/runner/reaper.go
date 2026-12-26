@@ -115,9 +115,10 @@ func (r *Runner) paneModelRejection(ctx context.Context, session string) string 
 }
 
 // capturePane returns the last lines of the session's pane, or "" when it cannot be read. The
-// colon matters: capture-pane takes a pane, and tmux finds none for a bare "=session".
+// colon matters: capture-pane takes a pane, and tmux finds none for a bare "=session". -J joins
+// the lines the pane wrapped, so a long error is read whole.
 func (r *Runner) capturePane(ctx context.Context, session string) string {
-	out, err := exec.CommandContext(ctx, r.TmuxBin, "capture-pane", "-p", "-t", "="+session+":", "-S", "-200").Output()
+	out, err := exec.CommandContext(ctx, r.TmuxBin, "capture-pane", "-p", "-J", "-t", "="+session+":", "-S", "-200").Output()
 	if err != nil {
 		return ""
 	}
