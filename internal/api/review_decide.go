@@ -11,7 +11,9 @@ import (
 )
 
 // revisionProject returns the project a revision task should join: the originating task's
-// project, unless it is done (spec section 6 step 3) or cannot be read. nil means none.
+// project, or, once that project is done, a project that follows up on it (one already open for
+// that, else a new "Follow-up to <title>" project) so the revision does not go untracked. nil
+// means the originating task or its project cannot be read.
 // It is called before DecideReview: the callback given to DecideReview runs inside the store
 // transaction and must not read the store.
 func (s *Server) revisionProject(r model.Review) *int64 {
@@ -23,10 +25,17 @@ func (s *Server) revisionProject(r model.Review) *int64 {
 		return nil
 	}
 	p, err := s.Store.GetProject(*task.ProjectID)
-	if err != nil || p.Status == model.ProjectStatusDone {
+	if err != nil {
 		return nil
 	}
-	id := p.ID
+	if p.Status != model.ProjectStatusDone {
+		id := p.ID
+		return &id
+	}
+	id, err := s.Store.JoinOrStartFollowUp(p)
+	if err != nil {
+		return nil
+	}
 	return &id
 }
 
