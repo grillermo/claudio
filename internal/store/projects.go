@@ -1170,3 +1170,30 @@ func (p *pass) adoptEdgeProjects() error {
 	}
 	return nil
 }
+
+// BackfillOrphanProjects gives every done task with no project the project of the tasks it is
+// wired to (adoptEdgeProject), the same rule a pass applies right after placing a task. It
+// catches orphans adoptEdgeProjects never saw: tasks that finished before that rule existed, or
+// a dependency edge added by hand after the task was already placed without a project.
+// Idempotent: returns only the tasks it actually moved, keyed by the project they joined.
+func (s *Store) BackfillOrphanProjects() (map[int64]int64, error) {
+	tasks, err := s.queryTasks(`WHERE t.status=? AND t.project_id IS NULL ORDER BY t.id`, model.TaskStatusDone)
+	if err != nil {
+		return nil, err
+	}
+	moved := map[int64]int64{}
+	for _, t := range tasks {
+		err := s.inTx(func(tx *Store) error {
+			projectID, err := tx.adoptEdgeProject(t.ID, lifecycle.ActorOrchestrator)
+			if err != nil || projectID == nil {
+				return err
+			}
+			moved[t.ID] = *projectID
+			return nil
+		})
+		if err != nil {
+			return moved, fmt.Errorf("backfill project for task %d: %w", t.ID, err)
+		}
+	}
+	return moved, nil
+}
