@@ -317,6 +317,9 @@ struct GraphView: View {
                     }
             }
             .sheetScreens()
+            #if os(macOS)
+            .frame(minWidth: 440, idealWidth: 540, minHeight: 320, idealHeight: 540)
+            #endif
         }
         .confirmationDialog(
             deletingTask.map { "Delete task #\($0.id)?" } ?? "",

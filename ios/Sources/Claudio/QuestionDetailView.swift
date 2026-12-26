@@ -160,6 +160,9 @@ private struct QuestionScreen: View {
                 }
             }
         }
+        #if os(macOS)
+        .formStyle(.grouped)
+        #endif
         .dictationSubmit(
             label: "Send answer",
             canSend: { !isOtherServer && !isDeleted && current.answer == nil && draft.canSend },
