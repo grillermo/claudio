@@ -125,10 +125,16 @@ inset.
 
 ## What happens to "Copy attach command"
 
-All three designs drop the `Copy attach command` button. For reference, here's what it did: it's
-**Mac-only** (`ios/Sources/Claudio/Mac/CopyAttachCommandButton.swift`) and renders only next to
+All three designs drop the `Copy attach command` button as a copy-to-clipboard action. For
+reference, here's what it did: it's **Mac-only**
+(`ios/Sources/Claudio/Mac/CopyAttachCommandButton.swift`) and renders only next to
 `Open in VVTerm` when a task has a tmux session. Tapping it copies `tmux attach -t '<session>'` to
 the clipboard, so you can paste it into any terminal window — useful on a Mac if you'd rather
-attach by hand (iTerm, Terminal.app, over SSH) than let the VVTerm Shortcut do it. If that's still
-useful now that you know what it does, it can go back in — all three accordions have an obvious
-spot for it, next to `Open in VVTerm`.
+attach by hand (iTerm, Terminal.app, over SSH) than let the VVTerm Shortcut do it.
+
+Rather than bring it back as-is, it's being replaced with an **"Open in Herdr"** action — Herdr
+is your terminal emulator, so tapping it opens Herdr attached to the task's tmux session directly,
+instead of copying a command for you to paste. That's filed as its own follow-up task
+(Claudio task 952), to land in this project once this design is approved; all three accordions
+have an obvious spot for it, in the same place `Copy attach command` used to sit, next to
+`Open in VVTerm`.
