@@ -24,6 +24,7 @@ func TestExplainerPrompt(t *testing.T) {
 		"## What to explain\nExplain the reaper.\n",
 		"upload_file", "explainer-7-", "ensure_unique_name",
 		"~/.local/bin/claudio notify --title", "--link", "complete_task",
+		"If the upload fails, put the whole explanation in the complete_task summary",
 	} {
 		if !strings.Contains(p, want) {
 			t.Errorf("prompt lacks %q:\n%s", want, p)
@@ -146,6 +147,14 @@ func TestExplainerFallsBackToClaudeWithAWarning(t *testing.T) {
 		{name: "signed out", usage: `echo "Error: Please sign in to view account usage."; exit 1`, want: "not signed in"},
 		{name: "quota spent", usage: `sed 's/57%/0%/' "$dir/usage-ok"`, want: "Five Hour Limit Remaining: 0%"},
 		{name: "quota error in the session", usage: ok, pane: "Individual quota reached. Please upgrade. Resets in 28h32m35s.", want: "Individual quota reached", started: true},
+		{name: "tmux cannot start the session", usage: ok, breakIt: func(r *Runner, bin string) {
+			r.TmuxBin = writeScript(t, filepath.Join(bin, "tmux-broken"), `case "$1" in
+new-session) echo "server exited unexpectedly" >&2; exit 1 ;;
+kill-session) touch "$(dirname "$0")/killed" ;;
+*) exit 1 ;;
+esac
+`)
+		}, want: "server exited unexpectedly"},
 		{name: "exits at start", usage: ok, pane: "error: boom\n[agy exited with status 1 - press any key to close]", want: "error: boom", started: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -213,5 +222,31 @@ func TestHandleRunGivesOnlyExplainersTheProfile(t *testing.T) {
 		if err != nil || strings.Contains(stored.Prompt, "Knows Rails.") {
 			t.Errorf("kind %s: stored prompt = %q, %v", kind, stored.Prompt, err)
 		}
+	}
+}
+
+func TestExplainerNeedsReviewWhenAgyAndClaudeBothFail(t *testing.T) {
+	r, st, bin, _ := explainerRunner(t, "exit 1", "")
+	r.AgyBin = filepath.Join(bin, "nope")
+	r.ClautonBin = writeScript(t, filepath.Join(bin, "clauton-broken"), "echo 'no account has headroom' >&2; exit 1\n")
+	repo := initTestRepo(t)
+	r.AppsDir, r.Machine = filepath.Dir(repo), "pc"
+	task, err := st.CreateTask(model.CreateTaskRequest{App: filepath.Base(repo), Prompt: "Explain the reaper.", Kind: model.TaskKindExplainer})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued := model.TaskStatusQueued
+	if task, err = st.UpdateTask(task.ID, model.UpdateTaskRequest{Status: &queued}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.handleRun(context.Background(), task, nil, nil); err == nil {
+		t.Fatal("handleRun succeeded with no agent to run")
+	}
+	got, err := st.GetTask(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != model.TaskStatusNeedsReview || !strings.Contains(got.Error, "no account has headroom") {
+		t.Errorf("task = %s %q, want needs_review with Claude's error", got.Status, got.Error)
 	}
 }

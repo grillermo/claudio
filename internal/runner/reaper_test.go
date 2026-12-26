@@ -98,6 +98,44 @@ func TestReapFlagsGoneAndIdleSessions(t *testing.T) {
 	}
 }
 
+// Quota that runs out during an explainer leaves agy idle; the reaper names it in the error.
+func TestReapNamesTheQuotaErrorOfAnIdleAgyExplainer(t *testing.T) {
+	st, ts := newTestAPI(t)
+	task, err := st.CreateTask(model.CreateTaskRequest{App: "demo", Prompt: "p", Kind: model.TaskKindExplainer})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued := model.TaskStatusQueued
+	if _, err := st.UpdateTask(task.ID, model.UpdateTaskRequest{Status: &queued}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ClaimTask(task.ID, model.ClaimRequest{RunnerMachine: "pc", TmuxSession: "agy-task-7"}); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * time.Hour).Unix()
+	r := &Runner{
+		Client:      NewClient(ts.URL, ts.Client()),
+		Machine:     "pc",
+		IdleTimeout: time.Hour,
+		TmuxBin: writeScript(t, filepath.Join(t.TempDir(), "tmux"), fmt.Sprintf(`case "$1" in
+list-windows) echo '%d %d' ;;
+capture-pane) echo 'Individual quota reached. Please upgrade your subscription. Resets in 28h32m35s.' ;;
+*) exit 2 ;;
+esac
+`, old, old)),
+	}
+	if err := r.Reap(context.Background()); err != nil {
+		t.Fatalf("Reap: %v", err)
+	}
+	got, err := st.GetTask(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != model.TaskStatusNeedsReview || !strings.Contains(got.Error, "out of quota: Individual quota reached.") {
+		t.Errorf("task = %s %q, want needs_review with the quota message", got.Status, got.Error)
+	}
+}
+
 func TestReapIdleTimeoutZeroOnlyFlagsGoneSessions(t *testing.T) {
 	st, ts := newTestAPI(t)
 	idle := runningTask(t, st, "claude-idle")
