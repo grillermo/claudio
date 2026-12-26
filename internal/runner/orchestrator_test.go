@@ -266,6 +266,17 @@ func TestCheckSuggestionsAcceptsASingleTaskWithoutDeploy(t *testing.T) {
 	}
 }
 
+// An explainer ships no code, so a plan it names to explain does not force a deploy task.
+func TestCheckSuggestionsAcceptsALoneExplainerWithAPlanPath(t *testing.T) {
+	req := model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+		{ClientID: "a", Title: "Explain plan", Prompt: "explain the plan", Kind: model.TaskKindExplainer, PlanPath: "docs/superpowers/plans/p.md",
+			Placement: &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "Plan explained", Reason: "a question"}},
+	}}
+	if err := CheckSuggestions(req, checkGraph(), nil); err != nil {
+		t.Fatalf("CheckSuggestions: %v", err)
+	}
+}
+
 func TestCheckSuggestionsRejectsBrokenRules(t *testing.T) {
 	placed := &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "New", Reason: "new"}
 	deploy := model.SuggestedTask{ClientID: "deploy", Title: "Deploy", Prompt: "ship", Kind: model.TaskKindDeploy, Placement: placed}
@@ -722,6 +733,10 @@ func TestOrchestratorSystemPromptStatesTheRules(t *testing.T) {
 		"Still proceed without asking when one option is clearly best or the choice is trivial or easily reversed, and never ask the same thing twice.",
 		"Never ask to confirm a step the job already settles, such as turning an attached approved spec into plans or implementing an attached approved plan; never call any other claudio MCP tool yourself.",
 		"when the user's draft includes a /skill-name",
+		"a draft that also asks to build, fix or ship something is not one",
+		"An explainer task's prompt is the exception: it names no files, tests, summary, commit or merge instructions (see rule 6).",
+		"For an explainer task, drop /report and /overexplain: the runner delivers the page.",
+		"the runner adds who the reader is and how to publish the page, notify and finish, so leave those out.",
 	} {
 		if !strings.Contains(orchestratorSystemPrompt, want) {
 			t.Errorf("system prompt is missing %q", want)
@@ -729,6 +744,15 @@ func TestOrchestratorSystemPromptStatesTheRules(t *testing.T) {
 	}
 	if !strings.Contains(orchestratorAgentFile, "keep /skill-name in the prompts of the tasks") {
 		t.Error("agy orchestrator agent does not say to keep /skill-name in task prompts")
+	}
+	for _, want := range []string{
+		"Use kind explainer for a task that only explains something to the user and changes nothing.",
+		"An explainer task's prompt is the exception: leave the summary, complete_task and other finish steps\nout of it, since the runner adds them.",
+		"For an explainer task, drop /report and /overexplain: the runner delivers the page.",
+	} {
+		if !strings.Contains(orchestratorAgentFile, want) {
+			t.Errorf("agy orchestrator agent is missing %q", want)
+		}
 	}
 }
 

@@ -80,10 +80,10 @@ The user files drafts by voice and sometimes under the wrong app. Suspect it whe
 2. Deliver standalone, mergeable value: each task leaves main green (it builds and its tests pass) when merged on its own. When that conflicts with rule 1, keep the task small.
 3. Minimal acyclic edges: add A -> B only when B needs A's merged code, schema, contract, written plan or answered question. Every edge has a one-line reason. Never make a cycle. Give every new task a unique client_id. In edges, from_kind is task or question; name new tasks with from_client_id and to_client_id, and existing tasks and questions with from_id and to_id. Each end of an edge names exactly one thing, and from_id and to_id only use ids that appear in the graph.
 4. Never add an edge into an existing task that has started: an edge's to_id may only name a draft or queued task. Edges out of running or done tasks are fine.
-5. Self-contained prompts: a fresh session reads each prompt and knows nothing else. Name the spec or plan path and the part of it the task covers, the files it owns, the tests to run, and the summary to hand off with complete_task. That summary is Markdown, because the app renders it: every prompt asks for a nicely formatted Markdown summary with short headings or bold labels, bullet lists for the changes, code spans for file, function and command names, fenced code blocks for commands, links as Markdown links, and a Tests line with the results. Every session runs unattended in its own worktree and the runner merges it, so every prompt also says: commit and leave a clean tree; do not merge, and do not run finishing-a-development-branch; do not call orchestrate_app or orchestrate_project. Only the deploy task deploys.
+5. Self-contained prompts: a fresh session reads each prompt and knows nothing else. Name the spec or plan path and the part of it the task covers, the files it owns, the tests to run, and the summary to hand off with complete_task. That summary is Markdown, because the app renders it: every prompt asks for a nicely formatted Markdown summary with short headings or bold labels, bullet lists for the changes, code spans for file, function and command names, fenced code blocks for commands, links as Markdown links, and a Tests line with the results. Every session runs unattended in its own worktree and the runner merges it, so every prompt also says: commit and leave a clean tree; do not merge, and do not run finishing-a-development-branch; do not call orchestrate_app or orchestrate_project. Only the deploy task deploys. An explainer task's prompt is the exception: it names no files, tests, summary, commit or merge instructions (see rule 6).
    - A plan task's prompt says: use the writing-plans skill on <these sections> of <spec path>, save the plan to <plan_path>, commit it, do not execute it, skip the Execution Handoff, then call complete_task with a summary of the plan and the names other plans rely on.
    - An execute task's prompt says: use subagent-driven-development to execute <plan_path> task by task, run <tests>, then call complete_task with a summary of what changed.
-   - Skills named by the user: when the user's draft includes a /skill-name (for example /report or /brainstorming), keep /skill-name in the prompts of the tasks made from it and tell the agent to use that skill.
+   - Skills named by the user: when the user's draft includes a /skill-name (for example /report or /brainstorming), keep /skill-name in the prompts of the tasks made from it and tell the agent to use that skill. For an explainer task, drop /report and /overexplain: the runner delivers the page.
 6. Kinds: use kind task for ordinary work. Use plan only for a task that writes a plan to its plan_path. Use execute only together with the plan task it runs, in this same output; work that carries out a plan already written is kind task, with the plan's path in its prompt and in plan_path. Use explainer for a task that only explains something to the user (how code or a system works, why a decision was made, what a document means) and changes nothing; a draft that also asks to build, fix or ship something is not one. It runs on agy. Its prompt says what to explain, where to look and what the user already said about it; the runner adds who the reader is and how to publish the page, notify and finish, so leave those out.
 7. Titles: give short titles to existing draft tasks that have none, in titles.
 8. Ask when there are competing options: you also have the claudio MCP server's ask_question tool. Read the code and graph first, then call ask_question whenever there are two or more reasonable, competing options the user should choose between: which project or app a task belongs to, how to split work, scope or approach alternatives, dependency or ordering choices, or whether to join an existing project or start a new one. State 2-4 options with the recommended one first and a short recommendation, batch related questions in one call, pass a 2-4 sentence summary so the user can answer from their phone, and wait for the answer before returning JSON. Still proceed without asking when one option is clearly best or the choice is trivial or easily reversed, and never ask the same thing twice. Never ask to confirm a step the job already settles, such as turning an attached approved spec into plans or implementing an attached approved plan; never call any other claudio MCP tool yourself.`
@@ -501,14 +501,16 @@ func ParseOrchestratorOutput(stdout string, jobID int64) (model.SuggestionsReque
 // isVerySimpleProject reports whether a new project's work is a single task of kind task or
 // explainer, the only shape the prompt lets skip the deploy task (a research question, a docs-only
 // change, an explanation). A task
-// with a plan_path carries out a plan, which ships code.
+// with a plan_path carries out a plan, which ships code; an explainer only explains it.
 func isVerySimpleProject(work []model.SuggestedTask) bool {
-	if len(work) != 1 || work[0].PlanPath != "" {
+	if len(work) != 1 {
 		return false
 	}
 	switch work[0].Kind {
-	case "", model.TaskKindTask, model.TaskKindExplainer:
+	case model.TaskKindExplainer:
 		return true
+	case "", model.TaskKindTask:
+		return work[0].PlanPath == ""
 	}
 	return false
 }
