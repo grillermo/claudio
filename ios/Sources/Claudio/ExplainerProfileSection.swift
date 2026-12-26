@@ -89,7 +89,8 @@ struct ExplainerProfileSection: View {
             loadedFrom = server
             load = .loaded
         } catch {
-            guard server == store.serverURL else { return }
+            // Cancelled by leaving the screen: stay .loading, so appeared() loads again.
+            guard !Task.isCancelled, server == store.serverURL else { return }
             load = .failed("Couldn't load the explainer profile: \(error.localizedDescription)")
         }
     }
@@ -120,7 +121,10 @@ struct ExplainerProfileSection: View {
         else { return }
         draft = ExplainerProfileEdit.following(draft, from: saved, to: fresh)
         saved = fresh
-        message = "Changed on another device."
+        // Still changed means the edited draft was kept, and differs from the newer profile.
+        message = hasChanges
+            ? "Changed on another device. Saving replaces it with your text."
+            : "Changed on another device."
     }
 
     private func save() async {
