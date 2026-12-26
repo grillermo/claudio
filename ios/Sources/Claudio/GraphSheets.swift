@@ -114,6 +114,9 @@ struct EdgeDetailSheet: View {
                     }
                 }
             }
+            #if os(macOS)
+            .formStyle(.grouped)
+            #endif
             .navigationTitle("Dependency")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -124,6 +127,9 @@ struct EdgeDetailSheet: View {
                 }
             }
         }
+        #if os(macOS)
+        .frame(minWidth: 400, idealWidth: 480, minHeight: 260, idealHeight: 360)
+        #endif
     }
 
     private func remove(_ edgeID: Int64) async {

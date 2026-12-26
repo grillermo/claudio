@@ -85,6 +85,9 @@ struct FixProblemSheet: View {
                     .listRowBackground(Color.clear)
                 }
             }
+            #if os(macOS)
+            .formStyle(.grouped)
+            #endif
             .dictationSubmit(
                 label: "Create fix task",
                 canSend: { true },
@@ -104,6 +107,9 @@ struct FixProblemSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+        #if os(macOS)
+        .frame(minWidth: 440, idealWidth: 520, minHeight: 320, idealHeight: 460)
+        #endif
         .interactiveDismissDisabled(creating)
     }
 

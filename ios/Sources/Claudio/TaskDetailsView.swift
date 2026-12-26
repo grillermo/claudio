@@ -139,8 +139,14 @@ struct TaskDetailsView: View {
             } else if !questions.isEmpty {
                 // The task list has not caught up yet; its questions can still be answered.
                 Form { questionsSection }
+                    #if os(macOS)
+                    .formStyle(.grouped)
+                    #endif
             } else if edit.hasChanges, isGone || lookupFailed {
                 Form { unsavedSection(why: isGone ? "This task was deleted." : "This task could not be loaded.") }
+                    #if os(macOS)
+                    .formStyle(.grouped)
+                    #endif
             } else if isGone {
                 ContentUnavailableView("This task was deleted", systemImage: "trash")
             } else if lookupRefused {
@@ -296,6 +302,9 @@ struct TaskDetailsView: View {
                 }
             }
         }
+        #if os(macOS)
+        .formStyle(.grouped)
+        #endif
         .overlay(alignment: .bottom) {
             // Hidden while typing or dictating: it would ride up on the keyboard and cover the field.
             if layout.showsFloatingBar, focusedField == nil, !dictatingTitle, !dictatingPrompt {
@@ -996,5 +1005,8 @@ struct TaskDetailsSheet: View {
             }
         }
         .sheetScreens()
+        #if os(macOS)
+        .frame(minWidth: 460, idealWidth: 560, minHeight: 320, idealHeight: 620)
+        #endif
     }
 }
