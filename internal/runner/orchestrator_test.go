@@ -153,7 +153,7 @@ func TestOrchestratorSchemaAsksForTheContract(t *testing.T) {
 			t.Errorf("new_tasks[] has no %s", f)
 		}
 	}
-	kinds := []string{model.TaskKindTask, model.TaskKindPlan, model.TaskKindExecute, model.TaskKindDeploy}
+	kinds := []string{model.TaskKindTask, model.TaskKindPlan, model.TaskKindExecute, model.TaskKindDeploy, model.TaskKindExplainer}
 	if got := task.Properties["kind"].Enum; !slices.Equal(got, kinds) {
 		t.Errorf("kind enum = %v, want %v", got, kinds)
 	}
@@ -255,7 +255,7 @@ func TestCheckSuggestionsAcceptsPlacementsIntoExistingProjects(t *testing.T) {
 
 // A very simple project, one task of kind task that ships no code, needs no deploy task.
 func TestCheckSuggestionsAcceptsASingleTaskWithoutDeploy(t *testing.T) {
-	for _, kind := range []string{model.TaskKindTask, ""} {
+	for _, kind := range []string{model.TaskKindTask, "", model.TaskKindExplainer} {
 		req := model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
 			{ClientID: "a", Title: "Research", Prompt: "answer by claudio notify", Kind: kind,
 				Placement: &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "React research", Reason: "a question"}},
@@ -263,6 +263,17 @@ func TestCheckSuggestionsAcceptsASingleTaskWithoutDeploy(t *testing.T) {
 		if err := CheckSuggestions(req, checkGraph(), nil); err != nil {
 			t.Fatalf("kind %q: CheckSuggestions: %v", kind, err)
 		}
+	}
+}
+
+// An explainer ships no code, so a plan it names to explain does not force a deploy task.
+func TestCheckSuggestionsAcceptsALoneExplainerWithAPlanPath(t *testing.T) {
+	req := model.SuggestionsRequest{NewTasks: []model.SuggestedTask{
+		{ClientID: "a", Title: "Explain plan", Prompt: "explain the plan", Kind: model.TaskKindExplainer, PlanPath: "docs/superpowers/plans/p.md",
+			Placement: &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "Plan explained", Reason: "a question"}},
+	}}
+	if err := CheckSuggestions(req, checkGraph(), nil); err != nil {
+		t.Fatalf("CheckSuggestions: %v", err)
 	}
 }
 
@@ -700,7 +711,8 @@ func TestOrchestratorSystemPromptStatesTheRules(t *testing.T) {
 		"- follow_up: it waits on some of an existing project's tasks",
 		"If it is done, start a new project linked to it",
 		`exactly one task of kind "deploy"`,
-		"The one exception is a very simple project: a new project with exactly one task of kind task that ships no code.",
+		"The one exception is a very simple project: a new project with exactly one task of kind task or explainer that ships no code.",
+		"Use explainer for a task that only explains something to the user",
 		"Anything that changes Go or iOS code, or anything that needs a deploy, still gets the deploy task, and a spec's project (plan and execute pairs) and a project that implements an approved plan always end with one. When in doubt, keep the deploy task.",
 		"at most 50% of an agent's context window",
 		"Every edge has a one-line reason. Never make a cycle.",
@@ -721,6 +733,10 @@ func TestOrchestratorSystemPromptStatesTheRules(t *testing.T) {
 		"Still proceed without asking when one option is clearly best or the choice is trivial or easily reversed, and never ask the same thing twice.",
 		"Never ask to confirm a step the job already settles, such as turning an attached approved spec into plans or implementing an attached approved plan; never call any other claudio MCP tool yourself.",
 		"when the user's draft includes a /skill-name",
+		"a draft that also asks to build, fix or ship something is not one",
+		"An explainer task's prompt is the exception: it names no files, tests, summary, commit or merge instructions (see rule 6).",
+		"For an explainer task, drop /report and /overexplain: the runner delivers the page.",
+		"the runner adds who the reader is and how to publish the page, notify and finish, so leave those out.",
 	} {
 		if !strings.Contains(orchestratorSystemPrompt, want) {
 			t.Errorf("system prompt is missing %q", want)
@@ -728,6 +744,15 @@ func TestOrchestratorSystemPromptStatesTheRules(t *testing.T) {
 	}
 	if !strings.Contains(orchestratorAgentFile, "keep /skill-name in the prompts of the tasks") {
 		t.Error("agy orchestrator agent does not say to keep /skill-name in task prompts")
+	}
+	for _, want := range []string{
+		"Use kind explainer for a task that only explains something to the user and changes nothing.",
+		"An explainer task's prompt is the exception: leave the summary, complete_task and other finish steps\nout of it, since the runner adds them.",
+		"For an explainer task, drop /report and /overexplain: the runner delivers the page.",
+	} {
+		if !strings.Contains(orchestratorAgentFile, want) {
+			t.Errorf("agy orchestrator agent is missing %q", want)
+		}
 	}
 }
 

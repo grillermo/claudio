@@ -142,3 +142,26 @@ func TestMaxAgentsSettingValidation(t *testing.T) {
 		t.Fatalf("bad stored max_agents = %d, %v; want 0", n, err)
 	}
 }
+
+func TestExplainerSettings(t *testing.T) {
+	s, _ := newStore(t)
+	if _, err := s.SetExplainerProfile(" Knows Rails.\n"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.GetExplainerSettings(); err != nil || got.Profile != "Knows Rails." {
+		t.Fatalf("profile = %q, %v", got.Profile, err)
+	}
+	got, err := s.SetSettings(model.UpdateModelSettingsRequest{AgyExplainerModel: strPtr("gemini-4-neon-high"), AgyExplainerEffort: strPtr("high")})
+	if err != nil || got != (model.ModelSettings{AgyExplainerModel: "gemini-4-neon-high", AgyExplainerEffort: "high"}) {
+		t.Fatalf("model settings = %+v, %v", got, err)
+	}
+	if _, err := s.SetSettings(model.UpdateModelSettingsRequest{AgyExplainerEffort: strPtr("extreme")}); !errors.Is(err, ErrInvalidSetting) {
+		t.Fatalf("bad effort: err = %v, want ErrInvalidSetting", err)
+	}
+	if _, _, err := s.SetAvailableModels(model.AvailableModels{Agy: []string{"gemini-4-neon-high"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetSettings(model.UpdateModelSettingsRequest{AgyExplainerModel: strPtr("gemini-9")}); !errors.Is(err, ErrInvalidSetting) {
+		t.Fatalf("unlisted model: err = %v, want ErrInvalidSetting", err)
+	}
+}

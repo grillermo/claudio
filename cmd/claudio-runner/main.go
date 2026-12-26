@@ -36,7 +36,7 @@ func main() {
 	appsDir := appsDirFlag(flag.CommandLine, os.Getenv, home)
 	machine := flag.String("machine", host, "runner machine name")
 	agentCmd := flag.String("agent-cmd", cmp.Or(os.Getenv("CLAUDIO_AGENT_CMD"), runner.AgentCmdAgent),
-		"agent to run: agent (each task on Claude or agy by headroom, orchestrator on Claude), agy (everything on agy) or clauto (everything on Claude); env CLAUDIO_AGENT_CMD")
+		"agent to run: agent (each task on Claude or agy by headroom, orchestrator on Claude), agy (everything on agy) or clauto (everything on Claude); explainer tasks always try agy first; env CLAUDIO_AGENT_CMD")
 	clautoBin := flag.String("clauto", "clauto", "path to clauto executable")
 	clautonBin := flag.String("clauton", "clauton", "path to clauton executable")
 	claudeBin := flag.String("claude", "claude", "path to claude, asked for its model aliases and effort levels (`claude --help`) and to probe full model names; empty disables")
@@ -56,6 +56,8 @@ func main() {
 	agyPlanEffort := flag.String("agy-plan-effort", envDefault("CLAUDIO_AGY_PLAN_EFFORT", ""), "agy --effort for plan tasks (none|low|medium|high|xhigh|max; empty omits --effort); env CLAUDIO_AGY_PLAN_EFFORT")
 	agyExecuteModel := flag.String("agy-execute-model", envDefault("CLAUDIO_AGY_EXECUTE_MODEL", ""), "agy --model for execute tasks and tasks that carry out a plan (empty falls back to -agy-task-model); env CLAUDIO_AGY_EXECUTE_MODEL")
 	agyExecuteEffort := flag.String("agy-execute-effort", envDefault("CLAUDIO_AGY_EXECUTE_EFFORT", ""), "agy --effort for execute tasks and tasks that carry out a plan (none|low|medium|high|xhigh|max; empty omits --effort); env CLAUDIO_AGY_EXECUTE_EFFORT")
+	agyExplainerModel := flag.String("agy-explainer-model", envDefault("CLAUDIO_AGY_EXPLAINER_MODEL", ""), "agy --model for explainer tasks, which run on agy whatever -agent-cmd says (empty falls back to -agy-task-model); env CLAUDIO_AGY_EXPLAINER_MODEL")
+	agyExplainerEffort := flag.String("agy-explainer-effort", envDefault("CLAUDIO_AGY_EXPLAINER_EFFORT", ""), "agy --effort for explainer tasks (none|low|medium|high|xhigh|max; empty omits --effort); env CLAUDIO_AGY_EXPLAINER_EFFORT")
 	pickerBin := flag.String("agent-picker", filepath.Join(home, "c", "claude-menu", "claude-menu"), "claude-menu picker that -agent-cmd agent asks for the agent with the most headroom")
 	geminiConfig := flag.String("agy-config", filepath.Join(home, ".gemini", "config"), "agy's global config dir, where the runner installs its orchestrator agent")
 	modelName := flag.String("orchestrator-model", "sonnet", "model passed to clauto -p")
@@ -79,7 +81,7 @@ func main() {
 			if agent == runner.AgentCmdAgy {
 				log.Fatalf("claudio-runner: agy is not ready: %v", err)
 			}
-			log.Printf("agy is not ready, so every task runs on Claude: %v", err)
+			log.Printf("agy is not ready, so every task but explainers, which check again, runs on Claude: %v", err)
 			agent = runner.AgentCmdClauto
 		}
 	}
@@ -116,10 +118,12 @@ func main() {
 		AgyBin:       *agyBin,
 		AgyTaskModel: *agyTaskModel,
 		AgyTaskModels: runner.AgyTaskModels{
-			PlanModel:     *agyPlanModel,
-			PlanEffort:    *agyPlanEffort,
-			ExecuteModel:  *agyExecuteModel,
-			ExecuteEffort: *agyExecuteEffort,
+			PlanModel:       *agyPlanModel,
+			PlanEffort:      *agyPlanEffort,
+			ExecuteModel:    *agyExecuteModel,
+			ExecuteEffort:   *agyExecuteEffort,
+			ExplainerModel:  *agyExplainerModel,
+			ExplainerEffort: *agyExplainerEffort,
 		},
 		PickerBin:  *pickerBin,
 		AppsDir:    *appsDir,
@@ -138,6 +142,7 @@ func main() {
 		IdleTimeout:      *idleTimeout,
 		ClaudeConfigDirs: claudeDirs,
 		AgyDir:           *agyDir,
+		AgyConfigDir:     *geminiConfig,
 	}
 	// Re-exec a rebuilt binary on its own (./activate replaces it), so a deploy of the
 	// orchestrator prompt or its checks takes effect even when the runner was busy then.

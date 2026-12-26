@@ -274,6 +274,9 @@ func TestAgyConfigForKind(t *testing.T) {
 		PlanEffort:    "high",
 		ExecuteModel:  "claude-sonnet-5-5",
 		ExecuteEffort: "medium",
+
+		ExplainerModel:  "gemini-4-neon-high",
+		ExplainerEffort: "xhigh",
 	}
 	cases := []struct {
 		name       string
@@ -285,6 +288,8 @@ func TestAgyConfigForKind(t *testing.T) {
 	}{
 		{"plan uses plan overrides", model.TaskKindPlan, "gemini-4-neon-low", cfg, "claude-opus-4-6", "high"},
 		{"execute uses execute overrides", model.TaskKindExecute, "gemini-4-neon-low", cfg, "claude-sonnet-5-5", "medium"},
+		{"explainer uses explainer overrides", model.TaskKindExplainer, "gemini-4-neon-low", cfg, "gemini-4-neon-high", "xhigh"},
+		{"empty explainer model falls back", model.TaskKindExplainer, "gemini-4-neon-low", AgyTaskModels{}, "gemini-4-neon-low", ""},
 		{"task uses fallback model only", model.TaskKindTask, "gemini-4-neon-low", cfg, "gemini-4-neon-low", ""},
 		{"deploy uses fallback model only", model.TaskKindDeploy, "gemini-4-neon-low", cfg, "gemini-4-neon-low", ""},
 		{"unknown kind uses fallback model only", "", "gemini-4-neon-low", cfg, "gemini-4-neon-low", ""},
@@ -406,11 +411,17 @@ func TestMergeAgyConfig(t *testing.T) {
 		PlanEffort:    "low",
 		ExecuteModel:  "flag-exec",
 		ExecuteEffort: "medium",
+
+		ExplainerModel:  "flag-explainer",
+		ExplainerEffort: "low",
 	}
 	fb, got := mergeAgyConfig("flag-fallback", base, model.ModelSettings{
 		AgyPlanModel:     "db-plan",
 		AgyExecuteEffort: "high",
 		AgyTaskModel:     "db-fallback",
+
+		AgyExplainerModel:  "db-explainer",
+		AgyExplainerEffort: "high",
 	})
 	if fb != "db-fallback" {
 		t.Fatalf("fallback = %q, want db-fallback", fb)
@@ -420,6 +431,9 @@ func TestMergeAgyConfig(t *testing.T) {
 		PlanEffort:    "low",
 		ExecuteModel:  "flag-exec",
 		ExecuteEffort: "high",
+
+		ExplainerModel:  "db-explainer",
+		ExplainerEffort: "high",
 	}
 	if got != want {
 		t.Fatalf("mergeAgyConfig = %+v, want %+v", got, want)

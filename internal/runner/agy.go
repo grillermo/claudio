@@ -78,8 +78,12 @@ complete_task: short headings or bold labels, bullet lists for the changes, code
 function and command names, fenced code blocks for commands, links as Markdown links, and a Tests
 line with the results. A deploy task's summary lists the versions deployed, the check results and
 the notification sent, as Markdown bullets.
+An explainer task's prompt is the exception: leave the summary, complete_task and other finish steps
+out of it, since the runner adds them.
 When the user's draft names a skill as /skill-name, keep /skill-name in the prompts of the tasks
 made from it and tell the agent to use that skill.
+For an explainer task, drop /report and /overexplain: the runner delivers the page.
+Use kind explainer for a task that only explains something to the user and changes nothing.
 Never call any other MCP server or tool.
 `
 
@@ -211,24 +215,28 @@ func agySessionBase(worktreePath, branch string) string {
 // An empty model falls back to Runner.AgyTaskModel (and then to agy's own default);
 // an empty effort omits --effort.
 type AgyTaskModels struct {
-	PlanModel     string
-	PlanEffort    string
-	ExecuteModel  string
-	ExecuteEffort string
+	PlanModel       string
+	PlanEffort      string
+	ExecuteModel    string
+	ExecuteEffort   string
+	ExplainerModel  string
+	ExplainerEffort string
 }
 
 // mergeAgyConfig applies non-empty DB overrides on top of the runner's flag/env defaults.
 func mergeAgyConfig(baseFallback string, base AgyTaskModels, overrides model.ModelSettings) (string, AgyTaskModels) {
 	return cmp.Or(overrides.AgyTaskModel, baseFallback), AgyTaskModels{
-		PlanModel:     cmp.Or(overrides.AgyPlanModel, base.PlanModel),
-		PlanEffort:    cmp.Or(overrides.AgyPlanEffort, base.PlanEffort),
-		ExecuteModel:  cmp.Or(overrides.AgyExecuteModel, base.ExecuteModel),
-		ExecuteEffort: cmp.Or(overrides.AgyExecuteEffort, base.ExecuteEffort),
+		PlanModel:       cmp.Or(overrides.AgyPlanModel, base.PlanModel),
+		PlanEffort:      cmp.Or(overrides.AgyPlanEffort, base.PlanEffort),
+		ExecuteModel:    cmp.Or(overrides.AgyExecuteModel, base.ExecuteModel),
+		ExecuteEffort:   cmp.Or(overrides.AgyExecuteEffort, base.ExecuteEffort),
+		ExplainerModel:  cmp.Or(overrides.AgyExplainerModel, base.ExplainerModel),
+		ExplainerEffort: cmp.Or(overrides.AgyExplainerEffort, base.ExplainerEffort),
 	}
 }
 
 // agyConfigForKind returns the agy --model and --effort values for a task of the given kind.
-// Plan and execute tasks use their configured model (falling back to fallbackModel when empty)
+// Plan, execute and explainer tasks use their configured model (falling back to fallbackModel when empty)
 // and effort; other kinds (task, deploy) use fallbackModel and no effort override.
 func agyConfigForKind(kind, fallbackModel string, cfg AgyTaskModels) (mdl, effort string) {
 	switch kind {
@@ -236,6 +244,8 @@ func agyConfigForKind(kind, fallbackModel string, cfg AgyTaskModels) (mdl, effor
 		return cmp.Or(cfg.PlanModel, fallbackModel), cfg.PlanEffort
 	case model.TaskKindExecute:
 		return cmp.Or(cfg.ExecuteModel, fallbackModel), cfg.ExecuteEffort
+	case model.TaskKindExplainer:
+		return cmp.Or(cfg.ExplainerModel, fallbackModel), cfg.ExplainerEffort
 	default:
 		return fallbackModel, ""
 	}

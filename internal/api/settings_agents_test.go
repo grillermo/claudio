@@ -103,7 +103,7 @@ func TestAgentSettingsEndpoints(t *testing.T) {
 	}
 	var models map[string]any
 	getJSON(t, srv.URL+"/api/settings/models", &models)
-	if _, ok := models["max_agents"]; ok || len(models) != 9 {
+	if _, ok := models["max_agents"]; ok || len(models) != 11 {
 		t.Fatalf("GET /api/settings/models = %v", models)
 	}
 }

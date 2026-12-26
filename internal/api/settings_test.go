@@ -32,7 +32,7 @@ func TestModelSettingsEndpoints(t *testing.T) {
 	events, cancel := h.Subscribe()
 	defer cancel()
 
-	// GET returns all 9 keys with empty strings when unset.
+	// GET returns all 11 keys with empty strings when unset.
 	resp, err := http.Get(srv.URL + "/api/settings/models")
 	if err != nil {
 		t.Fatal(err)
@@ -48,7 +48,7 @@ func TestModelSettingsEndpoints(t *testing.T) {
 	wantKeys := []string{
 		"plan_model", "plan_effort", "execute_model", "execute_effort",
 		"agy_plan_model", "agy_plan_effort", "agy_execute_model", "agy_execute_effort",
-		"agy_task_model",
+		"agy_task_model", "agy_explainer_model", "agy_explainer_effort",
 	}
 	if len(raw) != len(wantKeys) {
 		t.Fatalf("GET keys = %v, want %v", raw, wantKeys)
@@ -65,6 +65,9 @@ func TestModelSettingsEndpoints(t *testing.T) {
 		"plan_effort":     "high",
 		"agy_plan_model":  "claude-opus-4-6",
 		"agy_plan_effort": "max",
+
+		"agy_explainer_model":  "gemini-4-neon-high",
+		"agy_explainer_effort": "low",
 	})
 	var got model.ModelSettings
 	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
@@ -74,7 +77,8 @@ func TestModelSettingsEndpoints(t *testing.T) {
 	if resp.StatusCode != 200 {
 		t.Fatalf("PUT status = %d", resp.StatusCode)
 	}
-	if got.PlanModel != "opus" || got.PlanEffort != "high" || got.AgyPlanModel != "claude-opus-4-6" || got.AgyPlanEffort != "max" || got.ExecuteModel != "" {
+	if got.PlanModel != "opus" || got.PlanEffort != "high" || got.AgyPlanModel != "claude-opus-4-6" || got.AgyPlanEffort != "max" || got.ExecuteModel != "" ||
+		got.AgyExplainerModel != "gemini-4-neon-high" || got.AgyExplainerEffort != "low" {
 		t.Fatalf("PUT response = %+v", got)
 	}
 
@@ -109,5 +113,40 @@ func TestModelSettingsEndpoints(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != 400 {
 		t.Fatalf("bad json status = %d, want 400", resp.StatusCode)
+	}
+}
+
+func TestExplainerSettingsEndpoints(t *testing.T) {
+	srv, _, h := newCappedServer(t, 4)
+	events, cancel := h.Subscribe()
+	defer cancel()
+	url := srv.URL + "/api/settings/explainer"
+	get := func(want string) {
+		t.Helper()
+		var got map[string]any
+		getJSON(t, url, &got)
+		if len(got) != 1 || got["profile"] != want {
+			t.Fatalf("GET = %v, want only profile %q", got, want)
+		}
+	}
+	get("")
+	for _, c := range []struct {
+		body any
+		code int
+		want string
+	}{
+		{map[string]string{"profile": " Knows Rails. "}, 200, "Knows Rails."},
+		{map[string]string{}, 422, "Knows Rails."}, // a missing field must not wipe the profile
+		{map[string]string{"profile": ""}, 200, ""},
+	} {
+		resp := putJSON(t, url, c.body)
+		resp.Body.Close()
+		if resp.StatusCode != c.code {
+			t.Fatalf("PUT %v = %d, want %d", c.body, resp.StatusCode, c.code)
+		}
+		get(c.want)
+	}
+	if len(events) != 0 {
+		t.Errorf("the profile was published: %+v", <-events)
 	}
 }

@@ -61,6 +61,10 @@ func (s *Store) GetSettings() (model.ModelSettings, error) {
 			out.AgyExecuteEffort = v
 		case "agy_task_model":
 			out.AgyTaskModel = v
+		case "agy_explainer_model":
+			out.AgyExplainerModel = v
+		case "agy_explainer_effort":
+			out.AgyExplainerEffort = v
 		}
 	}
 	return out, rows.Err()
@@ -86,6 +90,8 @@ func (s *Store) SetSettings(req model.UpdateModelSettingsRequest) (model.ModelSe
 		{"agy_execute_model", req.AgyExecuteModel, false, model.AgentAgy},
 		{"agy_execute_effort", req.AgyExecuteEffort, true, ""},
 		{"agy_task_model", req.AgyTaskModel, false, model.AgentAgy},
+		{"agy_explainer_model", req.AgyExplainerModel, false, model.AgentAgy},
+		{"agy_explainer_effort", req.AgyExplainerEffort, true, ""},
 	}
 
 	updates := make([]struct{ key, val string }, 0, len(fields))
@@ -153,6 +159,28 @@ func isValidEffort(v string) bool {
 	default:
 		return false
 	}
+}
+
+// explainerProfileKey is the settings key holding the reader profile of explainer tasks.
+const explainerProfileKey = "explainer_profile"
+
+// GetExplainerSettings returns the explainer profile, empty when unset.
+func (s *Store) GetExplainerSettings() (model.ExplainerSettings, error) {
+	var out model.ExplainerSettings
+	err := s.db.QueryRow(`SELECT value FROM settings WHERE key = ?`, explainerProfileKey).Scan(&out.Profile)
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, nil
+	}
+	return out, err
+}
+
+// SetExplainerProfile stores the explainer profile with its outer blank space trimmed; "" clears it.
+func (s *Store) SetExplainerProfile(profile string) (model.ExplainerSettings, error) {
+	out := model.ExplainerSettings{Profile: strings.TrimSpace(profile)}
+	_, err := s.db.Exec(`INSERT INTO settings(key, value, updated_at) VALUES(?,?,?)
+		ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at`,
+		explainerProfileKey, out.Profile, s.Now().UnixMilli())
+	return out, err
 }
 
 // maxAgentsKey is the settings key holding the cap on running agents; empty or absent is unset.

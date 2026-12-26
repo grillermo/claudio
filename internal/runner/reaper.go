@@ -97,6 +97,10 @@ func (r *Runner) stuckReason(ctx context.Context, t model.Task) (string, error) 
 				Agent: agent, Model: cmp.Or(rejectedModel(line), "unknown"), TaskID: t.ID,
 				Message: fmt.Sprintf("Task #%d stopped because %s rejected its model: %s. Pick another model in Settings.", t.ID, agent, line),
 			})
+		} else if strings.HasPrefix(t.TmuxSession, "agy-") {
+			if why := agyPaneFailure(r.capturePane(ctx, t.TmuxSession), t.Prompt); why != "" {
+				reason += ": " + why
+			}
 		}
 		return reason, nil
 	}
@@ -107,11 +111,22 @@ func (r *Runner) stuckReason(ctx context.Context, t model.Task) (string, error) 
 // its model, or "" when there is none (or the pane cannot be read). A session that failed on
 // its model sits idle (agy's pane is kept open on exit), so the reaper finds it here.
 func (r *Runner) paneModelRejection(ctx context.Context, session string) string {
-	out, err := exec.CommandContext(ctx, r.TmuxBin, "capture-pane", "-p", "-t", "="+session, "-S", "-200").Output()
-	if err != nil || !IsModelRejection(string(out)) {
+	out := r.capturePane(ctx, session)
+	if !IsModelRejection(out) {
 		return ""
 	}
-	return firstRejectionLine(string(out))
+	return firstRejectionLine(out)
+}
+
+// capturePane returns the last lines of the session's pane, or "" when it cannot be read. The
+// colon matters: capture-pane takes a pane, and tmux finds none for a bare "=session". -J joins
+// the lines the pane wrapped, so a long error is read whole.
+func (r *Runner) capturePane(ctx context.Context, session string) string {
+	out, err := exec.CommandContext(ctx, r.TmuxBin, "capture-pane", "-p", "-J", "-t", "="+session+":", "-S", "-200").Output()
+	if err != nil {
+		return ""
+	}
+	return string(out)
 }
 
 var rejectedModelRe = regexp.MustCompile(`selected model \(([^)\s]+)\)|model "?([^"\s]+)"? is not recognized`)

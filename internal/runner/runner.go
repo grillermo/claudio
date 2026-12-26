@@ -103,6 +103,12 @@ type Runner struct {
 	// AgyDir is agy's data dir (~/.gemini/antigravity-cli), opened read-only by the statistics
 	// sweep; empty skips agy statistics.
 	AgyDir string
+	// AgyConfigDir is agy's global config dir (~/.gemini/config), checked by EnsureAgySetup before
+	// each explainer launch; empty skips the check.
+	AgyConfigDir string
+	// AgyStartWait is how long an explainer launch watches agy's pane for a failed start before
+	// the task is claimed (0 = 20 s, negative = look once).
+	AgyStartWait time.Duration
 	// StatsInterval is how often statsLoop sweeps for tasks without statistics; <= 0 means 10
 	// minutes. The loop runs only when AgyDir or ClaudeConfigDirs is set.
 	StatsInterval time.Duration
@@ -329,6 +335,9 @@ func (r *Runner) handleRun(ctx context.Context, task model.Task, upTasks []model
 		return r.failLaunch(ctx, task.ID, err)
 	}
 	prompt := ComposeTaskPrompt(task, upTasks, upQs)
+	if task.Kind == model.TaskKindExplainer {
+		prompt = r.composeExplainer(ctx, task.ID, prompt)
+	}
 	l, err := r.launchTaskInfo(ctx, wtPath, branch, task.ID, modelKind(task), prompt)
 	if err != nil {
 		return r.failLaunch(ctx, task.ID, err)
@@ -513,7 +522,8 @@ func (r *Runner) launchTask(ctx context.Context, worktreePath, branch string, ta
 }
 
 // launchTaskInfo is launchTask plus the agent, model and effort the task was launched with.
-// taskKind only picks the model and effort; handleRun passes modelKind(task).
+// taskKind picks the model and effort, and sends an explainer to agy past the picker; handleRun
+// passes modelKind(task).
 func (r *Runner) launchTaskInfo(ctx context.Context, worktreePath, branch string, taskID int64, taskKind, prompt string) (launched, error) {
 	var overrides model.ModelSettings
 	if r.Client != nil {
@@ -523,6 +533,9 @@ func (r *Runner) launchTaskInfo(ctx context.Context, worktreePath, branch string
 		} else {
 			overrides = s
 		}
+	}
+	if taskKind == model.TaskKindExplainer {
+		return r.launchExplainer(ctx, worktreePath, branch, taskID, prompt, overrides)
 	}
 	agent := r.pickAgent(ctx)
 	log.Printf("task #%d: launching on %s", taskID, agent)

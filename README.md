@@ -149,7 +149,12 @@ any Mac (`--download` installs the published release instead). See the
 - Polls the server and **launches tasks in git worktrees and tmux sessions**, with the
   upstream tasks' summaries and answers added to the prompt.
 - **Claude Code or agy** for each task: `-agent-cmd agent` picks the one with the most
-  headroom, or you pin everything to one of them.
+  headroom, or you pin everything to one of them. **Explainer tasks** (kind `explainer`) always
+  try agy first and run on Claude, with a warning in Settings, when agy cannot run them (not
+  installed or set up, signed out, out of quota for the model it would use, or failing or ending
+  its session in the first 20 seconds). They
+  publish the explanation as a web page, tailored to the profile in
+  `PUT /api/settings/explainer`, and send its link to the phone.
 - **Per-kind models and effort**: plan tasks on Opus and execute tasks on Sonnet by default
   (Claude Code aliases; `sonnet` is Sonnet 5.6 from Claude Code 2.1.357). A plain task also
   uses the execute model and effort when it has a `plan_path` or its prompt opens by saying to
@@ -441,11 +446,11 @@ the tools with their arguments, example prompts and troubleshooting are in
 | `JEV_API_KEY`, `JEV_URL`, `PICK_MIN_CONFIDENCE` | server | App picker for spoken requests (off without a key) |
 | `APNS_KEY_PATH`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_TOPIC` | server | Push notifications (off without the first three; set the topic to your bundle id) |
 | `CLAUDIO_SLOTS` | runner | Per-runner cap on running tasks (0 leaves it to the server) |
-| `CLAUDIO_AGENT_CMD` | runner | `agent`, `agy` or `clauto` |
+| `CLAUDIO_AGENT_CMD` | runner | `agent`, `agy` or `clauto`; explainer tasks try agy with any of them |
 | `CLAUDIO_PLAN_MODEL`, `CLAUDIO_EXECUTE_MODEL` | runner | Claude model per task kind (defaults `opus`, `sonnet`); the execute one also covers plain tasks that carry out a plan |
 | `CLAUDIO_PLAN_EFFORT`, `CLAUDIO_EXECUTE_EFFORT` | runner | Claude effort per task kind |
-| `CLAUDIO_AGY_TASK_MODEL`, `CLAUDIO_AGY_PLAN_MODEL`, `CLAUDIO_AGY_EXECUTE_MODEL` | runner | agy models |
-| `CLAUDIO_AGY_PLAN_EFFORT`, `CLAUDIO_AGY_EXECUTE_EFFORT` | runner | agy effort per task kind |
+| `CLAUDIO_AGY_TASK_MODEL`, `CLAUDIO_AGY_PLAN_MODEL`, `CLAUDIO_AGY_EXECUTE_MODEL`, `CLAUDIO_AGY_EXPLAINER_MODEL` | runner | agy models (`-agy-task-model`, `-agy-plan-model`, `-agy-execute-model`, `-agy-explainer-model`); an empty one falls back to the task model |
+| `CLAUDIO_AGY_PLAN_EFFORT`, `CLAUDIO_AGY_EXECUTE_EFFORT`, `CLAUDIO_AGY_EXPLAINER_EFFORT` | runner | agy effort per task kind (`-agy-plan-effort`, `-agy-execute-effort`, `-agy-explainer-effort`) |
 | `CLAUDIO_MACHINE` | proxy, `claudio` CLI | Machine name shown on Inbox cards and notifications (default: hostname) |
 | `CLAUDIO_TASK_ID` | proxy, `claudio` CLI | Set by the runner in each task session |
 | `CLAUDIO_UPLOAD_BASE` | `./deploy` | Where the iOS build is published |
@@ -454,7 +459,7 @@ the tools with their arguments, example prompts and troubleshooting are in
 Runner flags worth knowing: `-check-timeout` (10m), `-reap-interval` (5m), `-idle-timeout`
 (45m), `-orchestrator-model` (`sonnet`, the Claude Code alias), `-machine`, `-apps-dir`, `-claude-config-dirs` and
 `-agy-dir` (`CLAUDIO_AGY_DIR`, default `~/.gemini/antigravity-cli`, opened read-only: where the runner reads
-token usage for run statistics; a sweep every 10 minutes collects it for finished tasks that have none, and a check every 30 seconds reports the model each running task is using), and `-devlog-addr` /
+token usage for run statistics; a sweep every 10 minutes collects it for finished tasks that have none, and a check every 30 seconds reports the model each running task is using; an explainer's quota check also reads agy's default model from `settings.json` there), and `-devlog-addr` /
 `-devlog-file` (`CLAUDIO_DEVLOG_ADDR`, `CLAUDIO_DEVLOG_FILE`; see [docs/devlog.md](docs/devlog.md)). Models, effort and the
 agent cap set from the phone's Settings override the flags and environment for the next launch.
 

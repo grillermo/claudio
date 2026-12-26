@@ -98,6 +98,58 @@ func TestReapFlagsGoneAndIdleSessions(t *testing.T) {
 	}
 }
 
+// Quota that runs out during an explainer leaves agy idle; the reaper names it in the error,
+// unless the pane only echoes a task that asks about that error.
+func TestReapNamesTheQuotaErrorOfAnIdleAgyExplainer(t *testing.T) {
+	const quoted = "Individual quota reached. Please upgrade your subscription. Resets in 28h32m35s."
+	for _, c := range []struct {
+		name, prompt string
+		named        bool
+	}{
+		{"a real error", "p", true},
+		{"the prompt's echo", "Explain: " + quoted, false},
+	} {
+		t.Run(c.name, func(t *testing.T) { testReapIdleAgyExplainer(t, c.prompt, quoted, c.named) })
+	}
+}
+
+func testReapIdleAgyExplainer(t *testing.T, prompt, pane string, named bool) {
+	st, ts := newTestAPI(t)
+	task, err := st.CreateTask(model.CreateTaskRequest{App: "demo", Prompt: prompt, Kind: model.TaskKindExplainer})
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued := model.TaskStatusQueued
+	if _, err := st.UpdateTask(task.ID, model.UpdateTaskRequest{Status: &queued}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ClaimTask(task.ID, model.ClaimRequest{RunnerMachine: "pc", TmuxSession: "agy-task-7"}); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * time.Hour).Unix()
+	r := &Runner{
+		Client:      NewClient(ts.URL, ts.Client()),
+		Machine:     "pc",
+		IdleTimeout: time.Hour,
+		TmuxBin: writeScript(t, filepath.Join(t.TempDir(), "tmux"), fmt.Sprintf(`case "$1" in
+list-windows) echo '%d %d' ;;
+capture-pane) echo '%s' ;;
+*) exit 2 ;;
+esac
+`, old, old, pane)),
+	}
+	if err := r.Reap(context.Background()); err != nil {
+		t.Fatalf("Reap: %v", err)
+	}
+	got, err := st.GetTask(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != model.TaskStatusNeedsReview || strings.Contains(got.Error, "out of quota: Individual quota reached.") != named {
+		t.Errorf("task = %s %q, want needs_review, quota message named = %v", got.Status, got.Error, named)
+	}
+}
+
 func TestReapIdleTimeoutZeroOnlyFlagsGoneSessions(t *testing.T) {
 	st, ts := newTestAPI(t)
 	idle := runningTask(t, st, "claude-idle")

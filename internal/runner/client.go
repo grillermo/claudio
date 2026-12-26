@@ -121,6 +121,15 @@ func (c *Client) ModelSettings(ctx context.Context) (model.ModelSettings, error)
 	return out, err
 }
 
+// ExplainerSettings fetches the profile explainer tasks are tailored to.
+func (c *Client) ExplainerSettings(ctx context.Context) (model.ExplainerSettings, error) {
+	sctx, cancel := context.WithTimeout(ctx, settingsFetchTimeout)
+	defer cancel()
+	var out model.ExplainerSettings
+	err := c.doJSON(sctx, http.MethodGet, "/api/settings/explainer", nil, &out)
+	return out, err
+}
+
 // PostAvailableModels publishes the model lists the runner discovered on this machine.
 func (c *Client) PostAvailableModels(ctx context.Context, lists model.AvailableModels) error {
 	sctx, cancel := context.WithTimeout(ctx, settingsFetchTimeout)
