@@ -4,8 +4,8 @@ import ClaudioCore
 /// Read-only Markdown: headings, paragraphs (line breaks kept), lists, code blocks, quotes,
 /// tables and rules from MarkdownText.blocks, with bold, italic, inline code and links inside
 /// each block. Bare URLs are links too; only http, https and mailto links are kept and opened.
-/// Pair it with `.copyOnTap(raw, linkAware: true)` so a tap off a link copies the source, and
-/// with CopyChips below for its inline code and URLs. Every code block has a copy button.
+/// Every code block has a copy button. Use `SelectableMarkdownView` where users need range
+/// selection and inline copy buttons on inline code, links and command lines.
 struct MarkdownTextView: View {
     var source: String
     var font: Font = .body

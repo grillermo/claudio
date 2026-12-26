@@ -9,6 +9,8 @@ struct CopyButton: View {
     /// Shown next to the icon, as a chip; nil for the icon alone.
     var title: String?
     var monospaced = false
+    /// Smaller icon footprint for section headers and inline metadata/error rows.
+    var compact = false
     /// What VoiceOver says it copies: "Copy \(name)".
     var name: String
 
@@ -36,8 +38,8 @@ struct CopyButton: View {
                 .contentShape(Capsule())
             } else {
                 Image(systemName: "doc.on.doc")
-                    .font(.callout)
-                    .frame(minWidth: 40, minHeight: 36)
+                    .font(compact ? .caption : .callout)
+                    .frame(minWidth: compact ? 28 : 40, minHeight: compact ? 24 : 36)
                     .contentShape(Rectangle())
             }
         }
@@ -47,56 +49,26 @@ struct CopyButton: View {
     }
 }
 
-/// Copy chips for the strings in an agent's Markdown (CopyableText): inline code, URLs and
-/// commands, plus an optional "Copy all" of the whole source. Goes under the text, outside any
-/// `.copyOnTap` or Button. Renders nothing when there is nothing to copy.
-struct CopyChips: View {
-    var source: String
-    /// Also list fenced blocks, where the text above draws them without a button.
-    var includesCode = false
-    /// What the "Copy all" chip copies; nil for no such chip.
-    var all: String?
+/// A Form section header with an inline copy button at its trailing edge.
+struct CopyableSectionHeader: View {
+    var title: String
+    var copyText: String
+    var name: String?
 
-    /// Chips shown before "N more".
-    private static let limit = 6
-    @State private var expanded = false
-
-    var body: some View {
-        let chips = CopyableText.chips(in: source, includingCode: includesCode)
-        // "1 more" would take the room of the chip it hides.
-        let shown = expanded || chips.count <= Self.limit + 1 ? chips : Array(chips.prefix(Self.limit))
-        let all = CopyOnTap.text(for: all)
-        if !chips.isEmpty || all != nil {
-            PillFlowLayout(spacing: 6) {
-                ForEach(shown) { chip in
-                    CopyButton(text: chip.text, title: chip.title, monospaced: true, name: chip.title)
-                }
-                if shown.count < chips.count {
-                    Button("\(chips.count - shown.count) more") { expanded = true }
-                        .font(.caption)
-                        .frame(minHeight: 32)
-                        .buttonStyle(.borderless)
-                }
-                if let all {
-                    CopyButton(text: all, title: "Copy all", name: "all")
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
+    init(_ title: String, copyText: String, name: String? = nil) {
+        self.title = title
+        self.copyText = copyText
+        self.name = name
     }
-}
-
-/// An agent's Markdown with everything to copy in it: selectable text whose code blocks have
-/// copy buttons, and the chips below.
-struct CopyableMarkdownView: View {
-    var source: String
-    /// The question itself, in the headline font.
-    var prominent = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SelectableMarkdownView(source: source, prominent: prominent)
-            CopyChips(source: source, all: source)
+        HStack {
+            Text(title)
+            Spacer()
+            if !CopyableText.isBlank(copyText) {
+                CopyButton(text: copyText, compact: true, name: name ?? title.lowercased())
+                    .textCase(nil)
+            }
         }
     }
 }

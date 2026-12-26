@@ -10,9 +10,9 @@ plain numbered lines, without backticks, so marked code alone would not have cov
 
 | Piece | What it does |
 |---|---|
-| `CopyableText` (ClaudioCore) | Finds fenced blocks, inline code, URLs and plain command lines in Markdown: in order, each once. Pure, unit tested. |
-| `CopyButton`, `CopyChips` (`CopyButton.swift`) | A copy icon; one chip per string found, plus "Copy all". |
-| `CopyableMarkdownView` | Selectable Markdown with a button on each code block, and the chips below. Use it for agent text. |
+| `CopyableText` (ClaudioCore) | Finds fenced blocks, inline code, URLs and plain command lines in Markdown, and strips inline attachment placeholders on manual selection copy. Pure, unit tested. |
+| `CopyButton`, `CopyableSectionHeader` (`CopyButton.swift`) | A copy icon, and a section header with a compact copy icon at its trailing edge. |
+| `SelectableMarkdownView` | Selectable Markdown with a copy button on each code block and inline copy icons right beside each inline code span, link and plain command line. Use it for agent text. |
 | `.copiedBadge(copies:)` (`CopyOnTap.swift`) | The "Copied" badge and haptic, shared with tap-to-copy. |
 | `web/copy.js`, `web/copybtn.js` | The same for the review page. |
 
@@ -25,23 +25,23 @@ without options (`git push origin main`) gets no chip outside backticks; select 
 
 | Where | Text | Before: select / copy | Now |
 |---|---|---|---|
-| Question (`QuestionDetailView`) | Question | no / no | Selectable, rendered as Markdown, button per code block, chips, Copy all |
-| Question | Context | yes / by selection only | Button per code block, chips, Copy all |
-| Question | Option label and description | no / no | Copy button beside the option, chips below it. Both are outside the option's button, so copying never selects or sends |
-| Question | Answer | no / no | Selectable, chips, Copy all (the answer without "note:" and "via") |
+| Question (`QuestionDetailView`) | Question | no / no | Selectable, rendered as Markdown, inline copy buttons on code blocks, inline code, links and commands; section header copy icon |
+| Question | Context | yes / by selection only | Inline copy buttons on code blocks, inline code, links and commands; section header copy icon |
+| Question | Option label and description | no / no | Inline copy button beside the option, outside the option's button so copying never selects or sends |
+| Question | Answer | no / no | Selectable, rendered as Markdown with inline copy buttons; section header copy icon (the answer without "note:" and "via") |
 | Question | Asker ("task-677 · pc") | no / no | Tap to copy |
 | Question | Header (screen title) | no / no | Unchanged: a short title in the navigation bar |
-| Task details | Prompt, read-only | yes / tap copies all | Also a button per code block, chips, Copy all |
+| Task details | Prompt, read-only | yes / tap copies all | Selectable Markdown with inline copy buttons on code blocks, inline code, links and commands; section header copy icon |
 | Task details | Title and prompt, editable | yes / by selection | Unchanged: text fields |
-| Task details | Summary | yes / tap copies all | Also a button per code block, chips, Copy all |
-| Task details | Error, orchestrator error | error only / tap copies all | Also chips, Copy all |
+| Task details | Summary | yes / tap copies all | Selectable Markdown with inline copy buttons on code blocks, inline code, links and commands; section header copy icon |
+| Task details | Error, orchestrator error | error only / tap copies all | Inline trailing copy button beside the error |
 | Task details | Status, app, kind, times, branch, worktree, plan, tmux | tmux only / tap | Unchanged |
 | Task details | Dependency reason in a row | no / no | Unchanged: the row opens the task. The dependency sheet has it |
-| Task details | Notifications: title and body | new section | Selectable, tap to copy; the body also has chips and Copy all |
-| Dependency sheet (`GraphSheets`) | Reason | no / no | Selectable, chips, Copy all |
+| Task details | Notifications: title and body | new section | Selectable Markdown body with inline copy buttons; compact copy icon on the notification header row |
+| Dependency sheet (`GraphSheets`) | Reason | no / no | Selectable Markdown with inline copy buttons; section header copy icon |
 | Forms (`ErrorSection`) | Server's error message | no / no | Selectable, tap to copy |
-| Fix problem sheet | Task error (cut short) | yes / by selection | Chips, and Copy all for the whole error |
-| Orchestrator queue | Job error (cut to 3 lines) | yes / by selection | Chips, and Copy all for the whole error |
+| Fix problem sheet | Task error (cut short) | yes / by selection | Compact copy icon inline with the "Error" label (copies the whole error) |
+| Orchestrator queue | Job error (cut to 3 lines) | yes / by selection | Compact trailing copy icon beside the error (copies the whole error) |
 | Orchestrator queue | "Couldn't refresh" error | no / no | Tap to copy |
 | Inbox, Completed, Apps, graph nodes, palette, menu bar | Titles, first lines | no / no | Unchanged: they open the full text, which can be copied |
 | Statistics, Settings, New Task | Load, save and send errors | no / no | Unchanged: short messages about the connection |

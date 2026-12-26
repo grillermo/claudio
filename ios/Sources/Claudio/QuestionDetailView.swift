@@ -74,16 +74,22 @@ private struct QuestionScreen: View {
     private var form: some View {
         Form {
             Section {
-                CopyableMarkdownView(source: current.question, prominent: true)
+                SelectableMarkdownView(source: current.question, prominent: true)
                 Text(current.label).font(.caption).foregroundStyle(.secondary)
                     .copyOnTap(CopyOnTap.text(for: current.label))
                 if current.stale {
                     Label("The asking session stopped sending heartbeats. You can still answer; it gets the answer if resumed.", systemImage: "exclamationmark.triangle")
                         .font(.caption).foregroundStyle(.orange)
                 }
+            } header: {
+                CopyableSectionHeader("Question", copyText: current.question)
             }
             if !current.summary.isEmpty {
-                Section("Context") { CopyableMarkdownView(source: current.summary) }
+                Section {
+                    SelectableMarkdownView(source: current.summary)
+                } header: {
+                    CopyableSectionHeader("Context", copyText: current.summary)
+                }
             }
             // Not while sending: the answer may be ours, on its way back.
             if let unsent, !sending, isDeleted || current.answer != nil {
@@ -106,12 +112,11 @@ private struct QuestionScreen: View {
                     Label("This question was deleted.", systemImage: "trash").foregroundStyle(.secondary)
                 }
             } else if let a = current.answer {
-                Section("Answer") {
-                    let answer = AnswerSummary.copyText(a)
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(AnswerSummary.text(a)).textSelection(.enabled)
-                        CopyChips(source: answer, includesCode: true, all: answer)
-                    }
+                let answer = AnswerSummary.copyText(a)
+                Section {
+                    SelectableMarkdownView(source: AnswerSummary.text(a))
+                } header: {
+                    CopyableSectionHeader("Answer", copyText: answer)
                 }
                 if QuestionDeletion.canDelete(current) {
                     Section {
@@ -197,41 +202,38 @@ private struct QuestionScreen: View {
         }
     }
 
-    /// An option's button, with its copy buttons beside and below it, never inside: a tap on a
+    /// An option's button, with its inline copy button beside it, never inside: a tap on a
     /// single-choice option sends the answer. Every button here needs an explicit style, since
     /// a list row with an automatic one gives it all the row's taps.
     private func optionRow(_ option: Option) -> some View {
         let text = CopyableText.text(for: option)
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: 4) {
-                Button {
-                    tap(option)
-                } label: {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(MarkdownTextView.inline(option.label))
-                                .allowsHitTesting(false)
-                            if let d = option.description, !d.isEmpty {
-                                MarkdownTextView(source: d, font: .caption, isStatic: true)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        Spacer(minLength: 0)
-                        if sending, !current.multiSelect, draft.selected.contains(option.label) {
-                            ProgressView().controlSize(.small)
-                        } else if draft.selected.contains(option.label) {
-                            Image(systemName: "checkmark").foregroundStyle(.tint)
+        return HStack(alignment: .top, spacing: 4) {
+            Button {
+                tap(option)
+            } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(MarkdownTextView.inline(option.label))
+                            .allowsHitTesting(false)
+                        if let d = option.description, !d.isEmpty {
+                            MarkdownTextView(source: d, font: .caption, isStatic: true)
+                                .foregroundStyle(.secondary)
                         }
                     }
-                    .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
-                    .contentShape(Rectangle())
+                    Spacer(minLength: 0)
+                    if sending, !current.multiSelect, draft.selected.contains(option.label) {
+                        ProgressView().controlSize(.small)
+                    } else if draft.selected.contains(option.label) {
+                        Image(systemName: "checkmark").foregroundStyle(.tint)
+                    }
                 }
-                .buttonStyle(.plain)
-                // A single-choice tap sends, so it waits for the mic's last words.
-                .disabled(sending || (!current.multiSelect && dictating))
-                CopyButton(text: text, name: "option \(option.label)")
+                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            CopyChips(source: text, includesCode: true)
+            .buttonStyle(.plain)
+            // A single-choice tap sends, so it waits for the mic's last words.
+            .disabled(sending || (!current.multiSelect && dictating))
+            CopyButton(text: text, name: "option \(option.label)")
         }
     }
 
