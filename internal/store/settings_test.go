@@ -158,4 +158,10 @@ func TestExplainerSettings(t *testing.T) {
 	if _, err := s.SetSettings(model.UpdateModelSettingsRequest{AgyExplainerEffort: strPtr("extreme")}); !errors.Is(err, ErrInvalidSetting) {
 		t.Fatalf("bad effort: err = %v, want ErrInvalidSetting", err)
 	}
+	if _, _, err := s.SetAvailableModels(model.AvailableModels{Agy: []string{"gemini-4-neon-high"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetSettings(model.UpdateModelSettingsRequest{AgyExplainerModel: strPtr("gemini-9")}); !errors.Is(err, ErrInvalidSetting) {
+		t.Fatalf("unlisted model: err = %v, want ErrInvalidSetting", err)
+	}
 }

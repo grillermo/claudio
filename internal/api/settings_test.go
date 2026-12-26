@@ -65,6 +65,9 @@ func TestModelSettingsEndpoints(t *testing.T) {
 		"plan_effort":     "high",
 		"agy_plan_model":  "claude-opus-4-6",
 		"agy_plan_effort": "max",
+
+		"agy_explainer_model":  "gemini-4-neon-high",
+		"agy_explainer_effort": "low",
 	})
 	var got model.ModelSettings
 	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
@@ -74,7 +77,8 @@ func TestModelSettingsEndpoints(t *testing.T) {
 	if resp.StatusCode != 200 {
 		t.Fatalf("PUT status = %d", resp.StatusCode)
 	}
-	if got.PlanModel != "opus" || got.PlanEffort != "high" || got.AgyPlanModel != "claude-opus-4-6" || got.AgyPlanEffort != "max" || got.ExecuteModel != "" {
+	if got.PlanModel != "opus" || got.PlanEffort != "high" || got.AgyPlanModel != "claude-opus-4-6" || got.AgyPlanEffort != "max" || got.ExecuteModel != "" ||
+		got.AgyExplainerModel != "gemini-4-neon-high" || got.AgyExplainerEffort != "low" {
 		t.Fatalf("PUT response = %+v", got)
 	}
 
