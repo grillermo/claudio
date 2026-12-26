@@ -481,7 +481,7 @@ func TestReaperNamesAModelRejectionInThePane(t *testing.T) {
 	os.WriteFile(filepath.Join(bin, "pane"), []byte(agyRejection+"\n[agy exited with status 1 - press any key to close]\n"), 0o644)
 	tmux := writeScript(t, filepath.Join(bin, "tmux"), `case "$1" in
 list-windows) echo "1000 1000" ;;
-capture-pane) cat "$(dirname "$0")/pane" ;;
+capture-pane) [ "$4" = "=agy-task-5-claudio-task-5:" ] && cat "$(dirname "$0")/pane" ;;
 *) exit 1 ;;
 esac
 `)
