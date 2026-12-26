@@ -969,6 +969,16 @@ final class InboxStore {
         try await saveSetting(\.savedAgentSettings) { try await $0.updateAgentSettings(update) }
     }
 
+    /// Settings' Explainer Profile section: nil when the server has no explainer endpoint. Not a
+    /// SavedSetting, because no event carries the profile.
+    func explainerSettings() async throws -> ExplainerSettings? {
+        try await client.explainerSettings()
+    }
+
+    func updateExplainerSettings(_ settings: ExplainerSettings) async throws -> ExplainerSettings {
+        try await client.updateExplainerSettings(settings)
+    }
+
     private func fetchSetting<Value>(
         _ setting: ReferenceWritableKeyPath<InboxStore, SavedSetting<Value>>,
         _ request: (APIClient) async throws -> Value?

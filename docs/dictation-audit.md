@@ -22,6 +22,7 @@ Date: 2026-12-22. Scope: every `TextField`, `TextEditor`, `SecureField` and `.se
 | Settings, mema (`SettingsView.swift:92`) | mema URL | no | no | no: URL |
 | Settings, mema (`SettingsView.swift:98`) | Token (`SecureField`) | no | no | no: secret |
 | Settings, models (`SettingsView.swift:204`) | Default model name (shown when the server lists no models) | no | no | no: identifier |
+| Settings, Explainer Profile (`ExplainerProfileSection.swift`) | Profile | n/a (new) | yes | yes: free text |
 | Settings, agents (`SettingsView.swift:315`) | Max agents (`Stepper`, not a text field) | n/a | n/a | no: number |
 
 The only gap was the Fix this problem instructions field; it now has `.dictation($instructions)`,

@@ -9,6 +9,7 @@ struct MacSettingsView: View {
             tab("Server", "server.rack") { ServerSection() }
             tab("Agents", "person.3") { AgentsSection() }
             tab("Models", "cpu") { ModelsSection() }
+            tab("Explainer", "text.bubble") { ExplainerProfileSection() }
             NavigationStack { StatisticsView() }
                 .tabItem { Label("Statistics", systemImage: "chart.bar.xaxis") }
             tab("Voice", "mic") { VoiceInputSection() }

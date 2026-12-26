@@ -6,6 +6,7 @@ public enum TaskKind: String, Codable, CaseIterable, Hashable, Sendable {
     case plan    // writes the plan at planPath
     case execute // carries out the plan at planPath
     case deploy  // the project's final task: integrate, deploy, notify
+    case explainer // explains something to the user; always runs on agy
 }
 
 /// One button the server permits on a task (`actions` on every task JSON). The app draws it and
@@ -37,7 +38,7 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
     /// The name of that project (project_title), sent by servers that have it; read it through
     /// TaskDisplay.projectName.
     public var projectTitle: String?
-    /// "task", "plan", "execute" or "deploy". Optional so a server from before M8 still decodes;
+    /// "task", "plan", "execute", "deploy" or "explainer". Optional so a server from before M8 still decodes;
     /// read it through taskKind.
     public var kind: String?
     /// The plan a plan task writes or an execute task reads.

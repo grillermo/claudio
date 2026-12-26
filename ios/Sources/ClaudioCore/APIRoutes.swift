@@ -142,4 +142,10 @@ public enum APIRoutes {
     public static func agentSettings(_ base: URL) -> URL {
         base.appending(path: "api/settings/agents")
     }
+
+    /// GET: the ExplainerSettings (the user's profile for explainer tasks). PUT the same shape
+    /// to replace it; the server answers what it saved.
+    public static func explainerSettings(_ base: URL) -> URL {
+        base.appending(path: "api/settings/explainer")
+    }
 }
