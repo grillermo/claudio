@@ -167,6 +167,14 @@ import ClaudioCore
     #expect(loose.projectId == nil && loose.taskKind == .task && loose.planPath == nil)
 }
 
+@Test func decodesAnExplainerTask() throws {
+    let json = """
+    {"id":12,"app":"claudio","kind":"explainer","title":"Explain the picker","prompt":"explain it","status":"queued","created_at":"2026-12-25T12:00:00Z"}
+    """
+    let task = try JSON.decoder.decode(ClaudioTask.self, from: Data(json.utf8))
+    #expect(task.taskKind == .explainer)
+}
+
 @Test func graphWithoutProjectsKeyDecodesWithNone() throws {
     let json = """
     {"app":"claudio","nodes":[],"edges":[]}
@@ -178,6 +186,7 @@ import ClaudioCore
 @Test func taskKindReadsMissingOrUnknownAsTask() {
     #expect(ClaudioTask(id: 1, app: "a", prompt: "p").taskKind == .task)
     #expect(ClaudioTask(id: 1, app: "a", kind: "deploy", prompt: "p").taskKind == .deploy)
+    #expect(ClaudioTask(id: 1, app: "a", kind: "explainer", prompt: "p").taskKind == .explainer)
     #expect(ClaudioTask(id: 1, app: "a", kind: "review", prompt: "p").taskKind == .task)
 }
 
