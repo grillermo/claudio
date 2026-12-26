@@ -386,27 +386,33 @@ struct TaskDetailsView: View {
     @ViewBuilder
     private func headerRow(for task: ClaudioTask) -> some View {
         let statusText = TaskStatusText.detailsPill(task.status == TaskHold.onHoldStatus ? TaskHold.onHoldStatus : task.badgeStatus)
-        HStack(spacing: 8) {
-            StatusPill(text: statusText, color: taskStatusColor(task.badgeStatus))
-                .copyOnTap(CopyOnTap.text(for: statusText, field: .status, editable: false))
+        VStack(alignment: .leading, spacing: 8) {
+            PillFlowLayout(spacing: 8) {
+                StatusPill(text: statusText, color: taskStatusColor(task.badgeStatus))
+                    .copyOnTap(CopyOnTap.text(for: statusText, field: .status, editable: false))
+                if TaskAppChange.isOffered(for: task) {
+                    AwaitingOrchestratorTag(task: task)
+                }
+                Text(task.taskKind.rawValue)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .copyOnTap(CopyOnTap.text(for: task.taskKind.rawValue, field: .kind, editable: false))
+            }
             if TaskAppChange.isOffered(for: task) {
-                AwaitingOrchestratorTag(task: task)
-                if moving { ProgressView().controlSize(.small) }
-                TaskAppDropdown(task: task) { moveTask(task, to: $0) }
-                    .font(.headline)
-                    .disabled(busy)
+                HStack(spacing: 8) {
+                    TaskAppDropdown(task: task) { moveTask(task, to: $0) }
+                        .font(.headline)
+                        .disabled(busy)
+                    if moving { ProgressView().controlSize(.small) }
+                }
             } else {
                 Text(task.app)
                     .font(.headline)
                     .lineLimit(1)
                     .copyOnTap(CopyOnTap.text(for: task.app, field: .app, editable: false))
             }
-            Spacer(minLength: 8)
-            Text(task.taskKind.rawValue)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .copyOnTap(CopyOnTap.text(for: task.taskKind.rawValue, field: .kind, editable: false))
         }
     }
 
