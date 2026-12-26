@@ -51,8 +51,27 @@ public enum Changelog {
 // CHANGELOG-JSON-START
 private let embeddedJSON = #"""
 [
-  {"platform":"ios","version":"0.60.0","build":"95","date":"2026-12-26","notes":"Current release."},
-  {"platform":"macos","version":"0.7.6","build":"20","date":"2026-12-26","notes":"Current release."}
+  {
+    "platform": "macos",
+    "version": "0.7.6",
+    "build": "20",
+    "date": "2026-12-26",
+    "notes": "Current release."
+  },
+  {
+    "platform": "ios",
+    "version": "0.61.0",
+    "build": "96",
+    "date": "2026-12-26",
+    "notes": "Change Log menu item, plus task and copy-button polish\n\n• New Change Log item in the ••• menu lists every release's notes, highlighting the version you're running\n• Task details' project selector now gets its own line\n• Copy buttons are inline, one per piece of text, instead of a separate row of chips\n• On Mac, Open in VVTerm is now Open in Herdr"
+  },
+  {
+    "platform": "ios",
+    "version": "0.60.0",
+    "build": "95",
+    "date": "2026-12-26",
+    "notes": "Current release."
+  }
 ]
 """#
 // CHANGELOG-JSON-END
