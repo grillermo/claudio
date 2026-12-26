@@ -35,7 +35,7 @@ struct CopyOnTapTests {
             #expect(CopyOnTap.isCopyable(field, editable: true))
             #expect(CopyOnTap.isCopyable(field, editable: false))
         }
-        #expect(CopyOnTap.text(for: "main", field: .branch, editable: true) == "main")
+        #expect(CopyOnTap.text(for: "main", field: .worktree, editable: true) == "main")
     }
 
     @Test func timesCopyAsISO8601() throws {

@@ -15,7 +15,7 @@ public enum TaskDetailsContext: Hashable, Sendable {
 /// One label/value runtime row of the Summary section.
 public struct TaskDetailsRow: Hashable, Sendable {
     public enum Field: Hashable, Sendable {
-        case runner, model, branch, worktree, plan, tmux
+        case runner, model, worktree, plan, tmux
     }
 
     public var field: Field
@@ -81,12 +81,11 @@ public enum TaskDetails {
             .first { !$0.isEmpty } ?? unknownModel
     }
 
-    /// The runner machine, model (while running), branch, worktree, plan and tmux session rows, leaving out empty values.
+    /// The runner machine, model (while running), worktree, plan and tmux session rows, leaving out empty values.
     public static func runtimeRows(for task: ClaudioTask) -> [TaskDetailsRow] {
         let candidates: [(TaskDetailsRow.Field, String, String?)] = [
             (.runner, "Runner", task.runnerMachine),
             (.model, "Model", runningModel(for: task)),
-            (.branch, "Branch", task.branch),
             (.worktree, "Worktree", task.worktreePath),
             (.plan, "Plan", task.planPath),
             (.tmux, "tmux", task.tmuxSession),
