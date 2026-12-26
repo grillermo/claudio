@@ -32,6 +32,7 @@ func main() {
 	defer st.Close()
 	backfillConflictFixes(st)
 	pruneOrphanedTaskQuestions(st)
+	backfillOrphanProjects(st)
 
 	var notifier api.Notifier
 	keyPath := os.Getenv("APNS_KEY_PATH")
@@ -95,6 +96,19 @@ func backfillConflictFixes(st *store.Store) {
 	}
 	if err != nil {
 		log.Printf("backfill merge-conflict fixes: %v", err)
+	}
+}
+
+// backfillOrphanProjects gives a done task with no project the project of the tasks it is
+// wired to, for orphans from before that rule existed. Idempotent, so it runs on every start;
+// an error is logged and the server starts anyway.
+func backfillOrphanProjects(st *store.Store) {
+	moved, err := st.BackfillOrphanProjects()
+	for taskID, projectID := range moved {
+		log.Printf("backfill: task %d had no project; joined project %d", taskID, projectID)
+	}
+	if err != nil {
+		log.Printf("backfill orphan projects: %v", err)
 	}
 }
 
