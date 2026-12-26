@@ -70,6 +70,9 @@ const (
 func (r *Runner) launchExplainer(ctx context.Context, worktreePath, branch string, taskID int64, prompt string, overrides model.ModelSettings) (launched, error) {
 	fallback, cfg := mergeAgyConfig(r.AgyTaskModel, r.AgyTaskModels, overrides)
 	mdl, _ := agyConfigForKind(model.TaskKindExplainer, fallback, cfg)
+	// The quota that counts is that of the model agy will get; the launch records a rejection.
+	flagModel, _ := agyConfigForKind(model.TaskKindExplainer, r.AgyTaskModel, r.AgyTaskModels)
+	mdl, _ = r.chooseModel(ctx, model.AgentAgy, mdl, flagModel)
 
 	why := r.agyUnavailable(ctx, mdl)
 	if why == "" {
@@ -77,7 +80,7 @@ func (r *Runner) launchExplainer(ctx context.Context, worktreePath, branch strin
 		l, err := r.launchAgyWithSettings(ctx, worktreePath, branch, taskID, model.TaskKindExplainer, prompt, overrides)
 		if err != nil {
 			why = err.Error()
-		} else if why = r.agyStartFailure(ctx, l.Session); why == "" {
+		} else if why = r.agyStartFailure(ctx, l.Session, prompt); why == "" {
 			return l, nil
 		} else {
 			r.tmuxKillSession(ctx, l.Session)
@@ -128,6 +131,9 @@ func (r *Runner) agyUnavailable(ctx context.Context, mdl string) string {
 // agyDefaultModel is the model agy starts with when it gets no --model, by its display name
 // ("Claude Sonnet 5.5 (Medium)"), or "" when unknown.
 func (r *Runner) agyDefaultModel() string {
+	if r.AgyDir == "" {
+		return ""
+	}
 	var s struct {
 		Model string `json:"model"`
 	}
@@ -169,15 +175,19 @@ func agyQuotaSpent(usage, mdl string) string {
 
 // agyStartFailure watches a session just started for up to AgyStartWait and says why agy failed
 // in it, or returns "" when nothing went wrong in that time.
-func (r *Runner) agyStartFailure(ctx context.Context, session string) string {
+func (r *Runner) agyStartFailure(ctx context.Context, session, prompt string) string {
 	wait := r.AgyStartWait
 	if wait == 0 {
 		wait = defaultAgyStartWait
 	}
 	deadline := time.Now().Add(wait)
 	for {
-		if why := agyPaneFailure(r.capturePane(ctx, session)); why != "" {
+		if why := agyPaneFailure(r.capturePane(ctx, session), prompt); why != "" {
 			return why
+		}
+		// An agy that exits with status 0 takes its session, and the pane, with it.
+		if _, alive, err := r.sessionActivity(ctx, session); err == nil && !alive {
+			return "agy ended its session as it started"
 		}
 		if !time.Now().Add(agyStartPoll).Before(deadline) {
 			return ""
@@ -191,27 +201,45 @@ func (r *Runner) agyStartFailure(ctx context.Context, session string) string {
 }
 
 var (
-	agyExited = regexp.MustCompile(`\[agy exited with status \d+`)
+	// agyExited matches agyKeepPane's line only where it ends the pane, as it does while it waits
+	// for a key.
+	agyExited = regexp.MustCompile(`\[agy exited with status \d+ - press any key to close\]$`)
 	// agyQuotaError matches agy's 429 messages: "5-hour third-party usage limit reached. Switch
 	// to Gemini models or wait for your limit to reset. Resets in 4h50m10s." and "Individual
 	// quota reached. Please upgrade your subscription … Resets in 28h32m35s."
-	agyQuotaError = regexp.MustCompile(`(?:[\w-]+ ){0,3}(?:usage limit|quota) reached\. .{0,160}?Resets in \d\w*`)
+	agyQuotaError   = regexp.MustCompile(`(?:[\w-]+ ){0,3}(?:usage limit|quota) reached\. .{0,160}?Resets in \d\w*`)
+	agyQuotaReached = regexp.MustCompile(`(?:usage limit|quota) reached`)
 )
+
+const (
+	agyNotSignedIn = "You are currently not signed in"
+	agySignInMenu  = "Select login method"
+)
+
+// squash removes all white space, so text compares however a pane wrapped it.
+func squash(s string) string { return strings.Join(strings.Fields(s), "") }
 
 // agyPaneFailure says why the agy session showing pane cannot go on, or returns "": it waits at
 // the sign-in menu, it exited, or its quota ran out. The text is matched with its line breaks
-// removed, because agy wraps long lines itself.
-func agyPaneFailure(pane string) string {
+// removed, because agy wraps long lines itself. The pane also shows the task's own prompt, which
+// may quote these errors, so what the prompt already says is not counted.
+func agyPaneFailure(pane, prompt string) string {
 	text := strings.Join(strings.Fields(pane), " ")
+	asked := squash(prompt)
+	quoted := func(s string) bool { return strings.Contains(asked, squash(s)) }
 	switch {
-	case strings.Contains(text, "You are currently not signed in") && strings.Contains(text, "Select login method"):
+	case strings.Contains(text, agyNotSignedIn) && strings.Contains(text, agySignInMenu) &&
+		!(quoted(agyNotSignedIn) && quoted(agySignInMenu)):
 		return "agy is not signed in"
 	case agyExited.MatchString(text):
 		at := agyExited.FindStringIndex(text)
 		return "agy exited as it started: " + tailString(strings.TrimSpace(text[:at[0]]), 300)
 	}
-	if m := agyQuotaError.FindString(text); m != "" {
-		return "agy is out of quota: " + m
+	for _, m := range agyQuotaError.FindAllString(text, -1) {
+		// Compared from the limit on: the words before it may be the pane's own.
+		if at := agyQuotaReached.FindStringIndex(m); !quoted(m[at[0]:]) {
+			return "agy is out of quota: " + m
+		}
 	}
 	return ""
 }

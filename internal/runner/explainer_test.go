@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -64,10 +65,99 @@ func TestAgyPaneFailure(t *testing.T) {
 		{"third-party limit, wrapped", "5-hour third-party usage limit\n  reached. Switch to Gemini models or wait for your limit to reset. Resets in\n  4h50m10s.", "out of quota: 5-hour third-party usage limit reached."},
 		{"individual quota", "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 28h32m35s.", "out of quota: Individual quota reached."},
 	} {
-		got := agyPaneFailure(c.pane)
+		got := agyPaneFailure(c.pane, "")
 		if (got == "") != (c.want == "") || !strings.Contains(got, c.want) {
 			t.Errorf("%s: agyPaneFailure = %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+// agy shows the task's own prompt in the pane, which may quote the very errors looked for.
+func TestAgyPaneFailureSkipsTheEchoedPrompt(t *testing.T) {
+	const (
+		quota  = "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 28h32m35s."
+		signIn = "Why does agy say You are currently not signed in and then Select login method?"
+		exit   = "[agy exited with status 1 - press any key to close]"
+	)
+	for _, c := range []struct{ name, prompt, pane, want string }{
+		{"quota echo", "Explain: " + quota, "> Explain: Individual quota reached. Please upgrade your subscr\niption to increase your limits. Resets in 28h32m3\n5s.\n● Explored 2 files", ""},
+		{"echo, then a real error", "Explain: " + quota, "> Explain: " + quota + "\n● Working\n5-hour third-party usage limit reached. Resets in 4h50m10s.", "5-hour third-party usage limit reached."},
+		{"echo, then the same limit later", "Explain: " + quota, "> Explain: " + quota + "\nIndividual quota reached. Please upgrade. Resets in 3h2m1s.", "Resets in 3h2m1s"},
+		{"exit line echo", "Explain " + exit, "> Explain " + exit + "\n● Explored 2 files", ""},
+		{"exit line echo, then a real exit", "Explain " + exit, "> Explain " + exit + "\nerror: boom\n" + exit + "\n\n\n", "agy exited as it started"},
+		{"sign-in echo", signIn, "> " + signIn + "\n● Explored 2 files", ""},
+		{"sign-in menu, one phrase quoted", "What is Select login method?", "You are currently not signed in.\n Select login method:", "not signed in"},
+	} {
+		got := agyPaneFailure(c.pane, c.prompt)
+		if (got == "") != (c.want == "") || !strings.Contains(got, c.want) {
+			t.Errorf("%s: agyPaneFailure = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestExplainerStaysOnAgyWhenThePaneOnlyEchoesThePrompt(t *testing.T) {
+	const quoted = "Individual quota reached. Please upgrade. Resets in 28h32m35s."
+	r, _, bin, wt := explainerRunner(t, `cat "$dir/usage-ok"`, "> Explain: "+quoted)
+	l, err := r.launchTaskInfo(context.Background(), wt, "b", 7, model.TaskKindExplainer, "Explain: "+quoted)
+	if err != nil || l.Agent != model.AgentAgy {
+		t.Fatalf("launched %+v, %v; want agy", l, err)
+	}
+	if _, err := os.Stat(filepath.Join(bin, "killed")); err == nil {
+		t.Error("a healthy agy session was killed")
+	}
+}
+
+type warningCounter struct {
+	next http.RoundTripper
+	n    *int
+}
+
+func (w warningCounter) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Path == "/api/settings/models/warning" {
+		*w.n++
+	}
+	return w.next.RoundTrip(req)
+}
+
+// The quota checked is that of the model agy will really get, after a rejected one is replaced.
+func TestExplainerChecksTheQuotaOfTheVettedModel(t *testing.T) {
+	const flagModel = "claude-sonnet-5-5-medium"
+	for _, c := range []struct{ name, usage, agent string }{
+		{"the replacement's group is spent", `sed 's/100%/0%/' "$dir/usage-ok"`, model.AgentClaude},
+		{"only the rejected model's group is spent", `sed 's/57%/0%/' "$dir/usage-ok"`, model.AgentAgy},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r, st, bin, wt := explainerRunner(t, c.usage, "")
+			r.AgyTaskModels.ExplainerModel = flagModel
+			r.Models = &ModelCatalog{AgyBin: writeScript(t, filepath.Join(bin, "agy-list"), `[ "$1" = models ] && printf '%s\tx\n' `+flagModel+"\n")}
+			warnings := 0
+			r.Client = NewClient(r.Client.BaseURL, &http.Client{Transport: warningCounter{http.DefaultTransport, &warnings}})
+			l, err := r.launchTaskInfo(context.Background(), wt, "b", 7, model.TaskKindExplainer, "p")
+			if err != nil || l.Agent != c.agent {
+				t.Fatalf("launched %+v, %v; want %s", l, err, c.agent)
+			}
+			if warnings != 1 {
+				t.Errorf("%d model warnings recorded, want 1", warnings)
+			}
+			av, err := st.GetAvailableModels()
+			if err != nil || av.ModelWarning == nil {
+				t.Fatalf("model warning = %+v, %v", av.ModelWarning, err)
+			}
+			if c.agent == model.AgentAgy && l.Model != flagModel {
+				t.Errorf("agy got model %q, want %q", l.Model, flagModel)
+			}
+		})
+	}
+}
+
+// Without an agy dir there is no settings.json to read, not one in the current directory.
+func TestAgyDefaultModelWithoutAnAgyDir(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile("settings.json", []byte(`{"model":"Gemini"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := (&Runner{}).agyDefaultModel(); got != "" {
+		t.Errorf("agyDefaultModel = %q, want none", got)
 	}
 }
 
@@ -106,6 +196,7 @@ case "$1" in
 has-session) exit 1 ;;
 new-session) printf '%s\0' "$@" > "$dir/new-session" ;;
 capture-pane) cat "$dir/pane" ;;
+list-windows) echo '1 1' ;;
 kill-session) touch "$dir/killed" ;;
 esac
 `),
@@ -155,7 +246,15 @@ kill-session) touch "$(dirname "$0")/killed" ;;
 esac
 `)
 		}, want: "server exited unexpectedly"},
-		{name: "exits at start", usage: ok, pane: "error: boom\n[agy exited with status 1 - press any key to close]", want: "error: boom", started: true},
+		{name: "exits cleanly at start", usage: ok, breakIt: func(r *Runner, bin string) {
+			r.TmuxBin = writeScript(t, filepath.Join(bin, "tmux-gone"), `case "$1" in
+new-session) exit 0 ;;
+kill-session) touch "$(dirname "$0")/killed" ;;
+*) exit 1 ;;
+esac
+`)
+		}, want: "agy ended its session as it started", started: true},
+		{name: "exits at start", usage: ok, pane: "error: boom\n[agy exited with status 1 - press any key to close]\n\n", want: "error: boom", started: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r, st, bin, wt := explainerRunner(t, c.usage, c.pane)

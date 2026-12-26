@@ -474,23 +474,32 @@ func (r *Runner) publishModels(ctx context.Context) {
 	}
 }
 
+// chooseModel is vetModel's choice with no record of it: the model to use, and why configured
+// was rejected, or "" when it was not.
+func (r *Runner) chooseModel(ctx context.Context, agent, configured, fallback string) (use, why string) {
+	if r.Models == nil || configured == "" {
+		return configured, ""
+	}
+	ok, why := r.Models.Accepts(ctx, agent, configured)
+	if ok {
+		return configured, ""
+	}
+	if fallback != "" && fallback != configured {
+		if fok, _ := r.Models.Accepts(ctx, agent, fallback); fok {
+			use = fallback
+		}
+	}
+	return use, why
+}
+
 // vetModel returns the model a launch should use: configured when the agent accepts it,
 // otherwise fallback (the runner's flag/env model for that kind), otherwise "" (the agent's
 // own default). A rejected configured model is logged and posted to the server as a model
 // warning, so the launch goes ahead instead of failing in its tmux session.
 func (r *Runner) vetModel(ctx context.Context, agent string, taskID int64, configured, fallback string) string {
-	if r.Models == nil || configured == "" {
-		return configured
-	}
-	ok, why := r.Models.Accepts(ctx, agent, configured)
-	if ok {
-		return configured
-	}
-	use := ""
-	if fallback != "" && fallback != configured {
-		if fok, _ := r.Models.Accepts(ctx, agent, fallback); fok {
-			use = fallback
-		}
+	use, why := r.chooseModel(ctx, agent, configured, fallback)
+	if why == "" {
+		return use
 	}
 	shown := use
 	if shown == "" {
