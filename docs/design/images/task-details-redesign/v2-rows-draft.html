@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+:root {
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0;
+  width: 390px; height: 844px;
+  background: #000000;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+  color: #ffffff;
+  -webkit-font-smoothing: antialiased;
+}
+.screen { width: 390px; height: 844px; display: flex; flex-direction: column; }
+.statusbar { height: 54px; display: flex; align-items: flex-end; justify-content: space-between; padding: 0 24px 10px; font-size: 15px; font-weight: 600; color: #fff; }
+.navbar { height: 44px; display: flex; align-items: center; padding: 0 16px; font-size: 17px; font-weight: 600; }
+.content { flex: 1; padding: 6px 16px 16px; overflow: hidden; }
+.section-header { font-size: 22px; font-weight: 700; margin: 18px 2px 8px; }
+.card { background: #1c1c1e; border-radius: 14px; overflow: hidden; }
+.row { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; min-height: 22px; }
+.row + .row { border-top: 0.5px solid #38383a; }
+.row-label { font-size: 16px; color: #ffffff; }
+.row-value { font-size: 16px; color: #a0a0a5; text-align: right; }
+.caption { font-size: 12px; color: #8e8e93; }
+.muted { color: #8e8e93; }
+.pill { display: inline-block; padding: 4px 12px; border-radius: 8px; font-size: 14px; font-weight: 700; }
+.pill-draft { background: rgba(142,142,147,0.22); color: #c7c7cc; }
+.pill-running { background: rgba(94,92,230,0.22); color: #9d9aff; }
+.pill-needs_review { background: rgba(255,69,58,0.2); color: #ff6961; }
+.pill-done { background: rgba(48,209,88,0.2); color: #63e58a; }
+.tag { display: inline-block; padding: 3px 9px; border-radius: 7px; font-size: 12px; font-weight: 600; background: #2c2c2e; color: #c7c7cc; }
+.vvterm-btn { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 13px 16px; font-size: 16px; font-weight: 600; color: #ffffff; background: #2c2c2e; }
+.vvterm-btn .ic { width: 18px; height: 18px; }
+.error-row { display: flex; align-items: flex-start; gap: 8px; padding: 11px 16px; font-size: 13px; }
+.error-orch { color: #ffb648; background: rgba(255,159,10,0.12); }
+.error-run { color: #ff6961; background: rgba(255,69,58,0.12); }
+.disclosure { padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; font-size: 15px; color: #c7c7cc; }
+.chevron { font-size: 13px; color: #636366; }
+.footer-note { margin-top: 10px; padding: 0 4px; font-size: 12px; color: #636366; }
+.mono { font-family: "SF Mono", ui-monospace, Menlo, monospace; font-size: 13px; }
+.copy-ic { color: #636366; font-size: 13px; }
+.dropdown { display: flex; align-items: center; gap: 4px; font-size: 16px; color: #0a84ff; }
+.app-not-placed { font-size: 10px; font-weight: 700; color: #ffb648; background: rgba(255,159,10,0.15); padding: 2px 6px; border-radius: 5px; margin-right: 6px; }
+.sb-icons { font-size: 12px; font-weight: 500; letter-spacing: 0.5px; }
+.glyph { font-size: 13px; opacity: 0.9; }
+</style></head>
+<body><div class="screen"><div class="statusbar"><span>9:41</span><span class="sb-icons">&#9679;&#9679;&#9679; Wi-Fi 100%</span></div><div class="navbar">Task #742</div><div class="content"><div class="section-header">Summary</div><div class="card"><div class="row"><span class="row-label" style="font-size:16px;">State</span><span class="pill pill-draft">Draft</span></div><div class="row"><span class="row-label" style="font-weight:700;font-size:17px;">App</span><div style="display:flex;align-items:center;gap:6px;"><span class="app-not-placed">NOT PLACED</span><span class="dropdown">claudio ⌄</span></div></div><div class="row"><span class="row-label caption">Kind</span><span class="row-value caption">feature</span></div><div class="error-row error-orch"><span class="glyph">&#9650;</span> Couldn't place this task: no project matched “widget picker”.</div><div class="row"><span class="row-label caption" style="color:#636366;">Created</span><span class="row-value caption" style="color:#636366;">3 days ago</span></div></div></div></div></body></html>
