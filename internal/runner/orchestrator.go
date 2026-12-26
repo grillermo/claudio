@@ -318,9 +318,34 @@ func (o *Orchestrator) runClauto(ctx context.Context, repoDir, prompt string) (s
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("clauto -p failed: %v (stderr: %s)", err, strings.TrimSpace(stderr.String()))
+		detail := strings.TrimSpace(stderr.String())
+		// stderr alone is often just the account picker's banner (task #1025, #1027): claude -p
+		// --output-format json still writes a JSON envelope with the real reason (e.g. "Prompt is
+		// too long …") to stdout even when it exits non-zero, so pull that out too.
+		if result := resultFromClaudeOutput(stdout.String()); result != "" {
+			if detail != "" {
+				detail += "; "
+			}
+			detail += result
+		}
+		return "", fmt.Errorf("clauto -p failed: %v (stderr: %s)", err, detail)
 	}
 	return stdout.String(), nil
+}
+
+// resultFromClaudeOutput pulls the "result" message out of claude -p --output-format json's
+// envelope, when there is one. It is empty when stdout holds no such envelope, as for a signal
+// kill or a bin that isn't claude.
+func resultFromClaudeOutput(stdout string) string {
+	idx := strings.IndexByte(stdout, '{')
+	if idx < 0 {
+		return ""
+	}
+	var env claudeEnvelope
+	if err := json.Unmarshal([]byte(stdout[idx:]), &env); err != nil || env.Result == "" {
+		return ""
+	}
+	return "result: " + env.Result
 }
 
 // documentKind says what the job's document is, a model.DocumentKind*, or "" when the job attaches
@@ -423,7 +448,7 @@ func buildOrchestratorPrompt(graph model.AppGraph, job model.OrchestrateJob, doc
 	default:
 		b.WriteString("\nNo spec is attached: place the oldest draft task that has no project, and title untitled drafts.")
 	}
-	gJSON, err := json.MarshalIndent(graph, "", "  ")
+	gJSON, err := json.MarshalIndent(trimGraphForPrompt(graph), "", "  ")
 	if err != nil {
 		return "", err
 	}
@@ -435,6 +460,43 @@ func buildOrchestratorPrompt(graph model.AppGraph, job model.OrchestrateJob, doc
 		b.WriteString("\n## " + heading + "\n" + doc + "\n")
 	}
 	return b.String(), nil
+}
+
+// orchestratorDoneTaskTextCap bounds how much of a done task's prompt and summary go into the
+// graph JSON. A long-lived, self-hosting app accumulates hundreds of done tasks that the
+// orchestrator never needs to re-read in full; past title, status and project it is only
+// deciding where new drafts go, not redoing old ones. Without this cap, claudio's own app graph
+// (640+ tasks, task #1025) grew past clauto's 1,000,000-token request limit and every pass
+// failed outright.
+const orchestratorDoneTaskTextCap = 500
+
+// trimGraphForPrompt returns a copy of graph whose done tasks have their prompt and summary
+// truncated (see orchestratorDoneTaskTextCap), leaving every other field, and every other
+// task's text, untouched. The caller's graph is never mutated: CheckSuggestions and the move-task
+// lookups after this pass still need the real tasks.
+func trimGraphForPrompt(graph model.AppGraph) model.AppGraph {
+	trimmed := graph
+	trimmed.Nodes = make([]model.GraphNode, len(graph.Nodes))
+	for i, n := range graph.Nodes {
+		if n.Task != nil && n.Task.Status == model.TaskStatusDone {
+			t := *n.Task
+			t.Prompt = truncateRunes(t.Prompt, orchestratorDoneTaskTextCap)
+			t.Summary = truncateRunes(t.Summary, orchestratorDoneTaskTextCap)
+			n.Task = &t
+		}
+		trimmed.Nodes[i] = n
+	}
+	return trimmed
+}
+
+// truncateRunes trims s and caps it at max characters, marking the cut.
+func truncateRunes(s string, max int) string {
+	s = strings.TrimSpace(s)
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max]) + "… [truncated]"
 }
 
 type orchestratorPayload struct {
