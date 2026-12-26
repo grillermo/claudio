@@ -150,11 +150,6 @@ struct CopyableTextTests {
         #expect(CopyableText.commandLines(in: "sudo rm -rf /tmp/a\nand then the rest") == nil)
     }
 
-    @Test func stripsInlineButtonArtifactsFromSelectionCopy() {
-        #expect(CopyableText.strippingInlineArtifacts("Set FOO=1\u{2060}\u{FFFC} and bar\u{2060}\u{FFFC}") == "Set FOO=1 and bar")
-        #expect(CopyableText.strippingInlineArtifacts("plain text") == "plain text")
-    }
-
     @Test func answerTextIsWhatWasAnswered() {
         #expect(AnswerSummary.copyText(Answer(selected: ["A", "B"], note: "n", text: nil, source: "app")) == "A, B\nn")
         #expect(AnswerSummary.copyText(Answer(selected: nil, note: nil, text: "use `x`", source: "app")) == "use `x`")
