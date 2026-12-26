@@ -50,7 +50,10 @@ public struct TaskDetailsLayout: Hashable, Sendable {
     public var showsFollowUp: Bool
     /// Whether the floating action bar above the tab bar (and the spacer row below the form) shows.
     public var showsFloatingBar: Bool { showsShowInGraph || showsFollowUp }
+    /// iOS only: VVTerm has no Mac app, so the Mac build shows Open in Herdr instead.
     public var showsOpenInVVTerm: Bool
+    /// macOS only: replaces Open in VVTerm, since VVTerm has no Mac app.
+    public var showsOpenInHerdr: Bool
     /// The "Depends on…" button, which starts connect mode on the graph.
     public var showsDependsOn: Bool
     public var showsDelete: Bool
@@ -62,6 +65,7 @@ public struct TaskDetailsLayout: Hashable, Sendable {
         showsShowInGraph = context == .list && GraphFocusTarget(task: task) != nil
         showsFollowUp = FollowUpContext.offersFollowUp(for: task)
         showsOpenInVVTerm = VVTermLink.url(for: task) != nil
+        showsOpenInHerdr = HerdrLink.canOpen(for: task)
         showsDependsOn = context == .appGraph
         showsDelete = true
     }
