@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <!-- 4. Terracotta Stamp (2-Color) — palette: #006847, #FFFFFF -->
   <rect width="1024" height="1024" fill="#006847"/>
-  <g transform="translate(51.2,51.2) scale(0.45)">
+  <g transform="translate(166.4,166.4) scale(0.3375)">
     <g transform="translate(0,2048) scale(0.1,-0.1)" stroke="none">
       <g id="base" fill="#FFFFFF" stroke="#006847" stroke-width="70" stroke-linejoin="round">
 <path d="M5602 20463 c-12 -9 -40 -20 -62 -24 -22 -5 -59 -14 -82 -20 -24 -6
