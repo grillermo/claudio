@@ -19,11 +19,16 @@ final class InboxStore {
     var completedSearch = CompletedSearchState()
     /// Done tasks whose details were opened on any device; the Completed list mutes them.
     private(set) var seenTaskIDs: Set<Int64> = []
-    /// Done tasks whose Completed row stayed on screen for the dwell; they lose the unseen dot.
+    /// Done tasks whose Completed row stayed on screen for the dwell; they are no longer new.
     private(set) var viewedTaskIDs: Set<Int64> = []
-    /// Tasks completed at or before this start as unopened (no dot): when this device first
+    /// Tasks completed at or before this start as unopened (not new): when this device first
     /// kept marks for the server, or an earlier device did, so old history is not all marked new.
     private(set) var completedStatesBaseline: Date?
+    /// Whether the lists and the seen marks are up to date with the server: false until the first
+    /// catch-up, while disconnected, and from returning to the foreground until the refresh ends.
+    private(set) var isCurrent = false
+    /// Tasks this device marked viewed or opened since launch.
+    @ObservationIgnored private var markedHere: Set<Int64> = []
     var graphs: [String: AppGraph] = [:]
     /// Project titles by id, from loaded graphs and GET /api/apps/{app}/projects. Task rows
     /// use them to name a project's deploy task.
@@ -80,6 +85,8 @@ final class InboxStore {
         graphs = [:]
         loadedTasks = [:]
         deletedQuestions = []
+        isCurrent = false
+        markedHere = []
         tasksGen &+= 1
         completedGen &+= 1
         completed = CompletedFeed()
@@ -199,6 +206,7 @@ final class InboxStore {
 
     /// Remembers that the user opened this done task's details.
     func markSeen(_ id: Int64) {
+        markedHere.insert(id)
         guard seenOrder.last != id else { return }
         seenOrder = SeenTasks.marking(id, in: seenOrder)
         seenTaskIDs = Set(seenOrder)
@@ -208,12 +216,15 @@ final class InboxStore {
         Task { try? await c.addTaskViews(TaskViews(opened: [id])) }
     }
 
+    func wasMarkedHere(_ id: Int64) -> Bool { markedHere.contains(id) }
+
     func isSeen(_ id: Int64) -> Bool { SeenTasks.isSeen(id, in: seenTaskIDs) }
 
     /// Remembers that this done task's Completed row was on screen for the dwell. The set
     /// changes right away; the UserDefaults write is batched (flushViewed).
     func markViewed(_ id: Int64) {
         guard !viewedTaskIDs.contains(id) else { return }
+        markedHere.insert(id)
         viewedOrder = ViewedTasks.marking(id, in: viewedOrder)
         viewedTaskIDs = Set(viewedOrder)
         viewedUnsent.append(id)
@@ -484,6 +495,7 @@ final class InboxStore {
             }
             catchUp?.cancel()
             connected = false
+            isCurrent = false
             failures += 1
             try? await Task.sleep(for: RetryDelay.after(failures: failures))
         }
@@ -499,6 +511,8 @@ final class InboxStore {
                 guard !Task.isCancelled else { return }
                 connected = true
                 await syncViews()
+                guard !Task.isCancelled else { return }
+                isCurrent = true
                 // Its rows may have been deleted or renamed meanwhile.
                 if completedSearch.isActive { await reloadCompletedSearch() }
                 return
@@ -510,6 +524,19 @@ final class InboxStore {
             }
         }
     }
+
+    /// The app is back on screen after being in the background, where it got no events. When the
+    /// refresh fails, the reconnection catches up instead.
+    func refreshAfterBackground() async {
+        do {
+            try await refresh()
+            await syncViews()
+            isCurrent = true
+        } catch {}
+    }
+
+    /// Call right on returning to the foreground, before refreshAfterBackground.
+    func becameStale() { isCurrent = false }
 
     func refresh() async throws {
         let server = serverURL

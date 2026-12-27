@@ -9,6 +9,11 @@ struct InboxView: View {
     @State private var openPath: [InboxRoute] = []
     /// The Completed tab's stack: a done task's details, an answered question or a decided review.
     @State private var completedPath: [CompletedRoute] = []
+    /// Counts the visits to the Completed tab. The tab's view stays alive between them, so this
+    /// is what tells it to place its "New" divider afresh.
+    @State private var completedVisit = 0
+    /// Set in the background, until the app is active again.
+    @State private var wasInBackground = false
     /// The Apps tab's stack: an app name opens that app's graph.
     @State private var appsPath: [String] = []
     @State private var updateChecker = UpdateChecker()
@@ -70,7 +75,8 @@ struct InboxView: View {
                         CompletedTasksView(
                             onCreated: showCreatedTask,
                             onShowInGraph: showInGraph,
-                            onReviewClosed: { completedPath = CompletedRoute.path(completedPath, closingReview: $0) }
+                            onReviewClosed: { completedPath = CompletedRoute.path(completedPath, closingReview: $0) },
+                            visit: completedVisit
                         )
                             // No title: the tab bar already names this tab.
                             #if os(iOS)
@@ -137,6 +143,7 @@ struct InboxView: View {
         .onAppear { updateInstaller.beforeExit = { store.flushViewed() } }
         #endif
         .onChange(of: selectedTab) { old, new in
+            if new == .completed { completedVisit += 1 }
             DevLog.event("tab.changed", [
                 "from": DevLog.describe(old), "to": DevLog.describe(new),
                 "appsPath": DevLog.describe(appsPath), "focus": DevLog.describe(store.graphFocus),
@@ -153,10 +160,21 @@ struct InboxView: View {
             updateInstaller.scenePhaseChanged(scenePhase)
             #endif
             if scenePhase != .active { store.flushViewed() }
+            if scenePhase == .background { wasInBackground = true }
             if scenePhase == .active {
+                let returned = wasInBackground
+                wasInBackground = false
+                if returned {
+                    store.becameStale()
+                    completedVisit += 1
+                }
                 Task { await updateChecker.checkIfNeeded() }
                 Task {
-                    try? await store.refresh()
+                    if returned {
+                        await store.refreshAfterBackground()
+                    } else {
+                        try? await store.refresh()
+                    }
                     #if canImport(UIKit)
                     await PushManager.shared.refreshAuthorizationStatus()
                     #endif
@@ -621,6 +639,9 @@ struct CompletedTasksView: View {
     var onReviewClosed: (Int64) -> Void = { _ in }
     /// The Mac split view's selection: rows set it instead of pushing. iOS passes none.
     var selection: Binding<CompletedRoute?>? = nil
+    /// Changes on every visit, for a container that keeps this view alive between visits (the
+    /// iOS tabs). The Mac makes a new view each time, which is a new visit by itself.
+    var visit = 0
     @Environment(InboxStore.self) private var store
     @AppStorage(CompletedFilter.storageKey) private var storedFilter = CompletedFilter.all.rawValue
     /// "Group by project" in the filter menu; on until switched off (CompletedGrouping).
@@ -629,11 +650,25 @@ struct CompletedTasksView: View {
     /// Normal-list task rows on screen, and the top one when a search started (to scroll back to).
     @State private var visibleFeedIDs: Set<Int64> = []
     @State private var feedAnchorID: Int64?
-    /// The "New" divider's id (a CompletedItem.id), computed once the first time the normal list
-    /// loads and then left alone, so it marks what was new when the list was opened and does not
-    /// creep down as rows get viewed during this same visit. Nil once computed means no divider.
-    @State private var dividerComputed = false
-    @State private var dividerID: String?
+    /// Where the "New" divider is during this visit.
+    @State private var divider = CompletedDividerVisit()
+    /// A pull to refresh is running: the visit it started waits for its rows.
+    @State private var reloading = false
+
+    /// Everything that can move the divider; each change places it again (placeDivider).
+    private struct DividerInput: Equatable {
+        struct Rows: Equatable {
+            var section: String
+            var items: [String]
+        }
+        var visit: Int
+        var ready: Bool
+        var settled: Bool
+        var rows: [Rows]
+    }
+
+    /// The id of the one section a list that is not grouped counts as.
+    private static let flatSection = "flat"
 
     private var filter: CompletedFilter { CompletedFilter(stored: storedFilter) }
 
@@ -661,6 +696,13 @@ struct CompletedTasksView: View {
             ? CompletedGrouping.sections(items) { store.projectTitle(for: $0) }
             : nil
         let lastTaskRow = sections.flatMap(CompletedGrouping.lastTaskID(in:))
+        let dividerSections = sections ?? [CompletedSection(id: Self.flatSection, title: nil, items: items)]
+        let dividerInput = DividerInput(
+            visit: divider.number,
+            ready: store.completed.loaded && !searching,
+            settled: store.isCurrent && !reloading,
+            rows: dividerSections.map { .init(section: $0.id, items: $0.items.map(\.id)) }
+        )
         ScrollViewReader { proxy in
             SelectableList(selection: selection) {
                 if let sections {
@@ -672,7 +714,7 @@ struct CompletedTasksView: View {
                                     searching: searching,
                                     lastTaskRow: lastTaskRow,
                                     showApp: section.showsAppOnRows,
-                                    dividerBeforeID: dividerID
+                                    dividerAbove: divider.isLine(above: item.id, in: section.id)
                                 )
                             }
                         } header: {
@@ -681,7 +723,11 @@ struct CompletedTasksView: View {
                     }
                 } else {
                     ForEach(items) { item in
-                        itemRow(item, searching: searching, dividerBeforeID: dividerID)
+                        itemRow(
+                            item,
+                            searching: searching,
+                            dividerAbove: !searching && divider.isLine(above: item.id, in: Self.flatSection)
+                        )
                     }
                 }
                 if filter.showsTasks {
@@ -698,16 +744,14 @@ struct CompletedTasksView: View {
                     feedAnchorID = nil
                     Task { @MainActor in proxy.scrollTo("task-\(id)", anchor: .top) }
                 }
-                if wasSearching, !isSearching { captureDivider(items: items) }
             }
-            .onAppear { captureDivider(items: items) }
+            .onChange(of: visit) { divider.begin() }
+            // Another server's list starts over.
             .onChange(of: store.completed.loaded) { _, loaded in
-                if loaded {
-                    captureDivider(items: items)
-                } else {
-                    dividerComputed = false
-                    dividerID = nil
-                }
+                if !loaded { divider.begin() }
+            }
+            .onChange(of: dividerInput, initial: true) { _, input in
+                placeDivider(input, sections: dividerSections)
             }
         }
         #if os(iOS)
@@ -738,10 +782,14 @@ struct CompletedTasksView: View {
         .refreshable {
             if store.completedSearch.isActive {
                 await store.reloadCompletedSearch()
+                try? await store.refresh()
             } else {
+                reloading = true
+                defer { reloading = false }
+                divider.begin()
                 await store.reloadCompleted()
+                try? await store.refresh()
             }
-            try? await store.refresh()
         }
         .navigationDestination(for: CompletedRoute.self) { route in
             switch route {
@@ -759,18 +807,15 @@ struct CompletedTasksView: View {
         }
     }
 
-    /// Computes and freezes the "New" divider's position the first time the normal (non-search)
-    /// list has loaded, so it holds still for the rest of this visit instead of creeping down as
-    /// rows underneath get marked viewed.
-    private func captureDivider(items: [CompletedItem]) {
-        guard !dividerComputed, store.completed.loaded, !store.completedSearch.isActive else { return }
-        dividerComputed = true
-        dividerID = CompletedNewDivider.boundaryID(items, isNew: isNewRow)
-    }
-
-    private func isNewRow(_ item: CompletedItem) -> Bool {
-        guard case .task(let task) = item else { return false }
-        return store.completedRowState(task) == .unseen
+    /// Places the "New" divider for the rows now listed. A search leaves it alone.
+    private func placeDivider(_ input: DividerInput, sections: [CompletedSection]) {
+        guard input.ready else { return }
+        divider.update(
+            sections,
+            settled: input.settled,
+            isNew: { store.completedRowState($0) == .unseen },
+            markedHere: { store.wasMarkedHere($0.id) }
+        )
     }
 
     /// The filter picker: a filter icon (filled while a filter other than All is on).
@@ -795,18 +840,17 @@ struct CompletedTasksView: View {
 
     /// One row; in All each row is tagged with its kind. Row ids match CompletedItem.id, so
     /// scrollTo takes "task-<id>". `lastTaskRow` is the grouped list's last task row (it loads
-    /// the next page); nil in the flat list, where that is the oldest task. `dividerBeforeID`
-    /// draws the "New" divider directly above the row with that id (dividerID, computed once by
-    /// captureDivider), whichever section or position it ends up at.
+    /// the next page); nil in the flat list, where that is the oldest task. `dividerAbove`
+    /// draws the "New" divider directly above the row.
     @ViewBuilder
     private func itemRow(
         _ item: CompletedItem,
         searching: Bool,
         lastTaskRow: Int64? = nil,
         showApp: Bool = true,
-        dividerBeforeID: String? = nil
+        dividerAbove: Bool = false
     ) -> some View {
-        if item.id == dividerBeforeID { CompletedNewDividerRow() }
+        if dividerAbove { CompletedNewDividerRow() }
         let tagged = filter == .all
         switch item {
         case .task(let task):
@@ -985,8 +1029,8 @@ struct CompletedTaskRow: View {
 }
 
 /// The Completed list's "New" divider: a thin accent rule labeled like Slack's new-messages
-/// line, marking where tasks completed since the list was last opened end and already-seen
-/// ones begin (CompletedTasksView.dividerID via CompletedNewDivider).
+/// line, marking where the tasks not seen yet end and already-seen ones begin
+/// (CompletedDividerVisit).
 struct CompletedNewDividerRow: View {
     var body: some View {
         VStack(alignment: .trailing, spacing: 2) {
