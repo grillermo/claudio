@@ -18,17 +18,16 @@ private func items(_ tasks: [ClaudioTask], questions: [Question] = []) -> [Compl
     CompletedList.items(filter: .all, tasks: tasks, tasksHaveMore: false, questions: questions, reviews: [])
 }
 
-/// The list without grouping: one section.
-private func flat(_ tasks: [ClaudioTask], questions: [Question] = []) -> [CompletedSection] {
-    [CompletedSection(id: "flat", title: nil, items: items(tasks, questions: questions))]
+private func grouped(_ tasks: [ClaudioTask], questions: [Question] = []) -> [CompletedSection] {
+    CompletedGrouping.sections(items(tasks, questions: questions)) { _ in nil }
 }
 
-private func grouped(_ tasks: [ClaudioTask]) -> [CompletedSection] {
-    CompletedGrouping.sections(items(tasks)) { _ in nil }
+private func row(_ items: [CompletedItem], new: Set<Int64>) -> String? {
+    CompletedNewDivider.row(in: items) { new.contains($0.id) }
 }
 
-private func lines(_ sections: [CompletedSection], new: Set<Int64>) -> [String: String] {
-    CompletedNewDivider.boundaries(sections) { new.contains($0.id) }
+private func section(_ sections: [CompletedSection], new: Set<Int64>) -> String? {
+    CompletedNewDivider.section(in: sections) { new.contains($0.id) }
 }
 
 /// The seen marks of a phone, as InboxStore keeps them.
@@ -42,63 +41,102 @@ private struct Phone {
         markedHere.formUnion(ids)
     }
 
+    mutating func show(_ items: [CompletedItem], settled: Bool = true) {
+        visit.update(flat: items, settled: settled, isNew: { [seen] in !seen.contains($0.id) },
+                     markedHere: { [markedHere] in markedHere.contains($0.id) })
+    }
+
     mutating func show(_ sections: [CompletedSection], settled: Bool = true) {
-        visit.update(sections, settled: settled, isNew: { [seen] in !seen.contains($0.id) },
+        visit.update(grouped: sections, settled: settled, isNew: { [seen] in !seen.contains($0.id) },
                      markedHere: { [markedHere] in markedHere.contains($0.id) })
     }
 
     /// The rows with a line above them, top to bottom.
+    func lines(_ items: [CompletedItem]) -> [String] {
+        items.map(\.id).filter { visit.isLine(aboveRow: $0) }
+    }
+
+    /// The sections with a line above their name, top to bottom.
     func lines(_ sections: [CompletedSection]) -> [String] {
-        sections.flatMap { s in s.items.map(\.id).filter { visit.isLine(above: $0, in: s.id) } }
+        sections.map(\.id).filter { visit.isLine(aboveSection: $0) }
     }
 }
 
 // MARK: Placement
 
 @Test func noDividerWithoutNewTasksAboveSeenOnes() {
-    let list = flat([done(1, at: 30), done(2, at: 20)])
-    #expect(lines([], new: [1]).isEmpty)
-    #expect(lines(list, new: []).isEmpty)
-    #expect(lines(list, new: [1, 2]).isEmpty)
-    #expect(lines(list, new: [2]).isEmpty)
+    let list = items([done(1, at: 30), done(2, at: 20)])
+    #expect(row([], new: [1]) == nil)
+    #expect(row(list, new: []) == nil)
+    #expect(row(list, new: [1, 2]) == nil)
+    #expect(row(list, new: [2]) == nil)
 }
 
 @Test func dividerSitsBelowTheRunOfNewRows() {
-    let list = flat([done(1, at: 40), done(2, at: 30), done(3, at: 20), done(4, at: 10)])
-    #expect(lines(list, new: [1, 2]) == ["flat": "task-3"])
+    let list = items([done(1, at: 40), done(2, at: 30), done(3, at: 20), done(4, at: 10)])
+    #expect(row(list, new: [1, 2]) == "task-3")
 }
 
 @Test func anAlreadyOpenedTopTaskDoesNotHideTheDivider() {
-    let list = flat([done(1, at: 40), done(2, at: 30), done(3, at: 20)])
-    #expect(lines(list, new: [2]) == ["flat": "task-3"])
+    let list = items([done(1, at: 40), done(2, at: 30), done(3, at: 20)])
+    #expect(row(list, new: [2]) == "task-3")
 }
 
 @Test func questionsNeitherHideNorCarryTheDivider() {
-    let list = flat([done(1, at: 40), done(2, at: 20)], questions: [answered(8, at: 50), answered(9, at: 30)])
-    #expect(lines(list, new: [1]) == ["flat": "task-2"])
+    let list = items([done(1, at: 40), done(2, at: 20)], questions: [answered(8, at: 50), answered(9, at: 30)])
+    #expect(row(list, new: [1]) == "task-2")
 }
 
 @Test func onlyTheFirstRunOfNewRowsGetsADivider() {
-    let list = flat([done(1, at: 40), done(2, at: 30), done(3, at: 20), done(4, at: 10)])
-    #expect(lines(list, new: [1, 3]) == ["flat": "task-2"])
+    let list = items([done(1, at: 40), done(2, at: 30), done(3, at: 20), done(4, at: 10)])
+    #expect(row(list, new: [1, 3]) == "task-2")
 }
 
-@Test func eachProjectWithNewTasksGetsItsOwnDivider() {
-    let list = grouped([done(1, at: 60, project: 7), done(2, at: 50, project: 8), done(3, at: 40, project: 7),
+@Test func groupedDividerSitsAboveTheFirstProjectWithNothingNew() {
+    let list = grouped([done(1, at: 60, project: 7), done(2, at: 50, project: 8), done(3, at: 40, project: 9),
+                        done(4, at: 30, project: 10)])
+    #expect(section(list, new: [1, 2]) == "project-9")
+}
+
+@Test func aProjectWithNewAndSeenTasksStaysWholeAboveTheDivider() {
+    let list = grouped([done(1, at: 60, project: 7), done(2, at: 50, project: 7), done(3, at: 40, project: 8),
                         done(4, at: 30, project: 8), done(5, at: 20, project: 9)])
-    #expect(lines(list, new: [1, 2]) == ["project-7": "task-3", "project-8": "task-4"])
+    #expect(section(list, new: [1, 4]) == "project-9")
 }
 
-@Test func aProjectOfOnlyNewTasksPutsTheDividerBelowIt() {
-    let list = grouped([done(1, at: 60, project: 7), done(2, at: 50, project: 7), done(3, at: 40, project: 8)])
-    #expect(lines(list, new: [1, 2]) == ["project-8": "task-3"])
+@Test func aSeenProjectOnTopDoesNotGetTheDivider() {
+    let list = grouped([done(1, at: 60, project: 7), done(2, at: 50, project: 8), done(3, at: 40, project: 9)])
+    #expect(section(list, new: [2]) == "project-9")
+}
+
+@Test func groupedListWithoutAQualifyingProjectHasNoDivider() {
+    let list = grouped([done(1, at: 60, project: 7), done(2, at: 50, project: 8), done(3, at: 40, project: 8)])
+    #expect(section([], new: [1]) == nil)
+    #expect(section(list, new: [1, 2, 3]) == nil)
+    #expect(section(list, new: []) == nil)
+    #expect(section(list, new: [3]) == nil)
+    #expect(section(list, new: [1, 3]) == nil) // the last project is mixed
+}
+
+@Test func noProjectCountsAsAProject() {
+    let list = grouped([done(1, at: 60, project: 7), done(2, at: 50), done(3, at: 40, project: 8)])
+    #expect(section(list, new: [1]) == "no-project")
+    #expect(section(list, new: [2]) == "project-8")
+}
+
+@Test func headerlessRunsNeitherGetNorHideTheGroupedDivider() {
+    let list = grouped([done(1, at: 60, project: 7), done(2, at: 40, project: 8)],
+                       questions: [answered(7, at: 70), answered(8, at: 50), answered(9, at: 30)])
+    #expect(list.count == 5)
+    #expect(section(list, new: [1]) == "project-8")
+    #expect(section(list, new: []) == nil)
 }
 
 // MARK: Visits
 
 @Test func dividerHoldsWhileRowsAreViewed() {
     var phone = Phone(seen: [1])
-    let list = flat([done(3, at: 30), done(2, at: 20), done(1, at: 10)])
+    let list = items([done(3, at: 30), done(2, at: 20), done(1, at: 10)])
     phone.show(list)
     phone.view(3, 2)
     phone.show(list)
@@ -108,16 +146,16 @@ private struct Phone {
 /// The reported bug: the iOS tab's first visit found nothing new, and no later one looked again.
 @Test func secondVisitShowsTasksThatArrivedSince() {
     var phone = Phone(seen: [1])
-    phone.show(flat([done(1, at: 10)]))
-    #expect(phone.lines(flat([done(1, at: 10)])).isEmpty)
+    phone.show(items([done(1, at: 10)]))
+    #expect(phone.lines(items([done(1, at: 10)])).isEmpty)
 
-    let second = flat([done(2, at: 20), done(1, at: 10)])
+    let second = items([done(2, at: 20), done(1, at: 10)])
     phone.visit.begin()
     phone.show(second)
     #expect(phone.lines(second) == ["task-1"])
     phone.view(2)
 
-    let third = flat([done(3, at: 30), done(2, at: 20), done(1, at: 10)])
+    let third = items([done(3, at: 30), done(2, at: 20), done(1, at: 10)])
     phone.visit.begin()
     phone.show(third)
     #expect(phone.lines(third) == ["task-2"])
@@ -142,10 +180,10 @@ private struct Phone {
 @Test func dividerWaitsForTheReloadedRows() {
     var phone = Phone(seen: [0, 2])
     let before = [done(2, at: 20), done(1, at: 10), done(0, at: 5)]
-    phone.show(flat(before), settled: false)
-    #expect(phone.lines(flat(before)) == ["task-0"])
+    phone.show(items(before), settled: false)
+    #expect(phone.lines(items(before)) == ["task-0"])
 
-    let after = flat([done(3, at: 30)] + before)
+    let after = items([done(3, at: 30)] + before)
     phone.show(after, settled: false)
     phone.view(3) // on screen before the refresh is over
     phone.show(after, settled: true)
@@ -155,8 +193,8 @@ private struct Phone {
 @Test func onceSettledALiveArrivalDoesNotMoveTheDivider() {
     var phone = Phone(seen: [0, 2])
     let before = [done(2, at: 20), done(1, at: 10), done(0, at: 5)]
-    phone.show(flat(before))
-    let after = flat([done(3, at: 30)] + before)
+    phone.show(items(before))
+    let after = items([done(3, at: 30)] + before)
     phone.show(after)
     #expect(phone.lines(after) == ["task-0"])
 }
@@ -164,7 +202,7 @@ private struct Phone {
 /// On a cold launch the list can load before the marks the Mac made.
 @Test func marksFromAnotherDeviceMoveTheDividerUntilSettled() {
     var phone = Phone()
-    let list = flat([done(3, at: 30), done(2, at: 20), done(1, at: 10)])
+    let list = items([done(3, at: 30), done(2, at: 20), done(1, at: 10)])
     phone.show(list, settled: false)
     #expect(phone.lines(list).isEmpty)
     phone.view(3)
@@ -180,28 +218,124 @@ private struct Phone {
 @Test func dividerAppearsWhenALaterPageBringsTheFirstSeenRow() {
     var phone = Phone(seen: [1])
     let firstPage = [done(3, at: 30), done(2, at: 20)]
-    phone.show(flat(firstPage))
+    phone.show(items(firstPage))
     phone.view(3, 2)
-    let both = flat(firstPage + [done(1, at: 10)])
+    let both = items(firstPage + [done(1, at: 10)])
     phone.show(both)
     #expect(phone.lines(both) == ["task-1"])
 }
 
 @Test func dividerMovesOnWhenItsRowIsDeleted() {
     var phone = Phone(seen: [1, 2])
-    phone.show(flat([done(3, at: 30), done(2, at: 20), done(1, at: 10)]))
+    phone.show(items([done(3, at: 30), done(2, at: 20), done(1, at: 10)]))
     phone.view(3)
-    let left = flat([done(3, at: 30), done(1, at: 10)])
+    let left = items([done(3, at: 30), done(1, at: 10)])
     phone.show(left)
     #expect(phone.lines(left) == ["task-1"])
 }
 
 @Test func switchingGroupingKeepsWhatWasNew() {
     var phone = Phone(seen: [2, 1])
-    let tasks = [done(3, at: 30, project: 7), done(2, at: 20, project: 8), done(1, at: 10, project: 7)]
+    let tasks = [done(3, at: 30, project: 7), done(2, at: 20, project: 7), done(1, at: 10, project: 8)]
     phone.show(grouped(tasks))
-    #expect(phone.lines(grouped(tasks)) == ["task-1"])
+    #expect(phone.lines(grouped(tasks)) == ["project-8"])
+    #expect(phone.lines(items(tasks)).isEmpty)
     phone.view(3)
-    phone.show(flat(tasks))
-    #expect(phone.lines(flat(tasks)) == ["task-2"])
+    phone.show(items(tasks))
+    #expect(phone.lines(items(tasks)) == ["task-2"])
+    phone.show(grouped(tasks))
+    #expect(phone.lines(grouped(tasks)) == ["project-8"])
+}
+
+// MARK: Visits, grouped by project
+
+@Test func groupedDividerHoldsWhileRowsAreViewedUntilTheNextVisit() {
+    var phone = Phone(seen: [1])
+    let list = grouped([done(3, at: 30, project: 7), done(2, at: 20, project: 8), done(1, at: 10, project: 9)])
+    phone.show(list)
+    phone.view(3, 2)
+    phone.show(list)
+    #expect(phone.lines(list) == ["project-9"])
+    phone.visit.begin()
+    phone.show(list)
+    #expect(phone.lines(list).isEmpty)
+}
+
+@Test func groupedDividerFollowsTheRowsUntilSettled() {
+    var phone = Phone(seen: [1])
+    let before = [done(2, at: 20, project: 8), done(1, at: 10, project: 9)]
+    phone.show(grouped(before), settled: false)
+    #expect(phone.lines(grouped(before)) == ["project-9"])
+    phone.seen.insert(2) // seen on the Mac
+    let after = grouped([done(3, at: 30, project: 7)] + before)
+    phone.show(after, settled: true)
+    #expect(phone.lines(after) == ["project-8"])
+}
+
+@Test func groupedDividerIsPlacedAgainWhenItsProjectGetsANewTask() {
+    var phone = Phone(seen: [2, 1])
+    let before = [done(3, at: 30, project: 7), done(2, at: 20, project: 8), done(1, at: 10, project: 9)]
+    phone.show(grouped(before))
+    #expect(phone.lines(grouped(before)) == ["project-8"])
+
+    let after = grouped([done(4, at: 40, project: 8)] + before)
+    phone.show(after)
+    #expect(after.first?.id == "project-8")
+    #expect(phone.lines(after) == ["project-9"])
+}
+
+/// The arriving task can already be seen, on another device: its project still moves to the top.
+@Test func groupedDividerDoesNotTravelWithASeenArrival() {
+    var phone = Phone(seen: [4, 2, 1])
+    let before = [done(3, at: 30, project: 7), done(2, at: 20, project: 8), done(1, at: 10, project: 9)]
+    phone.show(grouped(before))
+    let after = grouped([done(4, at: 40, project: 8)] + before)
+    phone.show(after)
+    #expect(phone.lines(after) == ["project-9"])
+}
+
+@Test func groupedDividerGoesAwayWhenItsProjectWasTheLastSeenOne() {
+    var phone = Phone(seen: [2])
+    let before = [done(3, at: 30, project: 7), done(2, at: 20, project: 8)]
+    phone.show(grouped(before))
+    let after = grouped([done(4, at: 40, project: 8)] + before)
+    phone.show(after)
+    #expect(phone.lines(after).isEmpty)
+}
+
+@Test func groupedDividerHoldsWhenAnotherProjectGetsANewTask() {
+    var phone = Phone(seen: [2, 1])
+    let before = [done(3, at: 30, project: 7), done(2, at: 20, project: 8), done(1, at: 10, project: 9)]
+    phone.show(grouped(before))
+    let after = grouped([done(4, at: 40, project: 9)] + before)
+    phone.show(after)
+    #expect(phone.lines(after) == ["project-8"])
+}
+
+/// Even when the page holds an old task of the line's project that was never viewed.
+@Test func olderPagesDoNotMoveTheGroupedDivider() {
+    var phone = Phone(seen: [4, 3])
+    let firstPage = [done(5, at: 50, project: 7), done(4, at: 40, project: 8), done(3, at: 30, project: 9)]
+    phone.show(grouped(firstPage))
+    let both = grouped(firstPage + [done(2, at: 20, project: 8), done(1, at: 10, project: 10)])
+    phone.show(both)
+    #expect(phone.lines(both) == ["project-8"])
+}
+
+@Test func groupedDividerAppearsWhenALaterPageBringsTheFirstSeenProject() {
+    var phone = Phone(seen: [1])
+    let firstPage = [done(3, at: 30, project: 7), done(2, at: 20, project: 8)]
+    phone.show(grouped(firstPage))
+    #expect(phone.lines(grouped(firstPage)).isEmpty)
+    let both = grouped(firstPage + [done(1, at: 10, project: 9)])
+    phone.show(both)
+    #expect(phone.lines(both) == ["project-9"])
+}
+
+@Test func groupedDividerMovesOnWhenItsProjectIsGone() {
+    var phone = Phone(seen: [2, 1])
+    phone.show(grouped([done(3, at: 30, project: 7), done(2, at: 20, project: 8), done(1, at: 10, project: 9)]))
+    let left = grouped([done(3, at: 30, project: 7), done(1, at: 10, project: 9)])
+    phone.show(left)
+    #expect(phone.lines(left) == ["project-9"])
 }
