@@ -261,6 +261,28 @@ Approving, with a note or without, also hands the document to the orchestrator, 
   or a document whose work already has a task, gets nothing. When the next step is unclear it asks
   you.
 
+### Changes to a project
+
+A review titled **"Changes to <project>"** comes from the orchestrator, not from an agent's document.
+A follow-up draft (the *information task*) brought news that affects tasks that have not started, and
+the document shows the proposed rewrites (old and new text), cancellations, new tasks and dependency
+changes. Its decisions work differently:
+
+- **Approve**, with a note or without, makes all the changes at once and cancels the information task.
+  A task that started, that you have open or that you edited meanwhile is left alone: you get a push,
+  and the list is added at the end of the document. The information task stays a draft when nothing
+  could be applied, or when you edited it too. No orchestrator pass is queued.
+- **Send feedback** queues an orchestrator pass with your comments and the proposal, instead of a
+  "Revise ..." task. Its new proposal is the next version of the review.
+- **Reject** changes nothing and leaves the information task an ordinary draft.
+
+Until you decide, the information task cannot be approved, by itself or with its project. The task's
+`revision_review_id` names the review.
+
+The proposal is the optional `revision` field of `POST /api/apps/{app}/suggestions`
+(`model.ProjectRevision`). A revision that names a started task, a task outside the project or a
+dependency cycle fails the pass with 422, and nothing is published.
+
 ## Versions, diffs and `get_review`
 
 The revision task edits the document, commits it, calls `create_review` with `review_id` set to

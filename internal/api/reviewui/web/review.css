@@ -67,6 +67,8 @@ textarea { font: inherit; width: 100%; color: var(--fg); background: var(--bg); 
 .blk-body > :last-child { margin-bottom: 0.4em; }
 .blk-body pre { background: var(--panel); padding: 10px 12px; border-radius: 8px; overflow-x: auto; font-size: 13px; }
 .blk-body code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; }
+/* a task's text in a project revision (store.verbatim): long lines, read on a phone */
+.blk-body pre:has(> code.language-prompt) { white-space: pre-wrap; overflow-wrap: anywhere; }
 .blk-body table { border-collapse: collapse; display: block; overflow-x: auto; }
 .blk-body th, .blk-body td { border: 1px solid var(--line); padding: 4px 8px; }
 .blk-body blockquote { margin: 0; padding-left: 12px; border-left: 3px solid var(--line); color: var(--muted); }

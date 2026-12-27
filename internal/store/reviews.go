@@ -108,6 +108,9 @@ func (s *Store) migrateReviews() error {
 	if _, err := s.db.Exec(reviewSchema); err != nil {
 		return fmt.Errorf("review schema: %w", err)
 	}
+	if _, err := s.db.Exec(projectRevisionSchema); err != nil {
+		return fmt.Errorf("project revision schema: %w", err)
+	}
 	return nil
 }
 
@@ -158,7 +161,21 @@ func validateReview(req model.CreateReviewRequest) error {
 // revising and becomes superseded. A retry of a publish that already happened returns the
 // stored next version (created=false) when the content matches; otherwise ErrReviewNotOpen.
 // Chain fields (version, root_review_id, previous_review_id) are set here, never by the caller.
+//
+// The review of a project revision gets its next version only from an orchestrator pass: a plain
+// document in its place could be approved without applying anything.
 func (s *Store) CreateReview(req model.CreateReviewRequest) (model.Review, bool, error) {
+	if req.PreviousReviewID != nil {
+		if is, err := s.IsRevisionReview(*req.PreviousReviewID); err != nil {
+			return model.Review{}, false, err
+		} else if is {
+			return model.Review{}, false, fmt.Errorf("%w: review %d proposes changes to a project: only the orchestrator publishes its next version", ErrInvalidReview, *req.PreviousReviewID)
+		}
+	}
+	return s.createReview(req)
+}
+
+func (s *Store) createReview(req model.CreateReviewRequest) (model.Review, bool, error) {
 	req.App = strings.TrimSpace(req.App)
 	req.Path = strings.TrimSpace(req.Path)
 	req.Title = strings.TrimSpace(req.Title)

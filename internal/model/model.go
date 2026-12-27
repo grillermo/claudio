@@ -366,6 +366,9 @@ type Task struct {
 	// NeedsApproval is set from AwaitsApproval: the task won't run until the user approves it
 	// (or its project). Always present.
 	NeedsApproval bool `json:"needs_approval"`
+	// RevisionReviewID is the review of a proposed project revision (ProjectRevision) that this
+	// draft's information led to. Until it is settled the draft cannot be approved.
+	RevisionReviewID *int64 `json:"revision_review_id,omitempty"`
 	// Revision counts the changes to the title, prompt, shown status and incoming edges. A client
 	// sends it back as base_revision or expected_revision, to act only on what it had on screen.
 	Revision int64 `json:"revision"`
@@ -378,6 +381,7 @@ type Task struct {
 
 // AwaitsApproval reports whether the task waits on the user's approval to run (approving the
 // task on the graph, or its project): a draft, or a draft the user holds for editing, unless
+// it waits for the decision on a project revision, or
 // it only waits for an orchestrator pass that will queue it by itself. That is a draft the
 // orchestrator has yet to place (no project) or one in a project the user already approved
 // (store.settleDrafts queues it). projectApproved is whether the task's project is approved.
@@ -386,7 +390,7 @@ func (t Task) AwaitsApproval(projectApproved bool) bool {
 	if status == TaskStatusOnHold {
 		status = t.PrevStatus
 	}
-	if status != TaskStatusDraft {
+	if status != TaskStatusDraft || t.RevisionReviewID != nil {
 		return false
 	}
 	if !t.OrchestratorNeeded {
@@ -813,7 +817,9 @@ type SuggestionsRequest struct {
 	// ones the user chose to keep in this app when asked.
 	MoveTasks      []SuggestedMove `json:"move_tasks,omitempty"`
 	KeepAppTaskIDs []int64         `json:"keep_app_task_ids,omitempty"`
-	Error          string          `json:"error,omitempty"`
+	// Revision proposes changes to a project's unstarted tasks, for the user to approve.
+	Revision *ProjectRevision `json:"revision,omitempty"`
+	Error    string           `json:"error,omitempty"`
 }
 
 // SuggestedMove moves an unplaced draft to another app, whose next pass places it.
@@ -853,6 +859,14 @@ type SuggestionsResult struct {
 	// have crossed apps.
 	MovedTasks          []Task       `json:"moved_tasks,omitempty"`
 	RemovedDependencies []Dependency `json:"removed_dependencies,omitempty"`
+	// Review is the one that waits for the user's decision on the pass's revision, without its content.
+	Review *Review `json:"review,omitempty"`
+	// ReviewCreated is false when an earlier proposal for the same information task is still open:
+	// that one stands.
+	ReviewCreated bool `json:"-"`
+	// ClosedReview is a revision the user asked to change, when the pass that got the feedback
+	// proposed no new one.
+	ClosedReview *Review `json:"-"`
 }
 
 // SkippedEdge is an edge the server did not add, and why. from_id and to_id are the resolved

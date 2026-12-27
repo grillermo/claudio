@@ -957,7 +957,7 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 		t.summary, t.error, t.created_at, t.started_at, t.completed_at,
 		t.approval_status, t.approval_note, t.approved_at, t.agent, t.model, t.model_observed, t.commits,
 		EXISTS(SELECT 1 FROM questions q WHERE q.task_id=t.id AND q.status='open' AND q.deleted_at IS NULL),
-		COALESCE(tp.approved, 0)
+		COALESCE(tp.approved, 0), `+revisionReviewOf("t.id")+`
 		FROM tasks t LEFT JOIN projects tp ON tp.id=t.project_id `+where, args...)
 	if err != nil {
 		return nil, err
@@ -968,12 +968,12 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 		var t model.Task
 		var created int64
 		var commits string
-		var projectID, started, completed, holdUntil, approved sql.NullInt64
+		var projectID, started, completed, holdUntil, approved, revisionReview sql.NullInt64
 		var waiting, projectApproved bool
 		if err := rows.Scan(&t.ID, &t.Revision, &t.App, &projectID, &t.ProjectTitle, &t.Kind, &t.PlanPath, &t.Title, &t.Prompt, &t.Status, &t.PrevStatus, &holdUntil, &t.OrchestratorNeeded, &t.AppConfirmed,
 			&t.OrchestratorError, &t.RunnerMachine, &t.WorktreePath, &t.Branch, &t.TmuxSession,
 			&t.Summary, &t.Error, &created, &started, &completed, &t.ApprovalStatus, &t.ApprovalNote, &approved,
-			&t.Agent, &t.ModelRequested, &t.ModelObserved, &commits, &waiting, &projectApproved); err != nil {
+			&t.Agent, &t.ModelRequested, &t.ModelObserved, &commits, &waiting, &projectApproved, &revisionReview); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(commits), &t.Commits); err != nil {
@@ -994,6 +994,9 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 			t.CompletedAt = &tm
 		}
 		t.WaitingForAnswer = t.Status == model.TaskStatusRunning && waiting
+		if t.Status == model.TaskStatusDraft || (t.Status == model.TaskStatusOnHold && t.PrevStatus == model.TaskStatusDraft) {
+			t.RevisionReviewID = nullPtr(revisionReview)
+		}
 		t.NeedsApproval = t.AwaitsApproval(projectApproved)
 		decorate(&t)
 		out = append(out, t)
@@ -1269,7 +1272,8 @@ func (s *Store) settleDrafts(app string, job model.OrchestrateJob, errText strin
 	if errText == "" {
 		// A pass placed and wired these drafts: those in an approved project are approved with it.
 		rows, err := s.db.Query(`SELECT id FROM tasks`+where+
-			` AND project_id IN (SELECT id FROM projects WHERE approved=1) ORDER BY id ASC`, args...)
+			` AND project_id IN (SELECT id FROM projects WHERE approved=1)
+			AND `+revisionReviewOf("tasks.id")+` IS NULL ORDER BY id ASC`, args...)
 		if err != nil {
 			return err
 		}
@@ -1328,6 +1332,22 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 	// Before the rest: a document's job that runs again must not ask about these drafts again.
 	if err := p.applyMoves(req, job); err != nil {
 		return p.res, err
+	}
+	if req.Revision != nil {
+		// Written from texts the user has changed since: the pass runs again and reads the new ones.
+		if edited, err := s.revisionEdited(*req.Revision, job); err != nil {
+			return p.res, err
+		} else if edited {
+			if err := s.awaitPass(req.Revision.InfoTaskID); err != nil {
+				return p.res, err
+			}
+			return p.res, s.requeueJob(job.ID)
+		}
+	}
+	if req.ReplaceTaskID != nil && len(req.NewTasks) > 0 {
+		if err := s.checkNotInRevision(*req.ReplaceTaskID, job); err != nil {
+			return p.res, err
+		}
 	}
 	// A held draft is being edited in the app, and one edited since the job was claimed was read
 	// with its old text: its replacement cannot be applied. The draft waits for another pass. One
@@ -1427,6 +1447,11 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 	if err := p.approveSmallProjects(); err != nil {
 		return p.res, err
 	}
+	if req.Revision != nil {
+		if err := p.proposeRevision(*req.Revision); err != nil {
+			return p.res, err
+		}
+	}
 	if err := s.recordSkippedEdges(req.JobID, p.res.SkippedEdges); err != nil {
 		return p.res, err
 	}
@@ -1439,11 +1464,15 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 	// already had a project, or placing nothing, settles them, so passes end.
 	placedOne := p.replaced != nil && p.replaced.ProjectID == nil && p.replaced.OrchestratorNeeded && len(p.joined) > 0
 	// Skipping a held draft, or moving one, placed nothing, so the app's other unplaced drafts wait too.
-	keepWaiting := job.AttachesDocument() || placedOne || heldSkipped || len(req.MoveTasks) > 0
+	// Nor did proposing a revision. One that an open review already covers does not count, so passes end.
+	keepWaiting := job.AttachesDocument() || placedOne || heldSkipped || len(req.MoveTasks) > 0 || p.res.ReviewCreated
 	if err := s.settleDrafts(app, job, "", keepWaiting); err != nil {
 		return p.res, err
 	}
 	if err := p.reloadTasks(); err != nil {
+		return p.res, err
+	}
+	if p.res.ClosedReview, err = s.closeRevised(req.JobID); err != nil {
 		return p.res, err
 	}
 	return p.res, s.finishPass(req.JobID, "")

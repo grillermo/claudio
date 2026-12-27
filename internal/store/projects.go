@@ -130,6 +130,8 @@ func (s *Store) ApproveProjectTasks(id int64, only []int64) (model.ApproveProjec
 		if err != nil {
 			return err
 		}
+		// A draft whose news a proposed revision may absorb waits for that decision.
+		drafts = slices.DeleteFunc(drafts, func(d model.Task) bool { return d.RevisionReviewID != nil })
 		if only != nil {
 			seen := drafts[:0]
 			for _, d := range drafts {

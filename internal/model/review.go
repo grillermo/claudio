@@ -80,6 +80,8 @@ type Review struct {
 	// UndeliveredFeedback is set only in the answer to publishing a new version over one that was
 	// still open: the comments and answers the user had given on it, which no revision task ever got.
 	UndeliveredFeedback string `json:"undelivered_feedback,omitempty"`
+	// Revision is set only by Store.DecideReview, on the review of a project revision.
+	Revision *RevisionOutcome `json:"-"`
 }
 
 // ReviewBlock is one top-level markdown block of a rendered review (filled by internal/review).

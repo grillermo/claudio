@@ -139,7 +139,11 @@ func (s *Server) writeFireError(w http.ResponseWriter, id int64, t lifecycle.Tri
 		if !ok {
 			return
 		}
-		writeJSON(w, 409, conflictBody(fmt.Sprintf("cannot %s a %s task", words(string(t)), words(cur.Status)), cur))
+		msg := fmt.Sprintf("cannot %s a %s task", words(string(t)), words(cur.Status))
+		if t == lifecycle.Approve && cur.RevisionReviewID != nil {
+			msg = store.RevisionPending(cur)
+		}
+		writeJSON(w, 409, conflictBody(msg, cur))
 	default:
 		writeErr(w, 500, err.Error())
 	}

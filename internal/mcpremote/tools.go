@@ -591,6 +591,8 @@ func approveTask(ctx context.Context, c *Client, id int64) (TaskOutput, error) {
 		return TaskOutput{}, notFound(err, "task", id)
 	}
 	switch {
+	case t.RevisionReviewID != nil:
+		return TaskOutput{}, fmt.Errorf("task %d waits for the user's decision on review #%d, which proposes changes to its project because of it; decide that review in the app", id, *t.RevisionReviewID)
 	case t.Status == model.TaskStatusOnHold && t.OrchestratorNeeded:
 		return TaskOutput{}, fmt.Errorf("task %d is on hold: it was just added, or the user has it open in the app. The orchestrator places it once the hold ends; then it is queued or asks for approval", id)
 	case t.Status == model.TaskStatusOnHold:
