@@ -109,6 +109,13 @@ private let embeddedJSON = #"""
   },
   {
     "platform": "macos",
+    "version": "0.7.13",
+    "build": "27",
+    "date": "2026-12-27",
+    "notes": "New tasks send in the background\n\n• New Task closes as soon as you tap Send, so you can keep using the app\n• A failed send shows a banner with Retry, Copy and Dismiss, and your text is kept\n• Retrying never creates the same task twice"
+  },
+  {
+    "platform": "macos",
     "version": "0.7.12",
     "build": "26",
     "date": "2026-12-27",
