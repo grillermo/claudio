@@ -414,7 +414,7 @@ struct InboxRootView: View {
 
 /// The Inbox's Next list: tasks that need review, documents to review, tasks with open questions,
 /// open questions with no task, running tasks, then draft tasks, those of one project together
-/// (DraftGrouping).
+/// (DraftGrouping) in a section that opens and closes with a tap (DraftExpansion).
 struct OpenInboxList: View {
     var sections: InboxSections
     /// The Mac split view's selection: rows set it instead of pushing. iOS passes none.
@@ -424,7 +424,8 @@ struct OpenInboxList: View {
     @State private var approvingProjects: Set<Int64> = []
 
     var body: some View {
-        SelectableList(selection: selection) {
+        let draftSections = DraftGrouping.sections(sections.drafts, projectName: store.projectTitle(for:))
+        SelectableList(selection: listSelection(draftSections)) {
             if !sections.needsReview.isEmpty {
                 Section("Needs review") {
                     ForEach(sections.needsReview) { task in
@@ -464,9 +465,9 @@ struct OpenInboxList: View {
                     }
                 }
             }
-            ForEach(DraftGrouping.sections(sections.drafts, projectName: store.projectTitle(for:))) { section in
+            ForEach(draftSections) { section in
                 Section {
-                    ForEach(section.tasks) { task in
+                    ForEach(store.draftExpansion.visibleTasks(in: section)) { task in
                         draftRow(task, showApp: section.showsAppOnRows)
                     }
                 } header: {
@@ -474,8 +475,12 @@ struct OpenInboxList: View {
                         DraftProjectHeader(
                             title: project.headerTitle,
                             draftCount: section.tasks.count,
+                            isExpanded: store.draftExpansion.isExpanded(projectID: project.id),
                             canApprove: section.canApproveProject,
                             isApproving: approvingProjects.contains(project.id),
+                            onToggle: {
+                                withAnimation { store.draftExpansion.toggle(projectID: project.id) }
+                            },
                             onApprove: { approveProject(project.id, app: project.app) }
                         )
                     } else {
@@ -488,6 +493,22 @@ struct OpenInboxList: View {
             if sections.isEmpty && store.pendingReviews.isEmpty {
                 ContentUnavailableView("Nothing next", systemImage: "tray")
             }
+        }
+        // A draft opened from elsewhere (a notification, the palette) shows its row selected.
+        .onChange(of: DraftExpansion.draft(for: selection?.wrappedValue, in: draftSections), initial: true) { _, draft in
+            store.draftExpansion.reveal(draft)
+        }
+    }
+
+    /// `selection`, except that collapsing the section around the selected draft keeps it.
+    private func listSelection(_ draftSections: [DraftSection]) -> Binding<InboxRoute?>? {
+        guard let selection else { return nil }
+        return Binding {
+            selection.wrappedValue
+        } set: { proposed in
+            selection.wrappedValue = store.draftExpansion.selection(
+                from: selection.wrappedValue, to: proposed, in: draftSections
+            )
         }
     }
 
@@ -571,23 +592,39 @@ struct OpenInboxList: View {
 }
 
 /// The header over the drafts of one project: its name, how many drafts are listed, and
-/// "Approve project" when the server permits approving one of them.
+/// "Approve project" when the server permits approving one of them. A tap anywhere but on that
+/// button shows or hides the drafts.
 struct DraftProjectHeader: View {
     var title: String
     var draftCount: Int
+    var isExpanded: Bool
     var canApprove: Bool
     var isApproving: Bool
+    var onToggle: () -> Void
     var onApprove: () -> Void
 
     var body: some View {
         HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).lineLimit(2)
-                Text("\(draftCount) drafts").font(.caption).foregroundStyle(.secondary)
+            Button(action: onToggle) {
+                HStack(spacing: 8) {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title).lineLimit(2).multilineTextAlignment(.leading)
+                        Text("\(draftCount) drafts").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
             }
-            .accessibilityElement(children: .combine)
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(title), \(draftCount) drafts")
+            .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+            .accessibilityHint(isExpanded ? "Hides the drafts" : "Shows the drafts")
             .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 8)
             if canApprove {
                 Button("Approve project", action: onApprove)
                     .font(.subheadline.weight(.semibold))

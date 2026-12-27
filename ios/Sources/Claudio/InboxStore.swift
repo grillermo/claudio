@@ -16,6 +16,8 @@ final class InboxStore {
     var apps: [AppSummary] = []
     /// Every non-cancelled task, so the Inbox can show the task of each open question.
     var tasks: [ClaudioTask] = []
+    /// The Inbox's open project sections, kept until the app quits or the server changes.
+    var draftExpansion = DraftExpansion()
     /// The Completed tab: done tasks loaded a page at a time, newest first.
     var completed = CompletedFeed()
     /// The Completed tab's search: its query and ranked results, apart from `completed`.
@@ -88,6 +90,7 @@ final class InboxStore {
     /// switching back.
     private func forgetTasks() {
         tasks = []
+        draftExpansion = DraftExpansion()
         open = []
         answered = []
         graphs = [:]
