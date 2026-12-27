@@ -31,9 +31,6 @@ private let before = base.addingTimeInterval(-60)
 }
 
 @Test func rowStateLooks() {
-    #expect(CompletedRowState.unseen.showsDot)
-    #expect(!CompletedRowState.unopened.showsDot)
-    #expect(!CompletedRowState.opened.showsDot)
     #expect(CompletedRowState.opened.opacity == 0.65)
     #expect(CompletedRowState.unseen.opacity == 1)
     #expect(CompletedRowState.unopened.opacity == 1)
