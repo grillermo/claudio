@@ -109,6 +109,13 @@ private let embeddedJSON = #"""
   },
   {
     "platform": "ios",
+    "version": "0.61.8",
+    "build": "104",
+    "date": "2026-12-27",
+    "notes": "Inbox projects collapse into accordions\n\n• Each project's drafts in the Inbox start collapsed, showing the title and how many drafts it has\n• Tap a project header to show or hide its drafts\n• Approve project is its own button, so it works without opening the section\n• Sections you open stay open while you read a task and come back"
+  },
+  {
+    "platform": "ios",
     "version": "0.61.7",
     "build": "103",
     "date": "2026-12-27",
