@@ -52,62 +52,6 @@ public enum Changelog {
 private let embeddedJSON = #"""
 [
   {
-    "platform": "ios",
-    "version": "0.61.6",
-    "build": "102",
-    "date": "2026-12-27",
-    "notes": "A smaller emblem on the app icon\n\n• The white emblem on the Home Screen icon is 25% smaller, with more green around it."
-  },
-  {
-    "platform": "ios",
-    "version": "0.61.5",
-    "build": "101",
-    "date": "2026-12-27",
-    "notes": "The New line sits above the project name\n\n• Completed with Group by project on: one New line now sits above the name of the first project with nothing new, outside the cards\n• A project with both new and seen tasks stays whole above the line"
-  },
-  {
-    "platform": "ios",
-    "version": "0.61.4",
-    "build": "100",
-    "date": "2026-12-27",
-    "notes": "The New line shows in Completed\n\n• Completed draws a New line between tasks you have not seen and the ones you have, every time you open the tab, come back to the app or pull to refresh\n• Grouped by project, each project gets its own New line\n• The line no longer goes missing when an opened task, question or document is on top, or when all the first tasks are new"
-  },
-  {
-    "platform": "ios",
-    "version": "0.61.3",
-    "build": "99",
-    "date": "2026-12-26",
-    "notes": "Green app icon\n\n• Updated the Claudio app icon to a green (#006847) background with a white sunburst"
-  },
-  {
-    "platform": "ios",
-    "version": "0.61.2",
-    "build": "98",
-    "date": "2026-12-26",
-    "notes": "New Task text now survives closes, crashes and freezes\n\n• If you close, crash, freeze or swipe down out of a half-written New Task, your text is still there when you reopen it\n• Cancel still discards it"
-  },
-  {
-    "platform": "ios",
-    "version": "0.61.1",
-    "build": "97",
-    "date": "2026-12-26",
-    "notes": "Completed list now shows a NEW divider instead of per-row dots\n\n• A single NEW line marks where todays unseen tasks end, instead of a blue dot on each row\n• Works in both the flat and the grouped-by-project Completed list"
-  },
-  {
-    "platform": "ios",
-    "version": "0.61.0",
-    "build": "96",
-    "date": "2026-12-26",
-    "notes": "Change Log menu item, plus task and copy-button polish\n\n• New Change Log item in the ••• menu lists every release's notes, highlighting the version you're running\n• Task details' project selector now gets its own line\n• Copy buttons are inline, one per piece of text, instead of a separate row of chips\n• On Mac, Open in VVTerm is now Open in Herdr"
-  },
-  {
-    "platform": "ios",
-    "version": "0.60.0",
-    "build": "95",
-    "date": "2026-12-26",
-    "notes": "Current release."
-  },
-  {
     "platform": "macos",
     "version": "0.7.13",
     "build": "27",
@@ -160,6 +104,69 @@ private let embeddedJSON = #"""
     "platform": "macos",
     "version": "0.7.6",
     "build": "20",
+    "date": "2026-12-26",
+    "notes": "Current release."
+  },
+  {
+    "platform": "ios",
+    "version": "0.61.7",
+    "build": "103",
+    "date": "2026-12-27",
+    "notes": "New tasks send in the background\n\n• New Task closes as soon as you tap Send, so you can keep using the app\n• A failed send shows a banner with Retry, Copy and Dismiss, and your text is kept\n• Retrying never creates the same task twice"
+  },
+  {
+    "platform": "ios",
+    "version": "0.61.6",
+    "build": "102",
+    "date": "2026-12-27",
+    "notes": "A smaller emblem on the app icon\n\n• The white emblem on the Home Screen icon is 25% smaller, with more green around it."
+  },
+  {
+    "platform": "ios",
+    "version": "0.61.5",
+    "build": "101",
+    "date": "2026-12-27",
+    "notes": "The New line sits above the project name\n\n• Completed with Group by project on: one New line now sits above the name of the first project with nothing new, outside the cards\n• A project with both new and seen tasks stays whole above the line"
+  },
+  {
+    "platform": "ios",
+    "version": "0.61.4",
+    "build": "100",
+    "date": "2026-12-27",
+    "notes": "The New line shows in Completed\n\n• Completed draws a New line between tasks you have not seen and the ones you have, every time you open the tab, come back to the app or pull to refresh\n• Grouped by project, each project gets its own New line\n• The line no longer goes missing when an opened task, question or document is on top, or when all the first tasks are new"
+  },
+  {
+    "platform": "ios",
+    "version": "0.61.3",
+    "build": "99",
+    "date": "2026-12-26",
+    "notes": "Green app icon\n\n• Updated the Claudio app icon to a green (#006847) background with a white sunburst"
+  },
+  {
+    "platform": "ios",
+    "version": "0.61.2",
+    "build": "98",
+    "date": "2026-12-26",
+    "notes": "New Task text now survives closes, crashes and freezes\n\n• If you close, crash, freeze or swipe down out of a half-written New Task, your text is still there when you reopen it\n• Cancel still discards it"
+  },
+  {
+    "platform": "ios",
+    "version": "0.61.1",
+    "build": "97",
+    "date": "2026-12-26",
+    "notes": "Completed list now shows a NEW divider instead of per-row dots\n\n• A single NEW line marks where todays unseen tasks end, instead of a blue dot on each row\n• Works in both the flat and the grouped-by-project Completed list"
+  },
+  {
+    "platform": "ios",
+    "version": "0.61.0",
+    "build": "96",
+    "date": "2026-12-26",
+    "notes": "Change Log menu item, plus task and copy-button polish\n\n• New Change Log item in the ••• menu lists every release's notes, highlighting the version you're running\n• Task details' project selector now gets its own line\n• Copy buttons are inline, one per piece of text, instead of a separate row of chips\n• On Mac, Open in VVTerm is now Open in Herdr"
+  },
+  {
+    "platform": "ios",
+    "version": "0.60.0",
+    "build": "95",
     "date": "2026-12-26",
     "notes": "Current release."
   }
