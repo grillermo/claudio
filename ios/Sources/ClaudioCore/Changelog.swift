@@ -60,6 +60,13 @@ private let embeddedJSON = #"""
   },
   {
     "platform": "ios",
+    "version": "0.61.1",
+    "build": "97",
+    "date": "2026-12-26",
+    "notes": "Completed list now shows a NEW divider instead of per-row dots\n\n• A single NEW line marks where todays unseen tasks end, instead of a blue dot on each row\n• Works in both the flat and the grouped-by-project Completed list"
+  },
+  {
+    "platform": "ios",
     "version": "0.61.0",
     "build": "96",
     "date": "2026-12-26",
