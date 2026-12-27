@@ -658,7 +658,8 @@ struct CompletedTasksView: View {
     /// Everything that can move the divider; each change places it again (placeDivider).
     private struct DividerInput: Equatable {
         struct Rows: Equatable {
-            var section: String
+            /// nil for the flat list.
+            var section: String?
             var items: [String]
         }
         var visit: Int
@@ -666,9 +667,6 @@ struct CompletedTasksView: View {
         var settled: Bool
         var rows: [Rows]
     }
-
-    /// The id of the one section a list that is not grouped counts as.
-    private static let flatSection = "flat"
 
     private var filter: CompletedFilter { CompletedFilter(stored: storedFilter) }
 
@@ -696,12 +694,12 @@ struct CompletedTasksView: View {
             ? CompletedGrouping.sections(items) { store.projectTitle(for: $0) }
             : nil
         let lastTaskRow = sections.flatMap(CompletedGrouping.lastTaskID(in:))
-        let dividerSections = sections ?? [CompletedSection(id: Self.flatSection, title: nil, items: items)]
         let dividerInput = DividerInput(
             visit: divider.number,
             ready: store.completed.loaded && !searching,
             settled: store.isCurrent && !reloading,
-            rows: dividerSections.map { .init(section: $0.id, items: $0.items.map(\.id)) }
+            rows: sections?.map { .init(section: $0.id, items: $0.items.map(\.id)) }
+                ?? [.init(section: nil, items: items.map(\.id))]
         )
         ScrollViewReader { proxy in
             SelectableList(selection: selection) {
@@ -713,12 +711,16 @@ struct CompletedTasksView: View {
                                     item,
                                     searching: searching,
                                     lastTaskRow: lastTaskRow,
-                                    showApp: section.showsAppOnRows,
-                                    dividerAbove: divider.isLine(above: item.id, in: section.id)
+                                    showApp: section.showsAppOnRows
                                 )
                             }
                         } header: {
-                            if let title = section.title { Text(title).textCase(nil) }
+                            if let title = section.title {
+                                CompletedSectionHeader(
+                                    title: title,
+                                    dividerAbove: divider.isLine(aboveSection: section.id)
+                                )
+                            }
                         }
                     }
                 } else {
@@ -726,7 +728,7 @@ struct CompletedTasksView: View {
                         itemRow(
                             item,
                             searching: searching,
-                            dividerAbove: !searching && divider.isLine(above: item.id, in: Self.flatSection)
+                            dividerAbove: !searching && divider.isLine(aboveRow: item.id)
                         )
                     }
                 }
@@ -751,7 +753,7 @@ struct CompletedTasksView: View {
                 if !loaded { divider.begin() }
             }
             .onChange(of: dividerInput, initial: true) { _, input in
-                placeDivider(input, sections: dividerSections)
+                placeDivider(input, items: items, sections: sections)
             }
         }
         #if os(iOS)
@@ -808,14 +810,16 @@ struct CompletedTasksView: View {
     }
 
     /// Places the "New" divider for the rows now listed. A search leaves it alone.
-    private func placeDivider(_ input: DividerInput, sections: [CompletedSection]) {
+    /// `sections` is nil for the flat list.
+    private func placeDivider(_ input: DividerInput, items: [CompletedItem], sections: [CompletedSection]?) {
         guard input.ready else { return }
-        divider.update(
-            sections,
-            settled: input.settled,
-            isNew: { store.completedRowState($0) == .unseen },
-            markedHere: { store.wasMarkedHere($0.id) }
-        )
+        let isNew = { (task: ClaudioTask) in store.completedRowState(task) == .unseen }
+        let markedHere = { (task: ClaudioTask) in store.wasMarkedHere(task.id) }
+        if let sections {
+            divider.update(grouped: sections, settled: input.settled, isNew: isNew, markedHere: markedHere)
+        } else {
+            divider.update(flat: items, settled: input.settled, isNew: isNew, markedHere: markedHere)
+        }
     }
 
     /// The filter picker: a filter icon (filled while a filter other than All is on).
@@ -841,7 +845,8 @@ struct CompletedTasksView: View {
     /// One row; in All each row is tagged with its kind. Row ids match CompletedItem.id, so
     /// scrollTo takes "task-<id>". `lastTaskRow` is the grouped list's last task row (it loads
     /// the next page); nil in the flat list, where that is the oldest task. `dividerAbove`
-    /// draws the "New" divider directly above the row.
+    /// draws the "New" divider directly above the row (flat list only: the grouped list has it
+    /// in a section header).
     @ViewBuilder
     private func itemRow(
         _ item: CompletedItem,
@@ -850,7 +855,7 @@ struct CompletedTasksView: View {
         showApp: Bool = true,
         dividerAbove: Bool = false
     ) -> some View {
-        if dividerAbove { CompletedNewDividerRow() }
+        if dividerAbove { CompletedNewDividerLine().listRowSeparator(.hidden) }
         let tagged = filter == .all
         switch item {
         case .task(let task):
@@ -1030,8 +1035,9 @@ struct CompletedTaskRow: View {
 
 /// The Completed list's "New" divider: a thin accent rule labeled like Slack's new-messages
 /// line, marking where the tasks not seen yet end and already-seen ones begin
-/// (CompletedDividerVisit).
-struct CompletedNewDividerRow: View {
+/// (CompletedDividerVisit). A row of the flat list, or part of a CompletedSectionHeader; its font
+/// and color are its own, so it looks the same in both.
+struct CompletedNewDividerLine: View {
     var body: some View {
         VStack(alignment: .trailing, spacing: 2) {
             Text("NEW")
@@ -1041,9 +1047,23 @@ struct CompletedNewDividerRow: View {
                 .fill(.tint)
                 .frame(height: 1)
         }
-        .listRowSeparator(.hidden)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("New since last visit")
+    }
+}
+
+/// A project section's header in the Completed list: its name, under the "New" divider when the
+/// projects with new tasks end right above it.
+struct CompletedSectionHeader: View {
+    var title: String
+    var dividerAbove: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if dividerAbove { CompletedNewDividerLine() }
+            Text(title)
+        }
+        .textCase(nil)
     }
 }
 
