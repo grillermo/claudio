@@ -629,6 +629,11 @@ struct CompletedTasksView: View {
     /// Normal-list task rows on screen, and the top one when a search started (to scroll back to).
     @State private var visibleFeedIDs: Set<Int64> = []
     @State private var feedAnchorID: Int64?
+    /// The "New" divider's id (a CompletedItem.id), computed once the first time the normal list
+    /// loads and then left alone, so it marks what was new when the list was opened and does not
+    /// creep down as rows get viewed during this same visit. Nil once computed means no divider.
+    @State private var dividerComputed = false
+    @State private var dividerID: String?
 
     private var filter: CompletedFilter { CompletedFilter(stored: storedFilter) }
 
@@ -666,7 +671,8 @@ struct CompletedTasksView: View {
                                     item,
                                     searching: searching,
                                     lastTaskRow: lastTaskRow,
-                                    showApp: section.showsAppOnRows
+                                    showApp: section.showsAppOnRows,
+                                    dividerBeforeID: dividerID
                                 )
                             }
                         } header: {
@@ -675,7 +681,7 @@ struct CompletedTasksView: View {
                     }
                 } else {
                     ForEach(items) { item in
-                        itemRow(item, searching: searching)
+                        itemRow(item, searching: searching, dividerBeforeID: dividerID)
                     }
                 }
                 if filter.showsTasks {
@@ -691,6 +697,16 @@ struct CompletedTasksView: View {
                 } else if wasSearching, let id = feedAnchorID {
                     feedAnchorID = nil
                     Task { @MainActor in proxy.scrollTo("task-\(id)", anchor: .top) }
+                }
+                if wasSearching, !isSearching { captureDivider(items: items) }
+            }
+            .onAppear { captureDivider(items: items) }
+            .onChange(of: store.completed.loaded) { _, loaded in
+                if loaded {
+                    captureDivider(items: items)
+                } else {
+                    dividerComputed = false
+                    dividerID = nil
                 }
             }
         }
@@ -743,6 +759,20 @@ struct CompletedTasksView: View {
         }
     }
 
+    /// Computes and freezes the "New" divider's position the first time the normal (non-search)
+    /// list has loaded, so it holds still for the rest of this visit instead of creeping down as
+    /// rows underneath get marked viewed.
+    private func captureDivider(items: [CompletedItem]) {
+        guard !dividerComputed, store.completed.loaded, !store.completedSearch.isActive else { return }
+        dividerComputed = true
+        dividerID = CompletedNewDivider.boundaryID(items, isNew: isNewRow)
+    }
+
+    private func isNewRow(_ item: CompletedItem) -> Bool {
+        guard case .task(let task) = item else { return false }
+        return store.completedRowState(task) == .unseen
+    }
+
     /// The filter picker: a filter icon (filled while a filter other than All is on).
     private var filterMenu: some View {
         Menu {
@@ -765,14 +795,18 @@ struct CompletedTasksView: View {
 
     /// One row; in All each row is tagged with its kind. Row ids match CompletedItem.id, so
     /// scrollTo takes "task-<id>". `lastTaskRow` is the grouped list's last task row (it loads
-    /// the next page); nil in the flat list, where that is the oldest task.
+    /// the next page); nil in the flat list, where that is the oldest task. `dividerBeforeID`
+    /// draws the "New" divider directly above the row with that id (dividerID, computed once by
+    /// captureDivider), whichever section or position it ends up at.
     @ViewBuilder
     private func itemRow(
         _ item: CompletedItem,
         searching: Bool,
         lastTaskRow: Int64? = nil,
-        showApp: Bool = true
+        showApp: Bool = true,
+        dividerBeforeID: String? = nil
     ) -> some View {
+        if item.id == dividerBeforeID { CompletedNewDividerRow() }
         let tagged = filter == .all
         switch item {
         case .task(let task):
@@ -906,7 +940,7 @@ struct CompletedRetryRow: View {
 struct CompletedTaskRow: View {
     var task: ClaudioTask
     var projectTitle: String?
-    /// Unseen rows show an accent dot; opened rows are drawn slightly muted.
+    /// Unseen rows sit above the list's "New" divider; opened rows are drawn slightly muted.
     var state: CompletedRowState = .unopened
     /// The kind tag the mixed All list shows; nil elsewhere.
     var kindTag: CompletedFilter?
@@ -914,12 +948,6 @@ struct CompletedTaskRow: View {
     var showApp: Bool = true
     /// Called once an unseen row has stayed on screen for ViewedTasks.dwell.
     var onViewed: () -> Void = {}
-
-    /// True from the moment this row is marked viewed until its dot has faded out, so the
-    /// saved state can change at once while the dot lingers.
-    @State private var holdingDot = false
-
-    private var dotVisible: Bool { state.showsDot || holdingDot }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -944,31 +972,34 @@ struct CompletedTaskRow: View {
             }
         }
         .padding(.vertical, 2)
-        // The unseen dot sits in the row's leading margin, level with the title, like Mail.
-        .overlay(alignment: .topLeading) {
-            Circle()
-                .fill(.tint)
-                .frame(width: 8, height: 8)
-                .offset(x: -14, y: 8)
-                .opacity(dotVisible ? 1 : 0)
-                .accessibilityHidden(true)
-        }
         .opacity(state.opacity)
         .accessibilityValue(state.accessibilityValue ?? "")
         // Counts the row as viewed after it stays on screen for the dwell; leaving the screen
-        // cancels it, so rows flicked past keep their dot. The state is saved at once, the dot
-        // stays a moment and then fades slowly.
+        // cancels it, so rows flicked past stay new.
         .task(id: task.id) {
             guard state == .unseen else { return }
             do { try await Task.sleep(for: ViewedTasks.dwell) } catch { return }
-            holdingDot = true
             onViewed()
-            do { try await Task.sleep(for: ViewedTasks.dotHold) } catch {
-                holdingDot = false
-                return
-            }
-            withAnimation(.easeOut(duration: 1.2)) { holdingDot = false }
         }
+    }
+}
+
+/// The Completed list's "New" divider: a thin accent rule labeled like Slack's new-messages
+/// line, marking where tasks completed since the list was last opened end and already-seen
+/// ones begin (CompletedTasksView.dividerID via CompletedNewDivider).
+struct CompletedNewDividerRow: View {
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 2) {
+            Text("NEW")
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(.tint)
+            Rectangle()
+                .fill(.tint)
+                .frame(height: 1)
+        }
+        .listRowSeparator(.hidden)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("New since last visit")
     }
 }
 

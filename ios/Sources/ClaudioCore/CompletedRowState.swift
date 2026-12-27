@@ -1,7 +1,8 @@
 import Foundation
 
 /// How a completed task row reads in the Completed list:
-/// - `unseen`: never on screen long enough to count; the row shows an accent dot.
+/// - `unseen`: never on screen long enough to count; the row sits above the "New" divider
+///   (CompletedNewDivider).
 /// - `unopened`: was in view but its details were never opened; drawn as a plain row.
 /// - `opened`: details opened on any device; drawn a little muted.
 public enum CompletedRowState: Equatable, Sendable {
@@ -9,16 +10,13 @@ public enum CompletedRowState: Equatable, Sendable {
 
     /// The state of one row. Opened wins over viewed, viewed over the baseline. A task completed
     /// at or before `baseline` (when marks were first kept for the server) starts as unopened,
-    /// so old history gets no dots; so does one with no baseline or no completion date.
+    /// so old history never counts as new; so does one with no baseline or no completion date.
     public static func of(opened: Bool, viewed: Bool, baseline: Date?, completedAt: Date?) -> CompletedRowState {
         if opened { return .opened }
         if viewed { return .unopened }
         guard let baseline, let completedAt, completedAt > baseline else { return .unopened }
         return .unseen
     }
-
-    /// The row's leading accent dot is drawn only while unseen.
-    public var showsDot: Bool { self == .unseen }
 
     /// Opened rows are muted, as before this state existed.
     public var opacity: Double { self == .opened ? 0.65 : 1 }
@@ -69,9 +67,6 @@ public enum ViewedTasks {
 
     /// How long a row must stay on screen before it counts as viewed.
     public static let dwell: Duration = .milliseconds(600)
-
-    /// How long the dot of a just-viewed row stays before it fades.
-    public static let dotHold: Duration = .milliseconds(1500)
 
     public static let defaultCap = SeenTasks.defaultCap
 
