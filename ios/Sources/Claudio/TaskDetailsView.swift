@@ -326,7 +326,7 @@ struct TaskDetailsView: View {
                 startSaving(for: newest)
             }
         )
-        .followUpSheet(task: task, isPresented: $showingFollowUp, onCreated: onFollowUpCreated)
+        .followUpSheet(task: task, isPresented: $showingFollowUp)
     }
 
     /// "Show in Graph" and "Add follow-up", floating above the tab bar however far the form is scrolled.

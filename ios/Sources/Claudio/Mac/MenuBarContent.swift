@@ -12,6 +12,10 @@ struct MenuBarContent: View {
 
     var body: some View {
         Button(newTaskTitle) { NewTaskPanel.shared.showFromMenuBar(store: store) }
+        if !store.failedTaskSends.isEmpty {
+            let count = store.failedTaskSends.count
+            Button(count == 1 ? "1 failed task send…" : "\(count) failed task sends…") { open() }
+        }
         Divider()
         if store.open.isEmpty {
             Text("No open questions")
@@ -67,9 +71,10 @@ struct MenuBarLabel: View {
 }
 
 extension NewTaskPanel {
-    /// The panel for the menu bar item and the hotkey: a created task opens in the main window.
+    /// The panel for the menu bar item and the hotkey: sending runs in the background and
+    /// closes the panel without activating or navigating the main window.
     func showFromMenuBar(store: InboxStore) {
-        show(store: store) { MacRouter.shared.show(.created($0)) }
+        show(store: store)
     }
 }
 #endif

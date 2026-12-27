@@ -13,7 +13,7 @@ final class NewTaskPanel: NSObject, NSWindowDelegate {
 
     /// Shows the panel, or brings it forward when it is already open (a second press keeps
     /// whatever was dictated so far).
-    func show(store: InboxStore, onCreated: @escaping (ClaudioTask) -> Void) {
+    func show(store: InboxStore) {
         if let panel {
             panel.makeKeyAndOrderFront(nil)
             return
@@ -38,11 +38,8 @@ final class NewTaskPanel: NSObject, NSWindowDelegate {
         let escapeHandler = NewTaskEscapeHandler()
         p.handleEscape = { escapeHandler.dismissIfOpen?() ?? false }
         let host = NSHostingView(rootView:
-            VoiceTaskSheet(origin: nil, onCancel: { [weak self] in self?.close() }, escapeHandler: escapeHandler) { [weak self] task in
-                self?.close()
-                onCreated(task)
-            }
-            .environment(store)
+            VoiceTaskSheet(origin: nil, onClose: { [weak self] in self?.close() }, escapeHandler: escapeHandler)
+                .environment(store)
         )
         // VoiceTaskSheet's Cancel and Create live in its toolbar; outside a SwiftUI scene the
         // hosting view only draws them when asked to bridge toolbars into its window.

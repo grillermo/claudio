@@ -1,6 +1,9 @@
 import Foundation
 import ClaudioCore
 import Observation
+#if os(iOS)
+import UIKit
+#endif
 
 /// Claudio's state: open and answered cards, kept in sync over the WebSocket.
 /// Everything is refetched on every (re)connect, so a missed event heals itself.
@@ -57,6 +60,10 @@ final class InboxStore {
     var lastError: String?
     /// A short, non-blocking message shown in a banner over the tabs until dismissed or it times out.
     var notice: String?
+    /// Background New Task / Follow-up sends that are in flight or failed for the current server.
+    private(set) var pendingTaskSends = PendingTaskSends()
+    /// Failed background task sends waiting for Retry, Copy or Dismiss.
+    var failedTaskSends: [PendingTaskSend] { pendingTaskSends.failed }
     var serverURL: URL {
         didSet {
             guard serverURL != oldValue else { return }
@@ -72,6 +79,7 @@ final class InboxStore {
             // Not for the new server; a full sync with the old one sends its marks anyway.
             viewedUnsent = []
             loadSeenMarks()
+            loadPendingTaskSends()
             forgetTasks()
         }
     }
@@ -143,11 +151,14 @@ final class InboxStore {
     /// missing, so a gone project does not refetch forever.
     @ObservationIgnored private var projectAppsLoading: Set<String> = []
     @ObservationIgnored private var projectIDsTried: Set<Int64> = []
+    /// In-flight background task sends, owned by the store so dismissing the sheet cannot cancel them.
+    @ObservationIgnored private var sendTasks: [UUID: Task<Void, Never>] = [:]
 
     init(serverURL: URL) {
         self.serverURL = serverURL
         PerServerKey.adoptSeenMarks(server: serverURL, in: UserDefaults.standard)
         loadSeenMarks()
+        loadPendingTaskSends()
     }
 
     /// The UserDefaults key of a seen mark for the current server.
@@ -787,6 +798,101 @@ final class InboxStore {
         return task
     }
 
+    /// Queues a New Task or Follow-up send in the background so the sheet can close at once.
+    /// Persists the stamped request before returning so closing or killing the app never loses it.
+    func enqueueNewTask(
+        app: String,
+        prompt: String,
+        userText: String,
+        followUpEdge: FollowUpEdge? = nil
+    ) {
+        let send = pendingTaskSends.enqueue(
+            app: app,
+            prompt: prompt,
+            userText: userText,
+            followUpEdge: followUpEdge
+        )
+        pendingTaskSends.save(for: serverURL, to: UserDefaults.standard)
+        startPendingTaskSend(send, server: serverURL)
+    }
+
+    /// Retries a failed background send using its original `CreateOnce`-stamped request.
+    func retryPendingTaskSend(_ id: UUID) {
+        guard sendTasks[id] == nil, let send = pendingTaskSends.beginRetry(id: id) else { return }
+        pendingTaskSends.save(for: serverURL, to: UserDefaults.standard)
+        startPendingTaskSend(send, server: serverURL)
+    }
+
+    /// Discards a failed background send after the user dismisses it.
+    func dismissFailedTaskSend(_ id: UUID) {
+        guard sendTasks[id] == nil else { return }
+        pendingTaskSends.remove(id: id)
+        pendingTaskSends.save(for: serverURL, to: UserDefaults.standard)
+    }
+
+    private func loadPendingTaskSends() {
+        pendingTaskSends = PendingTaskSends.load(
+            for: serverURL,
+            from: UserDefaults.standard,
+            activeIDs: Set(sendTasks.keys)
+        )
+        pendingTaskSends.save(for: serverURL, to: UserDefaults.standard)
+    }
+
+    private func startPendingTaskSend(_ send: PendingTaskSend, server: URL) {
+        let sendClient = APIClient(baseURL: server)
+        sendTasks[send.id] = Task { [weak self] in
+            #if os(iOS)
+            let bgTask = BackgroundTaskAssertion(name: "CreateTask")
+            defer { bgTask.end() }
+            #endif
+            do {
+                let task = try await sendClient.createTask(send.request)
+                guard let self else { return }
+                self.sendTasks.removeValue(forKey: send.id)
+                self.finishPendingTaskSend(send.id, server: server)
+                self.rememberNewTaskApp(send.request.app)
+                if server == self.serverURL {
+                    await self.refreshApp(send.request.app)
+                    if let edge = send.followUpEdge {
+                        await self.linkFollowUp(task, edge: edge)
+                    }
+                } else if let edge = send.followUpEdge {
+                    _ = try? await sendClient.addDependency(
+                        taskId: task.id,
+                        AddDependencyRequest(depKind: edge.depKind, depId: edge.depId, source: "user", reason: edge.reason)
+                    )
+                }
+            } catch {
+                guard let self else { return }
+                self.sendTasks.removeValue(forKey: send.id)
+                self.failPendingTaskSend(send.id, server: server, error: error.localizedDescription)
+            }
+        }
+    }
+
+    private func finishPendingTaskSend(_ id: UUID, server: URL) {
+        if server == serverURL {
+            pendingTaskSends.remove(id: id)
+            pendingTaskSends.save(for: server, to: UserDefaults.standard)
+        } else {
+            var stored = PendingTaskSends.load(for: server, from: UserDefaults.standard, activeIDs: Set(sendTasks.keys))
+            stored.remove(id: id)
+            stored.save(for: server, to: UserDefaults.standard)
+        }
+    }
+
+    private func failPendingTaskSend(_ id: UUID, server: URL, error: String) {
+        if server == serverURL {
+            pendingTaskSends.markFailed(id: id, error: error)
+            pendingTaskSends.save(for: server, to: UserDefaults.standard)
+        } else {
+            var stored = PendingTaskSends.load(for: server, from: UserDefaults.standard, activeIDs: Set(sendTasks.keys))
+            stored.markFailed(id: id, error: error)
+            stored.save(for: server, to: UserDefaults.standard)
+        }
+    }
+
     private static let appFoldersKey = "voiceAppFolders"
 
     /// The last app folders fetched from the server, cached on this device.
@@ -927,11 +1033,15 @@ final class InboxStore {
     /// failed edge keeps the created task and only posts a notice.
     func linkFollowUp(_ created: ClaudioTask, to original: ClaudioTask) async {
         guard let edge = FollowUpContext.dependencyEdge(for: original) else { return }
+        await linkFollowUp(created, edge: edge)
+    }
+
+    private func linkFollowUp(_ created: ClaudioTask, edge: FollowUpEdge) async {
         do {
             try await addDependency(taskId: created.id, app: created.app, depKind: edge.depKind,
                                     depId: edge.depId, reason: edge.reason)
         } catch {
-            notice = FollowUpContext.edgeFailedNotice(originalID: original.id)
+            notice = FollowUpContext.edgeFailedNotice(originalID: edge.depId)
         }
     }
 
@@ -1251,3 +1361,26 @@ final class InboxStore {
         syncBadge()
     }
 }
+
+#if os(iOS)
+/// Keeps an in-flight create request alive briefly if the user leaves the app right after Send.
+@MainActor
+private final class BackgroundTaskAssertion {
+    private var identifier: UIBackgroundTaskIdentifier = .invalid
+
+    init(name: String) {
+        identifier = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            MainActor.assumeIsolated {
+                self?.end()
+            }
+        }
+    }
+
+    func end() {
+        guard identifier != .invalid else { return }
+        let id = identifier
+        identifier = .invalid
+        UIApplication.shared.endBackgroundTask(id)
+    }
+}
+#endif
