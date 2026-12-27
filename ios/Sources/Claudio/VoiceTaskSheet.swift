@@ -68,8 +68,13 @@ struct VoiceTaskSheet: View {
 
     @Environment(InboxStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @State private var dictation = LiveDictation()
     @State private var phase: Phase = .starting
+    /// A plain New Task's unsent text, kept so closing, crashing or freezing the app doesn't
+    /// lose it (NewTaskDraft). A class so noting text on every dictation update mutates only
+    /// this instance, never the view's own state.
+    @State private var draft = NewTaskDraftBox()
     #if os(iOS)
     /// Single native UITextView controller and mirrored prompt text on iOS.
     @State private var iosEditor = VoiceTextEditorController()
@@ -182,6 +187,11 @@ struct VoiceTaskSheet: View {
             log("voice.appear")
         }
         .onChange(of: phase) { _, phase in log("voice.phase", ["phase": phase.logName]) }
+        .onChange(of: scenePhase) {
+            // Not a graceful-shutdown-only path: the throttled write has usually already landed
+            // by the time this fires, but a pending one is flushed anyway.
+            if scenePhase != .active { draft.flush() }
+        }
         .task {
             #if os(iOS)
             wireIOSEditor()
@@ -191,6 +201,7 @@ struct VoiceTaskSheet: View {
                 if !cached.isEmpty { applyAppFolders(cached) }
             }
             escapeHandler?.dismissIfOpen = { dismissSkillSuggestionsIfOpen() }
+            restoreDraftIfNeeded()
             await startRecording()
             if case .recordError = phase {
                 applyAppFolders(await store.appFolders())
@@ -205,7 +216,9 @@ struct VoiceTaskSheet: View {
         }
         .onDisappear {
             log("voice.disappear")
-            // The Mac panel's close button and Esc get here without Cancel.
+            // The Mac panel's close button and Esc get here without Cancel: the draft stays
+            // (only Cancel and a created task clear it), but a pending write still flushes.
+            draft.flush()
             if !isCreating { sending?.cancel() }
             dictation.cancel()
             #if os(iOS)
@@ -266,6 +279,7 @@ struct VoiceTaskSheet: View {
             }
             scheduleAutoPick()
             syncHighlightedSkill()
+            noteDraftText(updated)
         }
         iosEditor.onCaretChanged = { caret in
             if iosSkillCaret != caret {
@@ -383,7 +397,10 @@ struct VoiceTaskSheet: View {
             }
         }
         .onChange(of: focusedSegment) { _, focused in focusChanged(to: focused) }
-        .onChange(of: text) { scheduleAutoPick() }
+        .onChange(of: text) {
+            scheduleAutoPick()
+            noteDraftText(text)
+        }
     }
 
     /// One segment's field: no background, border or padding of its own, so the stack reads
@@ -1052,6 +1069,7 @@ struct VoiceTaskSheet: View {
 
     private func cancel() {
         guard !isCreating else { return }
+        clearDraftIfNeeded()
         sending?.cancel()
         dictation.cancel()
         dismiss()
@@ -1114,6 +1132,29 @@ struct VoiceTaskSheet: View {
         #endif
     }
 
+    /// A plain New Task picks up its saved draft, if any, before recording starts: `startRecording`
+    /// begins dictation at the end of whatever text is already there, so new speech is added below
+    /// it instead of overwriting it. Never runs for a follow-up or other origin.
+    private func restoreDraftIfNeeded() {
+        guard NewTaskDraft.appliesTo(origin: origin) else { return }
+        let saved = draft.restore()
+        guard !saved.isEmpty else { return }
+        resetPrompt(to: saved)
+    }
+
+    /// The text changed by typing or dictation: notes it for the throttled draft save. A no-op
+    /// for a follow-up or other origin sheet, which never reads or writes the draft.
+    private func noteDraftText(_ text: String) {
+        guard NewTaskDraft.appliesTo(origin: origin) else { return }
+        draft.note(text)
+    }
+
+    /// The task was created, or the user cancelled: forgets the draft for good.
+    private func clearDraftIfNeeded() {
+        guard NewTaskDraft.appliesTo(origin: origin) else { return }
+        draft.clear()
+    }
+
     private func clipboardText() -> String? {
         Pasteboard.string()
     }
@@ -1172,6 +1213,7 @@ struct VoiceTaskSheet: View {
             if case .followUp(let original) = origin {
                 await store.linkFollowUp(task, to: original)
             }
+            clearDraftIfNeeded()
             onCreated(task)
             dismiss()
         } catch {
