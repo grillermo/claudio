@@ -30,9 +30,13 @@ type RefusedError struct {
 	Status    string              // the status the task is in
 	Permitted []lifecycle.Trigger // user-facing triggers permitted from it
 	Conflict  bool
+	Why       string // replaces the generic message when set
 }
 
 func (e *RefusedError) Error() string {
+	if e.Why != "" {
+		return e.Why
+	}
 	return fmt.Sprintf("cannot %s a %s task", strings.ReplaceAll(string(e.Trigger), "_", " "), strings.ReplaceAll(e.Status, "_", " "))
 }
 
@@ -119,6 +123,10 @@ func (s *Store) fireCollect(id int64, t lifecycle.Trigger, o FireOpts) (model.Ta
 	}
 	if !ok {
 		return model.Task{}, nil, refused(false, before.Status, row)
+	}
+	if t == lifecycle.Approve && before.RevisionReviewID != nil {
+		return model.Task{}, nil, &RefusedError{Trigger: t, Status: before.Status, Permitted: lifecycle.Permitted(row),
+			Why: RevisionPending(before)}
 	}
 	if err := checkRevision(before, o.ExpectedRevision); err != nil {
 		return model.Task{}, nil, err

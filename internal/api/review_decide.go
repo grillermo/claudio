@@ -50,6 +50,8 @@ func (s *Server) revisionProject(r model.Review) *int64 {
 //	rejected                      -> review decided, linked task approval_status=rejected
 //	changes_requested             -> review revising, a queued revision task is created atomically
 //
+// The review of a project revision is decided by decideRevision instead.
+//
 // Events: review.updated, orchestrate.queued for an approved document that queued a job, then task.updated
 // for the linked task (approve/reject) or task.created for the revision task. The icon badge is refreshed because one open review is gone.
 func (s *Server) decideReview(w http.ResponseWriter, r *http.Request) {
@@ -75,6 +77,13 @@ func (s *Server) decideReview(w http.ResponseWriter, r *http.Request) {
 		}
 		return feedbackFor(r, d.Decision, d.Note)
 	}
+	if is, err := s.Store.IsRevisionReview(id); err != nil {
+		reviewErr(w, err)
+		return
+	} else if is {
+		s.decideRevision(w, before, d)
+		return
+	}
 	project := s.revisionProject(before)
 	revision := func(frozen model.Review) (model.CreateTaskRequest, error) {
 		for i := range frozen.Images { // the store leaves the address to the API
@@ -89,23 +98,8 @@ func (s *Server) decideReview(w http.ResponseWriter, r *http.Request) {
 		}, nil
 	}
 	decided, err := s.Store.DecideReview(id, d, revision)
-	if errors.Is(err, store.ErrStale) {
-		// The page redraws from this answer, so it needs the rendered blocks.
-		full, err := s.fullReview(id)
-		if err != nil {
-			reviewErr(w, err)
-			return
-		}
-		writeJSON(w, http.StatusConflict, model.ReviewConflict{Error: "the comments changed on another device",
-			Code: model.ConflictStale, Review: full})
-		return
-	}
 	if err != nil {
-		if decided.ID != 0 { // ErrReviewNotOpen: the stored review travels with the 409
-			writeJSON(w, http.StatusConflict, s.withURL(brief(decided)))
-			return
-		}
-		reviewErr(w, err)
+		s.writeDecideErr(w, id, decided, err)
 		return
 	}
 	s.publishReview("review.updated", decided)
@@ -127,4 +121,24 @@ func (s *Server) decideReview(w http.ResponseWriter, r *http.Request) {
 	}
 	s.notifyBadge()
 	writeJSON(w, 200, s.withURL(brief(decided)))
+}
+
+// writeDecideErr answers a decision that DecideReview refused; stored is the review it returned.
+func (s *Server) writeDecideErr(w http.ResponseWriter, id int64, stored model.Review, err error) {
+	if errors.Is(err, store.ErrStale) {
+		// The page redraws from this answer, so it needs the rendered blocks.
+		full, err := s.fullReview(id)
+		if err != nil {
+			reviewErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusConflict, model.ReviewConflict{Error: "the comments changed on another device",
+			Code: model.ConflictStale, Review: full})
+		return
+	}
+	if stored.ID != 0 { // ErrReviewNotOpen: the stored review travels with the 409
+		writeJSON(w, http.StatusConflict, s.withURL(brief(stored)))
+		return
+	}
+	reviewErr(w, err)
 }

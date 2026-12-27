@@ -274,7 +274,11 @@ func (s *Server) updateTask(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		writeJSON(w, 409, conflictBody(fmt.Sprintf("cannot change the status of a %s task", words(now.Status)), now))
+		msg := fmt.Sprintf("cannot change the status of a %s task", words(now.Status))
+		if now.RevisionReviewID != nil && *req.Status == model.TaskStatusQueued {
+			msg = store.RevisionPending(now)
+		}
+		writeJSON(w, 409, conflictBody(msg, now))
 	case err != nil:
 		writeErr(w, 500, err.Error())
 	default:
@@ -421,6 +425,11 @@ func (s *Server) applySuggestions(w http.ResponseWriter, r *http.Request) {
 	}
 	for i := range res.Dependencies {
 		s.Hub.Publish(model.Event{Type: "dependency.created", Dependency: &res.Dependencies[i]})
+	}
+	s.publishRevisionPass(res)
+	if res.Review != nil { // the answer carries its address
+		b := s.withURL(brief(*res.Review))
+		res.Review = &b
 	}
 	for i := range res.RemovedDependencies { // by a move; publishingChanges announced its tasks
 		s.Hub.Publish(model.Event{Type: "dependency.deleted", Dependency: &res.RemovedDependencies[i]})

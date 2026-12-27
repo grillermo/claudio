@@ -130,6 +130,12 @@ draft is not retitled or replaced either. When the draft to replace was held or 
 The same happens, in the old app, when the draft was moved to another app meanwhile. In both cases
 the app's other unplaced drafts keep waiting for the next pass.
 
+A draft that is the information task of a proposed project revision (`revision_review_id` is set)
+refuses `approve` with 409, is skipped when its project is approved, and cannot be replaced by a pass,
+until the review is decided. See "Changes to a project" in [document-review-guide.md](document-review-guide.md).
+When the user edited that draft, or a task the revision changes, after the job was claimed, the pass
+applies nothing and its job goes back to `queued`.
+
 While a draft is held, a pass never gives it a project or approves it. It may still add an edge to
 or from it: an edge is not a placement, and the pass that later replaces the draft hands it on. A
 release (or a lease that runs out) queues a pass for a draft that still waits for one. A draft that

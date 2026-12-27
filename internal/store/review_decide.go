@@ -19,6 +19,10 @@ import (
 //     with that document_path is queued for the review's app, once per review. So is one for an
 //     approved plan or plan index (PlanDocuments), unless live tasks implement its plans, and for
 //     any other approved document, whose pass decides what comes next.
+//     A project revision (see project_revision.go) is instead applied, and neither its
+//     information task nor an orchestrator job is queued. Rejecting one leaves that task an
+//     ordinary draft, and changes_requested queues an orchestrator pass, not a revision task.
+//     What happened is in the returned review's Revision.
 //   - rejected: status decided; the linked task gets approval_status='rejected' and the note.
 //   - changes_requested: needs a note, an annotation or an answer, and a non-nil revision callback. Status
 //     becomes revising and a queued revision task is created in the same transaction from the
@@ -34,6 +38,7 @@ import (
 // exactly those returns the stored review and ErrStale.
 func (s *Store) DecideReview(id int64, d model.ReviewDecision, revision func(model.Review) (model.CreateTaskRequest, error)) (model.Review, error) {
 	var stored model.Review
+	var outcome *model.RevisionOutcome
 	err := s.inTx(func(tx *Store) error {
 		r, err := tx.GetReview(id)
 		if err != nil {
@@ -46,6 +51,10 @@ func (s *Store) DecideReview(id int64, d model.ReviewDecision, revision func(mod
 		if d.Seen != nil && !sawAll(*d.Seen, r.Annotations) {
 			stored = r
 			return ErrStale
+		}
+		proposed, err := tx.proposedRevision(id)
+		if err != nil {
+			return err
 		}
 		d.Note = strings.TrimSpace(d.Note)
 		hasFeedback := d.Note != "" || len(r.Annotations) > 0 || len(r.Answers) > 0
@@ -73,7 +82,7 @@ func (s *Store) DecideReview(id int64, d model.ReviewDecision, revision func(mod
 			if !hasFeedback {
 				return bad("send feedback needs a note, an annotation or an answer")
 			}
-			if revision == nil {
+			if revision == nil && proposed == nil {
 				return bad("no revision task builder given")
 			}
 			status = model.ReviewStatusRevising
@@ -89,6 +98,10 @@ func (s *Store) DecideReview(id int64, d model.ReviewDecision, revision func(mod
 		taskNote := d.Note
 		if d.ApprovalNote != nil {
 			taskNote = d.ApprovalNote(r, d)
+		}
+		if proposed != nil {
+			outcome, err = tx.decideRevision(r, *proposed, d.Decision, taskNote)
+			return err
 		}
 		if d.Decision == model.ReviewDecisionApproved || d.Decision == model.ReviewDecisionApprovedWithNote {
 			// An approved document goes straight to the orchestrator: nobody has to hand it on.
@@ -150,7 +163,9 @@ func (s *Store) DecideReview(id int64, d model.ReviewDecision, revision func(mod
 	if err != nil {
 		return model.Review{}, err
 	}
-	return s.GetReview(id)
+	r, err := s.GetReview(id)
+	r.Revision = outcome
+	return r, err
 }
 
 // specGlob is where written specs live (the brainstorming skill and document-review rule).
@@ -171,10 +186,10 @@ func SpecDocumentPath(p string) (string, bool) {
 }
 
 // approveForReview queues the review's task when it is exactly a draft. A held draft, or a
-// task that already left draft, is left as it is: the decision is recorded either way.
+// task that already left draft or waits for a project revision, is left as it is: the decision is recorded either way.
 func (s *Store) approveForReview(taskID int64) error {
 	t, err := s.GetTask(taskID)
-	if err != nil || t.Status != model.TaskStatusDraft {
+	if err != nil || t.Status != model.TaskStatusDraft || t.RevisionReviewID != nil {
 		return err
 	}
 	_, err = s.fire(taskID, lifecycle.Approve, FireOpts{Actor: lifecycle.ActorUser})
