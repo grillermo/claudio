@@ -52,6 +52,27 @@ public enum Changelog {
 private let embeddedJSON = #"""
 [
   {
+    "platform": "macos",
+    "version": "0.7.7",
+    "build": "21",
+    "date": "2026-12-26",
+    "notes": "Completed list now shows a NEW divider instead of per-row dots\n\n• A single NEW line marks where todays unseen tasks end, instead of a blue dot on each row\n• Works in both the flat and the grouped-by-project Completed list"
+  },
+  {
+    "platform": "macos",
+    "version": "0.7.6",
+    "build": "20",
+    "date": "2026-12-26",
+    "notes": "Current release."
+  },
+  {
+    "platform": "ios",
+    "version": "0.61.2",
+    "build": "98",
+    "date": "2026-12-26",
+    "notes": "New Task text now survives closes, crashes and freezes\n\n• If you close, crash, freeze or swipe down out of a half-written New Task, your text is still there when you reopen it\n• Cancel still discards it"
+  },
+  {
     "platform": "ios",
     "version": "0.61.1",
     "build": "97",
@@ -69,20 +90,6 @@ private let embeddedJSON = #"""
     "platform": "ios",
     "version": "0.60.0",
     "build": "95",
-    "date": "2026-12-26",
-    "notes": "Current release."
-  },
-  {
-    "platform": "macos",
-    "version": "0.7.7",
-    "build": "21",
-    "date": "2026-12-26",
-    "notes": "Completed list now shows a NEW divider instead of per-row dots\n\n• A single NEW line marks where todays unseen tasks end, instead of a blue dot on each row\n• Works in both the flat and the grouped-by-project Completed list"
-  },
-  {
-    "platform": "macos",
-    "version": "0.7.6",
-    "build": "20",
     "date": "2026-12-26",
     "notes": "Current release."
   }
