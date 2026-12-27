@@ -20,24 +20,22 @@ struct VoiceTaskSheet: View {
     /// The task this one follows up; nil for a plain New Task.
     var origin: NewTaskOrigin?
     /// `origin` as the sheet opened, for the prompt: the presenter updates `origin` from the live
-    /// store, and a Retry must compose the same request.
+    /// store, and the submitted request composes from the initial snapshot.
     @State private var composeOrigin: NewTaskOrigin?
-    var onCreated: (ClaudioTask) -> Void
-    /// Cancel's extra step where `dismiss()` does nothing: the Mac's floating New Task panel
-    /// (NewTaskPanel) closes itself here. Nil in sheets.
-    var onCancel: (() -> Void)?
+    /// Extra close step where `dismiss()` does nothing: the Mac's floating New Task panel
+    /// (NewTaskPanel) closes itself here on both Cancel and Send. Nil in sheets.
+    var onClose: (() -> Void)?
     /// Optional bridge for the Mac's floating panel so Esc closes only the skill list when open.
     var escapeHandler: NewTaskEscapeHandler?
 
-    init(followUpTo: ClaudioTask? = nil, onCreated: @escaping (ClaudioTask) -> Void) {
-        self.init(origin: followUpTo.map(NewTaskOrigin.followUp), onCreated: onCreated)
+    init(followUpTo: ClaudioTask? = nil) {
+        self.init(origin: followUpTo.map(NewTaskOrigin.followUp))
     }
 
-    init(origin: NewTaskOrigin?, onCancel: (() -> Void)? = nil, escapeHandler: NewTaskEscapeHandler? = nil, onCreated: @escaping (ClaudioTask) -> Void) {
+    init(origin: NewTaskOrigin?, onClose: (() -> Void)? = nil, escapeHandler: NewTaskEscapeHandler? = nil) {
         self.origin = origin
         _composeOrigin = State(initialValue: origin)
-        self.onCreated = onCreated
-        self.onCancel = onCancel
+        self.onClose = onClose
         self.escapeHandler = escapeHandler
         let preselected = origin?.preselectedApp
         _selectedApp = State(initialValue: preselected)
@@ -54,9 +52,6 @@ struct VoiceTaskSheet: View {
         case transcribing
         case picking
         case chooseApp(reason: String)
-        case creating(app: String)
-        /// The task could not be created; Retry sends the same text.
-        case failed(String)
         /// Recording or transcription failed, or the text is unusable: Record Again.
         case recordError(String)
 
@@ -107,9 +102,9 @@ struct VoiceTaskSheet: View {
     @State private var filter = ""
     /// The App dropdown is open.
     @State private var appPickerOpen = false
-    @State private var lastApp: String?
-    @State private var createOnce = CreateOnce()
-    /// The send under way, so Cancel can stop it before the task is created.
+    /// Prevents a double-tap or rapid shortcut from enqueueing the same sheet twice.
+    @State private var submitted = false
+    /// The pre-enqueue work under way (finishing dictation or picking an app), so Cancel can stop it.
     @State private var sending: Task<Void, Never>?
     /// The app the task goes to; nil lets Send ask the picker.
     @State private var selectedApp: String?
@@ -158,8 +153,6 @@ struct VoiceTaskSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", action: cancel)
                         .keyboardShortcut(skillSuggestionsOpen ? nil : .cancelAction)
-                        // The create request is on its way: closing now would not stop it.
-                        .disabled(isCreating)
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
@@ -219,7 +212,7 @@ struct VoiceTaskSheet: View {
             // The Mac panel's close button and Esc get here without Cancel: the draft stays
             // (only Cancel and a created task clear it), but a pending write still flushes.
             draft.flush()
-            if !isCreating { sending?.cancel() }
+            sending?.cancel()
             dictation.cancel()
             #if os(iOS)
             iosEditor.stopRecording()
@@ -230,7 +223,7 @@ struct VoiceTaskSheet: View {
 
     private var isBusy: Bool {
         switch phase {
-        case .transcribing, .picking, .creating: true
+        case .transcribing, .picking: true
         default: false
         }
     }
@@ -238,7 +231,7 @@ struct VoiceTaskSheet: View {
     /// The text can still change (by dictation or typing), so the app picker keeps up with it.
     private var textCanChange: Bool {
         switch phase {
-        case .starting, .recording, .paused, .chooseApp, .failed, .recordError: true
+        case .starting, .recording, .paused, .chooseApp, .recordError: true
         default: false
         }
     }
@@ -784,8 +777,7 @@ struct VoiceTaskSheet: View {
         if app == nil { scheduleAutoPick() } else { autoPickWait?.cancel() }
         // Already asked "Which app?": the dropdown answers it like the list does.
         if case .chooseApp = phase, let app {
-            phase = .creating(app: app)
-            sending = Task { await create(app: app) }
+            enqueueAndClose(app: app)
         }
     }
 
@@ -835,7 +827,7 @@ struct VoiceTaskSheet: View {
     private var commandState: VoiceReturnKey.State {
         switch phase {
         case .recording: .recording
-        case .paused, .recordError, .chooseApp, .failed: .stopped
+        case .paused, .recordError, .chooseApp: .stopped
         default: .unavailable
         }
     }
@@ -844,12 +836,11 @@ struct VoiceTaskSheet: View {
         VoiceReturnKey.action(state: commandState, text: text, command: true)
     }
 
-    /// Cmd+Return: the Send button's path in every phase (Retry's after a failed create).
+    /// Cmd+Return: the Send button's path in every phase.
     private func commandReturn() {
         switch commandAction {
         case .finishAndSend: send()
-        case .send:
-            if case .failed = phase { retry() } else { sendText() }
+        case .send: sendText()
         case .ignore, .insertNewline: break
         }
     }
@@ -891,12 +882,12 @@ struct VoiceTaskSheet: View {
         switch phase {
         case .starting:
             Label("Starting voice input", systemImage: "mic").foregroundStyle(.secondary)
-        case .recording, .pausing, .paused, .transcribing, .picking, .creating:
+        case .recording, .pausing, .paused, .transcribing, .picking:
             EmptyView()
         case .chooseApp(let reason):
             appChooser(reason: reason)
-        case .failed(let message), .recordError(let message):
-            Label(message, systemImage: phase == .recordError(message) ? "mic.slash" : "exclamationmark.triangle")
+        case .recordError(let message):
+            Label(message, systemImage: "mic.slash")
                 .foregroundStyle(.red)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -919,16 +910,8 @@ struct VoiceTaskSheet: View {
             status("Finishing the transcript…")
         case .picking:
             status("Finding the app…")
-        case .creating(let app):
-            status("Queueing the task in \(app)…")
         case .chooseApp:
             recordAgainButton
-        case .failed:
-            HStack {
-                recordAgainButton
-                Button("Retry", action: retry)
-                    .buttonStyle(.borderedProminent)
-            }
         case .recordError:
             HStack {
                 recordAgainButton
@@ -1063,17 +1046,12 @@ struct VoiceTaskSheet: View {
         Task { await startRecording() }
     }
 
-    private var isCreating: Bool {
-        if case .creating = phase { true } else { false }
-    }
-
     private func cancel() {
-        guard !isCreating else { return }
         clearDraftIfNeeded()
         sending?.cancel()
         dictation.cancel()
         dismiss()
-        onCancel?()
+        onClose?()
     }
 
     private func send() {
@@ -1168,15 +1146,6 @@ struct VoiceTaskSheet: View {
         sending = Task { await submit(text) }
     }
 
-    /// Creates the task again, in the app the menu shows now (the one that failed when it shows
-    /// none). The phase moves on at once, so a second
-    /// tap or Cmd+Return can't queue it twice.
-    private func retry() {
-        guard case .failed = phase, let app = selectedApp ?? lastApp else { return }
-        phase = .creating(app: app)
-        sending = Task { await create(app: app) }
-    }
-
     private func submit(_ raw: String) async {
         guard !Task.isCancelled else { return }
         let prompt: String
@@ -1190,35 +1159,46 @@ struct VoiceTaskSheet: View {
         autoPickWait?.cancel()
         autoPick.invalidate()
         if let app = selectedApp {
-            await create(app: app)
+            enqueueAndClose(app: app, userText: prompt)
             return
         }
         phase = .picking
         let pick = await store.pickApp(text: prompt)
         guard !Task.isCancelled else { return }
         if let app = pick.app {
-            await create(app: app)
+            enqueueAndClose(app: app, userText: prompt)
         } else {
             if apps.isEmpty { apps = await store.appFolders() }
             phase = .chooseApp(reason: pick.reason ?? "no app matched")
         }
     }
 
-    private func create(app: String) async {
-        lastApp = app
-        phase = .creating(app: app)
-        do {
-            let prompt = composeOrigin?.compose(userText: text) ?? text
-            let task = try await store.createTaskFromSheet(createOnce.stamp(CreateTaskRequest(app: app, prompt: prompt)))
-            if case .followUp(let original) = origin {
-                await store.linkFollowUp(task, to: original)
-            }
-            clearDraftIfNeeded()
-            onCreated(task)
-            dismiss()
-        } catch {
-            phase = .failed("Could not queue the task in \(app): \(error.localizedDescription)")
+    /// Hands the validated task off to the store's background queue, clears the draft so the
+    /// next sheet starts fresh, and closes the sheet or Mac panel at once.
+    private func enqueueAndClose(app: String, userText: String? = nil) {
+        guard !submitted else { return }
+        let raw = userText ?? text
+        let validated: String
+        switch VoicePrompt.validate(raw) {
+        case .success(let p): validated = p
+        case .failure(let problem):
+            phase = .recordError(problem.localizedDescription)
+            return
         }
+        submitted = true
+        let fullPrompt = composeOrigin?.compose(userText: validated) ?? validated
+        let edge: FollowUpEdge? = if case .followUp(let original) = composeOrigin {
+            FollowUpContext.dependencyEdge(for: original)
+        } else {
+            nil
+        }
+        store.enqueueNewTask(app: app, prompt: fullPrompt, userText: validated, followUpEdge: edge)
+        clearDraftIfNeeded()
+        sending?.cancel()
+        dictation.cancel()
+        autoPickWait?.cancel()
+        dismiss()
+        onClose?()
     }
 }
 

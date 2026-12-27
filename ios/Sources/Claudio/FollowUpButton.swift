@@ -2,7 +2,7 @@ import SwiftUI
 import ClaudioCore
 
 /// The floating "Add follow-up" button in a task's bottom bar. Tapping it sets `showingFollowUp`,
-/// which presents the follow-up sheet attached to the form via `followUpSheet(task:isPresented:onCreated:)`.
+/// which presents the follow-up sheet attached to the form via `followUpSheet(task:isPresented:)`.
 struct FollowUpButton: View {
     /// Owned by the screen, so the Mac Task menu (⇧⌘N) can open the sheet too.
     @Binding var showingFollowUp: Bool
@@ -14,29 +14,6 @@ struct FollowUpButton: View {
             Label("Add follow-up", systemImage: "mic.fill")
         }
         .floatingActionStyle()
-    }
-}
-
-/// Presents `VoiceTaskSheet(followUpTo:)` and hands the created task to `onCreated` after dismissal
-/// so navigation does not fight the sheet closing. Attached to the form (not the floating button)
-/// so the Mac Task menu (⇧⌘N) still opens it while a field is focused or dictating.
-private struct FollowUpSheetModifier: ViewModifier {
-    var task: ClaudioTask
-    @Binding var isPresented: Bool
-    var onCreated: (ClaudioTask) -> Void
-
-    @State private var createdFollowUp: ClaudioTask?
-
-    func body(content: Content) -> some View {
-        content.sheet(isPresented: $isPresented, onDismiss: {
-            guard let created = createdFollowUp else { return }
-            createdFollowUp = nil
-            onCreated(created)
-        }) {
-            VoiceTaskSheet(followUpTo: task) { created in
-                createdFollowUp = created
-            }
-        }
     }
 }
 
@@ -54,11 +31,15 @@ extension View {
             .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
     }
 
+    /// Presents `VoiceTaskSheet(followUpTo:)`. Attached to the form (not the floating button)
+    /// so the Mac Task menu (⇧⌘N) still opens it while a field is focused or dictating.
+    /// Sending runs asynchronously in `InboxStore`, so the sheet closes without navigating away.
     func followUpSheet(
         task: ClaudioTask,
-        isPresented: Binding<Bool>,
-        onCreated: @escaping (ClaudioTask) -> Void
+        isPresented: Binding<Bool>
     ) -> some View {
-        modifier(FollowUpSheetModifier(task: task, isPresented: isPresented, onCreated: onCreated))
+        sheet(isPresented: isPresented) {
+            VoiceTaskSheet(followUpTo: task)
+        }
     }
 }

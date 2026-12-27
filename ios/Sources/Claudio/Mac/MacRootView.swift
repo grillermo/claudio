@@ -23,7 +23,7 @@ struct MacRootView: View {
             .safeAreaInset(edge: .top, spacing: 0) { banners }
             .toolbar { toolbar }
             .overlay(alignment: .top) { palette }
-            .newTaskSheet(isPresented: $window.showingNewTask) { window.showCreated($0, store: store) }
+            .newTaskSheet(isPresented: $window.showingNewTask)
             .sheet(isPresented: $showingChangeLog) {
                 NavigationStack {
                     ChangeLogView()
@@ -143,6 +143,7 @@ struct MacRootView: View {
             if let notice = store.notice {
                 NoticeBannerView(message: notice) { if store.notice == notice { store.notice = nil } }
             }
+            FailedTaskSendsBannerView()
         }
     }
 
@@ -168,7 +169,6 @@ struct MacRootView: View {
         window.showingPalette = false
         switch route {
         case .question(let q): window.state.open(question: q)
-        case .created(let task): window.showCreated(task, store: store)
         case .notification(let route): openNotification(route)
         }
     }

@@ -41,6 +41,7 @@ struct InboxView: View {
                     if store.notice == notice { store.notice = nil }
                 }
             }
+            FailedTaskSendsBannerView()
             TabView(selection: tabSelection) {
                 // An action item, not a tab: tabSelection opens the sheet and keeps the
                 // previous tab selected, so this content is never shown.
@@ -95,7 +96,7 @@ struct InboxView: View {
             .background(TabBarBadgeTint(count: store.inboxSections.itemCount))
             #endif
         }
-        .newTaskSheet(isPresented: $showingNewTask, onCreated: showCreatedTask)
+        .newTaskSheet(isPresented: $showingNewTask)
         .sheet(isPresented: $showingSettings) {
             NavigationStack {
                 SettingsView()

@@ -9,8 +9,6 @@ import SwiftUI
 /// window to go. MacRootView applies the pending route and clears it.
 enum MacRoute: Hashable, Sendable {
     case question(Question)
-    /// A task just created from the floating panel: its app's graph, like ⌘N.
-    case created(ClaudioTask)
     /// A clicked local notification (MacNotifier).
     case notification(PushRoute)
 }

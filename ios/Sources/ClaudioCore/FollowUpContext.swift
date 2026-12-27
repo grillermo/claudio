@@ -1,7 +1,7 @@
 import Foundation
 
 /// The dependency edge a follow-up task gets: it waits on `depId` (the original task).
-public struct FollowUpEdge: Equatable, Sendable {
+public struct FollowUpEdge: Codable, Equatable, Sendable {
     public var depKind: String
     public var depId: Int64
     public var reason: String
