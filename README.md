@@ -27,7 +27,10 @@ review the documents they write, from an inbox in your pocket.
    **deploy** task per project. An approved plan is implemented, and for any other document
    you approve (an evaluation, a proposal) it decides whether a task should follow, usually one
    that writes a spec. When two or more reasonable options compete (which project,
-   how to split the work, what order), it asks you first.
+   how to split the work, what order), it asks you first. A follow-up to a task that has not
+   started can bring news for its whole project ("task 1040 proved this already"): the
+   orchestrator then proposes rewriting, cancelling, adding or reordering the project's
+   unstarted tasks, as a document you approve.
 3. **You approve the draft** on the app graph. Small new projects (one or two tasks that wait on no
    unfinished work, follow-ups of finished work included) are approved and queued on their own.
 4. **The runner launches agents.** `claudio-runner` takes each ready task, creates a git

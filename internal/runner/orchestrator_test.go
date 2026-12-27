@@ -569,7 +569,7 @@ func promptFor(repo string, g model.AppGraph, job model.OrchestrateJob, today st
 	if err != nil {
 		return "", err
 	}
-	return buildOrchestratorPrompt(g, job, doc, today, nil)
+	return buildOrchestratorPrompt(g, job, doc, today, nil, nil)
 }
 
 func TestBuildOrchestratorPromptForAnApprovedSpec(t *testing.T) {

@@ -157,6 +157,9 @@ func (r *Runner) init() {
 	if r.Orchestrator.Review == nil && r.Client != nil {
 		r.Orchestrator.Review = r.Client.Review
 	}
+	if r.Orchestrator.Task == nil && r.Client != nil {
+		r.Orchestrator.Task = r.Client.Task
+	}
 	if r.Orchestrator.Apps == nil && r.AppsDir != "" {
 		r.Orchestrator.Apps = (&apppicker.Picker{Root: r.AppsDir}).Folders
 	}

@@ -1223,7 +1223,7 @@ func (s *Store) failPass(app string, jobID int64, errText string) error {
 		if err != nil {
 			return err
 		}
-		if err := tx.settleDrafts(app, job, errText, false); err != nil {
+		if err := tx.settleDrafts(app, job, errText, false, nil); err != nil {
 			return err
 		}
 		return tx.finishPass(jobID, errText)
@@ -1255,9 +1255,10 @@ func (s *Store) passJob(id int64) (model.OrchestrateJob, error) {
 
 // settleDrafts marks the app's waiting drafts as seen by the orchestrator, with errText when
 // the pass failed. Drafts added or edited after the job was claimed were not in the graph the
-// pass read, and one on hold at that time was not the pass's to place, so they keep waiting. With keepUnplaced, so do drafts that have no project yet. A job
-// is queued when any draft still waits.
-func (s *Store) settleDrafts(app string, job model.OrchestrateJob, errText string, keepUnplaced bool) error {
+// pass read, and one on hold at that time was not the pass's to place, so they keep waiting. With keepUnplaced, so do drafts that have no project yet, and
+// so do the ones in waiting, which the pass left for a later one. A job is queued when any draft
+// still waits.
+func (s *Store) settleDrafts(app string, job model.OrchestrateJob, errText string, keepUnplaced bool, waiting []int64) error {
 	where := ` WHERE app=? AND status='draft' AND orchestrator_needed=1`
 	args := []any{app}
 	if job.ClaimedAt != nil {
@@ -1268,6 +1269,10 @@ func (s *Store) settleDrafts(app string, job model.OrchestrateJob, errText strin
 	}
 	if keepUnplaced {
 		where += ` AND project_id IS NOT NULL`
+	}
+	for _, id := range waiting {
+		where += ` AND id!=?`
+		args = append(args, id)
 	}
 	if errText == "" {
 		// A pass placed and wired these drafts: those in an approved project are approved with it.
@@ -1304,11 +1309,11 @@ func (s *Store) settleDrafts(app string, job model.OrchestrateJob, errText strin
 	if _, err := s.db.Exec(`UPDATE tasks SET orchestrator_needed=0, orchestrator_error=?`+where, append([]any{errText}, args...)...); err != nil {
 		return err
 	}
-	var waiting bool
-	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM tasks WHERE app=? AND status='draft' AND orchestrator_needed=1)`, app).Scan(&waiting); err != nil {
+	var more bool
+	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM tasks WHERE app=? AND status='draft' AND orchestrator_needed=1)`, app).Scan(&more); err != nil {
 		return err
 	}
-	if waiting {
+	if more {
 		return s.queueForApp(app)
 	}
 	return nil
@@ -1466,7 +1471,7 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 	// Skipping a held draft, or moving one, placed nothing, so the app's other unplaced drafts wait too.
 	// Nor did proposing a revision. One that an open review already covers does not count, so passes end.
 	keepWaiting := job.AttachesDocument() || placedOne || heldSkipped || len(req.MoveTasks) > 0 || p.res.ReviewCreated
-	if err := s.settleDrafts(app, job, "", keepWaiting); err != nil {
+	if err := s.settleDrafts(app, job, "", keepWaiting, req.WaitingTaskIDs); err != nil {
 		return p.res, err
 	}
 	if err := p.reloadTasks(); err != nil {

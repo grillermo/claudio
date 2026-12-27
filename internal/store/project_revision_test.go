@@ -538,3 +538,36 @@ func TestOnlyAPassPublishesTheNextVersionOfARevision(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestTheFeedbackJobNamesTheInformationTask(t *testing.T) {
+	f := newRevisionFixture(t)
+	if f.job.InfoTaskID != 0 {
+		t.Errorf("an ordinary job names task %d", f.job.InfoTaskID)
+	}
+	f.decide(t, f.propose(t), model.ReviewDecisionChangesRequested, "smaller")
+	if job := f.startPass(t); job.InfoTaskID != f.info.ID {
+		t.Errorf("job: %+v", job)
+	}
+}
+
+// A draft the pass left for a later one keeps waiting, in a project or not, and gets a pass. When
+// the pass fails it is told so, like the others.
+func TestDraftsLeftForALaterPassKeepWaiting(t *testing.T) {
+	for _, failed := range []bool{false, true} {
+		f := newRevisionFixture(t)
+		req := model.SuggestionsRequest{JobID: f.job.ID, WaitingTaskIDs: []int64{f.info.ID}}
+		if failed {
+			req.Error = "boom"
+		}
+		if _, err := f.s.ApplySuggestions("claudio", req); err != nil {
+			t.Fatal(err)
+		}
+		next, err := f.s.NextOrchestrateJob()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info := f.task(t, f.info.ID); info.OrchestratorNeeded == failed || (next == nil) != failed {
+			t.Errorf("failed %v: needed %v, next job %+v", failed, info.OrchestratorNeeded, next)
+		}
+	}
+}

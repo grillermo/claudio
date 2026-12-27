@@ -284,7 +284,7 @@ func TestTasksPlacedInAnApprovedProjectStartQueued(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.settleDrafts("claudio", model.OrchestrateJob{}, "", false); err != nil {
+	if err := s.settleDrafts("claudio", model.OrchestrateJob{}, "", false, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := s.GetTask(waiting.ID); got.Status != model.TaskStatusQueued || got.OrchestratorNeeded {
@@ -295,7 +295,7 @@ func TestTasksPlacedInAnApprovedProjectStartQueued(t *testing.T) {
 	}
 	// A failed pass leaves the draft for the user to look at.
 	failed, _ := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "again", ProjectID: &p.ID})
-	if err := s.settleDrafts("claudio", model.OrchestrateJob{}, "boom", false); err != nil {
+	if err := s.settleDrafts("claudio", model.OrchestrateJob{}, "boom", false, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := s.GetTask(failed.ID); got.Status != model.TaskStatusDraft || got.OrchestratorError != "boom" {
@@ -344,7 +344,7 @@ func TestNeedsApprovalFollowsDraftsAndProjectApproval(t *testing.T) {
 	if later.Status != model.TaskStatusDraft || later.NeedsApproval {
 		t.Fatalf("a draft in an approved project is queued by its pass, not by the user: %+v", later)
 	}
-	if err := s.settleDrafts("claudio", model.OrchestrateJob{}, "boom", false); err != nil {
+	if err := s.settleDrafts("claudio", model.OrchestrateJob{}, "boom", false, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !needs(later.ID) {

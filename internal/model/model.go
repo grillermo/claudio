@@ -717,6 +717,10 @@ const (
 	DocumentKindOther = "document" // anything else: decide what comes next, if anything
 )
 
+// PlaceTasksSummary is the summary of a job that the server queued only because drafts wait for
+// the orchestrator. Any other summary is somebody's instructions for the pass.
+const PlaceTasksSummary = "Place new tasks"
+
 // AttachesDocument reports whether the job hands the pass a document. One published as content
 // has no path, only its review.
 func (j OrchestrateJob) AttachesDocument() bool { return j.DocumentPath != "" || j.ReviewID != nil }
@@ -737,7 +741,10 @@ type OrchestrateJob struct {
 	FinishedAt    *time.Time    `json:"finished_at,omitempty"`
 	SkippedEdges  []SkippedEdge `json:"skipped_edges,omitempty"` // suggested edges the server left out
 	ReviewID      *int64        `json:"review_id,omitempty"`     // the approved review that queued it
-	CreatedAt     time.Time     `json:"created_at"`
+	// InfoTaskID is set on the job that carries the user's feedback on a project revision: the
+	// information task of that revision. The feedback and the proposal are in Summary.
+	InfoTaskID int64     `json:"info_task_id,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
 }
 
 // AgentLoad is what counts against the server's cap on running agents: every task session
@@ -819,7 +826,10 @@ type SuggestionsRequest struct {
 	KeepAppTaskIDs []int64         `json:"keep_app_task_ids,omitempty"`
 	// Revision proposes changes to a project's unstarted tasks, for the user to approve.
 	Revision *ProjectRevision `json:"revision,omitempty"`
-	Error    string           `json:"error,omitempty"`
+	// WaitingTaskIDs are drafts the pass was told to leave for a later one: they keep waiting for
+	// the orchestrator. The runner fills it in. A pass always settles something else, so passes end.
+	WaitingTaskIDs []int64 `json:"waiting_task_ids,omitempty"`
+	Error          string  `json:"error,omitempty"`
 }
 
 // SuggestedMove moves an unplaced draft to another app, whose next pass places it.
