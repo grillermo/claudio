@@ -118,7 +118,7 @@ func TestCheckSuggestionsRejectsBadMoves(t *testing.T) {
 
 func TestPromptNamesTheAppsADraftCanMoveTo(t *testing.T) {
 	job := model.OrchestrateJob{ID: 1, App: "claudio"}
-	prompt, err := buildOrchestratorPrompt(misfiledGraph(), job, "", "2026-12-24", someApps)
+	prompt, err := buildOrchestratorPrompt(misfiledGraph(), job, "", "2026-12-24", someApps, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func TestPromptNamesTheAppsADraftCanMoveTo(t *testing.T) {
 	if !strings.Contains(prompt, `"app_confirmed": true`) {
 		t.Fatal("the graph does not show which drafts have a settled app")
 	}
-	prompt, _ = buildOrchestratorPrompt(misfiledGraph(), job, "", "2026-12-24", nil)
+	prompt, _ = buildOrchestratorPrompt(misfiledGraph(), job, "", "2026-12-24", nil, nil)
 	if !strings.Contains(prompt, "\nOther apps: none listed, so move no draft in this pass\n") {
 		t.Fatal("without a list the prompt must rule moves out")
 	}

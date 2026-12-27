@@ -18,7 +18,7 @@ var ErrJobNotFailed = errors.New("orchestrate job has not failed")
 // placeTasksSummary is the summary of a job that CreateTask queues. Such a job exists only to
 // place draft tasks, so ClaimOrchestrateJob drops it once no draft of its app waits for the
 // orchestrator (a pass that ran meanwhile placed them, or they were approved or deleted).
-const placeTasksSummary = "Place new tasks"
+const placeTasksSummary = model.PlaceTasksSummary
 
 // hasWork is true for an orchestrate_jobs row j that still has something to do. It takes
 // placeTasksSummary as its one argument.
@@ -26,7 +26,8 @@ const hasWork = `NOT (j.document_path='' AND j.summary=? AND NOT EXISTS (
 	SELECT 1 FROM tasks t WHERE t.app=j.app AND t.status='draft' AND t.orchestrator_needed=1))`
 
 const jobColumns = `j.id, j.app, j.document_path, j.summary, j.status, j.claimed_by, j.claimed_at,
-	j.lease_until, j.error, j.finished_at, j.skipped_edges, j.review_id, j.document_kind, j.created_at`
+	j.lease_until, j.error, j.finished_at, j.skipped_edges, j.review_id, j.document_kind, j.created_at,
+	COALESCE((SELECT pr.info_task_id FROM project_revisions pr WHERE pr.job_id=j.id), 0)`
 
 // addOrchestrateColumns gives orchestrate_jobs its status and lease. It runs at every Open and
 // changes nothing the second time.
@@ -422,7 +423,7 @@ func (s *Store) queryJobs(where string, args ...any) ([]model.OrchestrateJob, er
 		var skipped string
 		var created int64
 		if err := rows.Scan(&j.ID, &j.App, &j.DocumentPath, &j.Summary, &j.Status, &j.ClaimedBy, &claimed,
-			&lease, &j.Error, &finished, &skipped, &review, &j.DocumentKind, &created); err != nil {
+			&lease, &j.Error, &finished, &skipped, &review, &j.DocumentKind, &created, &j.InfoTaskID); err != nil {
 			return nil, err
 		}
 		if skipped != "" {

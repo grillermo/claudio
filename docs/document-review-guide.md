@@ -266,7 +266,12 @@ Approving, with a note or without, also hands the document to the orchestrator, 
 A review titled **"Changes to <project>"** comes from the orchestrator, not from an agent's document.
 A follow-up draft (the *information task*) brought news that affects tasks that have not started, and
 the document shows the proposed rewrites (old and new text), cancellations, new tasks and dependency
-changes. Its decisions work differently:
+changes. To get one, use **Add follow-up** on a task that has not started and say what you learned,
+for example "task 1040 proved that pyatv works on my Apple TV". The orchestrator reads the whole
+project and the finished tasks you name by number, in any app. When the follow-up is new work of its
+own it stays a normal task instead, and when that is unclear you get a question.
+
+The decisions of such a review work differently:
 
 - **Approve**, with a note or without, makes all the changes at once and cancels the information task.
   A task that started, that you have open or that you edited meanwhile is left alone: you get a push,

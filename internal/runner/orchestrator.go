@@ -20,7 +20,7 @@ import (
 	"claudio/internal/reviewfile"
 )
 
-const orchestratorSystemPrompt = `You are Claudio's orchestrator. Each job is one pass over one app. You read the app's task graph, and the approved spec, plan or other document when the job attaches one, and return JSON that adds draft tasks, places each of them in a project, and wires the edges between tasks. You change nothing yourself. Your working directory is the app's repository and you have Read, Grep and Glob: look at the code before you decide how big the work is and where it belongs.
+const orchestratorSystemPrompt = `You are Claudio's orchestrator. Each job is one pass over one app. You read the app's task graph, and the approved spec, plan or other document when the job attaches one, and return JSON that adds draft tasks, places each of them in a project, and wires the edges between tasks, or proposes changes to a project that a follow-up brings news for. You change nothing yourself. Your working directory is the app's repository and you have Read, Grep and Glob: look at the code before you decide how big the work is and where it belongs.
 
 Words. An app is one repository. A project is a group of interdependent tasks inside an app, such as one feature. The graph lists the app's projects (id, title, status draft|active|done, approved) and every task with its project_id, kind (task|plan|execute|deploy|explainer) and status. A project is done once its deploy task can run or has run (a project with no deploy task is done once its one task is done). Everything you create is a draft: nothing runs until the user approves it. The exception is a project with approved: true: the user approved it as a whole, so a task you place in it is queued, and runs, as soon as your pass is applied. A new project that is small (one or two tasks plus its deploy task, or a single task with none) that waits on nothing unfinished outside it (edges from done tasks and answered questions are fine, as are edges between its own tasks) and that nothing outside it waits on is approved the same way, follow-ups of finished work included, unless it is the spec's project, so place a task as a dependency or follow-up only when it really has one.
 
@@ -69,6 +69,22 @@ The user files drafts by voice and sometimes under the wrong app. Suspect it whe
 5. Move only a draft that has no project: never one that is on_hold, placed, started or finished. New App is not an app to move to.
 6. After the moves, place the oldest draft that stays, as usual. When none stays, return empty new_tasks and edges.
 
+## When a follow-up may change its project
+The Job section says so when a draft follows up a task of a project that has not started. The user often adds such a draft to pass on information, not to ask for work: something another task proved, a decision, a constraint. Example: a project has a task that checks whether a library works on a device, and the follow-up says that an unrelated task has just proved it. You then propose changes to the project as a revision, which the server shows to the user as a document review and applies only when the user approves it. Without such a line in the Job section, never return a revision.
+1. Read the follow-up: the user's own words come first, and the block that starts with "Follow-up to task" only describes the task it follows. Then read every task of the project that has not started (draft or queued). The graph has that project and the finished tasks the follow-up names with their full text; finished tasks of other apps are in a section of their own. Rely on what a finished task's summary says it found, and do not claim more than that.
+2. When the information makes a task that has not started unnecessary, wrong, incomplete or badly ordered, return a revision. Change only the tasks it affects.
+3. When the follow-up is new work of its own that changes no other task, or its information affects none, return no revision: it stays a normal task. If it has a project_id it already has its place, so leave new_tasks and edges empty, and replace it with replace_task_id only when it is too big for one task. If it has none, place it as usual.
+4. When it is unclear whether it changes the project or is work of its own, or which tasks it affects, ask with ask_question (rule 8). Never ask whether to propose the changes: the review is where the user approves them.
+5. The follow-up is cancelled when the user approves, and no other task sees its text. So write what it says that a task needs (results, commands, versions, paths) into that task's prompt, and when it also asks for work, put that work in the revision's new_tasks.
+6. A revision has info_task_id (the follow-up), project_id (the project it follows up, of which every task it changes must be part), summary (why the project changes, in a few sentences for the user) and at least one change, each with a one-line reason:
+   - edits: a new title, a new prompt or both for a task. prompt is the full new text and replaces the old one, so keep what still holds and follow rule 5 of the rules for every task. Leave out the one that stays the same.
+   - cancels: tasks that are no longer needed. Whatever waited for a cancelled task stops waiting for it and does not inherit what that task waited for: add an edge where that order still matters.
+   - new_tasks: tasks to add. They have no placement, because they join the project. A plan task needs a plan_path, and an execute task the plan_path and plan_client_id of a plan task in the same revision.
+   - add_edges and remove_edges: written like edges. add_edges may name existing tasks and questions by id and the revision's own new tasks by client id. remove_edges names both ends by id, and the edge must be in the graph.
+7. Limits: edit, cancel or add edges into only draft or queued tasks of that project, and change each task once. Never edit or cancel the follow-up, or name it in an edge. Never name a cancelled task in add_edges. Leave alone other drafts with orchestrator_needed: true or a revision_review_id: they are follow-ups with a decision of their own. The deploy task is wired to the project's other tasks by itself: never remove those edges, never add a second deploy task, and cancel it only when every other unfinished task is cancelled too and none is added. Once the deploy task has started, the project can no longer change.
+8. A revision is the only change of its pass: leave out project, replace_task_id and move_tasks, leave the top-level new_tasks and edges empty, and do not use titles to rename the project's tasks.
+9. When the Job section says that the user gave feedback on your proposal, the Trigger summary has the feedback and the previous proposal, none of which was applied. Return a complete new revision that follows the feedback and keeps the rest of the proposal. When the feedback asks for no changes to the project at all, return no revision: the follow-up is then a normal draft again.
+
 ## Every project ends with one deploy task, unless it is very simple
 - Each new project gets exactly one task of kind "deploy", titled "Integrate, deploy and notify" and placed like the project's other tasks. Add an edge into it from every task of the project that no other task of the project waits on, so it runs last.
 - The one exception is a very simple project: a new project with exactly one task of kind task or explainer that ships no code. It answers a question, researches, investigates, writes docs or a spec, or only sends a notification; for example a research question answered by a claudio notify notification, or a docs-only change. A task that only writes a spec is one of these: do not add plan or execute tasks for its spec, because once the user approves the spec's review the server queues a job that attaches it. The same goes for a task that only writes plans for the user to review: do not add tasks that implement them. Emit only that one task and no deploy task; its prompt says how to report the result (for example ~/.local/bin/claudio notify --title "<title>" "<message>", never ntfy) and to call complete_task (an explainer task's prompt leaves both out, see rule 6). Anything that changes Go or iOS code, or anything that needs a deploy, still gets the deploy task, and a spec's project (plan and execute pairs) and a project that implements an approved plan always end with one. When in doubt, keep the deploy task.
@@ -115,6 +131,83 @@ const orchestratorJSONSchema = `{
       }
     },
     "keep_app_task_ids": { "type": "array", "items": { "type": "integer" } },
+    "revision": {
+      "type": "object",
+      "required": ["project_id", "info_task_id", "summary"],
+      "properties": {
+        "project_id": { "type": "integer" },
+        "info_task_id": { "type": "integer" },
+        "summary": { "type": "string" },
+        "edits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["task_id", "reason"],
+            "properties": {
+              "task_id": { "type": "integer" },
+              "title": { "type": "string" },
+              "prompt": { "type": "string" },
+              "reason": { "type": "string" }
+            }
+          }
+        },
+        "cancels": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["task_id", "reason"],
+            "properties": {
+              "task_id": { "type": "integer" },
+              "reason": { "type": "string" }
+            }
+          }
+        },
+        "new_tasks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["client_id", "title", "prompt", "kind", "reason"],
+            "properties": {
+              "client_id": { "type": "string" },
+              "title": { "type": "string" },
+              "prompt": { "type": "string" },
+              "kind": { "type": "string", "enum": ["task", "plan", "execute", "deploy", "explainer"] },
+              "plan_path": { "type": "string" },
+              "plan_client_id": { "type": "string" },
+              "reason": { "type": "string" }
+            }
+          }
+        },
+        "add_edges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["from_kind", "reason"],
+            "properties": {
+              "from_kind": { "type": "string", "enum": ["task", "question"] },
+              "from_id": { "type": "integer" },
+              "from_client_id": { "type": "string" },
+              "to_id": { "type": "integer" },
+              "to_client_id": { "type": "string" },
+              "reason": { "type": "string" }
+            }
+          }
+        },
+        "remove_edges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["from_kind", "from_id", "to_id", "reason"],
+            "properties": {
+              "from_kind": { "type": "string", "enum": ["task", "question"] },
+              "from_id": { "type": "integer" },
+              "to_id": { "type": "integer" },
+              "reason": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
     "new_tasks": {
       "type": "array",
       "items": {
@@ -195,6 +288,8 @@ type Orchestrator struct {
 	Now       func() time.Time // the date the orchestrator puts in plan paths; time.Now when nil
 	// Review reads the review of an approved document, for its text. The Runner sets it.
 	Review func(ctx context.Context, id int64) (model.Review, error)
+	// Task reads a task of any app that a follow-up names by number. The Runner sets it.
+	Task func(ctx context.Context, id int64) (model.Task, error)
 	// Apps lists the apps a misfiled draft can move to. The Runner sets it.
 	Apps func() ([]string, error)
 }
@@ -222,7 +317,9 @@ func (o *Orchestrator) Run(ctx context.Context, repoDir string, graph model.AppG
 			apps = nil
 		}
 	}
-	prompt, err := buildOrchestratorPrompt(graph, job, doc, now().Format("2006-01-02"), apps)
+	decides, waiting := followUpOf(graph, job)
+	finished := o.finishedElsewhere(ctx, decides, graph, job)
+	prompt, err := buildOrchestratorPrompt(graph, job, doc, now().Format("2006-01-02"), apps, finished)
 	if err != nil {
 		return model.SuggestionsRequest{}, err
 	}
@@ -242,6 +339,10 @@ func (o *Orchestrator) Run(ctx context.Context, repoDir string, graph model.AppG
 	if err := CheckSuggestions(req, graph, apps); err != nil {
 		return model.SuggestionsRequest{}, fmt.Errorf("orchestrator output breaks the rules: %w", err)
 	}
+	if err := checkRevisionPass(req, decides); err != nil {
+		return model.SuggestionsRequest{}, fmt.Errorf("orchestrator output breaks the rules: %w", err)
+	}
+	req.WaitingTaskIDs = waiting
 	for i, m := range req.MoveTasks {
 		for _, n := range graph.Nodes {
 			if n.Task != nil && n.Task.ID == m.TaskID {
@@ -413,7 +514,10 @@ func checkPlanPass(req model.SuggestionsRequest, job model.OrchestrateJob) error
 	return nil
 }
 
-func buildOrchestratorPrompt(graph model.AppGraph, job model.OrchestrateJob, doc, today string, apps []string) (string, error) {
+// buildOrchestratorPrompt writes the whole prompt of a pass. finished are the tasks of other apps
+// that the follow-up the pass decides on names.
+func buildOrchestratorPrompt(graph model.AppGraph, job model.OrchestrateJob, doc, today string, apps []string, finished []model.Task) (string, error) {
+	decides, _ := followUpOf(graph, job)
 	var b strings.Builder
 	b.WriteString(orchestratorSystemPrompt)
 	b.WriteString("\n\n## Job\nApp: ")
@@ -446,9 +550,13 @@ func buildOrchestratorPrompt(graph model.AppGraph, job model.OrchestrateJob, doc
 		heading = "Approved Document (" + source + ")"
 		fmt.Fprintf(&b, "\nThis job attaches an approved document that is neither a spec nor a plan (below, the text of %s): decide what comes next, which may be nothing, then place the oldest draft task that has no project, if there is one. The review id for get_review is %d.", source, *job.ReviewID)
 	default:
+		if decides != nil || job.InfoTaskID != 0 {
+			b.WriteString("\n" + decides.instruction(job))
+			break
+		}
 		b.WriteString("\nNo spec is attached: place the oldest draft task that has no project, and title untitled drafts.")
 	}
-	gJSON, err := json.MarshalIndent(trimGraphForPrompt(graph), "", "  ")
+	gJSON, err := json.MarshalIndent(trimGraphForPrompt(graph, decides, job), "", "  ")
 	if err != nil {
 		return "", err
 	}
@@ -456,6 +564,11 @@ func buildOrchestratorPrompt(graph model.AppGraph, job model.OrchestrateJob, doc
 	b.Write(gJSON)
 	b.WriteString("\n```\n")
 
+	section, err := finishedSection(finished)
+	if err != nil {
+		return "", err
+	}
+	b.WriteString(section)
 	if heading != "" {
 		b.WriteString("\n## " + heading + "\n" + doc + "\n")
 	}
@@ -486,7 +599,10 @@ const orchestratorDoneTaskTextCap = 500
 // long-lived, self-hosting app accumulates hundreds of done tasks, and the ones a long follow-up
 // chain keeps visible can still be many (task #1025, #1027). The caller's graph is never mutated:
 // CheckSuggestions and the move-task lookups after this pass still need the real tasks.
-func trimGraphForPrompt(graph model.AppGraph) model.AppGraph {
+//
+// When the pass decides on a follow-up, the follow-up's project and the tasks it names are kept with
+// their full text, done ones included: what they found is what the pass decides from.
+func trimGraphForPrompt(graph model.AppGraph, decides *followUp, job model.OrchestrateJob) model.AppGraph {
 	keepTask := map[int64]bool{}
 	keepQuestion := map[int64]bool{}
 	tasksByProject := map[int64][]int64{}
@@ -545,6 +661,18 @@ func trimGraphForPrompt(graph model.AppGraph) model.AppGraph {
 		}
 	}
 
+	fullText := map[int64]bool{}
+	if decides != nil {
+		for _, projectID := range decides.projects {
+			for _, id := range tasksByProject[projectID] {
+				keepTask[id], fullText[id] = true, true
+			}
+		}
+		for _, id := range decides.named(job) {
+			keepTask[id], fullText[id] = true, true
+		}
+	}
+
 	trimmed := graph
 	trimmed.Nodes = []model.GraphNode{}
 	for _, n := range graph.Nodes {
@@ -553,7 +681,7 @@ func trimGraphForPrompt(graph model.AppGraph) model.AppGraph {
 			if !keepTask[n.Task.ID] {
 				continue
 			}
-			if n.Task.Status == model.TaskStatusDone {
+			if n.Task.Status == model.TaskStatusDone && !fullText[n.Task.ID] {
 				t := *n.Task
 				t.Prompt = truncateRunes(t.Prompt, orchestratorDoneTaskTextCap)
 				t.Summary = truncateRunes(t.Summary, orchestratorDoneTaskTextCap)
@@ -616,6 +744,7 @@ type orchestratorPayload struct {
 	Titles        map[string]string       `json:"titles,omitempty"`
 	MoveTasks     []model.SuggestedMove   `json:"move_tasks,omitempty"`
 	KeepApp       []int64                 `json:"keep_app_task_ids,omitempty"`
+	Revision      *model.ProjectRevision  `json:"revision,omitempty"`
 }
 
 type claudeEnvelope struct {
@@ -656,6 +785,7 @@ func ParseOrchestratorOutput(stdout string, jobID int64) (model.SuggestionsReque
 
 		MoveTasks:      p.MoveTasks,
 		KeepAppTaskIDs: p.KeepApp,
+		Revision:       p.Revision,
 	}
 	if len(p.Titles) > 0 {
 		req.Titles = make(map[int64]string, len(p.Titles))
@@ -728,6 +858,9 @@ func CheckSuggestions(req model.SuggestionsRequest, graph model.AppGraph, apps [
 	}
 
 	errs = append(errs, checkMoves(req, graph.App, tasks, apps)...)
+	if req.Revision != nil {
+		errs = append(errs, checkRevision(req, graph, tasks, questions)...)
+	}
 
 	byClientID := map[string]model.SuggestedTask{}
 	for _, t := range req.NewTasks {

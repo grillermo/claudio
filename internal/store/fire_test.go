@@ -424,7 +424,7 @@ func TestSettleDraftsApprovesAndClearsThePassFlags(t *testing.T) {
 	if _, err := s.db.Exec(`UPDATE tasks SET project_id=?, orchestrator_needed=1, orchestrator_error='old' WHERE id=?`, proj.ID, task.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.inTx(func(tx *Store) error { return tx.settleDrafts("claudio", model.OrchestrateJob{}, "", false) }); err != nil {
+	if err := s.inTx(func(tx *Store) error { return tx.settleDrafts("claudio", model.OrchestrateJob{}, "", false, nil) }); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := s.GetTask(task.ID)
