@@ -71,6 +71,11 @@ public enum APIRoutes {
         tasks(base).appending(component: String(id)).appending(path: "notifications")
     }
 
+    /// GET: [TaskCheck] of one task, by kind and command; empty until it merges.
+    public static func taskChecks(_ base: URL, id: Int64) -> URL {
+        tasks(base).appending(component: String(id)).appending(path: "checks")
+    }
+
     /// POST {"actor":"user"}: fires a trigger on a task (the server's state machine decides).
     /// 200 answers the task; 409 answers a TransitionRefusal.
     public static func transition(_ base: URL, id: Int64, trigger: String) -> URL {

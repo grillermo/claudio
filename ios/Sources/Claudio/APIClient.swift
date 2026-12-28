@@ -322,6 +322,12 @@ struct APIClient: Sendable {
         try await getOptional([TaskNotification].self, APIRoutes.taskNotifications(baseURL, id: id)) ?? []
     }
 
+    /// The tests, type checks, linters and builds the task's agent ran; empty from a server
+    /// without the route.
+    func taskChecks(_ id: Int64) async throws -> [TaskCheck] {
+        try await getOptional([TaskCheck].self, APIRoutes.taskChecks(baseURL, id: id)) ?? []
+    }
+
     /// Aggregate statistics, or nil when the server is too old to have `/api/stats`.
     func stats(_ filters: StatsFilters, groupBy: StatsGroupBy?, now: Date = Date()) async throws -> StatsResponse? {
         try await getOptional(StatsResponse.self, APIRoutes.stats(baseURL, filters: filters, groupBy: groupBy, now: now))

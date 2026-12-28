@@ -73,6 +73,10 @@ A link is opened whatever the push's event (a deploy's `project_done` can carry 
 their links (`GET /api/tasks/{id}/notifications`), refetched on `task.updated`. The Mac handles
 the same categories, but gets no APNs push, so it shows these in task details only.
 
+Task details also have a **Verification** section (`GET /api/tasks/{id}/checks`, refetched on
+`task.updated` too): the tests, type checks, linters and builds the agent ran and how each last
+ended. It is hidden when there are none, as before the merge, for agy tasks and on an older server.
+
 On iOS, a link that installs Claudio itself goes through the self-update flow above: the app quits
 so iOS can replace it, and nothing else is prompted automatically until a relaunch. Tapped in a
 task-details sheet, it says to close that screen, which the update waits for.

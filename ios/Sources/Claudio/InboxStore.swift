@@ -1160,6 +1160,11 @@ final class InboxStore {
         try await client.taskNotifications(id)
     }
 
+    /// The checks one task's agent ran.
+    func taskChecks(_ id: Int64) async throws -> [TaskCheck] {
+        try await client.taskChecks(id)
+    }
+
     /// The per-task run page.
     func taskRuns(_ id: Int64) async throws -> [TaskRun] {
         try await client.taskRuns(id)
