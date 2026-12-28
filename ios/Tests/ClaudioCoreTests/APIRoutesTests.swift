@@ -34,6 +34,7 @@ import ClaudioCore
 @Test func taskOrderRouteAndBody() throws {
     let base = try #require(URL(string: "http://192.168.1.1:4610"))
     #expect(APIRoutes.taskOrder(base).absoluteString == "http://192.168.1.1:4610/api/tasks/order")
+    #expect(APIRoutes.placementOrder(base).absoluteString == "http://192.168.1.1:4610/api/tasks/placement-order")
     let body = try JSON.encoder.encode(TaskOrderRequest(taskIds: [3, 1]))
     #expect(String(decoding: body, as: UTF8.self) == #"{"task_ids":[3,1]}"#)
 }

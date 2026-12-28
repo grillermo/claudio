@@ -431,9 +431,10 @@ struct TasksRootView: View {
     }
 }
 
-/// The Queued list: approved tasks waiting to run, in running order. Dragging a row (a long press
-/// first on iOS) changes that order. It is one flat list, not one section per project, so what is
-/// above always runs first.
+/// The Queued list: the drafts the orchestrator has yet to place, in the order it will, then the
+/// approved tasks waiting to run, in running order. Dragging a row (a long press first on iOS)
+/// changes the order of its section. Each is one flat list across apps, not one section per project,
+/// so what is above always goes first.
 struct QueuedTasksList: View {
     /// The Mac split view's selection: rows set it instead of pushing. iOS passes none.
     var selection: Binding<InboxRoute?>? = nil
@@ -441,7 +442,9 @@ struct QueuedTasksList: View {
 
     var body: some View {
         let tasks = store.queuedTasks
-        SelectableList(selection: selection) {
+        let placing = store.placementQueue
+        SelectableList(selection: listSelection) {
+            if !placing.isEmpty { placementSection(placing) }
             if !tasks.isEmpty {
                 Section {
                     ForEach(tasks) { task in
@@ -461,7 +464,7 @@ struct QueuedTasksList: View {
             }
         }
         .overlay {
-            if tasks.isEmpty {
+            if tasks.isEmpty && placing.isEmpty {
                 ContentUnavailableView(
                     "Nothing queued",
                     systemImage: TasksSubtab.queued.systemImage,
@@ -470,6 +473,39 @@ struct QueuedTasksList: View {
             }
         }
         .refreshable { try? await store.refresh() }
+    }
+
+    /// `selection`, except that a draft put on hold by opening it stays open.
+    private var listSelection: Binding<InboxRoute?>? {
+        guard let selection else { return nil }
+        return Binding {
+            selection.wrappedValue
+        } set: { proposed in
+            selection.wrappedValue = PlacementQueue.selection(
+                from: selection.wrappedValue, to: proposed, in: store.tasks
+            )
+        }
+    }
+
+    private func placementSection(_ drafts: [ClaudioTask]) -> some View {
+        let canReorder = PlacementQueue.canReorder(drafts)
+        return Section {
+            ForEach(drafts) { task in
+                NavigationLink(value: InboxRoute.taskDetail(task.id)) {
+                    DraftTaskRow(task: task, projectTitle: store.projectTitle(for: task))
+                }
+                .moveDisabled(!canReorder || task.beingPlaced)
+            }
+            .onMove { source, destination in
+                if let order = PlacementQueue.order(of: drafts, moving: source, to: destination) {
+                    store.reorderPlacement(order)
+                }
+            }
+        } header: {
+            Text("Waiting to be placed")
+        } footer: {
+            Text("The orchestrator puts these in a project one at a time, from the top.\(canReorder ? " Drag them to change the order." : "")")
+        }
     }
 
     /// A queued task's row. Forcing it is offered only while the server lists the trigger
@@ -1341,22 +1377,25 @@ struct ProjectNameLabel: View {
 }
 
 /// "Not placed yet" next to the app on a task the orchestrator has not placed in a project
-/// (TaskDisplay.isAwaitingOrchestrator), in ProjectNameLabel's style. Nothing otherwise.
+/// (TaskDisplay.isAwaitingOrchestrator), in ProjectNameLabel's style, or "Being placed" while its
+/// pass runs. Nothing otherwise.
 struct AwaitingOrchestratorTag: View {
     var task: ClaudioTask
 
     var body: some View {
         if TaskDisplay.isAwaitingOrchestrator(task) {
-            Label(TaskDisplay.awaitingOrchestratorText, systemImage: "hourglass")
+            let placing = task.beingPlaced
+            Label(placing ? TaskDisplay.beingPlacedText : TaskDisplay.awaitingOrchestratorText,
+                  systemImage: placing ? "sparkles" : "hourglass")
                 .labelStyle(.rowTag)
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(placing ? AnyShapeStyle(.purple) : AnyShapeStyle(.secondary))
                 .lineLimit(1)
                 .fixedSize()
                 .padding(.horizontal, 6)
                 .padding(.vertical, 1)
-                .background(.secondary.opacity(0.12), in: .capsule)
-                .accessibilityLabel("Not placed in a project yet")
+                .background((placing ? Color.purple : .secondary).opacity(0.12), in: .capsule)
+                .accessibilityLabel(placing ? "The orchestrator is placing it now" : "Not placed in a project yet")
         }
     }
 }

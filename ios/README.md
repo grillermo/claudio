@@ -227,6 +227,9 @@ Run on immunemac before each Mac release (none of it is covered by automated tes
    open one; drag one to another place and check it stays there after View › Reconnect to Server.
    With the agent cap full, right-click one › Force run: it shows "Forced", starts, and Orchestrator
    lists it apart from the slots in use; a swipe right does the same and dragging still works.
+   With two or more new tasks not placed yet: they show above, under Waiting to be placed; drag one
+   and check the order stays; open one: its details stay open while its row is gone, and it comes back
+   when you leave; the one the orchestrator works on says "Being placed" and leaves once placed.
    **Tasks › Completed:** filter menu; ⌘F search; scrolling to the end loads more; open a done task,
    an answered question and a decided review.
 3. **Task details:** server actions, edit on hold, a "Not placed yet" draft held while open and its

@@ -367,6 +367,13 @@ type Task struct {
 	// not count against it while it runs. It still waits for its dependencies. Leaving the queue
 	// for anything but running, and leaving running, clears it.
 	Forced bool `json:"forced"`
+	// PlacementOrder is where a draft that waits for the orchestrator to place it
+	// (AwaitsPlacement) stands among those of every app: the lowest is placed first. It is absent
+	// for any other task. A new draft goes to the end. Set for a whole list with
+	// PUT /api/tasks/placement-order; it has nothing to do with Priority.
+	PlacementOrder int64 `json:"placement_order,omitempty"`
+	// BeingPlaced is true for such a draft while the running orchestrator pass works on it.
+	BeingPlaced bool `json:"being_placed,omitempty"`
 	// The fields below are read only: the server sets them every time it reads a task, from
 	// the lifecycle table (internal/lifecycle), so a client renders them and keeps no status
 	// rules of its own.
@@ -684,6 +691,10 @@ func (t Task) Unplaced() bool {
 		(t.Status == TaskStatusDraft || (t.Status == TaskStatusOnHold && t.PrevStatus == TaskStatusDraft))
 }
 
+// AwaitsPlacement reports whether the task is in the orchestrator's queue of drafts to place: it is
+// Unplaced and not on hold. The Queued list shows these in PlacementOrder.
+func (t Task) AwaitsPlacement() bool { return t.Status == TaskStatusDraft && t.Unplaced() }
+
 // UpdateTaskRequest is the body of PATCH /api/tasks/{id}.
 type UpdateTaskRequest struct {
 	Title  *string `json:"title,omitempty"`
@@ -703,7 +714,8 @@ type SetPriorityRequest struct {
 }
 
 // SetTaskOrderRequest is the body of PUT /api/tasks/order: the queued tasks as the user arranged
-// them, the one to run first at the front.
+// them, the one to run first at the front. It is also the body of PUT /api/tasks/placement-order:
+// the drafts that wait for the orchestrator, the one to place first at the front.
 type SetTaskOrderRequest struct {
 	TaskIDs []int64 `json:"task_ids"`
 }
@@ -764,8 +776,11 @@ type OrchestrateJob struct {
 	ReviewID      *int64        `json:"review_id,omitempty"`     // the approved review that queued it
 	// InfoTaskID is set on the job that carries the user's feedback on a project revision: the
 	// information task of that revision. The feedback and the proposal are in Summary.
-	InfoTaskID int64     `json:"info_task_id,omitempty"`
-	CreatedAt  time.Time `json:"created_at"`
+	InfoTaskID int64 `json:"info_task_id,omitempty"`
+	// PlaceTaskID is the draft the pass places: the first in the user's order (PlacementOrder) when
+	// the job was claimed. 0 before that, and when none waited.
+	PlaceTaskID int64     `json:"place_task_id,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 // AgentLoad is what counts against the server's cap on running agents: every task session

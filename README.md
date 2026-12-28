@@ -80,8 +80,10 @@ flowchart LR
   delete. Tasks there that will not run until you approve them (or their project) carry a
   **Needs approval** tag. Drafts of the same project are listed together under its name, with
   one **Approve project** button; tap the name to show or hide them.
-- **Queued**, the approved tasks waiting to run, in the order the runner takes them. Drag a
-  task (long press first on the iPhone) to change when it runs. **Swipe right** on one (or
+- **Queued**, first the drafts **waiting to be placed**, in the order the orchestrator takes them
+  across every app (the one it works on now says **Being placed**), then the approved tasks waiting
+  to run, in the order the runner takes them. Drag a
+  row (long press first on the iPhone) to change its place in its own list. **Swipe right** on one (or
   right-click it on the Mac) to **force** it past the agent limit; it then shows a **Forced** tag.
 - **Completed** with **fuzzy search** (title, project, session, app, branch) and
   **infinite scroll** over every finished task.
@@ -139,7 +141,9 @@ any Mac (`--download` installs the published release instead). See the
 - **New App**: a hard-coded entry that is always in the app list. Pick it, or say "a new app",
   "a new project from scratch" or "create an app called X" (the picker selects it without
   asking jev), and the runner creates the app before the task runs (see below).
-- **Orchestrator queue with leases**: one pass per app at a time. A lease that runs out makes
+- **Orchestrator queue with leases**: one pass at a time across every app. New tasks are placed in
+  the order you give them in the Queued list, the oldest first until you change it; passes for
+  approved documents keep their turn. A lease that runs out makes
   the job available again, a runner that restarts during a pass gets its job queued again at
   once, and you can retry failed jobs from the phone.
 - **Agent cap**: running tasks plus the orchestrator are capped by the `max_agents` setting,

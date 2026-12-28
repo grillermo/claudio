@@ -81,7 +81,7 @@ func (s *Server) runnerNext(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, job := range jobs {
 			log.Printf("runner %s restarted during orchestrate job #%d (%s): queued again", name, job.ID, job.App)
-			s.Hub.Publish(model.Event{Type: "orchestrate.updated", OrchestrateJob: &job})
+			s.publishPass(job)
 		}
 	}
 	claimJob := s.Store.ClaimSpecOrPlanJob
@@ -127,7 +127,7 @@ func (s *Server) runnerNext(w http.ResponseWriter, r *http.Request) {
 				writeErr(w, 500, err.Error())
 				return
 			} else if job != nil {
-				s.Hub.Publish(model.Event{Type: "orchestrate.updated", OrchestrateJob: job})
+				s.publishPass(*job)
 				writeJSON(w, 200, model.RunnerWork{Kind: "orchestrate", OrchestrateJob: job})
 				return
 			}
@@ -156,6 +156,15 @@ func (s *Server) runnerNext(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		}
+	}
+}
+
+// publishPass announces a job that was claimed or queued again, and the draft its pass places, which
+// is now being placed or waits again.
+func (s *Server) publishPass(job model.OrchestrateJob) {
+	s.Hub.Publish(model.Event{Type: "orchestrate.updated", OrchestrateJob: &job})
+	if job.PlaceTaskID != 0 {
+		s.publishUpdated([]int64{job.PlaceTaskID})
 	}
 }
 

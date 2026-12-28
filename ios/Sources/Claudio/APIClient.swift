@@ -143,7 +143,16 @@ struct APIClient: Sendable {
 
     /// Makes the queued tasks run in this order; answers the ones that are still queued.
     func setTaskOrder(_ ids: [Int64]) async throws -> [ClaudioTask] {
-        var req = URLRequest(url: APIRoutes.taskOrder(baseURL))
+        try await putOrder(ids, to: APIRoutes.taskOrder(baseURL))
+    }
+
+    /// Makes the orchestrator place the drafts in this order; answers the ones that still wait.
+    func setPlacementOrder(_ ids: [Int64]) async throws -> [ClaudioTask] {
+        try await putOrder(ids, to: APIRoutes.placementOrder(baseURL))
+    }
+
+    private func putOrder(_ ids: [Int64], to url: URL) async throws -> [ClaudioTask] {
+        var req = URLRequest(url: url)
         req.httpMethod = "PUT"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSON.encoder.encode(TaskOrderRequest(taskIds: ids))

@@ -200,6 +200,57 @@ public enum QueuedTasks {
     }
 }
 
+/// Selects the drafts listed above the queued tasks in the Queued subtab: the ones the orchestrator
+/// has yet to place in a project, in the order it will.
+public enum PlacementQueue {
+    /// The server's model.Task.AwaitsPlacement: not one on hold, nor one the orchestrator gave up on.
+    public static func isWaiting(_ task: ClaudioTask) -> Bool {
+        task.status == "draft" && TaskDisplay.isAwaitingOrchestrator(task)
+    }
+
+    /// The waiting drafts of every app, deduped by id: the one being placed now, then by the server's
+    /// order. A server without one places the oldest first. `order` is the one the user just dragged
+    /// them into, while the server saves it; drafts it does not name follow.
+    public static func select(from tasks: [ClaudioTask], order: [Int64]? = nil) -> [ClaudioTask] {
+        let dragged = Dictionary((order ?? []).enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        var seen = Set<Int64>()
+        return tasks
+            .filter { isWaiting($0) && seen.insert($0.id).inserted }
+            .sorted { key($0, dragged) < key($1, dragged) }
+    }
+
+    private static func key(_ task: ClaudioTask, _ dragged: [Int64: Int]) -> (Int, Int, Int64, Int64) {
+        (task.beingPlaced ? 0 : 1, dragged[task.id] ?? .max, task.placementOrder ?? task.id, task.id)
+    }
+
+    /// Whether dragging may change the order of `tasks`: the server keeps one, and at least two of
+    /// them still wait for their pass.
+    public static func canReorder(_ tasks: [ClaudioTask]) -> Bool {
+        tasks.allSatisfy { $0.placementOrder != nil } && tasks.count { !$0.beingPlaced } > 1
+    }
+
+    /// The ids to send after a List's onMove, as QueuedTasks.order gives them. The draft being placed
+    /// is left out: it stays on top, and its pass no longer depends on the order.
+    public static func order(of tasks: [ClaudioTask], moving source: IndexSet, to destination: Int) -> [Int64]? {
+        guard let moved = QueuedTasks.order(of: tasks, moving: source, to: destination) else { return nil }
+        let placed = Set(tasks.filter(\.beingPlaced).map(\.id))
+        let result = moved.filter { !placed.contains($0) }
+        return result == tasks.map(\.id).filter { !placed.contains($0) } ? nil : result
+    }
+
+    /// The Mac list's selection after it reports `proposed`. A list drops the selection when its row
+    /// goes away. Opening a waiting draft puts it on hold, which takes its row out of the section;
+    /// that must not close the screen that was just opened.
+    public static func selection(
+        from current: InboxRoute?, to proposed: InboxRoute?, in tasks: [ClaudioTask]
+    ) -> InboxRoute? {
+        guard proposed == nil, case .taskDetail(let id) = current,
+              let task = tasks.first(where: { $0.id == id }),
+              TaskDisplay.isAwaitingOrchestrator(task), !isWaiting(task) else { return proposed }
+        return current
+    }
+}
+
 /// Selects the tasks listed in the Completed subtab.
 public enum RecentlyCompletedTasks {
     public static let defaultLimit = 10

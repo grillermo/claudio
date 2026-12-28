@@ -163,6 +163,7 @@ func (s *Store) addTaskColumns() error {
 		{"model_observed", "TEXT NOT NULL DEFAULT ''"}, // the model the live session uses (ReportTaskModel)
 		{"priority", "INTEGER NOT NULL DEFAULT 0"},     // model.Task.Priority
 		{"forced", "INTEGER NOT NULL DEFAULT 0"},       // model.Task.Forced
+		{"placement_order", "INTEGER"},                 // model.Task.PlacementOrder; see placement_order.go
 		{"commits", "TEXT NOT NULL DEFAULT '[]'"},      // JSON []string; model.Task.Commits, set by OnDone
 	} {
 		if cols[c.name] {
@@ -963,7 +964,7 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 	rows, err := s.db.Query(`SELECT t.id, t.revision, t.app, t.project_id, COALESCE(tp.title, ''), t.kind, t.plan_path, t.title, t.prompt, t.status, t.prev_status, t.hold_until, t.orchestrator_needed, t.app_confirmed,
 		t.orchestrator_error, t.runner_machine, t.worktree_path, t.branch, t.tmux_session,
 		t.summary, t.error, t.created_at, t.started_at, t.completed_at,
-		t.approval_status, t.approval_note, t.approved_at, t.agent, t.model, t.model_observed, t.priority, t.forced, t.commits,
+		t.approval_status, t.approval_note, t.approved_at, t.agent, t.model, t.model_observed, t.priority, t.forced, `+placementOrder+`, `+beingPlaced+`, t.commits,
 		EXISTS(SELECT 1 FROM questions q WHERE q.task_id=t.id AND q.status='open' AND q.deleted_at IS NULL),
 		COALESCE(tp.approved, 0), `+revisionReviewOf("t.id")+`
 		FROM tasks t LEFT JOIN projects tp ON tp.id=t.project_id `+where, args...)
@@ -981,7 +982,7 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 		if err := rows.Scan(&t.ID, &t.Revision, &t.App, &projectID, &t.ProjectTitle, &t.Kind, &t.PlanPath, &t.Title, &t.Prompt, &t.Status, &t.PrevStatus, &holdUntil, &t.OrchestratorNeeded, &t.AppConfirmed,
 			&t.OrchestratorError, &t.RunnerMachine, &t.WorktreePath, &t.Branch, &t.TmuxSession,
 			&t.Summary, &t.Error, &created, &started, &completed, &t.ApprovalStatus, &t.ApprovalNote, &approved,
-			&t.Agent, &t.ModelRequested, &t.ModelObserved, &t.Priority, &t.Forced, &commits, &waiting, &projectApproved, &revisionReview); err != nil {
+			&t.Agent, &t.ModelRequested, &t.ModelObserved, &t.Priority, &t.Forced, &t.PlacementOrder, &t.BeingPlaced, &commits, &waiting, &projectApproved, &revisionReview); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(commits), &t.Commits); err != nil {
@@ -1004,6 +1005,9 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 		t.WaitingForAnswer = t.Status == model.TaskStatusRunning && waiting
 		if t.Status == model.TaskStatusDraft || (t.Status == model.TaskStatusOnHold && t.PrevStatus == model.TaskStatusDraft) {
 			t.RevisionReviewID = nullPtr(revisionReview)
+		}
+		if !t.AwaitsPlacement() {
+			t.PlacementOrder, t.BeingPlaced = 0, false
 		}
 		t.NeedsApproval = t.AwaitsApproval(projectApproved)
 		decorate(&t)
