@@ -50,6 +50,8 @@ struct TaskDetailsView: View {
     /// The action waiting for the user's confirmation.
     @State private var confirming: PendingAction?
     @State private var showingFollowUp = false
+    /// Bumped to scroll the form to its top.
+    @State private var scrollsToTop = 0
     /// The Summary section's "Technical details" accordion (worktree, plan, tmux session):
     /// collapsed by default, since these are rarely needed.
     @State private var showsTechnicalDetails = false
@@ -102,6 +104,9 @@ struct TaskDetailsView: View {
         var connected: Bool
         var server: URL
     }
+
+    /// The form's first row, with the status.
+    private static let topRowID = "top"
 
     private enum EditField: Hashable {
         case title, prompt
@@ -274,46 +279,52 @@ struct TaskDetailsView: View {
     private func form(for task: ClaudioTask) -> some View {
         let layout = TaskDetailsLayout(task: task, context: context)
         let graphTarget = layout.showsShowInGraph ? GraphFocusTarget(task: task) : nil
-        Form {
-            ErrorSection(message: errorMessage)
-            summarySection(for: task, layout: layout)
-            if !questions.isEmpty {
-                questionsSection
-            }
-            detailsSection(for: task, editable: layout.isEditable)
-            if layout.showsSummary, let summary = task.summary {
-                Section {
-                    SelectableMarkdownView(source: summary)
-                } header: {
-                    CopyableSectionHeader("Result", copyText: summary)
+        ScrollViewReader { proxy in
+            Form {
+                ErrorSection(message: errorMessage)
+                summarySection(for: task, layout: layout)
+                if !questions.isEmpty {
+                    questionsSection
+                }
+                detailsSection(for: task, editable: layout.isEditable)
+                if layout.showsSummary, let summary = task.summary {
+                    Section {
+                        SelectableMarkdownView(source: summary)
+                    } header: {
+                        CopyableSectionHeader("Result", copyText: summary)
+                    }
+                }
+                TaskVerificationSection(checks: checks)
+                TaskNotificationsSection(notifications: notifications, closeToInstall: closeToInstall, open: openLink)
+                FixProblemButton(task: task, onCreated: onFollowUpCreated)
+                actionsSection(for: task, actions: layout.actions)
+                // Connecting picks a task on the graph behind the sheet, which a moved task has left.
+                dependenciesSection(for: task, showsDependsOn: layout.showsDependsOn && task.app == app)
+                dependentsSection(for: task)
+                if layout.showsDelete {
+                    deleteSection(for: task)
+                }
+                if layout.showsFloatingBar {
+                    // Room to scroll the last row clear of the floating buttons. A row, because a
+                    // safeAreaInset can leak into pushed screens and contentMargins into the
+                    // Markdown views' own scroll views.
+                    Section {
+                        Color.clear
+                            .frame(height: floatingBarHeight)
+                            .listRowInsets(EdgeInsets())
+                            .listRowBackground(Color.clear)
+                            .accessibilityHidden(true)
+                    }
                 }
             }
-            TaskVerificationSection(checks: checks)
-            TaskNotificationsSection(notifications: notifications, closeToInstall: closeToInstall, open: openLink)
-            FixProblemButton(task: task, onCreated: onFollowUpCreated)
-            actionsSection(for: task, actions: layout.actions)
-            // Connecting picks a task on the graph behind the sheet, which a moved task has left.
-            dependenciesSection(for: task, showsDependsOn: layout.showsDependsOn && task.app == app)
-            dependentsSection(for: task)
-            if layout.showsDelete {
-                deleteSection(for: task)
-            }
-            if layout.showsFloatingBar {
-                // Room to scroll the last row clear of the floating buttons. A row, because a
-                // safeAreaInset can leak into pushed screens and contentMargins into the
-                // Markdown views' own scroll views.
-                Section {
-                    Color.clear
-                        .frame(height: floatingBarHeight)
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
-                        .accessibilityHidden(true)
-                }
+            #if os(macOS)
+            .formStyle(.grouped)
+            #endif
+            .onChange(of: scrollsToTop) {
+                // Its bottom anchor: the list stops at its very top, above the section's header.
+                withAnimation { proxy.scrollTo(Self.topRowID, anchor: .bottom) }
             }
         }
-        #if os(macOS)
-        .formStyle(.grouped)
-        #endif
         .overlay(alignment: .bottom) {
             // Hidden while typing or dictating: it would ride up on the keyboard and cover the field.
             if layout.showsFloatingBar, focusedField == nil, !dictatingTitle, !dictatingPrompt {
@@ -374,6 +385,7 @@ struct TaskDetailsView: View {
     private func summarySection(for task: ClaudioTask, layout: TaskDetailsLayout) -> some View {
         Section("Summary") {
             headerRow(for: task)
+                .id(Self.topRowID)
             errorRows(for: task)
             runnerAndModelRows(for: task)
             #if os(macOS)
@@ -660,11 +672,18 @@ struct TaskDetailsView: View {
     }
 
     private func fire(_ trigger: String, on task: ClaudioTask) {
+        let approves = trigger == TaskDisplay.approveTrigger
+        // At once, so the status and the actions are seen changing (or the refusal, also on top).
+        if approves { scrollsToTop += 1 }
         Task {
             await runAction {
                 // A hold landing after the action would hold the task in its new status.
                 _ = await holdCall?.result
-                try await store.fire(trigger, on: task, holder: holder)
+                if approves {
+                    try await store.approveFromDetails(task, holder: holder)
+                } else {
+                    try await store.fire(trigger, on: task, holder: holder)
+                }
                 // The transition ended this editor's hold; unsaved text needs a new one.
                 endHold(release: false)
                 if !edit.hasChanges { focusedField = nil }

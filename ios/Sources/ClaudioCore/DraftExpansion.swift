@@ -52,11 +52,7 @@ public struct DraftExpansion: Hashable, Sendable {
 
     /// The draft `route` opens, when it is listed in a project's section.
     public static func draft(for route: InboxRoute?, in sections: [DraftSection]) -> Draft? {
-        let taskID: Int64
-        switch route {
-        case .task(let id), .taskDetail(let id): taskID = id
-        case .question, .review, nil: return nil
-        }
+        guard let taskID = route?.taskID else { return nil }
         for section in sections {
             if let project = section.project, section.tasks.contains(where: { $0.id == taskID }) {
                 return Draft(taskID: taskID, projectID: project.id)
