@@ -53,6 +53,13 @@ private let embeddedJSON = #"""
 [
   {
     "platform": "ios",
+    "version": "0.61.9",
+    "build": "105",
+    "date": "2026-12-27",
+    "notes": "Clearer follow-up button\n\n• The \"Add follow-up\" button in a task's details is now called \"Follow-up task\"."
+  },
+  {
+    "platform": "ios",
     "version": "0.61.8",
     "build": "104",
     "date": "2026-12-27",
@@ -120,6 +127,13 @@ private let embeddedJSON = #"""
     "build": "95",
     "date": "2026-12-26",
     "notes": "Current release."
+  },
+  {
+    "platform": "macos",
+    "version": "0.7.15",
+    "build": "29",
+    "date": "2026-12-27",
+    "notes": "Clearer follow-up button\n\n• The \"Add follow-up\" button in a task's details is now called \"Follow-up task\"."
   },
   {
     "platform": "macos",
