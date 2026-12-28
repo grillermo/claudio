@@ -587,8 +587,8 @@ const orchestratorDoneTaskTextCap = 500
 // work: every unfinished task and open question, the whole cluster of any project that has at
 // least one unfinished task (task #1035), and — reached by walking edges backward from there —
 // every node a kept task or question depends on, however old or finished. That backward walk is
-// what keeps a follow-up's history visible without keeping the rest of the app's: the "Add
-// follow-up task" button records a follow-up as a real edge from the original task, done or not,
+// what keeps a follow-up's history visible without keeping the rest of the app's: the
+// "Follow-up task" button records a follow-up as a real edge from the original task, done or not,
 // into the new draft (see internal/mcpremote/followup.go's addFollowUpTask), so a draft's done
 // parent, and that parent's own project, is always an edge away from an unfinished task and
 // survives the narrowing. A finished project that nothing currently points at does not: the

@@ -329,7 +329,7 @@ struct TaskDetailsView: View {
         .followUpSheet(task: task, isPresented: $showingFollowUp)
     }
 
-    /// "Show in Graph" and "Add follow-up", floating above the tab bar however far the form is scrolled.
+    /// "Show in Graph" and "Follow-up task", floating above the tab bar however far the form is scrolled.
     private func floatingActionBar(for task: ClaudioTask, layout: TaskDetailsLayout, graphTarget: GraphFocusTarget?) -> some View {
         HStack(spacing: 8) {
             if let graphTarget {

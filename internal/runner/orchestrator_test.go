@@ -666,7 +666,7 @@ func TestBuildOrchestratorPromptDropsUnrelatedFinishedWork(t *testing.T) {
 }
 
 // A follow-up's done parent task, and the finished project it belongs to, must survive the
-// narrowing: the "Add follow-up task" button wires a real edge from the parent into the new
+// narrowing: the "Follow-up task" button wires a real edge from the parent into the new
 // draft (internal/mcpremote/followup.go), so the orchestrator needs to see the parent to decide
 // whether to join its project (if active) or link a new one to it (if done).
 func TestBuildOrchestratorPromptKeepsAFollowUpsFinishedParent(t *testing.T) {

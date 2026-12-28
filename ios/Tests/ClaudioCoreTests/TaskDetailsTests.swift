@@ -54,7 +54,7 @@ private func question(id: Int64, taskId: Int64?, status: String = "open") -> Que
 }
 
 @Test func floatingBarShowsWhenEitherFloatingButtonApplies() {
-    // Both Show in Graph and Add follow-up.
+    // Both Show in Graph and Follow-up task.
     let both = TaskDetailsLayout(task: task(status: "done"), context: .list)
     #expect(both.showsShowInGraph)
     #expect(both.showsFollowUp)
@@ -66,7 +66,7 @@ private func question(id: Int64, taskId: Int64?, status: String = "open") -> Que
     #expect(!graphOnly.showsFollowUp)
     #expect(graphOnly.showsFloatingBar)
 
-    // Add follow-up alone (sheet opened from the app graph).
+    // Follow-up task alone (sheet opened from the app graph).
     let followUpOnly = TaskDetailsLayout(task: task(status: "done"), context: .appGraph)
     #expect(!followUpOnly.showsShowInGraph)
     #expect(followUpOnly.showsFollowUp)

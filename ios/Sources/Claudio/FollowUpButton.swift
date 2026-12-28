@@ -1,7 +1,7 @@
 import SwiftUI
 import ClaudioCore
 
-/// The floating "Add follow-up" button in a task's bottom bar. Tapping it sets `showingFollowUp`,
+/// The floating "Follow-up task" button in a task's bottom bar. Tapping it sets `showingFollowUp`,
 /// which presents the follow-up sheet attached to the form via `followUpSheet(task:isPresented:)`.
 struct FollowUpButton: View {
     /// Owned by the screen, so the Mac Task menu (⇧⌘N) can open the sheet too.
@@ -11,7 +11,7 @@ struct FollowUpButton: View {
         Button {
             showingFollowUp = true
         } label: {
-            Label("Add follow-up", systemImage: "mic.fill")
+            Label("Follow-up task", systemImage: "mic.fill")
         }
         .floatingActionStyle()
     }

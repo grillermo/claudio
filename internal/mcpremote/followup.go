@@ -10,7 +10,7 @@ import (
 )
 
 // The follow-up context block, ported from the iOS app's FollowUpContext so a follow-up added
-// through the connector reads the same as one added with the "Add follow-up task" button.
+// through the connector reads the same as one added with the "Follow-up task" button.
 const (
 	followUpSummaryChars = 3000
 	followUpPromptChars  = 1500
@@ -102,7 +102,7 @@ func composeFollowUp(userText string, original model.Task) string {
 	return text + "\n\n" + followUpContextBlock(original)
 }
 
-// addFollowUpTask does what the app's "Add follow-up task" button does: it creates a task in
+// addFollowUpTask does what the app's "Follow-up task" button does: it creates a task in
 // the original's app with the composed prompt and links it to the original with an edge, so it
 // waits on an original that is not done yet. A failed edge keeps the created task and says so.
 func addFollowUpTask(ctx context.Context, c *Client, in AddFollowUpTaskInput) (FollowUpOutput, error) {
