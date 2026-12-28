@@ -58,7 +58,7 @@ The sample tasks are the same in all three. Each has four screens: the Inbox, th
 ### C. Outline
 
 - **Status:** a heading with a colored square, and a line in that color running down beside everything in the group.
-- **App:** an indented row that opens and closes. Apps that need you start open. Elsewhere, only the first app of a group starts open.
+- **App:** an indented row that opens and closes. Apps with something for you to review or answer start open. Running starts closed. Everywhere else, only the first app of a group starts open.
 - **Tags:** small outlined boxes.
 - **Good:** it is the best overview. A long queue fits on one screen as a list of apps and counts.
 - **Cost:** running tasks are hidden until you tap. The indent leaves the least width for text, so lines wrap more.
