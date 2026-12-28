@@ -178,24 +178,18 @@ func ParseClaudeSession(path string) (model.TaskRun, error) {
 	calls := append([]claudeCall(nil), main.calls...)
 	first, last := main.first, main.last
 	subagents := 0
-	subDir := filepath.Join(strings.TrimSuffix(path, ".jsonl"), "subagents")
-	if entries, err := os.ReadDir(subDir); err == nil {
-		for _, e := range entries {
-			if e.IsDir() || !strings.HasPrefix(e.Name(), "agent-") || !strings.HasSuffix(e.Name(), ".jsonl") {
-				continue
-			}
-			sub, err := readClaudeFile(filepath.Join(subDir, e.Name()), false)
-			if err != nil {
-				continue
-			}
-			subagents++
-			calls = append(calls, sub.calls...)
-			if !sub.first.IsZero() && (first.IsZero() || sub.first.Before(first)) {
-				first = sub.first
-			}
-			if sub.last.After(last) {
-				last = sub.last
-			}
+	for _, subPath := range subagentFiles(path) {
+		sub, err := readClaudeFile(subPath, false)
+		if err != nil {
+			continue
+		}
+		subagents++
+		calls = append(calls, sub.calls...)
+		if !sub.first.IsZero() && (first.IsZero() || sub.first.Before(first)) {
+			first = sub.first
+		}
+		if sub.last.After(last) {
+			last = sub.last
 		}
 	}
 	if len(calls) == 0 && main.costState == nil {

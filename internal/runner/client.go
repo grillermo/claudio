@@ -210,6 +210,11 @@ func (c *Client) PutTaskRuns(ctx context.Context, taskID int64, runs []model.Tas
 	return c.doJSON(ctx, http.MethodPut, fmt.Sprintf("/api/tasks/%d/runs", taskID), body, nil)
 }
 
+// PutTaskChecks replaces the checks recorded for a task (PUT /api/tasks/{id}/checks).
+func (c *Client) PutTaskChecks(ctx context.Context, taskID int64, checks []model.TaskCheck) error {
+	return c.doJSON(ctx, http.MethodPut, fmt.Sprintf("/api/tasks/%d/checks", taskID), model.PutChecksRequest{Checks: checks}, nil)
+}
+
 // ReportTaskModel tells the server which model a running task's session is using now
 // (PUT /api/tasks/{id}/model). ErrConflict means the task is no longer running that session.
 func (c *Client) ReportTaskModel(ctx context.Context, taskID int64, tmuxSession, mdl string) error {
