@@ -240,7 +240,7 @@ Run on immunemac before each Mac release (none of it is covered by automated tes
    Open Details.
 5. **Review:** comments, delete a section, diff, each of the four decisions closes the screen.
 6. **New Task:** the ⌘N sheet and the ⌃⌥Space panel from another app (field focused, Cancel
-   and Create shown); app dropdown with filter; dictation, pause, resume, paste & send.
+   and Create shown); app dropdown opens with **Filter apps** focused; dictation, pause, resume, paste & send.
 7. **Palette:** ⌘K finds commands, apps, tasks and completed items.
 8. **Settings:** all seven tabs; change the server URL; change the hotkey.
 9. **Background:** a notification for a new question and a new review; clicking it opens the

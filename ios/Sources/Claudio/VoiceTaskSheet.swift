@@ -110,7 +110,6 @@ struct VoiceTaskSheet: View {
     @State private var selectedApp: String?
     @State private var autoPick = VoiceAppAutoPick.State()
     @State private var autoPickWait: Task<Void, Never>?
-    @FocusState private var appFilterFocused: Bool
     /// Skills loaded from `GET /api/skills` for `/skill` autocomplete.
     @State private var skills: [Skill] = []
     /// Currently highlighted skill id for hardware keyboard navigation.
@@ -158,11 +157,13 @@ struct VoiceTaskSheet: View {
                     Spacer()
                     Button("Done") {
                         #if os(iOS)
-                        iosEditor.resignFocus()
+                        // Whatever has the keyboard: the prompt, or a filter field, also the one in
+                        // the App dropdown's popover, whose focus the sheet can't reach.
+                        UIApplication.shared.sendAction(
+                            #selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                         #else
                         focusedSegment = nil
                         #endif
-                        appFilterFocused = false
                     }
                 }
             }
@@ -715,7 +716,6 @@ struct VoiceTaskSheet: View {
                 apps: apps,
                 selected: selectedApp,
                 isOpen: $appPickerOpen,
-                filterFocused: $appFilterFocused,
                 onOpen: {
                     #if os(iOS)
                     iosRestoreFocus = iosEditor.isFocused
