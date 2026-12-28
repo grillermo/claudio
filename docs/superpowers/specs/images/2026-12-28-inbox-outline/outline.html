@@ -1,0 +1,19 @@
+<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="shared.css">
+<title>C. Outline</title>
+<style>
+.phone,.scroll{background:#fff}.scroll{padding:6px 16px 24px 14px}
+.st{display:flex;align-items:center;gap:9px;padding:10px 0 6px;font-size:19px;font-weight:700;letter-spacing:-.4px}
+.st .d{width:14px;height:14px;border-radius:4px;background:var(--s);flex:none}.st .n{margin-left:auto;font-size:17px;font-weight:400;color:var(--text2)}.st .b{font-size:15px;font-weight:400;color:var(--blue);letter-spacing:0;margin-left:8px}
+.in{margin-left:6px;border-left:2px solid var(--s);padding-left:15px;margin-bottom:6px}
+.ah{display:flex;align-items:center;gap:7px;padding:8px 0;font-size:17px;font-weight:600}.ah svg{color:var(--text2)}
+.ah .n{margin-left:auto;font-size:17px;font-weight:400;color:var(--text2)}.ah .f{font-size:13px;font-weight:600;color:var(--blue)}
+.ro{padding-left:21px}.r{padding:7px 0 10px}.r+.r:not([style*=wash]){border-top:.5px solid var(--line)}
+.line{font-size:16px;line-height:21px;font-weight:500}
+.tag{border:1px solid var(--line);color:var(--c);padding:1px 6px;border-radius:5px}
+.ap,.mo{padding:9px 0;font-size:15px;color:var(--blue);border-top:.5px solid var(--line);border-bottom:.5px solid var(--line);display:flex;gap:7px;align-items:center}.ap{color:#1F8A3B;font-weight:600}.mo{border-bottom:0}
+.dv{display:flex;align-items:center;gap:8px;color:var(--blue);font-size:11px;font-weight:700;margin-top:8px}.dv:before{content:"";flex:1;height:1px;background:var(--blue)}
+.ans{font-size:15px;color:var(--text2)}
+</style><body><script src="shared.js"></script><script>
+const R=r=>r.divider?'<div class="dv">New above</div>':r.approve?`<div class="ap">${I('check',17)}${r.approve}</div>`:`<div class="r" style="${r.wash?'background:var(--wash);box-shadow:0 0 0 6px var(--wash);border-radius:2px':''}"><div style="${r.seen?'opacity:.65':''}">${line(r)}${tags(r.g)}</div></div>`
+mount((d,t)=>d.map(s=>`<div style="--s:var(--${s.c})"><div class="st"><span class="d"></span>${s.s}<span class="n">${s.n??''}</span>${s.btn?`<span class="b">${s.btn}</span>`:''}</div><div class="in">${s.apps.map((a,i)=>{const shut=a.shut||(i>0&&(t!='inbox'))||(s.s=='Running');return `<div class="ah">${I(shut?'chev':'down',14)}${a.a}${a.fresh?`<span class="f">${a.fresh} new</span>`:''}<span class="n">${a.n}</span></div>${shut?'':'<div class="ro">'+a.r.map(R).join('')+(a.more?`<div class="mo">${a.more}</div>`:'')+'</div>'}`}).join('')}</div></div>`).join(''),9999)
+</script>
