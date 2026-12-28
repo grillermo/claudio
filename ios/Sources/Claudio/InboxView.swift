@@ -475,15 +475,19 @@ struct QueuedTasksList: View {
         .refreshable { try? await store.refresh() }
     }
 
-    /// `selection`, except that a draft put on hold by opening it stays open.
+    /// `selection`, except that a draft put on hold by opening it stays open, and so does a task
+    /// approved from its details screen.
     private var listSelection: Binding<InboxRoute?>? {
         guard let selection else { return nil }
         return Binding {
             selection.wrappedValue
         } set: { proposed in
-            selection.wrappedValue = PlacementQueue.selection(
-                from: selection.wrappedValue, to: proposed, in: store.tasks
-            )
+            let current = selection.wrappedValue
+            let kept = PlacementQueue.selection(from: current, to: proposed, in: store.tasks)
+            selection.wrappedValue = store.detailsApproval.selection(from: current, to: kept, in: store.tasks) { route in
+                guard case .taskDetail(let id) = route else { return false }
+                return (store.placementQueue + store.queuedTasks).contains { $0.id == id }
+            }
         }
     }
 
@@ -634,14 +638,18 @@ struct OpenInboxList: View {
         }
     }
 
-    /// `selection`, except that collapsing the section around the selected draft keeps it.
+    /// `selection`, except that collapsing the section around the selected draft keeps it, and so
+    /// does approving a task from its details screen.
     private func listSelection(_ draftSections: [DraftSection]) -> Binding<InboxRoute?>? {
         guard let selection else { return nil }
         return Binding {
             selection.wrappedValue
         } set: { proposed in
-            selection.wrappedValue = store.draftExpansion.selection(
-                from: selection.wrappedValue, to: proposed, in: draftSections
+            let current = selection.wrappedValue
+            let kept = store.draftExpansion.selection(from: current, to: proposed, in: draftSections)
+            // The store's sections, not this view's: the row may have left since it was drawn.
+            selection.wrappedValue = store.detailsApproval.selection(
+                from: current, to: kept, in: store.tasks, isListed: store.inboxSections.lists
             )
         }
     }

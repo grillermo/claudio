@@ -22,6 +22,8 @@ final class InboxStore {
     private(set) var placementOrder: [Int64]?
     /// The Inbox's open project sections, kept until the app quits or the server changes.
     var draftExpansion = DraftExpansion()
+    /// The tasks approved from their details screen, which stays open.
+    private(set) var detailsApproval = DetailsApproval()
     /// The Completed list: done tasks loaded a page at a time, newest first.
     var completed = CompletedFeed()
     /// The Completed list's search: its query and ranked results, apart from `completed`.
@@ -97,6 +99,7 @@ final class InboxStore {
         queuedOrder = nil
         placementOrder = nil
         draftExpansion = DraftExpansion()
+        detailsApproval = DetailsApproval()
         open = []
         answered = []
         graphs = [:]
@@ -118,7 +121,8 @@ final class InboxStore {
     private(set) var publishedIOSVersion: String?
     /// Questions deleted while the app runs, so a screen still showing one can say so.
     private(set) var deletedQuestions: Set<Int64> = []
-    /// Tasks fetched one by one because no list has them (cancelled ones), kept current by events.
+    /// Tasks fetched one by one because no list has them (cancelled ones), and those approved from
+    /// their details screen, which must not lose them; kept current by events.
     private(set) var loadedTasks: [Int64: ClaudioTask] = [:]
     /// Bumped by View › Reconnect to Server (Mac); whoever runs `run()` restarts it on a change,
     /// as for a new serverURL.
@@ -991,6 +995,17 @@ final class InboxStore {
     func fire(_ trigger: String, on task: ClaudioTask, holder: String? = nil) async throws -> ClaudioTask {
         let body = TransitionRequest(expectedRevision: task.revision, holder: holder)
         return try await change(task.app) { try await self.client.fire(task.id, trigger: trigger, body) }
+    }
+
+    /// Approves `task` from its details screen, which stays open on it: also when the lists drop its
+    /// row, or miss it for a moment.
+    func approveFromDetails(_ task: ClaudioTask, holder: String) async throws {
+        let server = serverURL
+        detailsApproval.begin(taskID: task.id)
+        if loadedTasks[task.id] == nil { loadedTasks[task.id] = task }
+        // The id means another task on another server.
+        defer { if server == serverURL { detailsApproval.end(taskID: task.id) } }
+        try await fire(TaskDisplay.approveTrigger, on: task, holder: holder)
     }
 
     /// Holds or releases a task for one editor, whatever changed on it meanwhile.
