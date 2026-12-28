@@ -16,6 +16,8 @@ final class InboxStore {
     var apps: [AppSummary] = []
     /// Every non-cancelled task, so the Inbox can show the task of each open question.
     var tasks: [ClaudioTask] = []
+    /// The Queued list's order from a drag the server has not confirmed yet; nil otherwise.
+    private(set) var queuedOrder: [Int64]?
     /// The Inbox's open project sections, kept until the app quits or the server changes.
     var draftExpansion = DraftExpansion()
     /// The Completed list: done tasks loaded a page at a time, newest first.
@@ -90,6 +92,7 @@ final class InboxStore {
     /// switching back.
     private func forgetTasks() {
         tasks = []
+        queuedOrder = nil
         draftExpansion = DraftExpansion()
         open = []
         answered = []
@@ -1003,6 +1006,37 @@ final class InboxStore {
                 await refreshApps(apps)
             }
             throw error
+        }
+    }
+
+    /// The Queued list, in running order, with a drag still being saved already in place.
+    var queuedTasks: [ClaudioTask] { QueuedTasks.select(from: tasks, order: queuedOrder) }
+
+    /// Shows the queued tasks in the order the user dragged them into and saves it. One request at
+    /// a time: a drag made meanwhile is sent after it, so the last one wins. A failure puts the
+    /// list back in the server's order and posts a notice.
+    func reorderQueue(_ ids: [Int64]) {
+        let isSaving = queuedOrder != nil
+        queuedOrder = ids
+        guard !isSaving else { return }
+        let server = serverURL
+        let client = client
+        Task {
+            while server == serverURL, let order = queuedOrder {
+                do {
+                    let saved = try await client.setTaskOrder(order)
+                    guard server == serverURL else { return }
+                    // A list fetched before the save would bring the old order back.
+                    _ = nextTasksGen()
+                    saved.forEach(replaceLocal)
+                    scheduleAppSync()
+                    if queuedOrder == order { queuedOrder = nil }
+                } catch {
+                    guard server == serverURL else { return }
+                    queuedOrder = nil
+                    notice = "Couldn't change the order: \(error.localizedDescription)"
+                }
+            }
         }
     }
 

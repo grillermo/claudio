@@ -430,40 +430,39 @@ struct TasksRootView: View {
     }
 }
 
-/// The Queued list: approved tasks waiting to run, in running order (QueuedTasks.select), those
-/// of one project together as in the Inbox's drafts (DraftGrouping).
+/// The Queued list: approved tasks waiting to run, in running order. Dragging a row (a long press
+/// first on iOS) changes that order. It is one flat list, not one section per project, so what is
+/// above always runs first.
 struct QueuedTasksList: View {
     /// The Mac split view's selection: rows set it instead of pushing. iOS passes none.
     var selection: Binding<InboxRoute?>? = nil
     @Environment(InboxStore.self) private var store
 
     var body: some View {
-        let sections = DraftGrouping.sections(
-            inOrder: QueuedTasks.select(from: store.tasks), projectName: store.projectTitle(for:)
-        )
+        let tasks = store.queuedTasks
         SelectableList(selection: selection) {
-            ForEach(sections) { section in
+            if !tasks.isEmpty {
                 Section {
-                    ForEach(section.tasks) { task in
+                    ForEach(tasks) { task in
                         NavigationLink(value: InboxRoute.taskDetail(task.id)) {
-                            DraftTaskRow(
-                                task: task,
-                                projectTitle: store.projectTitle(for: task),
-                                showApp: section.showsAppOnRows
-                            )
+                            DraftTaskRow(task: task, projectTitle: store.projectTitle(for: task))
                         }
                     }
-                } header: {
-                    if let project = section.project {
-                        Text(project.headerTitle).textCase(nil)
-                    } else {
-                        Text("Queued")
+                    .onMove { source, destination in
+                        if let order = QueuedTasks.order(of: tasks, moving: source, to: destination) {
+                            store.reorderQueue(order)
+                        }
                     }
+                    .moveDisabled(tasks.count < 2)
+                } header: {
+                    Text("Running order")
+                } footer: {
+                    Text("Drag tasks to change the order. A task that depends on another still waits for it.")
                 }
             }
         }
         .overlay {
-            if sections.isEmpty {
+            if tasks.isEmpty {
                 ContentUnavailableView(
                     "Nothing queued",
                     systemImage: TasksSubtab.queued.systemImage,

@@ -169,6 +169,31 @@ public enum QueuedTasks {
                 return lhs.id < rhs.id
             }
     }
+
+    /// The same tasks in the order the user just dragged them into, while the server saves it.
+    /// Tasks `order` does not name (queued since) follow, in running order; nil is running order.
+    public static func select(from tasks: [ClaudioTask], order: [Int64]?) -> [ClaudioTask] {
+        let running = select(from: tasks)
+        guard let order else { return running }
+        let place = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        let dragged = running.filter { place[$0.id] != nil }.sorted { place[$0.id, default: 0] < place[$1.id, default: 0] }
+        return dragged + running.filter { place[$0.id] == nil }
+    }
+
+    /// The ids of `tasks` after a List's onMove: the rows at `source` go before the row that was
+    /// at `destination` (tasks.count: to the end). nil when nothing moves, or when the offsets are
+    /// not of this list.
+    public static func order(of tasks: [ClaudioTask], moving source: IndexSet, to destination: Int) -> [Int64]? {
+        let ids = tasks.map(\.id)
+        guard !source.isEmpty, source.allSatisfy(ids.indices.contains), (0...ids.count).contains(destination) else {
+            return nil
+        }
+        let moved = source.map { ids[$0] }
+        let before = ids.indices.filter { $0 < destination && !source.contains($0) }.map { ids[$0] }
+        let after = ids.indices.filter { $0 >= destination && !source.contains($0) }.map { ids[$0] }
+        let result = before + moved + after
+        return result == ids ? nil : result
+    }
 }
 
 /// Selects the tasks listed in the Completed subtab.

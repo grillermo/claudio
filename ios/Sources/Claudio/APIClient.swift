@@ -141,6 +141,20 @@ struct APIClient: Sendable {
         try await sendJSON(method: "PATCH", path: "api/tasks/\(id)", body: body)
     }
 
+    /// Makes the queued tasks run in this order; answers the ones that are still queued.
+    func setTaskOrder(_ ids: [Int64]) async throws -> [ClaudioTask] {
+        var req = URLRequest(url: APIRoutes.taskOrder(baseURL))
+        req.httpMethod = "PUT"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSON.encoder.encode(TaskOrderRequest(taskIds: ids))
+        let (data, response) = try await send(req)
+        if let http = response as? HTTPURLResponse, ModelSettingsEdit.isMissingEndpoint(statusCode: http.statusCode) {
+            throw APIError(message: "This server can't reorder tasks yet. Update claudio-server.")
+        }
+        try check(response, data)
+        return try JSON.decoder.decode([ClaudioTask].self, from: data)
+    }
+
     /// Fires a trigger on a task (POST api/tasks/{id}/transitions/{trigger}) and returns the task
     /// as the server holds it afterwards. Throws an APIError with the server's message and,
     /// for a 409, the task as it stands.

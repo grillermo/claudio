@@ -449,6 +449,13 @@ public struct ApproveProjectRequest: Codable, Hashable, Sendable {
     public init(taskIds: [Int64]) { self.taskIds = taskIds }
 }
 
+/// The body of PUT /api/tasks/order: the queued tasks, the one to run first at the front.
+public struct TaskOrderRequest: Codable, Hashable, Sendable {
+    public var taskIds: [Int64]
+
+    public init(taskIds: [Int64]) { self.taskIds = taskIds }
+}
+
 public struct AddDependencyRequest: Codable, Hashable, Sendable {
     public var depKind: String
     public var depId: Int64

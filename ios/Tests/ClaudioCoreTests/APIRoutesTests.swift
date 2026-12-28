@@ -31,6 +31,13 @@ import ClaudioCore
     #expect(APIRoutes.approveProject(base, id: 7).absoluteString == "http://192.168.1.1:4610/api/projects/7/approve")
 }
 
+@Test func taskOrderRouteAndBody() throws {
+    let base = try #require(URL(string: "http://192.168.1.1:4610"))
+    #expect(APIRoutes.taskOrder(base).absoluteString == "http://192.168.1.1:4610/api/tasks/order")
+    let body = try JSON.encoder.encode(TaskOrderRequest(taskIds: [3, 1]))
+    #expect(String(decoding: body, as: UTF8.self) == #"{"task_ids":[3,1]}"#)
+}
+
 @Test func modelSettingsRoute() throws {
     let base = try #require(URL(string: "http://192.168.1.1:4610"))
     #expect(APIRoutes.modelSettings(base).absoluteString == "http://192.168.1.1:4610/api/settings/models")

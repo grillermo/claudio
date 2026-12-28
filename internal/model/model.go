@@ -359,7 +359,8 @@ type Task struct {
 	ModelObserved  string `json:"model_observed,omitempty"`
 	// Priority orders the queued tasks that are ready to run: the highest first, the oldest
 	// among equals. 0 is the default and a negative one runs last. It never overrides a
-	// dependency. Set with PUT /api/tasks/{id}/priority.
+	// dependency. Set with PUT /api/tasks/{id}/priority, or for a whole list with
+	// PUT /api/tasks/order.
 	Priority int `json:"priority"`
 	// The fields below are read only: the server sets them every time it reads a task, from
 	// the lifecycle table (internal/lifecycle), so a client renders them and keeps no status
@@ -694,6 +695,12 @@ type UpdateTaskRequest struct {
 // SetPriorityRequest is the body of PUT /api/tasks/{id}/priority. Priority is required.
 type SetPriorityRequest struct {
 	Priority *int `json:"priority"`
+}
+
+// SetTaskOrderRequest is the body of PUT /api/tasks/order: the queued tasks as the user arranged
+// them, the one to run first at the front.
+type SetTaskOrderRequest struct {
+	TaskIDs []int64 `json:"task_ids"`
 }
 
 // AddDependencyRequest is the body of POST /api/tasks/{id}/dependencies.

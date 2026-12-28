@@ -223,8 +223,8 @@ Run on immunemac before each Mac release (none of it is covered by automated tes
 
 1. **Tasks › Inbox:** every Next section shows; ⌘1 to ⌘4; select a question, answer with option
    digits and ⌘↩; delete by right-click and ⌫.
-2. **Tasks › Queued:** approved tasks waiting to run, by project; one being edited stays listed;
-   open one.
+2. **Tasks › Queued:** approved tasks waiting to run, in running order; one being edited stays listed;
+   open one; drag one to another place and check it stays there after View › Reconnect to Server.
    **Tasks › Completed:** filter menu; ⌘F search; scrolling to the end loads more; open a done task,
    an answered question and a decided review.
 3. **Task details:** server actions, edit on hold, a "Not placed yet" draft held while open and its

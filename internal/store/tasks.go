@@ -1073,6 +1073,52 @@ func (s *Store) SetTaskPriority(id int64, priority int) (task model.Task, change
 	return task, changed, err
 }
 
+// SetTaskOrder makes the queued tasks in ids run in that order, by priority (NextReadyTask). It
+// returns them in that order, and the ones whose priority changed.
+//
+// Ids that are no longer queued (claimed or deleted since the list was drawn) are left out. From
+// the last task up, each one keeps its priority when that already puts it before the next, and
+// otherwise is raised just enough. So a move rewrites few tasks, and a task queued later, with
+// the default priority 0, still runs after the ones arranged here.
+func (s *Store) SetTaskOrder(ids []int64) (ordered, changed []model.Task, err error) {
+	err = s.inTx(func(tx *Store) error {
+		queued, err := tx.queryTasks(`WHERE t.status='queued' OR (t.status='on_hold' AND t.prev_status='queued')`)
+		if err != nil {
+			return err
+		}
+		byID := make(map[int64]model.Task, len(queued))
+		for _, t := range queued {
+			byID[t.ID] = t
+		}
+		ordered = make([]model.Task, 0, len(ids))
+		for _, id := range ids {
+			if t, ok := byID[id]; ok {
+				ordered = append(ordered, t)
+			}
+		}
+		for i := len(ordered) - 2; i >= 0; i-- {
+			t, next := &ordered[i], ordered[i+1]
+			lowest := next.Priority
+			if t.ID > next.ID { // among equals the older one runs first
+				lowest++
+			}
+			if t.Priority >= lowest {
+				continue
+			}
+			t.Priority = lowest
+			if _, err := tx.db.Exec(`UPDATE tasks SET priority=? WHERE id=?`, t.Priority, t.ID); err != nil {
+				return err
+			}
+			changed = append(changed, *t)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return ordered, changed, nil
+}
+
 // NextReadyTask returns the queued task with the highest priority, the oldest among equals,
 // whose incoming task dependencies are all done and whose incoming question dependencies are
 // all answered.
