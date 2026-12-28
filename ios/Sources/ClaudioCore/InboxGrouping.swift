@@ -51,14 +51,15 @@ public struct InboxSections: Hashable, Sendable {
         self.drafts = drafts
     }
 
-    /// How many rows the Next list shows, the number on the Tasks tab: each task with open
-    /// questions counts once (however many questions it has), plus each taskless question and
-    /// each needs-review, running and draft task. A task is counted once even if it shows up
-    /// in more than one section (group() already keeps grouped tasks out of the others).
-    public var itemCount: Int {
-        var taskIds = Set(taskGroups.map(\.taskId))
-        for t in needsReview + running + drafts { taskIds.insert(t.id) }
-        return taskIds.count + taskless.count
+    /// How many things need the user's attention, the number on the Tasks tab: each task with
+    /// open questions (however many it has) or that needs review, each draft the user can
+    /// approve, each taskless question, each open review (a revising one waits on an agent) and
+    /// each new-task send that failed. A task counts once even if it is in more than one
+    /// section. Running tasks and drafts that cannot be approved yet are listed but not counted.
+    public func attentionCount(reviews: [Review], failedSends: Int) -> Int {
+        let approvable = drafts.filter { $0.displayStatus == "draft" && TaskDisplay.canSwipeApprove($0) }
+        let taskIds = Set(taskGroups.map(\.taskId) + (needsReview + approvable).map(\.id))
+        return taskIds.count + taskless.count + reviews.filter { $0.status == .open }.count + failedSends
     }
 
     public var isEmpty: Bool { needsReview.isEmpty && taskGroups.isEmpty && taskless.isEmpty && running.isEmpty && drafts.isEmpty }

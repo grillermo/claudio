@@ -65,10 +65,11 @@ struct InboxView: View {
                             .statusToolbar()
                     }
                 }
-                // The number of rows in the Inbox subtab (the app icon badge still
-                // counts open questions and reviews: see InboxStore.badgeCount). Hidden at 0,
+                // How many things need the user's attention, not the Inbox's rows (running
+                // tasks are left out: see InboxSections.attentionCount). The app icon badge
+                // counts only open questions and reviews (InboxStore.badgeCount). Hidden at 0,
                 // "99+" above 99 (InboxTabBadge); drawn in blue by TabBarBadgeTint below.
-                .badge(InboxTabBadge.text(count: store.inboxSections.itemCount).map { Text($0) })
+                .badge(InboxTabBadge.text(count: store.attentionCount).map { Text($0) })
                 Tab("Apps", systemImage: "point.3.connected.trianglepath.dotted", value: AppTab.apps) {
                     NavigationStack(path: $appsPath) {
                         AppsView(onCreated: showCreatedTask)
@@ -81,7 +82,7 @@ struct InboxView: View {
                 showChangeLog: { showingChangeLog = true }
             )
             #if canImport(UIKit)
-            .background(TabBarBadgeTint(count: store.inboxSections.itemCount))
+            .background(TabBarBadgeTint(count: store.attentionCount))
             #endif
         }
         .newTaskSheet(isPresented: $showingNewTask)

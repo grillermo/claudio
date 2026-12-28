@@ -342,6 +342,11 @@ final class InboxStore {
         InboxSections.group(open: open, tasks: tasks)
     }
 
+    /// What needs the user's attention: the number on the Tasks tab and the Mac sidebar's Inbox.
+    var attentionCount: Int {
+        inboxSections.attentionCount(reviews: reviews, failedSends: failedTaskSends.count)
+    }
+
     /// Reviews waiting on the user or on a revising agent, newest first.
     var pendingReviews: [Review] { ReviewGrouping.pending(reviews) }
     /// Decided and superseded reviews, newest first.

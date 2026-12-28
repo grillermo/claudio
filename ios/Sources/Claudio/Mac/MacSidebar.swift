@@ -14,7 +14,7 @@ struct MacSidebar: View {
             Section("Tasks") {
                 ForEach(TasksSubtab.allCases) { subtab in
                     Label(subtab.title, systemImage: subtab.systemImage)
-                        .badge(subtab == .inbox ? store.inboxSections.itemCount : 0)
+                        .badge(subtab == .inbox ? store.attentionCount : 0)
                         .tag(SidebarItem(subtab))
                 }
             }
