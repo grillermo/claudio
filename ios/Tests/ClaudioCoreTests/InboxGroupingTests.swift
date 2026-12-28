@@ -67,17 +67,10 @@ private func question(_ id: Int64, task: Int64? = nil, status: String = "open", 
 }
 
 @Test func openQuestionsListInTheInboxAndAnsweredOnesInCompleted() {
-    #expect(AppTab.tab(for: question(1)) == .inbox)
-    #expect(AppTab.tab(for: question(2, task: 5)) == .inbox)
-    #expect(AppTab.tab(for: question(3, status: "answered")) == .completed)
-    #expect(AppTab.tab(for: question(4, task: 5, status: "answered")) == .completed)
-}
-
-@Test func completedRoutesTellQuestionsReviewsAndTasksApart() {
-    let q = question(5, status: "answered")
-    #expect(CompletedRoute.question(q) == .question(q))
-    #expect(CompletedRoute.review(5) != .taskDetail(5))
-    #expect(CompletedRoute.question(q) != .review(5))
+    #expect(TasksSubtab.listing(question(1)) == .inbox)
+    #expect(TasksSubtab.listing(question(2, task: 5)) == .inbox)
+    #expect(TasksSubtab.listing(question(3, status: "answered")) == .completed)
+    #expect(TasksSubtab.listing(question(4, task: 5, status: "answered")) == .completed)
 }
 
 private func task(_ id: Int64, status: String, created: Double, started: Double? = nil) -> ClaudioTask {
@@ -184,6 +177,66 @@ private func task(_ id: Int64, status: String, created: Double, started: Double?
         ClaudioTask(id: 3, app: "a", prompt: "p", status: "on_hold", prevStatus: "queued", displayStatus: "queued"),
     ]
     #expect(NextDraftTasks.select(from: tasks).map(\.id) == [1, 2])
+}
+
+@Test func queuedKeepsQueuedTasksAlsoWhileHeldForAnEdit() {
+    let tasks = [
+        task(1, status: "draft", created: 1),
+        task(2, status: "queued", created: 2),
+        ClaudioTask(id: 3, app: "a", prompt: "p", status: "on_hold", prevStatus: "queued", displayStatus: "queued"),
+        ClaudioTask(id: 4, app: "a", prompt: "p", status: "on_hold", prevStatus: "draft", displayStatus: "draft"),
+        task(5, status: "running", created: 3),
+        task(6, status: "needs_review", created: 4),
+        task(7, status: "done", created: 5),
+        task(8, status: "cancelled", created: 6),
+        task(2, status: "queued", created: 2),
+    ]
+    #expect(QueuedTasks.select(from: tasks).map(\.id) == [2, 3])
+    #expect(QueuedTasks.select(from: []).isEmpty)
+}
+
+@Test func queuedListsTheHighestPriorityFirstThenTheOldest() {
+    func queued(_ id: Int64, priority: Int = 0) -> ClaudioTask {
+        ClaudioTask(id: id, app: "a", prompt: "p", status: "queued", priority: priority)
+    }
+    let tasks = [queued(4, priority: -1), queued(3), queued(5, priority: 2), queued(1)]
+    #expect(QueuedTasks.select(from: tasks).map(\.id) == [5, 1, 3, 4])
+}
+
+@Test func queuedProjectsStayTogetherInRunningOrder() {
+    func queued(_ id: Int64, project: Int64? = nil, priority: Int = 0) -> ClaudioTask {
+        ClaudioTask(id: id, app: "a", projectId: project, prompt: "p", status: "queued",
+                    createdAt: Date(timeIntervalSince1970: Double(id)), priority: priority)
+    }
+    let ordered = QueuedTasks.select(from: [
+        queued(1), queued(2, project: 7), queued(3), queued(4, project: 7, priority: 5),
+    ])
+    let sections = DraftGrouping.sections(inOrder: ordered) { _ in "Voice" }
+    #expect(sections.map { $0.project?.id } == [7, nil])
+    #expect(sections.map { $0.tasks.map(\.id) } == [[4, 2], [1, 3]])
+}
+
+@Test func queuedTasksAreNeitherListedNorCountedInTheInbox() {
+    let s = InboxSections.group(open: [], tasks: [task(1, status: "queued", created: 1)])
+    #expect(s.isEmpty)
+    #expect(s.itemCount == 0)
+}
+
+@Test func tasksListWhereTheirStatusPutsThem() {
+    #expect(TasksSubtab.listing(task(1, status: "done", created: 1)) == .completed)
+    #expect(TasksSubtab.listing(task(1, status: "queued", created: 1)) == .queued)
+    for status in ["draft", "running", "completing", "needs_review"] {
+        #expect(TasksSubtab.listing(task(1, status: status, created: 1)) == .inbox)
+    }
+    let held = ClaudioTask(id: 3, app: "a", prompt: "p", status: "on_hold", prevStatus: "queued", displayStatus: "queued")
+    #expect(TasksSubtab.listing(held) == .queued)
+}
+
+@Test func priorityDecodesAndDefaultsToZero() throws {
+    let with = #"{"id":1,"app":"a","prompt":"p","status":"queued","created_at":"2026-12-27T10:00:00Z","priority":3}"#
+    let without = with.replacingOccurrences(of: #","priority":3"#, with: "")
+    #expect(try JSON.decoder.decode(ClaudioTask.self, from: Data(with.utf8)).priority == 3)
+    #expect(try JSON.decoder.decode(ClaudioTask.self, from: Data(without.utf8)).priority == 0)
 }
 
 @Test func nextDraftsSkipTasksAlreadyGroupedUnderOpenQuestions() {

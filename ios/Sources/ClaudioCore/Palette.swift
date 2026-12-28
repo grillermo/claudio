@@ -2,12 +2,13 @@ import Foundation
 
 /// The palette's commands, in the order an empty query lists them.
 public enum PaletteCommand: String, CaseIterable, Hashable, Sendable {
-    case newTask, inbox, completed, queue, settings, refresh
+    case newTask, inbox, queued, completed, queue, settings, refresh
 
     public var title: String {
         switch self {
         case .newTask: "New Task…"
         case .inbox: "Open Inbox"
+        case .queued: "Open Queued"
         case .completed: "Open Completed"
         case .queue: "Open Orchestrator Queue"
         case .settings: "Settings…"
@@ -20,9 +21,10 @@ public enum PaletteCommand: String, CaseIterable, Hashable, Sendable {
         switch self {
         case .newTask: "create add prompt dictate"
         case .settings: "preferences prefs options"
+        case .inbox, .completed: "tasks"
+        case .queued: "tasks waiting"
         case .queue: "orchestrator jobs"
         case .refresh: "reload"
-        default: ""
         }
     }
 
@@ -30,8 +32,9 @@ public enum PaletteCommand: String, CaseIterable, Hashable, Sendable {
         switch self {
         case .newTask: "⌘N"
         case .inbox: "⌘1"
-        case .completed: "⌘2"
-        case .queue: "⌘3"
+        case .queued: "⌘2"
+        case .completed: "⌘3"
+        case .queue: "⌘4"
         case .settings: "⌘,"
         case .refresh: "⌘R"
         default: nil

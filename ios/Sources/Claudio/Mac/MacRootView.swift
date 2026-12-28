@@ -2,7 +2,7 @@
 import ClaudioCore
 import SwiftUI
 
-/// The Mac window: sidebar · list · detail for Inbox and Completed; sidebar · content for the
+/// The Mac window: sidebar · list · detail for the Tasks lists; sidebar · content for the
 /// Orchestrator Queue and an app's graph, which need the full width (SidebarItem.hasListColumn).
 struct MacRootView: View {
     @Environment(InboxStore.self) private var store
@@ -101,21 +101,19 @@ struct MacRootView: View {
             .navigationSplitViewColumnWidth(min: 190, ideal: 220)
     }
 
-    /// Inbox and Completed lists; their rows set the selection MacDetailView shows.
+    /// The Inbox, Queued and Completed lists; their rows set the selection MacDetailView shows.
     @ViewBuilder private var listColumn: some View {
         switch window.state.sidebar {
         case .inbox:
             OpenInboxList(sections: store.inboxSections, selection: $window.state.inboxSelection)
                 .navigationTitle("Inbox")
                 .refreshable { try? await store.refresh() }
+        case .queued:
+            QueuedTasksList(selection: $window.state.queuedSelection)
+                .navigationTitle("Queued")
         case .completed:
-            CompletedTasksView(
-                onCreated: { window.showCreated($0, store: store) },
-                onShowInGraph: { window.showInGraph($0, store: store) },
-                onReviewClosed: { window.state.reviewClosed($0) },
-                selection: $window.state.completedSelection
-            )
-            .navigationTitle("Completed")
+            CompletedTasksView(selection: $window.state.completedSelection)
+                .navigationTitle("Completed")
         case .queue, .app:
             EmptyView()
         }
@@ -130,7 +128,7 @@ struct MacRootView: View {
             GraphView(app: name, onCreated: { window.showCreated($0, store: store) })
                 .navigationTitle(name)
                 .id(name)
-        case .inbox, .completed:
+        case .inbox, .queued, .completed:
             EmptyView()
         }
     }
@@ -177,6 +175,7 @@ struct MacRootView: View {
         switch command {
         case .newTask: window.showingNewTask = true
         case .inbox: window.state.sidebar = .inbox
+        case .queued: window.state.sidebar = .queued
         case .completed: window.state.sidebar = .completed
         case .queue: window.state.sidebar = .queue
         case .settings: openSettings()

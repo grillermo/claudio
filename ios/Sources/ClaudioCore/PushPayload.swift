@@ -80,7 +80,7 @@ public enum PushPayload {
 
     /// Maps a push payload to the screen to open: reviews open their review page, questions open their question view, and any
     /// task push (task_done, project_done, needs_review, merge_failed, etc.) opens that task's details
-    /// in the Completed tab (see AppTab.tab(for:)).
+    /// in the Completed subtab (see PushDestination.resolve).
     public static func route(from userInfo: [AnyHashable: Any]) -> PushRoute? {
         if let id = reviewID(from: userInfo) {
             return .review(id)

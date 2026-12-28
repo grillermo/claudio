@@ -25,7 +25,7 @@ struct AppsView: View {
                 ContentUnavailableView {
                     Label("No apps yet", systemImage: "point.3.connected.trianglepath.dotted")
                 } description: {
-                    Text("Create a task with New Task in the Inbox to build an app's dependency graph.")
+                    Text("Create a task with New Task to build an app's dependency graph.")
                 }
             }
         }

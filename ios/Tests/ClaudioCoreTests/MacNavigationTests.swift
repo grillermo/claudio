@@ -4,19 +4,21 @@ import ClaudioCore
 
 @Test func sidebarFixedRowsComeFirstThenAppsInServerOrder() {
     let apps = ["claudio", "lumen-notes"]
-    #expect(SidebarItem.rows(apps: apps) == [.inbox, .completed, .queue, .app("claudio"), .app("lumen-notes")])
+    #expect(SidebarItem.rows(apps: apps) == [.inbox, .queued, .completed, .queue, .app("claudio"), .app("lumen-notes")])
 }
 
 @Test func commandDigitsPickTheFixedRows() {
     #expect(SidebarItem.forShortcut(1) == .inbox)
-    #expect(SidebarItem.forShortcut(2) == .completed)
-    #expect(SidebarItem.forShortcut(3) == .queue)
-    #expect(SidebarItem.forShortcut(4) == nil)
+    #expect(SidebarItem.forShortcut(2) == .queued)
+    #expect(SidebarItem.forShortcut(3) == .completed)
+    #expect(SidebarItem.forShortcut(4) == .queue)
+    #expect(SidebarItem.forShortcut(5) == nil)
     #expect(SidebarItem.forShortcut(0) == nil)
 }
 
 @Test func appRowsAreTheOnlyOnesWithoutAListColumn() {
     #expect(SidebarItem.inbox.hasListColumn)
+    #expect(SidebarItem.queued.hasListColumn)
     #expect(SidebarItem.completed.hasListColumn)
     #expect(SidebarItem.queue.hasListColumn == false)
     #expect(SidebarItem.app("claudio").hasListColumn == false)
@@ -25,6 +27,8 @@ import ClaudioCore
 @Test func sidebarItemsHaveStableIDs() {
     #expect(SidebarItem.app("x").id == "app:x")
     #expect(SidebarItem.inbox.id == "inbox")
+    // The queued tasks and the Orchestrator Queue are different rows.
+    #expect(SidebarItem.queued.id != SidebarItem.queue.id)
 }
 
 private func q(_ id: Int64, task: Int64? = nil, status: String = "open") -> Question {
@@ -37,7 +41,7 @@ private func q(_ id: Int64, task: Int64? = nil, status: String = "open") -> Ques
 @Test func theWindowStartsOnTheInboxWithNothingSelected() {
     let w = MacWindowState()
     #expect(w.sidebar == .inbox)
-    #expect(w.inboxSelection == nil && w.completedSelection == nil)
+    #expect(w.inboxSelection == nil && w.queuedSelection == nil && w.completedSelection == nil)
 }
 
 @Test func anOpenQuestionWithATaskOpensTheTaskInTheInbox() {
@@ -63,11 +67,22 @@ private func q(_ id: Int64, task: Int64? = nil, status: String = "open") -> Ques
 
 @Test func aDoneTaskOpensInCompletedAndAnOpenOneInTheInbox() {
     var w = MacWindowState()
-    w.open(taskID: 5, isDone: true)
+    w.open(taskID: 5, in: .completed)
     #expect(w.sidebar == .completed && w.completedSelection == .taskDetail(5))
-    w.open(taskID: 6, isDone: false)
+    w.open(taskID: 6, in: .inbox)
     #expect(w.sidebar == .inbox && w.inboxSelection == .taskDetail(6))
     #expect(w.completedSelection == .taskDetail(5))
+}
+
+@Test func aQueuedTaskOpensInQueuedAndClearsWhenDeleted() {
+    var w = MacWindowState()
+    w.open(taskID: 8, in: .queued)
+    #expect(w.sidebar == .queued && w.queuedSelection == .taskDetail(8))
+    #expect(w.inboxSelection == nil)
+    w.taskDeleted(9)
+    #expect(w.queuedSelection == .taskDetail(8))
+    w.taskDeleted(8)
+    #expect(w.queuedSelection == nil)
 }
 
 @Test func reviewsFollowTheirStatus() {
@@ -89,7 +104,7 @@ private func q(_ id: Int64, task: Int64? = nil, status: String = "open") -> Ques
     w.open(reviewID: 9, isDecided: false)
     w.reviewClosed(9)
     #expect(w.inboxSelection == nil)
-    w.open(taskID: 1, isDone: false)
+    w.open(taskID: 1, in: .inbox)
     w.reviewClosed(9)
     #expect(w.inboxSelection == .taskDetail(1))
 }
@@ -106,14 +121,14 @@ private func q(_ id: Int64, task: Int64? = nil, status: String = "open") -> Ques
     w.open(question: q(7, task: 3))
     w.taskDeleted(3)
     #expect(w.inboxSelection == nil)
-    w.open(taskID: 5, isDone: true)
+    w.open(taskID: 5, in: .completed)
     w.taskDeleted(5)
     #expect(w.completedSelection == nil)
 }
 
 @Test func deletingAnotherTaskKeepsTheSelection() {
     var w = MacWindowState()
-    w.open(taskID: 6, isDone: false)
+    w.open(taskID: 6, in: .inbox)
     w.open(reviewID: 2, isDecided: true)
     w.taskDeleted(9)
     #expect(w.inboxSelection == .taskDetail(6))

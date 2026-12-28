@@ -17,7 +17,7 @@ published for review on 2026-12-22 so you can try every feature:
 - **URL:** http://192.168.1.3:4610/r/2 (LAN, or over Tailscale)
 
 Open it from the push notification ("Review: Sample spec: try the review features") or from
-**Inbox → Next → Reviews**. Then:
+**Tasks → Inbox → Reviews**. Then:
 
 1. Select a word, then a longer span across paragraphs; tap **Comment** and save a comment.
 2. Select a sentence and tap **Delete**, then **Mark for deletion** (the reason is optional).
@@ -90,10 +90,10 @@ next version of that review, even without `--review-id`.
 `attention: badge` only updates the icon badge; `silent` sends nothing (the review still shows
 in the Inbox). Open reviews count in the app's badge.
 
-Tapping the push opens the review inside the Claudio app: the **Inbox** tab for open or
-revising reviews, the **Completed** tab for decided or superseded ones. The page is the
+Tapping the push opens the review inside the Claudio app: **Tasks › Inbox** for open or
+revising reviews, **Tasks › Completed** for decided or superseded ones. The page is the
 server's `/r/{id}?client=ios` in a web view. You can reach an open review without the push from
-**Inbox → Reviews**, and a decided one from **Completed → Reviewed documents** (rows show the app, version and comment count; a revising review
+**Tasks → Inbox → Reviews**, and a decided one from **Tasks → Completed**, filter **Documents** (rows show the app, version and comment count; a revising review
 shows "Revising · task #N"). Any browser on the network also works: `/r/{id}` for one review,
 `/r/` for the list.
 

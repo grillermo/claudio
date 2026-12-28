@@ -74,12 +74,15 @@ flowchart LR
 
 ### iOS app
 
-- **Inbox** with **Next** and **Answered** sections: questions from agents and the
+- **Tasks** tab with three subtabs, **Inbox**, **Queued** and **Completed**.
+- **Inbox**, what needs you next: questions from agents and the
   orchestrator (single or multiple choice, or free text), grouped by task, with swipe to
-  delete. Tasks in Next that will not run until you approve them (or their project) carry a
+  delete. Tasks there that will not run until you approve them (or their project) carry a
   **Needs approval** tag. Drafts of the same project are listed together under its name, with
   one **Approve project** button; tap the name to show or hide them.
-- **Completed** tab with **fuzzy search** (title, project, session, app, branch) and
+- **Queued**, the approved tasks waiting to run, in the order the runner takes them, those of the
+  same project together.
+- **Completed** with **fuzzy search** (title, project, session, app, branch) and
   **infinite scroll** over every finished task.
 - **Apps** tab with each app's **graph**: every project drawn as a cluster, task cards with
   plan, execute and deploy badges and status, question nodes, and edges you can inspect or
@@ -87,7 +90,7 @@ flowchart LR
   with tap-to-connect, approve drafts, and re-run the orchestrator.
 - **Orchestrator queue** screen showing pending, leased and failed orchestrator jobs, with
   retry.
-- **Task details** shared by the graph, the Inbox and the Completed tab: state, app, kind,
+- **Task details** shared by the graph and the Tasks lists: state, app, kind,
   timestamps, summary, runner machine and tmux session, plus editing, dependencies, Mark Done,
   Delete and floating *Show in Graph* (only that task's project or linked tasks) and
   *Follow-up task* buttons. A task you are editing is put **on hold**, so the runner
@@ -249,7 +252,7 @@ only). A `project_done` push that took a link has `url` and `AGENT_LINK_TASK` to
 
 A remote MCP server for the Claude apps (claude.ai and the Claude iOS app, as a custom
 connector), so a chat can check on tasks, find them, add them and approve them:
-`list_apps`, `list_projects`, `list_tasks`, `get_task`, `search_tasks` (the Completed tab's
+`list_apps`, `list_projects`, `list_tasks`, `get_task`, `search_tasks` (the Completed list's
 fuzzy search, over done and unfinished tasks), `add_task`, `add_follow_up_task` (the app's
 Follow-up task button), `approve_task` and `approve_project`. It speaks streamable HTTP at `/mcp` behind a bearer token, and calls the
 server's API like any other client. See [Connect the Claude apps](#7-optional-connect-the-claude-apps).
@@ -389,7 +392,7 @@ For the Mac app, run `./deploy-mac` on a Mac with the same two files (it install
    The status should read *Connected*. Allow notifications.
 2. Optionally set the mema URL and token under **Voice Input**, and pick models and the max
    agents there too.
-3. Tap **+** on the Inbox, say *"In <app>, add a health check endpoint"*, and send it. The same
+3. Tap **New Task**, say *"In <app>, add a health check endpoint"*, and send it. The same
    works from a terminal:
 
    ```bash

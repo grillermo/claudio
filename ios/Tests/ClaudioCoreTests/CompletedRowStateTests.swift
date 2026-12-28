@@ -122,7 +122,7 @@ private let before = base.addingTimeInterval(-60)
     }
 
     @Test func selectingAnotherItemKeepsDeployRowWash() {
-        let otherSelections: [CompletedRoute] = [
+        let otherSelections: [InboxRoute] = [
             .taskDetail(99),
             .review(42),
             .question(sampleQuestion),

@@ -1,6 +1,6 @@
 import Foundation
 
-/// One section of the Inbox's drafts: the listed drafts of one project under a header that can
+/// One section of the Inbox's drafts, or of the Queued list: the listed drafts of one project under a header that can
 /// approve the project, or a run of plain drafts (`project` nil).
 public struct DraftSection: Identifiable, Hashable, Sendable {
     public struct Project: Hashable, Sendable {
@@ -23,7 +23,7 @@ public struct DraftSection: Identifiable, Hashable, Sendable {
     }
 
     public var project: Project?
-    /// Oldest first, never empty.
+    /// Oldest first (the Queued list: in running order), never empty.
     public var tasks: [ClaudioTask]
 
     public init(project: Project?, tasks: [ClaudioTask]) {
@@ -61,13 +61,21 @@ public enum DraftGrouping {
         _ drafts: [ClaudioTask],
         projectName: (ClaudioTask) -> String?
     ) -> [DraftSection] {
-        let sorted = drafts.sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
+        sections(inOrder: drafts.sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }, projectName: projectName)
+    }
+
+    /// The same grouping for tasks already in the order to show (QueuedTasks.select): it is kept
+    /// inside each section, and a group sits where its first task is.
+    public static func sections(
+        inOrder sorted: [ClaudioTask],
+        projectName: (ClaudioTask) -> String?
+    ) -> [DraftSection] {
         let byProject = Dictionary(grouping: sorted.filter { $0.projectId != nil }) { $0.projectId ?? 0 }
         var sections: [DraftSection] = []
         var placed = Set<Int64>()
         for task in sorted {
             if let pid = task.projectId, let group = byProject[pid], group.count > 1 {
-                // The whole group sits where its oldest draft is.
+                // The whole group sits where its first task is.
                 guard placed.insert(pid).inserted else { continue }
                 let title = group.lazy.compactMap(projectName).first ?? "Project #\(pid)"
                 let app = group.lazy

@@ -28,7 +28,7 @@ public enum TaskPageResponse: Hashable, Sendable {
     }
 }
 
-/// The Completed tab's list and paging state.
+/// The Completed list's list and paging state.
 public struct CompletedFeed: Hashable, Sendable {
     /// Done tasks, newest first, no id twice.
     public var tasks: [ClaudioTask] = []
@@ -47,7 +47,7 @@ public struct CompletedFeed: Hashable, Sendable {
     public init() {}
 }
 
-/// Pure paging logic for the Completed tab.
+/// Pure paging logic for the Completed list.
 public enum CompletedPaging {
     public static let pageSize = 20
 

@@ -107,7 +107,7 @@ struct GraphView: View {
                 ContentUnavailableView {
                     Label("No tasks yet", systemImage: "point.3.connected.trianglepath.dotted")
                 } description: {
-                    Text("Create a task with New Task in the Inbox to start building the graph for \(app).")
+                    Text("Create a task with New Task to start building the graph for \(app).")
                 }
             } else if visibleGraph.nodes.isEmpty {
                 ContentUnavailableView {

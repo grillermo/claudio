@@ -1,6 +1,6 @@
 import Foundation
 
-/// The Completed tab's filter, picked from the menu beside the search field and remembered
+/// The Completed list's filter, picked from the menu beside the search field and remembered
 /// under `storageKey`: everything in one list, or only one kind of finished item.
 public enum CompletedFilter: String, CaseIterable, Hashable, Sendable {
     case all, tasks, questions, documents

@@ -1,6 +1,6 @@
 import Foundation
 
-/// The count on the Inbox tab icon.
+/// The count on the Tasks tab icon: the rows of its Inbox subtab.
 public enum InboxTabBadge {
     /// Counts above this show as "99+", so the badge stays a small capsule.
     public static let cap = 99

@@ -18,9 +18,9 @@ final class InboxStore {
     var tasks: [ClaudioTask] = []
     /// The Inbox's open project sections, kept until the app quits or the server changes.
     var draftExpansion = DraftExpansion()
-    /// The Completed tab: done tasks loaded a page at a time, newest first.
+    /// The Completed list: done tasks loaded a page at a time, newest first.
     var completed = CompletedFeed()
-    /// The Completed tab's search: its query and ranked results, apart from `completed`.
+    /// The Completed list's search: its query and ranked results, apart from `completed`.
     var completedSearch = CompletedSearchState()
     /// Done tasks whose details were opened on any device; the Completed list mutes them.
     private(set) var seenTaskIDs: Set<Int64> = []
@@ -346,10 +346,10 @@ final class InboxStore {
 
     func review(id: Int64) -> Review? { reviews.first { $0.id == id } }
 
-    /// Open questions plus reviews waiting on the user: the Inbox tab and app icon badge.
+    /// Open questions plus reviews waiting on the user: the app icon badge.
     var badgeCount: Int { open.count + reviews.filter { $0.status == .open }.count }
 
-    /// Loads the Completed tab's first page, replacing the list (first show, pull to refresh).
+    /// Loads the Completed list's first page, replacing the list (first show, pull to refresh).
     func reloadCompleted() async {
         completedGen &+= 1
         await loadCompletedPage(before: nil, generation: completedGen)
@@ -775,7 +775,7 @@ final class InboxStore {
     }
 
     /// Loads an app's graph for a screen outside the graph (task details in the Inbox or
-    /// Completed tab).
+    /// Completed list).
     func loadGraphInBackground(app: String) async {
         let fetch = beginGraphFetch(app)
         let server = serverURL

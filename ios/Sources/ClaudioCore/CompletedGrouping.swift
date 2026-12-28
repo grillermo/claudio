@@ -27,7 +27,7 @@ public struct CompletedSection: Identifiable, Hashable, Sendable {
     public var showsAppOnRows: Bool { app == nil }
 }
 
-/// The Completed tab's "Group by project" switch (in the filter menu, stored under
+/// The Completed list's "Group by project" switch (in the filter menu, stored under
 /// `storageKey`, on by default) and the grouping it turns on. Pure, so the Linux test run
 /// checks it.
 public enum CompletedGrouping {
