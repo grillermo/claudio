@@ -362,6 +362,11 @@ type Task struct {
 	// dependency. Set with PUT /api/tasks/{id}/priority, or for a whole list with
 	// PUT /api/tasks/order.
 	Priority int `json:"priority"`
+	// Forced is true for a queued or running task the user forced past the agent cap (the
+	// force_run trigger): it is handed out even when the cap is full, before the others, and does
+	// not count against it while it runs. It still waits for its dependencies. Leaving the queue
+	// for anything but running, and leaving running, clears it.
+	Forced bool `json:"forced"`
 	// The fields below are read only: the server sets them every time it reads a task, from
 	// the lifecycle table (internal/lifecycle), so a client renders them and keeps no status
 	// rules of its own.
@@ -764,9 +769,11 @@ type OrchestrateJob struct {
 }
 
 // AgentLoad is what counts against the server's cap on running agents: every task session
-// that is running (waiting_for_answer included) plus 1 while an orchestrate job is claimed.
+// that is running (waiting_for_answer included), except the forced ones, plus 1 while an
+// orchestrate job is claimed.
 type AgentLoad struct {
-	Running       int  `json:"running"`
+	Running       int  `json:"running"` // without the forced ones
+	Forced        int  `json:"forced"`  // running tasks the user forced (Task.Forced); they take no slot
 	Orchestrating bool `json:"orchestrating"`
 	Max           int  `json:"max"`
 }
@@ -783,7 +790,7 @@ func (l AgentLoad) Used() int {
 // a slot is free.
 func (l AgentLoad) CanOrchestrate() bool { return !l.Orchestrating && l.Used() < l.Max }
 
-// CanRun reports whether another task session may start.
+// CanRun reports whether another task session may start. A forced task does not ask.
 func (l AgentLoad) CanRun() bool { return l.Used() < l.Max }
 
 // OrchestrateQueue is the body of GET /api/orchestrate/jobs.

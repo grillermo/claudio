@@ -400,13 +400,15 @@ func (s *Store) ListOrchestrateJobs() ([]model.OrchestrateJob, error) {
 }
 
 // AgentLoad counts what runs against max: tasks in running (a task waiting for an answer is
-// running too) and whether an orchestrate job is claimed with a live lease.
+// running too), the forced ones apart since they take no slot, and whether an orchestrate job is
+// claimed with a live lease.
 func (s *Store) AgentLoad(max int) (model.AgentLoad, error) {
 	load := model.AgentLoad{Max: max}
 	err := s.db.QueryRow(`SELECT
-		(SELECT COUNT(*) FROM tasks WHERE status='running'),
+		(SELECT COUNT(*) FROM tasks WHERE status='running' AND NOT forced),
+		(SELECT COUNT(*) FROM tasks WHERE status='running' AND forced),
 		EXISTS(SELECT 1 FROM orchestrate_jobs WHERE status='running' AND lease_until > ?)`,
-		s.Now().UnixMilli()).Scan(&load.Running, &load.Orchestrating)
+		s.Now().UnixMilli()).Scan(&load.Running, &load.Forced, &load.Orchestrating)
 	return load, err
 }
 

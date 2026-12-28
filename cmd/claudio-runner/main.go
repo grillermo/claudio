@@ -32,7 +32,7 @@ func main() {
 	host, _ := os.Hostname()
 
 	serverURL := flag.String("url", os.Getenv("CLAUDIO_URL"), "claudio-server base URL (empty = "+serverurl.Default+"); env CLAUDIO_URL")
-	slots := flag.Int("slots", defaultSlots, "soft cap on this runner's running tasks (0 = only the server's CLAUDIO_MAX_AGENTS)")
+	slots := flag.Int("slots", defaultSlots, "soft cap on this runner's running tasks, forced ones aside (0 = only the server's CLAUDIO_MAX_AGENTS)")
 	appsDir := appsDirFlag(flag.CommandLine, os.Getenv, home)
 	machine := flag.String("machine", host, "runner machine name")
 	agentCmd := flag.String("agent-cmd", cmp.Or(os.Getenv("CLAUDIO_AGENT_CMD"), runner.AgentCmdAgent),

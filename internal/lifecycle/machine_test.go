@@ -34,10 +34,10 @@ func (r *recorder) OnReleased(_ context.Context, to Status) error {
 // keyed by prev_status. Everything not listed must be refused.
 var matrix = map[string]map[Trigger]Status{
 	"draft":          {Approve: Queued, Cancel: Cancelled, Hold: OnHold},
-	"queued":         {MoveToDraft: Draft, Cancel: Cancelled, Hold: OnHold, Claim: Running, LaunchFailed: NeedsReview},
+	"queued":         {ForceRun: Queued, MoveToDraft: Draft, Cancel: Cancelled, Hold: OnHold, Claim: Running, LaunchFailed: NeedsReview},
 	"on_hold:draft":  {Approve: Queued, Cancel: Cancelled, Hold: OnHold, Release: Draft},
 	"on_hold:":       {Approve: Queued, Cancel: Cancelled, Hold: OnHold, Release: Draft},
-	"on_hold:queued": {MoveToDraft: Draft, Cancel: Cancelled, Hold: OnHold, Release: Queued},
+	"on_hold:queued": {ForceRun: OnHold, MoveToDraft: Draft, Cancel: Cancelled, Hold: OnHold, Release: Queued},
 	"on_hold:junk":   {Cancel: Cancelled, Hold: OnHold, Release: Draft},
 	"running":        {Complete: Completing, SessionLost: NeedsReview, Cancel: Cancelled},
 	"completing":     {Merged: Done, MergeFailed: NeedsReview},
@@ -80,10 +80,10 @@ func TestMatrixExhaustive(t *testing.T) {
 				if err != nil {
 					t.Fatalf("%s from %s: %v", trig, key, err)
 				}
-				internal := row.Status == OnHold && trig == Hold
+				internal := (row.Status == OnHold && trig == Hold) || trig == ForceRun
 				switch {
 				case internal && rec.setCalls != 0:
-					t.Fatalf("internal hold must not call SetStatus, got %d", rec.setCalls)
+					t.Fatalf("an internal %s must not call SetStatus, got %d", trig, rec.setCalls)
 				case !internal && (rec.setCalls != 1 || rec.to != want || rec.from != row.Status):
 					t.Fatalf("SetStatus calls=%d %s->%s, want 1 %s->%s", rec.setCalls, rec.from, rec.to, row.Status, want)
 				}
@@ -112,8 +112,8 @@ func TestPermittedButtons(t *testing.T) {
 		"draft":          {Approve, Cancel},
 		"on_hold:draft":  {Approve, Cancel},
 		"on_hold:":       {Approve, Cancel},
-		"queued":         {MoveToDraft, Cancel},
-		"on_hold:queued": {MoveToDraft, Cancel},
+		"queued":         {ForceRun, MoveToDraft, Cancel},
+		"on_hold:queued": {ForceRun, MoveToDraft, Cancel},
 		"running":        {Complete, Cancel},
 		"needs_review":   {RetryMerge, Resolve},
 		"completing":     nil,

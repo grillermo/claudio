@@ -225,6 +225,8 @@ Run on immunemac before each Mac release (none of it is covered by automated tes
    digits and ⌘↩; delete by right-click and ⌫.
 2. **Tasks › Queued:** approved tasks waiting to run, in running order; one being edited stays listed;
    open one; drag one to another place and check it stays there after View › Reconnect to Server.
+   With the agent cap full, right-click one › Force run: it shows "Forced", starts, and Orchestrator
+   lists it apart from the slots in use; a swipe right does the same and dragging still works.
    **Tasks › Completed:** filter menu; ⌘F search; scrolling to the end loads more; open a done task,
    an answered question and a decided review.
 3. **Task details:** server actions, edit on hold, a "Not placed yet" draft held while open and its

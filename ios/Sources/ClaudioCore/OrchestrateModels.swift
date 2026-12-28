@@ -67,18 +67,39 @@ public struct OrchestrateJob: Codable, Identifiable, Hashable, Sendable {
 
 /// What counts against the server's cap on running agents (model.AgentLoad).
 public struct AgentLoad: Codable, Hashable, Sendable {
+    /// Running task sessions, without the forced ones.
     public var running: Int
+    /// Running tasks the user forced past the limit; they take no slot.
+    public var forced: Int
     public var orchestrating: Bool
     public var max: Int
 
-    public init(running: Int = 0, orchestrating: Bool = false, max: Int = 0) {
+    public init(running: Int = 0, forced: Int = 0, orchestrating: Bool = false, max: Int = 0) {
         self.running = running
+        self.forced = forced
         self.orchestrating = orchestrating
         self.max = max
     }
 
-    /// Running task sessions, plus one while an orchestrator pass runs.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        running = try c.decode(Int.self, forKey: .running)
+        forced = try c.decodeIfPresent(Int.self, forKey: .forced) ?? 0 // an older server sends none
+        orchestrating = try c.decode(Bool.self, forKey: .orchestrating)
+        max = try c.decode(Int.self, forKey: .max)
+    }
+
+    /// The slots taken: running task sessions, plus one while an orchestrator pass runs.
     public var used: Int { running + (orchestrating ? 1 : 0) }
+
+    /// What the load row says about the forced tasks that run besides `used`; nil without any.
+    public var forcedText: String? {
+        switch forced {
+        case ..<1: return nil
+        case 1: return "Plus 1 forced task, which doesn't count against the limit."
+        default: return "Plus \(forced) forced tasks, which don't count against the limit."
+        }
+    }
 }
 
 /// The body of GET /api/orchestrate/jobs: jobs not done, plus those done in the last 24 h.

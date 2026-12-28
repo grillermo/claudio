@@ -106,7 +106,7 @@ func (s *Store) fireCollect(id int64, t lifecycle.Trigger, o FireOpts) (model.Ta
 	if o.Args.Lease <= 0 {
 		o.Args.Lease = model.DefaultHoldLease
 	}
-	row := lifecycle.Row{Status: lifecycle.Status(before.Status), PrevStatus: lifecycle.Status(before.PrevStatus)}
+	row := rowOf(before)
 	refused := func(conflict bool, status string, row lifecycle.Row) error {
 		return &RefusedError{Trigger: t, Status: status, Permitted: lifecycle.Permitted(row), Conflict: conflict}
 	}
@@ -145,7 +145,7 @@ func (s *Store) fireCollect(id int64, t lifecycle.Trigger, o FireOpts) (model.Ta
 			if gerr != nil {
 				return model.Task{}, nil, gerr
 			}
-			return model.Task{}, nil, refused(true, cur.Status, lifecycle.Row{Status: lifecycle.Status(cur.Status), PrevStatus: lifecycle.Status(cur.PrevStatus)})
+			return model.Task{}, nil, refused(true, cur.Status, rowOf(cur))
 		}
 		return model.Task{}, nil, err
 	}
@@ -171,13 +171,15 @@ type fireHooks struct {
 	created  []model.Task // tasks the hooks created (a merge conflict's fix task)
 }
 
-// SetStatus is the mutator and the only SQL that writes tasks.status.
+// SetStatus is the mutator and the only SQL that writes tasks.status. It also clears the forced
+// flag of a task that leaves the queue and does not run (lifecycle.KeepsForce).
 func (h *fireHooks) SetStatus(_ context.Context, from, to lifecycle.Status) error {
 	bump := 1
 	if h.trigger == lifecycle.Hold || h.trigger == lifecycle.Release {
 		bump = 0 // the status a user sees stays the same
 	}
-	res, err := h.tx.db.Exec(`UPDATE tasks SET status=?, revision=revision+? WHERE id=? AND status=?`, string(to), bump, h.before.ID, string(from))
+	res, err := h.tx.db.Exec(`UPDATE tasks SET status=?, revision=revision+?, forced=(forced AND ?) WHERE id=? AND status=?`,
+		string(to), bump, lifecycle.KeepsForce(to), h.before.ID, string(from))
 	if err != nil {
 		return err
 	}
@@ -203,6 +205,13 @@ func (h *fireHooks) OnHold(_ context.Context, lease time.Duration) error {
 		return err
 	}
 	_, err = h.tx.db.Exec(`UPDATE tasks SET prev_status=?, hold_until=? WHERE id=?`, h.before.Status, until, h.before.ID)
+	return err
+}
+
+// OnForceRun marks the task forced (model.Task.Forced). Like a priority it is not an edit, so the
+// revision stays: a runner that is launching the task meanwhile still gets its claim.
+func (h *fireHooks) OnForceRun(context.Context) error {
+	_, err := h.tx.db.Exec(`UPDATE tasks SET forced=1 WHERE id=?`, h.before.ID)
 	return err
 }
 

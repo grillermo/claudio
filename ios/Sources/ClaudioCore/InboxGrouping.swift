@@ -160,12 +160,13 @@ public enum QueuedTasks {
     public static func isQueued(_ task: ClaudioTask) -> Bool { task.displayStatus == "queued" }
 
     /// Returns the queued tasks, deduped by id, in the order the runner takes the ones that are
-    /// ready: the highest priority first, then the oldest (by id, as the server does).
+    /// ready: forced ones first, then the highest priority, then the oldest (by id, as the server does).
     public static func select(from tasks: [ClaudioTask]) -> [ClaudioTask] {
         var seen = Set<Int64>()
         return tasks
             .filter { isQueued($0) && seen.insert($0.id).inserted }
             .sorted { lhs, rhs in
+                if lhs.forced != rhs.forced { return lhs.forced }
                 if lhs.priority != rhs.priority { return lhs.priority > rhs.priority }
                 return lhs.id < rhs.id
             }
@@ -173,12 +174,14 @@ public enum QueuedTasks {
 
     /// The same tasks in the order the user just dragged them into, while the server saves it.
     /// Tasks `order` does not name (queued since) follow, in running order; nil is running order.
+    /// Forced tasks stay on top, since no drag puts another task before them.
     public static func select(from tasks: [ClaudioTask], order: [Int64]?) -> [ClaudioTask] {
         let running = select(from: tasks)
         guard let order else { return running }
         let place = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
         let dragged = running.filter { place[$0.id] != nil }.sorted { place[$0.id, default: 0] < place[$1.id, default: 0] }
-        return dragged + running.filter { place[$0.id] == nil }
+        let shown = dragged + running.filter { place[$0.id] == nil }
+        return shown.filter(\.forced) + shown.filter { !$0.forced }
     }
 
     /// The ids of `tasks` after a List's onMove: the rows at `source` go before the row that was

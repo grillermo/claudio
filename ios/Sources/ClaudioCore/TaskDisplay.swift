@@ -53,6 +53,21 @@ public enum TaskDisplay {
         task.actions.contains { $0.trigger == approveTrigger } && !isAwaitingOrchestrator(task)
     }
 
+    /// The trigger that runs a queued task past the agent limit.
+    public static let forceRunTrigger = "force_run"
+
+    /// The label of the Queued list's swipe, menu item and accessibility action.
+    public static let forceRunText = "Force run"
+
+    /// True when a Queued row may offer to force the task: only when the server lists the
+    /// trigger, so never for an older server or a task already forced.
+    public static func canForceRun(_ task: ClaudioTask) -> Bool {
+        task.actions.contains { $0.trigger == forceRunTrigger }
+    }
+
+    /// The tag on a queued or running task that was forced.
+    public static let forcedText = "Forced"
+
     /// The first meaningful line of the summary when the task is done (cut to its first
     /// sentence and about 120 characters), otherwise of the prompt, skipping the "Final task of
     /// the project" boilerplate. A line that only repeats the title is skipped; nil when no

@@ -445,9 +445,7 @@ struct QueuedTasksList: View {
             if !tasks.isEmpty {
                 Section {
                     ForEach(tasks) { task in
-                        NavigationLink(value: InboxRoute.taskDetail(task.id)) {
-                            DraftTaskRow(task: task, projectTitle: store.projectTitle(for: task))
-                        }
+                        row(task)
                     }
                     .onMove { source, destination in
                         if let order = QueuedTasks.order(of: tasks, moving: source, to: destination) {
@@ -458,7 +456,7 @@ struct QueuedTasksList: View {
                 } header: {
                     Text("Running order")
                 } footer: {
-                    Text("Drag tasks to change the order. A task that depends on another still waits for it.")
+                    Text("Drag tasks to change the order. Swipe right to force one past the agent limit. A task that depends on another still waits for it, forced or not.")
                 }
             }
         }
@@ -472,6 +470,43 @@ struct QueuedTasksList: View {
             }
         }
         .refreshable { try? await store.refresh() }
+    }
+
+    /// A queued task's row. Forcing it is offered only while the server lists the trigger
+    /// (TaskDisplay.canForceRun): by a right swipe, and by right-click on the Mac or as an
+    /// accessibility action on iOS.
+    private func row(_ task: ClaudioTask) -> some View {
+        let canForce = TaskDisplay.canForceRun(task)
+        return NavigationLink(value: InboxRoute.taskDetail(task.id)) {
+            DraftTaskRow(task: task, projectTitle: store.projectTitle(for: task))
+        }
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            if canForce { forceButton(task).tint(.orange) }
+        }
+        #if os(macOS)
+        .contextMenu {
+            if canForce { forceButton(task) }
+        }
+        #else
+        .accessibilityActions {
+            if canForce { forceButton(task) }
+        }
+        #endif
+    }
+
+    private func forceButton(_ task: ClaudioTask) -> some View {
+        Button(TaskDisplay.forceRunText, systemImage: "bolt.fill") { force(task) }
+    }
+
+    /// Fires `force_run`; a refusal shows the server's message in the notice banner.
+    private func force(_ task: ClaudioTask) {
+        Task {
+            do {
+                try await store.fire(TaskDisplay.forceRunTrigger, on: task)
+            } catch {
+                store.notice = error.localizedDescription
+            }
+        }
     }
 }
 
@@ -1165,6 +1200,7 @@ struct TaskGroupRow: View {
                 ProjectNameLabel(name: projectTitle)
                 if let task = group.task {
                     StatusPill(text: taskStatusLabel(task.badgeStatus), color: taskStatusColor(task.badgeStatus))
+                    ForcedTag(task: task)
                     NeedsApprovalTag(task: task)
                 }
                 Spacer()
@@ -1202,6 +1238,7 @@ struct RunningTaskRow: View {
                     .foregroundStyle(.secondary)
                 ProjectNameLabel(name: projectTitle)
                 StatusPill(text: taskStatusLabel(task.badgeStatus), color: taskStatusColor(task.badgeStatus))
+                ForcedTag(task: task)
                 NeedsApprovalTag(task: task)
                 Spacer()
             }
@@ -1233,6 +1270,7 @@ struct DraftTaskRow: View {
                 ProjectNameLabel(name: projectTitle)
                 AwaitingOrchestratorTag(task: task)
                 StatusPill(text: TaskStatusText.detailsPill(task.status == TaskHold.onHoldStatus ? TaskHold.onHoldStatus : task.badgeStatus), color: taskStatusColor(task.badgeStatus))
+                ForcedTag(task: task)
                 NeedsApprovalTag(task: task)
                 Spacer()
             }
@@ -1258,6 +1296,26 @@ struct NeedsApprovalTag: View {
                 .lineLimit(1)
                 .fixedSize()
                 .accessibilityLabel("Needs your approval")
+        }
+    }
+}
+
+/// "Forced" on a queued or running task the user forced past the agent limit. Nothing otherwise.
+struct ForcedTag: View {
+    var task: ClaudioTask
+
+    var body: some View {
+        if task.forced {
+            Label(TaskDisplay.forcedText, systemImage: "bolt.fill")
+                .labelStyle(.rowTag)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.orange)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(.orange.opacity(0.16), in: Capsule())
+                .lineLimit(1)
+                .fixedSize()
+                .accessibilityLabel("Forced past the agent limit")
         }
     }
 }
