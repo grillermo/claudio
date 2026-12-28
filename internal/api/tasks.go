@@ -598,6 +598,35 @@ func (s *Server) holdTask(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, task)
 }
 
+// putTaskPriority serves PUT /api/tasks/{id}/priority: where the task stands among the queued
+// tasks that are ready to run (model.Task.Priority).
+func (s *Server) putTaskPriority(w http.ResponseWriter, r *http.Request) {
+	id, ok := taskID(w, r)
+	if !ok {
+		return
+	}
+	var req model.SetPriorityRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.Priority == nil {
+		writeErr(w, 422, "priority required")
+		return
+	}
+	task, changed, err := s.Store.SetTaskPriority(id, *req.Priority)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeErr(w, 404, err.Error())
+	case err != nil:
+		writeErr(w, 500, err.Error())
+	default:
+		if changed {
+			s.Hub.Publish(model.Event{Type: "task.updated", Task: &task})
+		}
+		writeJSON(w, 200, task)
+	}
+}
+
 // releaseTask serves POST /api/tasks/{id}/release: the legacy wrapper of release. A task that
 // is not on hold is returned unchanged with 200, as before; the new route answers 409.
 func (s *Server) releaseTask(w http.ResponseWriter, r *http.Request) {

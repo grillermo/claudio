@@ -161,6 +161,7 @@ func (s *Store) addTaskColumns() error {
 		{"model", "TEXT NOT NULL DEFAULT ''"},          // claim: the --model the runner passed
 		{"effort", "TEXT NOT NULL DEFAULT ''"},         // claim: the effort the runner passed
 		{"model_observed", "TEXT NOT NULL DEFAULT ''"}, // the model the live session uses (ReportTaskModel)
+		{"priority", "INTEGER NOT NULL DEFAULT 0"},     // model.Task.Priority
 		{"commits", "TEXT NOT NULL DEFAULT '[]'"},      // JSON []string; model.Task.Commits, set by OnDone
 	} {
 		if cols[c.name] {
@@ -961,7 +962,7 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 	rows, err := s.db.Query(`SELECT t.id, t.revision, t.app, t.project_id, COALESCE(tp.title, ''), t.kind, t.plan_path, t.title, t.prompt, t.status, t.prev_status, t.hold_until, t.orchestrator_needed, t.app_confirmed,
 		t.orchestrator_error, t.runner_machine, t.worktree_path, t.branch, t.tmux_session,
 		t.summary, t.error, t.created_at, t.started_at, t.completed_at,
-		t.approval_status, t.approval_note, t.approved_at, t.agent, t.model, t.model_observed, t.commits,
+		t.approval_status, t.approval_note, t.approved_at, t.agent, t.model, t.model_observed, t.priority, t.commits,
 		EXISTS(SELECT 1 FROM questions q WHERE q.task_id=t.id AND q.status='open' AND q.deleted_at IS NULL),
 		COALESCE(tp.approved, 0), `+revisionReviewOf("t.id")+`
 		FROM tasks t LEFT JOIN projects tp ON tp.id=t.project_id `+where, args...)
@@ -979,7 +980,7 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 		if err := rows.Scan(&t.ID, &t.Revision, &t.App, &projectID, &t.ProjectTitle, &t.Kind, &t.PlanPath, &t.Title, &t.Prompt, &t.Status, &t.PrevStatus, &holdUntil, &t.OrchestratorNeeded, &t.AppConfirmed,
 			&t.OrchestratorError, &t.RunnerMachine, &t.WorktreePath, &t.Branch, &t.TmuxSession,
 			&t.Summary, &t.Error, &created, &started, &completed, &t.ApprovalStatus, &t.ApprovalNote, &approved,
-			&t.Agent, &t.ModelRequested, &t.ModelObserved, &commits, &waiting, &projectApproved, &revisionReview); err != nil {
+			&t.Agent, &t.ModelRequested, &t.ModelObserved, &t.Priority, &commits, &waiting, &projectApproved, &revisionReview); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(commits), &t.Commits); err != nil {
@@ -1056,8 +1057,25 @@ func (s *Store) Waiting(depKind string, depID int64) ([]int64, error) {
 	return out, rows.Err()
 }
 
-// NextReadyTask returns the oldest queued task whose incoming task dependencies are all done
-// and whose incoming question dependencies are all answered.
+// SetTaskPriority stores the task's priority (model.Task.Priority) and says whether it changed.
+// It applies in any status, and is not an edit: the task's revision stays the same.
+func (s *Store) SetTaskPriority(id int64, priority int) (task model.Task, changed bool, err error) {
+	err = s.inTx(func(tx *Store) error {
+		if task, err = tx.GetTask(id); err != nil || task.Priority == priority {
+			return err
+		}
+		if _, err := tx.db.Exec(`UPDATE tasks SET priority=? WHERE id=?`, priority, id); err != nil {
+			return err
+		}
+		task.Priority, changed = priority, true
+		return nil
+	})
+	return task, changed, err
+}
+
+// NextReadyTask returns the queued task with the highest priority, the oldest among equals,
+// whose incoming task dependencies are all done and whose incoming question dependencies are
+// all answered.
 func (s *Store) NextReadyTask() (*model.Task, error) {
 	ts, err := s.queryTasks(`WHERE t.status='queued'
 		AND NOT EXISTS (
@@ -1070,7 +1088,7 @@ func (s *Store) NextReadyTask() (*model.Task, error) {
 			JOIN questions q ON d.dep_kind='question' AND q.id=d.dep_id
 			WHERE d.task_id=t.id AND q.status != 'answered' AND q.deleted_at IS NULL
 		)
-		ORDER BY t.id ASC LIMIT 1`)
+		ORDER BY t.priority DESC, t.id ASC LIMIT 1`)
 	if err != nil || len(ts) == 0 {
 		return nil, err
 	}

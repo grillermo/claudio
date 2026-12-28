@@ -215,6 +215,9 @@ fields the app renders from:
   revision is not overwritten: 409 with `code: "stale"`, `fields` and the current `task`. Without
   it (older clients) the last write wins. It also takes `app` (see "Moving an unplaced draft to
   another app"). A `status` in the body still works as a legacy mapping (below).
+- `PUT /api/tasks/{id}/priority` takes `{"priority": N}` and publishes `task.updated`. Among the
+  queued tasks that are ready, the runner gets the highest `priority` first, then the oldest.
+  The default is 0. It never overrides a dependency and does not change `revision`.
 - `DELETE /api/tasks/{id}?expected_revision=N` answers the same 409 when the task has changed.
   Queued tasks that waited for a deleted unfinished task go back to `draft`, except the deploy task of the same project.
   The task's open and answered questions are soft-deleted in the same transaction, their dependency edges removed, and `question.deleted` published for each (refreshing the badge when any was open); waiting callers on `/api/wait` return immediately with `done: true, deleted: true`.

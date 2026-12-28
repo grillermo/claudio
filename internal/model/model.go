@@ -357,6 +357,10 @@ type Task struct {
 	Agent          string `json:"agent,omitempty"` // claude or agy
 	ModelRequested string `json:"model_requested,omitempty"`
 	ModelObserved  string `json:"model_observed,omitempty"`
+	// Priority orders the queued tasks that are ready to run: the highest first, the oldest
+	// among equals. 0 is the default and a negative one runs last. It never overrides a
+	// dependency. Set with PUT /api/tasks/{id}/priority.
+	Priority int `json:"priority"`
 	// The fields below are read only: the server sets them every time it reads a task, from
 	// the lifecycle table (internal/lifecycle), so a client renders them and keeps no status
 	// rules of its own.
@@ -685,6 +689,11 @@ type UpdateTaskRequest struct {
 	// BaseRevision is the task's revision the edit started from. With it, a text or app someone else
 	// changed since is not overwritten (409, code "stale"). 0 (older clients): last write wins.
 	BaseRevision int64 `json:"base_revision,omitempty"`
+}
+
+// SetPriorityRequest is the body of PUT /api/tasks/{id}/priority. Priority is required.
+type SetPriorityRequest struct {
+	Priority *int `json:"priority"`
 }
 
 // AddDependencyRequest is the body of POST /api/tasks/{id}/dependencies.
