@@ -203,17 +203,28 @@ private func task(_ id: Int64, status: String, created: Double, started: Double?
     #expect(QueuedTasks.select(from: tasks).map(\.id) == [5, 1, 3, 4])
 }
 
-@Test func queuedProjectsStayTogetherInRunningOrder() {
-    func queued(_ id: Int64, project: Int64? = nil, priority: Int = 0) -> ClaudioTask {
-        ClaudioTask(id: id, app: "a", projectId: project, prompt: "p", status: "queued",
-                    createdAt: Date(timeIntervalSince1970: Double(id)), priority: priority)
+@Test func aDraggedOrderShowsAtOnceWithNewTasksAfterIt() {
+    let tasks = [1, 2, 3, 4].map { ClaudioTask(id: $0, app: "a", prompt: "p", status: $0 == 2 ? "running" : "queued") }
+    // 2 started to run meanwhile and 9 is gone; 4 was queued after the drag.
+    #expect(QueuedTasks.select(from: tasks, order: [9, 3, 2, 1]).map(\.id) == [3, 1, 4])
+    #expect(QueuedTasks.select(from: tasks, order: nil).map(\.id) == [1, 3, 4])
+}
+
+@Test func movingQueuedRowsGivesTheNewOrder() {
+    let tasks = [1, 2, 3, 4].map { ClaudioTask(id: $0, app: "a", prompt: "p", status: "queued") }
+    func order(_ source: IndexSet, _ destination: Int) -> [Int64]? {
+        QueuedTasks.order(of: tasks, moving: source, to: destination)
     }
-    let ordered = QueuedTasks.select(from: [
-        queued(1), queued(2, project: 7), queued(3), queued(4, project: 7, priority: 5),
-    ])
-    let sections = DraftGrouping.sections(inOrder: ordered) { _ in "Voice" }
-    #expect(sections.map { $0.project?.id } == [7, nil])
-    #expect(sections.map { $0.tasks.map(\.id) } == [[4, 2], [1, 3]])
+    #expect(order([3], 0) == [4, 1, 2, 3])
+    #expect(order([0], 4) == [2, 3, 4, 1])
+    #expect(order([0], 2) == [2, 1, 3, 4])
+    #expect(order([0, 2], 4) == [2, 4, 1, 3])
+    // Dropped where it was, or offsets of another list.
+    #expect(order([1], 1) == nil)
+    #expect(order([1], 2) == nil)
+    #expect(order([], 0) == nil)
+    #expect(order([4], 0) == nil)
+    #expect(order([0], 5) == nil)
 }
 
 @Test func queuedTasksAreNeitherListedNorCountedInTheInbox() {

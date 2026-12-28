@@ -80,8 +80,8 @@ flowchart LR
   delete. Tasks there that will not run until you approve them (or their project) carry a
   **Needs approval** tag. Drafts of the same project are listed together under its name, with
   one **Approve project** button; tap the name to show or hide them.
-- **Queued**, the approved tasks waiting to run, in the order the runner takes them, those of the
-  same project together.
+- **Queued**, the approved tasks waiting to run, in the order the runner takes them. Drag a
+  task (long press first on the iPhone) to change when it runs.
 - **Completed** with **fuzzy search** (title, project, session, app, branch) and
   **infinite scroll** over every finished task.
 - **Apps** tab with each app's **graph**: every project drawn as a cluster, task cards with

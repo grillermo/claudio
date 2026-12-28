@@ -66,6 +66,11 @@ public enum APIRoutes {
         base.appending(path: "api/tasks")
     }
 
+    /// PUT a TaskOrderRequest: the queued tasks run in that order. Answers the ones still queued.
+    public static func taskOrder(_ base: URL) -> URL {
+        tasks(base).appending(path: "order")
+    }
+
     /// GET: [TaskNotification] of one task, oldest first.
     public static func taskNotifications(_ base: URL, id: Int64) -> URL {
         tasks(base).appending(component: String(id)).appending(path: "notifications")

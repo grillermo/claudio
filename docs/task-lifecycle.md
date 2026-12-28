@@ -218,6 +218,11 @@ fields the app renders from:
 - `PUT /api/tasks/{id}/priority` takes `{"priority": N}` and publishes `task.updated`. Among the
   queued tasks that are ready, the runner gets the highest `priority` first, then the oldest.
   The default is 0. It never overrides a dependency and does not change `revision`.
+- `PUT /api/tasks/order` takes `{"task_ids": [...]}`, the queued tasks in the order they should run
+  (the app's Queued list after a drag). In one transaction it raises only the priorities that
+  order needs, publishes `task.updated` for each task changed, and answers the listed tasks in
+  that order. Ids that are no longer queued are left out. A task queued later has priority 0, so it
+  runs after them. An empty list or a repeated id answers 422.
 - `DELETE /api/tasks/{id}?expected_revision=N` answers the same 409 when the task has changed.
   Queued tasks that waited for a deleted unfinished task go back to `draft`, except the deploy task of the same project.
   The task's open and answered questions are soft-deleted in the same transaction, their dependency edges removed, and `question.deleted` published for each (refreshing the badge when any was open); waiting callers on `/api/wait` return immediately with `done: true, deleted: true`.

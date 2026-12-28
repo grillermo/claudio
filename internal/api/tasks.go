@@ -627,6 +627,36 @@ func (s *Server) putTaskPriority(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// putTaskOrder serves PUT /api/tasks/order: it gives the listed queued tasks the priorities that
+// make them run in that order, and answers them in it.
+func (s *Server) putTaskOrder(w http.ResponseWriter, r *http.Request) {
+	var req model.SetTaskOrderRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if len(req.TaskIDs) == 0 {
+		writeErr(w, 422, "task_ids required")
+		return
+	}
+	seen := make(map[int64]bool, len(req.TaskIDs))
+	for _, id := range req.TaskIDs {
+		if seen[id] {
+			writeErr(w, 422, fmt.Sprintf("task %d is listed twice", id))
+			return
+		}
+		seen[id] = true
+	}
+	tasks, changed, err := s.Store.SetTaskOrder(req.TaskIDs)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	for i := range changed {
+		s.Hub.Publish(model.Event{Type: "task.updated", Task: &changed[i]})
+	}
+	writeJSON(w, 200, tasks)
+}
+
 // releaseTask serves POST /api/tasks/{id}/release: the legacy wrapper of release. A task that
 // is not on hold is returned unchanged with 200, as before; the new route answers 409.
 func (s *Server) releaseTask(w http.ResponseWriter, r *http.Request) {
