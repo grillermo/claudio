@@ -10,6 +10,7 @@ require (
 	github.com/yuin/goldmark v1.8.8
 	google.golang.org/protobuf v1.36.12
 	modernc.org/sqlite v1.64.0
+	mvdan.cc/sh/v3 v3.15.0
 )
 
 require (
@@ -25,8 +26,8 @@ require (
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
 	golang.org/x/net v0.0.0-20220403103023-749bd193bc2b // indirect
 	golang.org/x/oauth2 v0.35.0 // indirect
-	golang.org/x/sync v0.24.0 // indirect
-	golang.org/x/sys v0.49.0 // indirect
+	golang.org/x/sync v0.25.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.3.7 // indirect
 	golang.org/x/time v0.15.0 // indirect
 	modernc.org/libc v1.80.1 // indirect

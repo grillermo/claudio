@@ -103,6 +103,9 @@ func (r *Runner) Sweep(ctx context.Context) (int, error) {
 			err = r.Client.MarkNoRuns(ctx, t.ID)
 		} else {
 			err = r.Client.PutTaskRuns(ctx, t.ID, runs)
+			if err == nil && taskAgent(t) == model.AgentClaude {
+				r.postChecks(ctx, t, time.Now())
+			}
 		}
 		if err != nil {
 			log.Printf("stats: task #%d: post: %v", t.ID, err)

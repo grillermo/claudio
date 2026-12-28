@@ -75,7 +75,7 @@ func TestTaskHasNoRunFields(t *testing.T) {
 	for i := 0; i < typ.NumField(); i++ {
 		name := strings.Split(typ.Field(i).Tag.Get("json"), ",")[0]
 		switch name {
-		case "model", "effort", "effort_requested", "run_stats", "runs", "usage", "cost_usd", "peak_context_tokens", "context_window":
+		case "model", "effort", "effort_requested", "run_stats", "runs", "usage", "cost_usd", "peak_context_tokens", "context_window", "checks":
 			t.Errorf("Task must not carry %q (decision D9)", name)
 		}
 	}
