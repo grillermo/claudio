@@ -2,7 +2,8 @@
 created: 2026-12-28T01:01:13Z
 branch: claudio/task-1181
 trigger: manual
-restored: false
+restored: true
+restored_at: 2026-12-28T01:04:34Z
 topic: task-checks-backend
 ---
 
