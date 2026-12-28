@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,7 +31,8 @@ type followUp struct {
 func followUpOf(graph model.AppGraph, job model.OrchestrateJob) (*followUp, []int64) {
 	tasks := graphTasks(graph)
 	var waiting, followUps []int64
-	var next *followUp
+	byID := map[int64]*followUp{}
+	var next *followUp // the follow-up to decide on when no draft without a project waits
 	for _, n := range graph.Nodes {
 		if n.Task == nil || n.Task.Status != model.TaskStatusDraft || !n.Task.OrchestratorNeeded || n.Task.ID == job.InfoTaskID {
 			continue
@@ -41,14 +43,16 @@ func followUpOf(graph model.AppGraph, job model.OrchestrateJob) (*followUp, []in
 		}
 		if origins := unstartedOrigins(*n.Task, graph, tasks); len(origins) > 0 {
 			followUps = append(followUps, n.Task.ID)
-			if next == nil || n.Task.ID < next.info.ID {
-				next = &followUp{info: *n.Task}
-				for _, o := range origins {
-					next.originIDs = append(next.originIDs, o.ID)
-					if !slices.Contains(next.projects, *o.ProjectID) {
-						next.projects = append(next.projects, *o.ProjectID)
-					}
+			f := &followUp{info: *n.Task}
+			for _, o := range origins {
+				f.originIDs = append(f.originIDs, o.ID)
+				if !slices.Contains(f.projects, *o.ProjectID) {
+					f.projects = append(f.projects, *o.ProjectID)
 				}
+			}
+			byID[n.Task.ID] = f
+			if next == nil || n.Task.ID < next.info.ID {
+				next = f
 			}
 		}
 	}
@@ -64,10 +68,70 @@ func followUpOf(graph model.AppGraph, job model.OrchestrateJob) (*followUp, []in
 		return f, waiting
 	case job.AttachesDocument() || (job.Summary != "" && job.Summary != model.PlaceTasksSummary):
 		return nil, followUps
-	case next == nil:
+	}
+	// The drafts without a project come first, in the user's order (the Queued list shows them). A
+	// follow-up that is in its project already is not in that list, so it takes its turn after them.
+	if drafts := draftsToPlace(graph, job); len(drafts) > 0 && drafts[0].OrchestratorNeeded {
+		if next = byID[drafts[0].ID]; next == nil {
+			return nil, followUps
+		}
+	}
+	if next == nil {
 		return nil, nil
 	}
 	return next, slices.DeleteFunc(waiting, func(id int64) bool { return id == next.info.ID })
+}
+
+// draftsToPlace returns the drafts without a project in the order passes place them: the user's
+// (model.Task.PlacementOrder; a server from before it sends none, which leaves the oldest first). The
+// first is the one this pass places: the draft the server recorded when it handed out the job, so
+// that a reorder made since does not change it. When no draft waits for the orchestrator, they are
+// the ones that an earlier pass gave up on.
+func draftsToPlace(graph model.AppGraph, job model.OrchestrateJob) []model.Task {
+	var waiting, gaveUp []model.Task
+	for _, n := range graph.Nodes {
+		switch {
+		case n.Task == nil || n.Task.Status != model.TaskStatusDraft || n.Task.ProjectID != nil || n.Task.RevisionReviewID != nil:
+		case n.Task.OrchestratorNeeded:
+			waiting = append(waiting, *n.Task)
+		default:
+			gaveUp = append(gaveUp, *n.Task)
+		}
+	}
+	if len(waiting) == 0 {
+		waiting = gaveUp
+	}
+	slices.SortFunc(waiting, func(a, b model.Task) int {
+		if job.PlaceTaskID != 0 && (a.ID == job.PlaceTaskID) != (b.ID == job.PlaceTaskID) {
+			if a.ID == job.PlaceTaskID {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Or(cmp.Compare(a.PlacementOrder, b.PlacementOrder), cmp.Compare(a.ID, b.ID))
+	})
+	return waiting
+}
+
+// placeInstruction is the Job section's text for drafts, which is not empty.
+func placeInstruction(drafts []model.Task) string {
+	text := fmt.Sprintf("place draft task %d, the first in the user's order.", drafts[0].ID)
+	if len(drafts) > 1 {
+		var rest []string
+		for _, t := range drafts[1:] {
+			rest = append(rest, strconv.FormatInt(t.ID, 10))
+		}
+		text += " The other drafts without a project wait for a later pass, in this order: " + strings.Join(rest, ", ") + "."
+	}
+	return text
+}
+
+// placeAfterDocument is placeInstruction for a job that attaches a document; empty without drafts.
+func placeAfterDocument(drafts []model.Task) string {
+	if len(drafts) == 0 {
+		return ""
+	}
+	return " Then " + placeInstruction(drafts)
 }
 
 // followUpHeading is how the composed prompt of a follow-up names its original. The clients add the

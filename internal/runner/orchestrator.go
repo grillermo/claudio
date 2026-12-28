@@ -58,7 +58,7 @@ Give every task in new_tasks a placement with a one-line reason:
 - dependency: it joins an existing project that is draft or active (set project_id), and some of that project's tasks that have not started (draft or queued) now wait on it: add edges from it into them.
 - follow_up: it waits on some of an existing project's tasks: add edges from those tasks into it. If that project is draft or active, join it with project_id. If it is done, start a new project linked to it: set new_project_title and linked_project_id, not project_id. A new project is linked to at most one finished project; its other tasks may be independent with the same title.
 Never set project_id to a done project.
-A draft task with no project_id was added by the user and still needs a place. Set replace_task_id to the oldest such task (replace_task_id may only name a draft task, never one that is on_hold: the user has it open, and it waits for a later pass) and emit it again in new_tasks with its placement, split into several tasks if it is too big. Any others wait for the next pass. Never name the replaced task in an edge: it is cancelled, so use its replacements.
+A draft task with no project_id was added by the user and still needs a place. The user arranged these drafts in the order to place them, which is not their age: the lowest placement_order comes first, and the Job section names them in that order. Set replace_task_id to the first one (replace_task_id may only name a draft task, never one that is on_hold: the user has it open, and it waits for a later pass) and emit it again in new_tasks with its placement, split into several tasks if it is too big. Any others wait for the next pass. Never name the replaced task in an edge: it is cancelled, so use its replacements.
 
 ## When a draft belongs to another app
 The user files drafts by voice and sometimes under the wrong app. Suspect it when a draft that has no project is clearly about another app's code: it names another app in the Job section's Other apps, or a screen, feature or file that this repository does not have and one of those apps plainly does. When it plainly fits this app, do not ask.
@@ -67,7 +67,7 @@ The user files drafts by voice and sometimes under the wrong app. Suspect it whe
 3. For each draft the user keeps here, or answers in any other way, add its id to keep_app_task_ids and place it as usual when its turn comes.
 4. Never ask about or move a draft with app_confirmed: true: its app is settled. When an answered question in the graph already settles a draft's app, act on that answer instead of asking again.
 5. Move only a draft that has no project: never one that is on_hold, placed, started or finished. New App is not an app to move to.
-6. After the moves, place the oldest draft that stays, as usual. When none stays, return empty new_tasks and edges.
+6. After the moves, place the first draft that stays, in the order of the Job section, as usual. When none stays, return empty new_tasks and edges.
 
 ## When a follow-up may change its project
 The Job section says so when a draft follows up a task of a project that has not started. The user often adds such a draft to pass on information, not to ask for work: something another task proved, a decision, a constraint. Example: a project has a task that checks whether a library works on a device, and the follow-up says that an unrelated task has just proved it. You then propose changes to the project as a revision, which the server shows to the user as a document review and applies only when the user approves it. Without such a line in the Job section, never return a revision.
@@ -518,6 +518,7 @@ func checkPlanPass(req model.SuggestionsRequest, job model.OrchestrateJob) error
 // that the follow-up the pass decides on names.
 func buildOrchestratorPrompt(graph model.AppGraph, job model.OrchestrateJob, doc, today string, apps []string, finished []model.Task) (string, error) {
 	decides, _ := followUpOf(graph, job)
+	drafts := draftsToPlace(graph, job)
 	var b strings.Builder
 	b.WriteString(orchestratorSystemPrompt)
 	b.WriteString("\n\n## Job\nApp: ")
@@ -538,23 +539,27 @@ func buildOrchestratorPrompt(graph model.AppGraph, job model.OrchestrateJob, doc
 	switch documentKind(job) {
 	case model.DocumentKindPlan:
 		heading = "Approved Plan (" + job.DocumentPath + ")"
-		b.WriteString("\nThis job attaches an approved plan or plan index (below): create the tasks that implement it without asking for confirmation, except for plans that already have their task, then place the oldest draft task that has no project, if there is one.")
+		b.WriteString("\nThis job attaches an approved plan or plan index (below): create the tasks that implement it without asking for confirmation, except for plans that already have their task." + placeAfterDocument(drafts))
 	case model.DocumentKindSpec:
 		heading = "Approved Spec (" + job.DocumentPath + ")"
-		b.WriteString("\nThis job attaches an approved spec (below): turn it into plans without asking for confirmation, then place the oldest draft task that has no project, if there is one.")
+		b.WriteString("\nThis job attaches an approved spec (below): turn it into plans without asking for confirmation." + placeAfterDocument(drafts))
 	case model.DocumentKindOther:
 		source := fmt.Sprintf("review #%d", *job.ReviewID)
 		if job.DocumentPath != "" {
 			source += ", published from " + job.DocumentPath
 		}
 		heading = "Approved Document (" + source + ")"
-		fmt.Fprintf(&b, "\nThis job attaches an approved document that is neither a spec nor a plan (below, the text of %s): decide what comes next, which may be nothing, then place the oldest draft task that has no project, if there is one. The review id for get_review is %d.", source, *job.ReviewID)
+		fmt.Fprintf(&b, "\nThis job attaches an approved document that is neither a spec nor a plan (below, the text of %s): decide what comes next, which may be nothing. The review id for get_review is %d.%s", source, *job.ReviewID, placeAfterDocument(drafts))
 	default:
 		if decides != nil || job.InfoTaskID != 0 {
 			b.WriteString("\n" + decides.instruction(job))
 			break
 		}
-		b.WriteString("\nNo spec is attached: place the oldest draft task that has no project, and title untitled drafts.")
+		if len(drafts) == 0 {
+			b.WriteString("\nNo spec is attached and no draft waits for a place: title untitled drafts.")
+			break
+		}
+		b.WriteString("\nNo spec is attached: " + placeInstruction(drafts) + " Title untitled drafts.")
 	}
 	gJSON, err := json.MarshalIndent(trimGraphForPrompt(graph, decides, job), "", "  ")
 	if err != nil {

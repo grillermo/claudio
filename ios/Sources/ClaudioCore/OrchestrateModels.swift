@@ -112,13 +112,13 @@ public struct OrchestrateQueue: Codable, Hashable, Sendable {
         self.load = load
     }
 
-    /// The jobs with one status. Queued and running jobs come oldest first, the order the
-    /// server runs them in; failed and done jobs newest first.
+    /// The jobs with one status. Queued and running jobs come as the server lists them, in the
+    /// order it runs them; failed and done jobs newest first.
     public func jobs(_ status: OrchestrateJobStatus) -> [OrchestrateJob] {
         let matching = jobs.filter { $0.jobStatus == status }
         switch status {
         case .queued, .running:
-            return matching.sorted { $0.id < $1.id }
+            return matching
         case .failed, .done:
             return matching.sorted {
                 ($0.finishedAt ?? $0.createdAt, $0.id) > ($1.finishedAt ?? $1.createdAt, $1.id)

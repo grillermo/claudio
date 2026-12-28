@@ -43,7 +43,7 @@ private let queueJSON = """
 
 @Test func groupsJobsByStatusInRunOrder() throws {
     let q = try JSON.decoder.decode(OrchestrateQueue.self, from: Data(queueJSON.utf8))
-    #expect(q.jobs(.queued).map(\.id) == [6, 7])  // oldest first: the order they run in
+    #expect(q.jobs(.queued).map(\.id) == [7, 6])  // as the server lists them: the order they run in
     #expect(q.jobs(.running).map(\.id) == [5])
     #expect(q.jobs(.failed).map(\.id) == [4, 3])  // newest finish first
     #expect(q.jobs(.done).map(\.id) == [2])

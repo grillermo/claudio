@@ -630,6 +630,17 @@ func (s *Server) putTaskPriority(w http.ResponseWriter, r *http.Request) {
 // putTaskOrder serves PUT /api/tasks/order: it gives the listed queued tasks the priorities that
 // make them run in that order, and answers them in it.
 func (s *Server) putTaskOrder(w http.ResponseWriter, r *http.Request) {
+	s.putOrder(w, r, s.Store.SetTaskOrder)
+}
+
+// putPlacementOrder serves PUT /api/tasks/placement-order: the orchestrator places the listed drafts
+// in that order (model.Task.PlacementOrder). It answers them in it.
+func (s *Server) putPlacementOrder(w http.ResponseWriter, r *http.Request) {
+	s.putOrder(w, r, s.Store.SetPlacementOrder)
+}
+
+// putOrder reads a list of tasks the user arranged, saves it with set and publishes the tasks that changed.
+func (s *Server) putOrder(w http.ResponseWriter, r *http.Request, set func(ids []int64) (ordered, changed []model.Task, err error)) {
 	var req model.SetTaskOrderRequest
 	if !readJSON(w, r, &req) {
 		return
@@ -646,7 +657,7 @@ func (s *Server) putTaskOrder(w http.ResponseWriter, r *http.Request) {
 		}
 		seen[id] = true
 	}
-	tasks, changed, err := s.Store.SetTaskOrder(req.TaskIDs)
+	tasks, changed, err := set(req.TaskIDs)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return

@@ -84,3 +84,59 @@ func TestPutTaskOrder(t *testing.T) {
 		t.Fatalf("unknown: %d %+v", code, got)
 	}
 }
+
+func TestPutPlacementOrder(t *testing.T) {
+	srv := newServer(t)
+	var ids []int64
+	for _, app := range []string{"claudio", "mema"} {
+		r := post(t, srv.URL+"/api/tasks", model.CreateTaskRequest{App: app, Prompt: "go"})
+		var task model.Task
+		json.NewDecoder(r.Body).Decode(&task)
+		r.Body.Close()
+		if task.PlacementOrder == 0 {
+			t.Fatalf("no placement order: %+v", task)
+		}
+		ids = append(ids, task.ID)
+	}
+	put := func(body string) (int, []model.Task) {
+		t.Helper()
+		req, _ := http.NewRequest("PUT", srv.URL+"/api/tasks/placement-order", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var got []model.Task
+		json.NewDecoder(resp.Body).Decode(&got)
+		return resp.StatusCode, got
+	}
+	code, got := put(fmt.Sprintf(`{"task_ids":[%d,%d]}`, ids[1], ids[0]))
+	if code != 200 || len(got) != 2 || got[0].ID != ids[1] || got[0].PlacementOrder >= got[1].PlacementOrder {
+		t.Fatalf("order: %d %+v", code, got)
+	}
+	if code, _ := put(`{"task_ids":[]}`); code != 422 {
+		t.Fatalf("empty: %d", code)
+	}
+
+	resp, err := http.Get(srv.URL + "/api/runner/next?runner=pc&documents=1&timeout=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var work model.RunnerWork
+	json.NewDecoder(resp.Body).Decode(&work)
+	if work.OrchestrateJob == nil || work.OrchestrateJob.App != "mema" || work.OrchestrateJob.PlaceTaskID != ids[1] {
+		t.Fatalf("the runner got %+v", work)
+	}
+	r, err := http.Get(fmt.Sprintf("%s/api/tasks/%d", srv.URL, ids[1]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Body.Close()
+	var task model.Task
+	json.NewDecoder(r.Body).Decode(&task)
+	if !task.BeingPlaced {
+		t.Fatalf("not being placed: %+v", task)
+	}
+}

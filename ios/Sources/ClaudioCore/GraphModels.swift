@@ -83,6 +83,11 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
     /// The user forced it past the agent limit: it runs as soon as nothing it depends on is left,
     /// and takes no slot. False from a server that has no such tasks.
     public var forced: Bool
+    /// Where a draft that waits for the orchestrator stands among those of every app: the lowest is
+    /// placed first. nil for any other task, and from a server that keeps no such order.
+    public var placementOrder: Int64?
+    /// The orchestrator pass that runs now is placing this draft.
+    public var beingPlaced: Bool
     /// Counts the changes a stale screen must not act on; sent back with edits, actions and
     /// deletes. nil from a server that has none.
     public var revision: Int64?
@@ -120,6 +125,8 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         actions: [TaskAction] = [],
         priority: Int = 0,
         forced: Bool = false,
+        placementOrder: Int64? = nil,
+        beingPlaced: Bool = false,
         revision: Int64? = nil
     ) {
         self.id = id
@@ -154,6 +161,8 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         self.actions = actions
         self.priority = priority
         self.forced = forced
+        self.placementOrder = placementOrder
+        self.beingPlaced = beingPlaced
         self.revision = revision
     }
 
@@ -168,7 +177,7 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         case waitingForAnswer, orchestratorNeeded, orchestratorError, runnerMachine, worktreePath
         case branch, tmuxSession, summary, error, createdAt, startedAt, completedAt
         case prevStatus, holdUntil, needsApproval, displayStatus, holdable, actions
-        case agent, modelRequested, modelObserved, priority, forced, revision
+        case agent, modelRequested, modelObserved, priority, forced, placementOrder, beingPlaced, revision
     }
 
     public init(from decoder: Decoder) throws {
@@ -205,6 +214,8 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         actions = try c.decodeIfPresent([TaskAction].self, forKey: .actions) ?? []
         priority = try c.decodeIfPresent(Int.self, forKey: .priority) ?? 0
         forced = try c.decodeIfPresent(Bool.self, forKey: .forced) ?? false
+        placementOrder = try c.decodeIfPresent(Int64.self, forKey: .placementOrder)
+        beingPlaced = try c.decodeIfPresent(Bool.self, forKey: .beingPlaced) ?? false
         revision = try c.decodeIfPresent(Int64.self, forKey: .revision)
     }
 
@@ -455,7 +466,8 @@ public struct ApproveProjectRequest: Codable, Hashable, Sendable {
     public init(taskIds: [Int64]) { self.taskIds = taskIds }
 }
 
-/// The body of PUT /api/tasks/order: the queued tasks, the one to run first at the front.
+/// The body of PUT /api/tasks/order (the queued tasks, the one to run first at the front) and of
+/// PUT /api/tasks/placement-order (the drafts to place, the first at the front).
 public struct TaskOrderRequest: Codable, Hashable, Sendable {
     public var taskIds: [Int64]
 

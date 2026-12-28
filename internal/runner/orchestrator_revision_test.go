@@ -55,6 +55,14 @@ func revisionGraph() model.AppGraph {
 	return g
 }
 
+// followUpGraph is revisionGraph with draft 50 waiting inside project 1, so that no draft without a
+// project goes before follow-up 40.
+func followUpGraph() model.AppGraph {
+	g := revisionGraph()
+	graphTask(g, 50).ProjectID = ptr(1)
+	return g
+}
+
 func graphTask(g model.AppGraph, id int64) *model.Task {
 	for _, n := range g.Nodes {
 		if n.Task != nil && n.Task.ID == id {
@@ -125,10 +133,28 @@ func TestFollowUpOf(t *testing.T) {
 			return g
 		}, place, 0, nil},
 		"two follow-ups": {func(g model.AppGraph) model.AppGraph {
-			graphTask(g, 50).ProjectID = ptr(1)
 			g.Edges = append(g.Edges, model.GraphEdge{FromKind: "task", FromID: 12, ToKind: "task", ToID: 50, Source: model.DepSourceUser})
 			return g
 		}, place, 40, []int64{50}},
+		// Drafts without a project come before a follow-up that is in its project already.
+		"an unplaced draft waits": {func(g model.AppGraph) model.AppGraph {
+			graphTask(g, 50).ProjectID = nil
+			return g
+		}, place, 0, []int64{40}},
+		"the user put another draft first": {func(g model.AppGraph) model.AppGraph {
+			graphTask(g, 40).ProjectID, graphTask(g, 40).PlacementOrder = nil, 50
+			graphTask(g, 50).ProjectID, graphTask(g, 50).PlacementOrder = nil, 40
+			return g
+		}, place, 0, []int64{40}},
+		"the user put the follow-up first": {func(g model.AppGraph) model.AppGraph {
+			graphTask(g, 40).ProjectID, graphTask(g, 40).PlacementOrder = nil, 40
+			graphTask(g, 50).ProjectID, graphTask(g, 50).PlacementOrder = nil, 50
+			return g
+		}, place, 40, []int64{50}},
+		"an earlier pass gave up on the unplaced draft": {func(g model.AppGraph) model.AppGraph {
+			graphTask(g, 50).ProjectID, graphTask(g, 50).OrchestratorNeeded = nil, false
+			return g
+		}, place, 40, nil},
 		"the job has a document":     {nil, model.OrchestrateJob{DocumentPath: "docs/spec.md"}, 0, []int64{40}},
 		"the job has its own orders": {nil, model.OrchestrateJob{Summary: "Split project 1"}, 0, []int64{40}},
 		"feedback": {func(g model.AppGraph) model.AppGraph {
@@ -141,7 +167,7 @@ func TestFollowUpOf(t *testing.T) {
 		}, model.OrchestrateJob{Summary: "The user asked", InfoTaskID: 40}, 0, []int64{50}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			g := revisionGraph()
+			g := followUpGraph()
 			if c.change != nil {
 				g = c.change(g)
 			}
@@ -178,7 +204,7 @@ func TestTaskNumbers(t *testing.T) {
 
 func TestAFollowUpPassSeesTheWholeProject(t *testing.T) {
 	long := strings.Repeat("a long and detailed text ", 50)
-	g := revisionGraph()
+	g := followUpGraph()
 	graphTask(g, 9).Prompt, graphTask(g, 9).Summary = "nine "+long, "nine found "+long
 	graphTask(g, 20).Summary = "twenty found " + long
 	graphTask(g, 40).Prompt = "Task 20 and task #900 proved that pyatv works."
@@ -197,7 +223,7 @@ func TestAFollowUpPassSeesTheWholeProject(t *testing.T) {
 			t.Errorf("prompt lacks %.60q", want)
 		}
 	}
-	if strings.Contains(got, "place the oldest draft task that has no project, and title") {
+	if strings.Contains(got, "place draft task") {
 		t.Error("the pass is also told to place another draft")
 	}
 
@@ -209,7 +235,7 @@ func TestAFollowUpPassSeesTheWholeProject(t *testing.T) {
 }
 
 func TestFinishedElsewhereReadsOnlyFinishedTasksOutsideTheGraph(t *testing.T) {
-	g := revisionGraph()
+	g := followUpGraph()
 	graphTask(g, 40).Prompt = "Tasks 20, 900, 901 and 902 say so."
 	var asked []int64
 	o := &Orchestrator{Task: func(_ context.Context, id int64) (model.Task, error) {
@@ -375,7 +401,7 @@ func newTask(id, kind string, p *model.Placement) model.SuggestedTask {
 }
 
 func TestOnlyAFollowUpPassMayProposeARevision(t *testing.T) {
-	f, _ := followUpOf(revisionGraph(), model.OrchestrateJob{})
+	f, _ := followUpOf(followUpGraph(), model.OrchestrateJob{})
 	req := model.SuggestionsRequest{Revision: goodRevision()}
 	if err := checkRevisionPass(req, f); err != nil {
 		t.Error(err)
@@ -631,7 +657,7 @@ func TestAFollowUpRevisesItsProject(t *testing.T) {
 	}
 }
 
-// One follow-up per pass: the other one, and a draft without a project, are not forgotten. A
+// The draft without a project goes first, then one follow-up per pass: the others are not forgotten. A
 // follow-up that is work of its own stays where it is.
 func TestEveryFollowUpGetsItsOwnPass(t *testing.T) {
 	p := newPasses(t)
@@ -640,13 +666,20 @@ func TestEveryFollowUpGetsItsOwnPass(t *testing.T) {
 	second := p.add("News", "The remote needs no polish.", polish.ID)
 	loose := p.add("Loose", "Something else.", 0)
 
+	if prompt := p.run(nil); !strings.Contains(prompt, fmt.Sprintf("place draft task %d, the first", loose.ID)) {
+		t.Error("the first pass was not about the draft without a project")
+	}
+	if !p.task(first.ID).OrchestratorNeeded || !p.task(second.ID).OrchestratorNeeded || p.task(loose.ID).OrchestratorNeeded {
+		t.Fatal("the first pass did not settle its own draft only")
+	}
+
 	if prompt := p.run(nil); !strings.Contains(prompt, fmt.Sprintf("Draft task %d follows up", first.ID)) {
-		t.Error("the first pass did not decide on the first follow-up")
+		t.Error("the second pass did not decide on the first follow-up")
 	}
 	if got := p.task(first.ID); got.OrchestratorNeeded || got.Status != model.TaskStatusDraft || got.RevisionReviewID != nil || !got.NeedsApproval {
 		t.Errorf("first: %+v", got)
 	}
-	if !p.task(second.ID).OrchestratorNeeded || !p.task(loose.ID).OrchestratorNeeded {
+	if !p.task(second.ID).OrchestratorNeeded {
 		t.Fatal("a draft the pass did not look at was settled")
 	}
 
@@ -655,13 +688,66 @@ func TestEveryFollowUpGetsItsOwnPass(t *testing.T) {
 		"cancels": []any{map[string]any{"task_id": polish.ID, "reason": "Not needed."}},
 	}})
 	if !strings.Contains(prompt, fmt.Sprintf("Draft task %d follows up", second.ID)) || p.task(second.ID).RevisionReviewID == nil {
-		t.Error("the second pass did not decide on the second follow-up")
+		t.Error("the third pass did not decide on the second follow-up")
 	}
 
-	if prompt := p.run(nil); !strings.Contains(prompt, "place the oldest draft task that has no project") {
-		t.Error("the third pass was not about the draft without a project")
-	}
 	if job, err := p.st.NextOrchestrateJob(); err != nil || job != nil {
 		t.Errorf("passes do not end: %+v, %v", job, err)
 	}
+}
+
+func TestDraftsToPlace(t *testing.T) {
+	g := revisionGraph()
+	draft := func(id, order int64, needed bool, change func(*model.Task)) {
+		task := &model.Task{ID: id, App: "claudio", Status: model.TaskStatusDraft, OrchestratorNeeded: needed, PlacementOrder: order}
+		if change != nil {
+			change(task)
+		}
+		g.Nodes = append(g.Nodes, model.GraphNode{Kind: "task", ID: id, Task: task})
+	}
+	graphTask(g, 50).PlacementOrder = 60
+	draft(60, 70, true, nil)
+	draft(70, 50, true, nil)
+	draft(71, 1, true, func(t *model.Task) { t.Status = model.TaskStatusOnHold })
+	draft(72, 2, true, func(t *model.Task) { t.RevisionReviewID = ptr(3) })
+	draft(73, 0, false, nil) // an earlier pass gave up on it
+	check := func(job model.OrchestrateJob, want ...int64) {
+		t.Helper()
+		var got []int64
+		for _, d := range draftsToPlace(g, job) {
+			got = append(got, d.ID)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("got %v, want %v", got, want)
+		}
+	}
+	check(model.OrchestrateJob{}, 70, 50, 60)
+	// The user reordered after the job was handed out: the pass keeps its draft.
+	check(model.OrchestrateJob{PlaceTaskID: 60}, 60, 70, 50)
+	check(model.OrchestrateJob{PlaceTaskID: 71}, 70, 50, 60) // held since
+
+	job := model.OrchestrateJob{App: "claudio", Summary: model.PlaceTasksSummary, PlaceTaskID: 60}
+	got, err := buildOrchestratorPrompt(g, job, "", "2026-12-27", nil, nil)
+	if want := "No spec is attached: place draft task 60, the first in the user's order. The other drafts without a project wait for a later pass, in this order: 70, 50. Title untitled drafts."; err != nil || !strings.Contains(got, want) {
+		t.Errorf("prompt lacks %q (%v)", want, err)
+	}
+	if !strings.Contains(got, `"placement_order": 70`) {
+		t.Error("the graph lacks the order")
+	}
+	job = model.OrchestrateJob{App: "claudio", DocumentPath: "docs/superpowers/specs/x.md"}
+	if got, err = buildOrchestratorPrompt(g, job, "text", "2026-12-27", nil, nil); err != nil || !strings.Contains(got, "without asking for confirmation. Then place draft task 70, the first in the user's order.") {
+		t.Errorf("a spec's prompt does not name the draft (%v)", err)
+	}
+
+	// A server from before the order: the oldest first.
+	for _, n := range g.Nodes {
+		if n.Task != nil {
+			n.Task.PlacementOrder = 0
+		}
+	}
+	check(model.OrchestrateJob{}, 50, 60, 70)
+	for _, id := range []int64{50, 60, 70} {
+		graphTask(g, id).OrchestratorNeeded = false
+	}
+	check(model.OrchestrateJob{}, 50, 60, 70, 73)
 }

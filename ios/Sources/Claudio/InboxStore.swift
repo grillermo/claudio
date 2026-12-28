@@ -18,6 +18,8 @@ final class InboxStore {
     var tasks: [ClaudioTask] = []
     /// The Queued list's order from a drag the server has not confirmed yet; nil otherwise.
     private(set) var queuedOrder: [Int64]?
+    /// The same for the drafts waiting to be placed.
+    private(set) var placementOrder: [Int64]?
     /// The Inbox's open project sections, kept until the app quits or the server changes.
     var draftExpansion = DraftExpansion()
     /// The Completed list: done tasks loaded a page at a time, newest first.
@@ -93,6 +95,7 @@ final class InboxStore {
     private func forgetTasks() {
         tasks = []
         queuedOrder = nil
+        placementOrder = nil
         draftExpansion = DraftExpansion()
         open = []
         answered = []
@@ -750,8 +753,9 @@ final class InboxStore {
             completed = CompletedPaging.apply(event: t, deleted: event.type == "task.deleted", to: completed)
             completedSearch = CompletedSearch.apply(event: t, deleted: event.type == "task.deleted", to: completedSearch)
         }
-        // Any task, dependency, or question event may affect app counts and the open graph.
-        if event.task != nil || event.dependency != nil || event.question != nil {
+        // Any task, dependency, or question event may affect app counts and the open graph, and a pass
+        // that starts or ends the draft being placed.
+        if event.task != nil || event.dependency != nil || event.question != nil || event.orchestrateJob != nil {
             scheduleAppSync()
         }
         // orchestrate.* events change the queue; a new task can join a queued job.
@@ -1017,28 +1021,45 @@ final class InboxStore {
     /// The Queued list, in running order, with a drag still being saved already in place.
     var queuedTasks: [ClaudioTask] { QueuedTasks.select(from: tasks, order: queuedOrder) }
 
-    /// Shows the queued tasks in the order the user dragged them into and saves it. One request at
+    /// The drafts the orchestrator has yet to place, in the order it will, likewise.
+    var placementQueue: [ClaudioTask] { PlacementQueue.select(from: tasks, order: placementOrder) }
+
+    /// Shows the queued tasks in the order the user dragged them into and saves it.
+    func reorderQueue(_ ids: [Int64]) {
+        reorder(ids, \.queuedOrder) { try await $0.setTaskOrder($1) }
+    }
+
+    /// The same for the drafts waiting to be placed.
+    func reorderPlacement(_ ids: [Int64]) {
+        reorder(ids, \.placementOrder) { try await $0.setPlacementOrder($1) }
+    }
+
+    /// Keeps a dragged order in `pending`, where its list reads it, until `save` is done. One request at
     /// a time: a drag made meanwhile is sent after it, so the last one wins. A failure puts the
     /// list back in the server's order and posts a notice.
-    func reorderQueue(_ ids: [Int64]) {
-        let isSaving = queuedOrder != nil
-        queuedOrder = ids
+    private func reorder(
+        _ ids: [Int64],
+        _ pending: ReferenceWritableKeyPath<InboxStore, [Int64]?>,
+        save: @escaping (APIClient, [Int64]) async throws -> [ClaudioTask]
+    ) {
+        let isSaving = self[keyPath: pending] != nil
+        self[keyPath: pending] = ids
         guard !isSaving else { return }
         let server = serverURL
         let client = client
         Task {
-            while server == serverURL, let order = queuedOrder {
+            while server == serverURL, let order = self[keyPath: pending] {
                 do {
-                    let saved = try await client.setTaskOrder(order)
+                    let saved = try await save(client, order)
                     guard server == serverURL else { return }
                     // A list fetched before the save would bring the old order back.
                     _ = nextTasksGen()
                     saved.forEach(replaceLocal)
                     scheduleAppSync()
-                    if queuedOrder == order { queuedOrder = nil }
+                    if self[keyPath: pending] == order { self[keyPath: pending] = nil }
                 } catch {
                     guard server == serverURL else { return }
-                    queuedOrder = nil
+                    self[keyPath: pending] = nil
                     notice = "Couldn't change the order: \(error.localizedDescription)"
                 }
             }

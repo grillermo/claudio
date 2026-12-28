@@ -138,6 +138,24 @@ gets through. A 409 on a retry counts as claimed when the task already has that 
 
 ### Orchestrator passes
 
+One pass runs at a time, across every app. The drafts that wait for one to place them
+(`model.Task.AwaitsPlacement`: `draft`, `orchestrator_needed`, no `project_id`) stand in one order
+for all apps, `placement_order`, the lowest first. The Queued list of the apps shows them that way.
+
+- A new draft goes last. A held draft leaves the list and comes back to its place.
+- `PUT /api/tasks/placement-order` changes the order (see "History and edits"). It has nothing to do
+  with `priority`, which orders the queued tasks.
+- Each queued job has a turn, by age. The jobs that only place drafts share their turns: the one for
+  the app of the top draft takes the first (`queueOrder` in `internal/store/placement_order.go`). A job
+  for an approved spec, plan or document, for feedback on a revision, or with a summary of its own
+  keeps its turn. `GET /api/orchestrate/jobs` lists the queued jobs in this order.
+- When a job is claimed, the server records the first draft of its app in the job's
+  `place_task_id`, and the pass places that one, also a document's pass after its document. Until the
+  pass ends that draft has `being_placed: true`. A reorder does not change a pass that has started;
+  one that goes back to the queue takes the draft that is first when it is claimed again.
+- A follow-up that waits for a pass but is in its project already is not in this order. It is decided
+  when no draft of its app waits to be placed.
+
 A pass works from the drafts as they were when its job was claimed. A draft whose title or prompt
 the user edited since then is not retitled or replaced, and, if it was waiting for the orchestrator, keeps waiting. A held
 draft is not retitled or replaced either. When the draft to replace was held or edited:
@@ -224,6 +242,8 @@ fields the app renders from:
 - `actions`: `[{trigger, style, confirm}]`, the buttons to show, in display order (the table
   above). `confirm`, when present, is the text to ask before posting the trigger.
 - `forced`: always present; see "Forced tasks".
+- `placement_order` and `being_placed`: only on a draft that waits to be placed; see "Orchestrator
+  passes".
 - `revision`: counts the changes to the title, prompt, app (moved by the user), shown status and incoming edges. Holds and
   releases do not change it. Clients send it back to act only on what they had on screen.
 
@@ -244,6 +264,11 @@ fields the app renders from:
   order needs, publishes `task.updated` for each task changed, and answers the listed tasks in
   that order. Ids that are no longer queued are left out. A task queued later has priority 0, so it
   runs after them. An empty list or a repeated id answers 422.
+- `PUT /api/tasks/placement-order` takes the same body: the drafts that wait for the orchestrator,
+  in the order it should place them. The listed drafts exchange their places among them, so drafts
+  that are not listed stay where they are. It publishes `task.updated` for each draft that changed
+  and answers the listed ones in that order; ids that no longer wait are left out. It does not
+  change `revision`.
 - `DELETE /api/tasks/{id}?expected_revision=N` answers the same 409 when the task has changed.
   Queued tasks that waited for a deleted unfinished task go back to `draft`, except the deploy task of the same project.
   The task's open and answered questions are soft-deleted in the same transaction, their dependency edges removed, and `question.deleted` published for each (refreshing the badge when any was open); waiting callers on `/api/wait` return immediately with `done: true, deleted: true`.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,6 +28,7 @@ const hasWork = `NOT (j.document_path='' AND j.summary=? AND NOT EXISTS (
 
 const jobColumns = `j.id, j.app, j.document_path, j.summary, j.status, j.claimed_by, j.claimed_at,
 	j.lease_until, j.error, j.finished_at, j.skipped_edges, j.review_id, j.document_kind, j.created_at,
+	COALESCE(j.place_task_id, 0),
 	COALESCE((SELECT pr.info_task_id FROM project_revisions pr WHERE pr.job_id=j.id), 0)`
 
 // addOrchestrateColumns gives orchestrate_jobs its status and lease. It runs at every Open and
@@ -46,6 +48,8 @@ func (s *Store) addOrchestrateColumns() error {
 		{"skipped_edges", "TEXT NOT NULL DEFAULT ''"}, // JSON []model.SkippedEdge
 		{"review_id", "INTEGER"},                      // the approved review that queued it
 		{"document_kind", "TEXT NOT NULL DEFAULT ''"}, // model.DocumentKind*
+		{"turn", "INTEGER"},                           // place in the queue; NULL is the id (jobTurn)
+		{"place_task_id", "INTEGER"},                  // model.OrchestrateJob.PlaceTaskID, set by claimJob
 	} {
 		if cols[c.name] {
 			continue
@@ -66,8 +70,9 @@ func (s *Store) addOrchestrateColumns() error {
 	_, err = s.db.Exec(`INSERT INTO orchestrate_jobs(app, summary, status, created_at)
 		SELECT DISTINCT t.app, ?, 'queued', ? FROM tasks t
 		WHERE t.status='draft' AND t.orchestrator_needed=1
-		AND NOT EXISTS (SELECT 1 FROM orchestrate_jobs j WHERE j.app=t.app AND j.status IN ('queued','running'))`,
-		placeTasksSummary, s.Now().UnixMilli())
+		AND NOT EXISTS (SELECT 1 FROM orchestrate_jobs j WHERE j.app=t.app
+			AND (j.status='running' OR (j.status='queued' AND `+onlyPlaces+`)))`,
+		placeTasksSummary, s.Now().UnixMilli(), placeTasksSummary)
 	if err != nil {
 		return fmt.Errorf("queue jobs for waiting drafts: %w", err)
 	}
@@ -137,13 +142,15 @@ func (s *Store) findOrAddJob(app string, req model.OrchestrateRequest) (model.Or
 	return s.GetOrchestrateJob(id)
 }
 
-// queueForApp makes sure app has a queued job, so that a task just added gets placed. The
-// task joins any queued job of its app; a new job is added only when there is none. A job
-// that is already running does not count: its pass read the graph before the task existed.
+// queueForApp makes sure app has a queued job that only places tasks, so that a task just added gets
+// placed. A new job is added only when there is none. A job that is already running does not
+// count: its pass read the graph before the task existed. Nor does one with a document or a
+// summary of its own: it keeps its turn, which would hold back a draft the user moved to the top.
+// When that pass places the last draft, claimJob drops the job queued here.
 func (s *Store) queueForApp(app string) error {
 	_, err := s.db.Exec(`INSERT INTO orchestrate_jobs(app, summary, status, created_at)
-		SELECT ?, ?, 'queued', ? WHERE NOT EXISTS (SELECT 1 FROM orchestrate_jobs WHERE app=? AND status='queued')`,
-		app, placeTasksSummary, s.Now().UnixMilli(), app)
+		SELECT ?, ?, 'queued', ? WHERE NOT EXISTS (SELECT 1 FROM orchestrate_jobs j WHERE j.app=? AND j.status='queued' AND `+onlyPlaces+`)`,
+		app, placeTasksSummary, s.Now().UnixMilli(), app, placeTasksSummary)
 	return err
 }
 
@@ -201,14 +208,21 @@ func (s *Store) OrchestrateJobForReview(reviewID int64) (model.OrchestrateJob, e
 // NextOrchestrateJob returns the queued job that ClaimOrchestrateJob would hand out next, or
 // nil. It changes nothing.
 func (s *Store) NextOrchestrateJob() (*model.OrchestrateJob, error) {
-	jobs, err := s.queryJobs(`WHERE j.status='queued' AND `+hasWork+` ORDER BY j.id ASC LIMIT 1`, placeTasksSummary)
-	if err != nil || len(jobs) == 0 {
+	queue, err := queueOrder(s.db, true)
+	if err != nil {
 		return nil, err
 	}
-	return &jobs[0], nil
+	for _, q := range queue {
+		if q.hasWork {
+			job, err := s.GetOrchestrateJob(q.id)
+			return &job, err
+		}
+	}
+	return nil, nil
 }
 
-// ClaimOrchestrateJob hands the oldest queued job to runner, with a lease of the given length.
+// ClaimOrchestrateJob hands the first queued job (queueOrder) to runner, with a lease of the given
+// length, and records the draft its pass places.
 // It returns nil when a job is already running with a live lease (one pass at a time, across
 // every app) or when nothing is queued. A running job whose lease has run out goes back to
 // queued first, so a runner that died mid-pass does not block the queue.
@@ -243,17 +257,23 @@ func (s *Store) claimJob(runner string, lease time.Duration, otherDocuments bool
 		SELECT j.id FROM orchestrate_jobs j WHERE j.status='queued' AND NOT `+hasWork+`)`, placeTasksSummary); err != nil {
 		return nil, err
 	}
-	var id int64
-	err = tx.QueryRow(`SELECT id FROM orchestrate_jobs WHERE status='queued' AND (? OR document_kind!=?) ORDER BY id ASC LIMIT 1`,
-		otherDocuments, model.DocumentKindOther).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, tx.Commit() // keep the deletes
-	}
+	queue, err := queueOrder(tx, otherDocuments)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := tx.Exec(`UPDATE orchestrate_jobs SET status='running', claimed_by=?, claimed_at=?, lease_until=? WHERE id=?`,
-		runner, now, now+lease.Milliseconds(), id); err != nil {
+	if len(queue) == 0 {
+		return nil, tx.Commit() // keep the deletes
+	}
+	id := queue[0].id
+	if err := takeTurn(tx, queue); err != nil {
+		return nil, err
+	}
+	// The pass that carries feedback on a revision leaves every draft alone.
+	if _, err := tx.Exec(`UPDATE orchestrate_jobs SET status='running', claimed_by=?, claimed_at=?, lease_until=?,
+		place_task_id=CASE WHEN EXISTS(SELECT 1 FROM project_revisions pr WHERE pr.job_id=orchestrate_jobs.id) THEN NULL
+			ELSE (SELECT t.id FROM tasks t WHERE t.app=orchestrate_jobs.app AND `+awaitsPlacement+`
+				ORDER BY `+placementOrder+` LIMIT 1) END
+		WHERE id=?`, runner, now, now+lease.Milliseconds(), id); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -355,6 +375,16 @@ func (s *Store) RetryOrchestrateJob(id int64) (model.OrchestrateJob, error) {
 	if err := tx.Commit(); err != nil {
 		return model.OrchestrateJob{}, err
 	}
+	// The drafts that wait again need a job that only places tasks; the retried one may not be.
+	var waits bool
+	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM tasks WHERE app=? AND status='draft' AND orchestrator_needed=1)`, job.App).Scan(&waits); err != nil {
+		return model.OrchestrateJob{}, err
+	}
+	if waits {
+		if err := s.queueForApp(job.App); err != nil {
+			return model.OrchestrateJob{}, err
+		}
+	}
 	return s.GetOrchestrateJob(id)
 }
 
@@ -383,9 +413,9 @@ func (s *Store) GetOrchestrateJob(id int64) (model.OrchestrateJob, error) {
 	return jobs[0], nil
 }
 
-// ListOrchestrateJobs returns the queue oldest first: every job that is queued, running or
-// failed, and the ones done in the last 24 hours. Expired leases are put back in the queue
-// first, so the list shows what a runner would see.
+// ListOrchestrateJobs returns the queue: the jobs that are running or failed and the ones done in
+// the last 24 hours, oldest first, then the queued ones in the order they are claimed. Expired
+// leases are put back in the queue first, so the list shows what a runner would see.
 func (s *Store) ListOrchestrateJobs() ([]model.OrchestrateJob, error) {
 	now := s.Now()
 	if err := expireLeases(s.db, now.UnixMilli()); err != nil {
@@ -393,10 +423,22 @@ func (s *Store) ListOrchestrateJobs() ([]model.OrchestrateJob, error) {
 	}
 	jobs, err := s.queryJobs(`WHERE j.status != 'done' OR j.finished_at >= ? ORDER BY j.id ASC`,
 		now.Add(-24*time.Hour).UnixMilli())
-	if jobs == nil && err == nil {
+	if err != nil {
+		return nil, err
+	}
+	queue, err := queueOrder(s.db, true)
+	if err != nil {
+		return nil, err
+	}
+	place := make(map[int64]int, len(queue))
+	for i, q := range queue {
+		place[q.id] = i + 1
+	}
+	slices.SortStableFunc(jobs, func(a, b model.OrchestrateJob) int { return place[a.ID] - place[b.ID] })
+	if jobs == nil {
 		jobs = []model.OrchestrateJob{}
 	}
-	return jobs, err
+	return jobs, nil
 }
 
 // AgentLoad counts what runs against max: tasks in running (a task waiting for an answer is
@@ -425,7 +467,7 @@ func (s *Store) queryJobs(where string, args ...any) ([]model.OrchestrateJob, er
 		var skipped string
 		var created int64
 		if err := rows.Scan(&j.ID, &j.App, &j.DocumentPath, &j.Summary, &j.Status, &j.ClaimedBy, &claimed,
-			&lease, &j.Error, &finished, &skipped, &review, &j.DocumentKind, &created, &j.InfoTaskID); err != nil {
+			&lease, &j.Error, &finished, &skipped, &review, &j.DocumentKind, &created, &j.PlaceTaskID, &j.InfoTaskID); err != nil {
 			return nil, err
 		}
 		if skipped != "" {

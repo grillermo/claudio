@@ -588,7 +588,7 @@ func TestBuildOrchestratorPromptForAnApprovedSpec(t *testing.T) {
 	}
 	for _, want := range []string{
 		"## Job\nApp: claudio\nToday: 2026-12-21\nOther apps: none listed, so move no draft in this pass\nTrigger summary: spec approved",
-		"This job attaches an approved spec (below): turn it into plans without asking for confirmation, then place the oldest draft task that has no project, if there is one.",
+		"This job attaches an approved spec (below): turn it into plans without asking for confirmation.\n\n## Current App Graph",
 		`"projects": []`,
 		"## Approved Spec (docs/spec.md)\n# Dark mode\nEvery screen gets a dark theme.",
 	} {
@@ -603,7 +603,7 @@ func TestBuildOrchestratorPromptWithoutASpec(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(got, "No spec is attached: place the oldest draft task that has no project, and title untitled drafts.") || strings.Contains(got, "## Approved Spec") {
+	if !strings.Contains(got, "No spec is attached and no draft waits for a place: title untitled drafts.") || strings.Contains(got, "## Approved Spec") {
 		t.Fatalf("prompt without a spec:\n%s", got)
 	}
 }

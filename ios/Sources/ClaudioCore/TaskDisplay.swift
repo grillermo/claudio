@@ -37,6 +37,9 @@ public enum TaskDisplay {
     /// The tag shown on a task the orchestrator has not placed in a project yet.
     public static let awaitingOrchestratorText = "Not placed yet"
 
+    /// The same tag while the running orchestrator pass places it.
+    public static let beingPlacedText = "Being placed"
+
     /// True for a draft (or a held task) that still waits for an orchestrator pass to place it:
     /// orchestrator_needed is set and it has no project yet.
     public static func isAwaitingOrchestrator(_ task: ClaudioTask) -> Bool {

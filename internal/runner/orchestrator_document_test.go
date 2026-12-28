@@ -73,7 +73,7 @@ func TestDocumentPassReadsTheApprovedTextFromTheReview(t *testing.T) {
 			}
 			for _, want := range []string{
 				c.heading, "option B", "This job attaches an approved document that is neither a spec nor a plan",
-				"The review id for get_review is 17.", "then place the oldest draft task that has no project",
+				"The review id for get_review is 17.",
 			} {
 				if !strings.Contains(prompt, want) {
 					t.Errorf("prompt is missing %q", want)
