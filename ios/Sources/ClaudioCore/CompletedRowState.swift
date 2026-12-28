@@ -46,7 +46,7 @@ public enum CompletedRowWash: Equatable, Sendable {
         taskID: Int64,
         kind: TaskKind,
         state: CompletedRowState,
-        selection: CompletedRoute?
+        selection: InboxRoute?
     ) -> CompletedRowWash {
         guard kind == .deploy else { return .none }
         if selection == .taskDetail(taskID) { return .none }

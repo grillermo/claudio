@@ -165,7 +165,7 @@ public struct ReviewCloseGate: Equatable, Sendable {
 }
 
 extension InboxRoute {
-    /// The Inbox path after review `id` closes: drops the review when it is the top screen,
+    /// The path after review `id` closes: drops the review when it is the top screen,
     /// so it returns to where the review was opened from. Any other path (the user already
     /// went back, or something else is on top) is returned unchanged, so a repeat never
     /// pops a second screen.

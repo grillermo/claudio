@@ -2,7 +2,8 @@
 import ClaudioCore
 import SwiftUI
 
-/// The window's first column: Inbox, Completed and the Orchestrator Queue, then every app.
+/// The window's first column: the Tasks group (Inbox, Queued, Completed), the Orchestrator Queue,
+/// then every app.
 struct MacSidebar: View {
     @Environment(InboxStore.self) private var store
     @Binding var selection: SidebarItem
@@ -10,12 +11,14 @@ struct MacSidebar: View {
     var body: some View {
         // A sidebar row is always selected: clicking empty space must not clear it.
         List(selection: Binding(get: { selection }, set: { if let s = $0 { selection = s } })) {
+            Section("Tasks") {
+                ForEach(TasksSubtab.allCases) { subtab in
+                    Label(subtab.title, systemImage: subtab.systemImage)
+                        .badge(subtab == .inbox ? store.inboxSections.itemCount : 0)
+                        .tag(SidebarItem(subtab))
+                }
+            }
             Section {
-                Label("Inbox", systemImage: "tray")
-                    .badge(store.inboxSections.itemCount)
-                    .tag(SidebarItem.inbox)
-                Label("Completed", systemImage: "checkmark.circle")
-                    .tag(SidebarItem.completed)
                 Label("Orchestrator Queue", systemImage: "list.bullet.rectangle")
                     .tag(SidebarItem.queue)
             }

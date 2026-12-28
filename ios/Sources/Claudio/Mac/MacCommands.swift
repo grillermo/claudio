@@ -20,11 +20,14 @@ struct MacCommands: Commands {
             Button("Inbox") { window?.state.sidebar = .inbox }
                 .keyboardShortcut("1")
                 .disabled(window == nil)
-            Button("Completed") { window?.state.sidebar = .completed }
+            Button("Queued") { window?.state.sidebar = .queued }
                 .keyboardShortcut("2")
                 .disabled(window == nil)
-            Button("Orchestrator Queue") { window?.state.sidebar = .queue }
+            Button("Completed") { window?.state.sidebar = .completed }
                 .keyboardShortcut("3")
+                .disabled(window == nil)
+            Button("Orchestrator Queue") { window?.state.sidebar = .queue }
+                .keyboardShortcut("4")
                 .disabled(window == nil)
             Button("Command Palette") { window?.showingPalette.toggle() }
                 .keyboardShortcut("k")

@@ -2,7 +2,7 @@
 import SwiftUI
 import UIKit
 
-/// Colours the tab bar's badges (the Inbox tab's count) blue instead of the system red.
+/// Colours the tab bar's badges (the Tasks tab's count, wherever that tab sits) blue instead of the system red.
 ///
 /// SwiftUI's `.badge` has no colour, and the appearance proxy
 /// (`UITabBarItem.appearance().badgeColor`, tried in 0.40.0) left the badge red: SwiftUI's

@@ -77,6 +77,9 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
     public var holdable: Bool
     /// The buttons the server permits, in the order to draw them.
     public var actions: [TaskAction]
+    /// Where the task stands among the queued ones: the highest runs first. 0 is the default,
+    /// also from a server that sends none.
+    public var priority: Int
     /// Counts the changes a stale screen must not act on; sent back with edits, actions and
     /// deletes. nil from a server that has none.
     public var revision: Int64?
@@ -112,6 +115,7 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         displayStatus: String? = nil,
         holdable: Bool = false,
         actions: [TaskAction] = [],
+        priority: Int = 0,
         revision: Int64? = nil
     ) {
         self.id = id
@@ -144,6 +148,7 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         self.displayStatus = displayStatus ?? status
         self.holdable = holdable
         self.actions = actions
+        self.priority = priority
         self.revision = revision
     }
 
@@ -158,7 +163,7 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         case waitingForAnswer, orchestratorNeeded, orchestratorError, runnerMachine, worktreePath
         case branch, tmuxSession, summary, error, createdAt, startedAt, completedAt
         case prevStatus, holdUntil, needsApproval, displayStatus, holdable, actions
-        case agent, modelRequested, modelObserved, revision
+        case agent, modelRequested, modelObserved, priority, revision
     }
 
     public init(from decoder: Decoder) throws {
@@ -193,6 +198,7 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         displayStatus = try c.decodeIfPresent(String.self, forKey: .displayStatus) ?? status
         holdable = try c.decodeIfPresent(Bool.self, forKey: .holdable) ?? false
         actions = try c.decodeIfPresent([TaskAction].self, forKey: .actions) ?? []
+        priority = try c.decodeIfPresent(Int.self, forKey: .priority) ?? 0
         revision = try c.decodeIfPresent(Int64.self, forKey: .revision)
     }
 

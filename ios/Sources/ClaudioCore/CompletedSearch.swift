@@ -1,6 +1,6 @@
 import Foundation
 
-/// The Completed tab's search: the active query and its results, kept apart from the normal
+/// The Completed list's search: the active query and its results, kept apart from the normal
 /// feed so clearing the query brings that list back as it was.
 public struct CompletedSearchState: Hashable, Sendable {
     /// The trimmed query the results are for; "" while the normal list shows.

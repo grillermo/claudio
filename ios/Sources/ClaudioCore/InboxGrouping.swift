@@ -51,7 +51,7 @@ public struct InboxSections: Hashable, Sendable {
         self.drafts = drafts
     }
 
-    /// How many rows the Next list shows, the number on the Inbox tab: each task with open
+    /// How many rows the Next list shows, the number on the Tasks tab: each task with open
     /// questions counts once (however many questions it has), plus each taskless question and
     /// each needs-review, running and draft task. A task is counted once even if it shows up
     /// in more than one section (group() already keeps grouped tasks out of the others).
@@ -153,7 +153,25 @@ public enum NextDraftTasks {
     }
 }
 
-/// Selects the tasks listed in the Completed tab.
+/// Selects the tasks listed in the Queued subtab: approved, and waiting for their turn to run.
+public enum QueuedTasks {
+    /// By the server's display_status, so a queued task held while it is edited still counts.
+    public static func isQueued(_ task: ClaudioTask) -> Bool { task.displayStatus == "queued" }
+
+    /// Returns the queued tasks, deduped by id, in the order the runner takes the ones that are
+    /// ready: the highest priority first, then the oldest (by id, as the server does).
+    public static func select(from tasks: [ClaudioTask]) -> [ClaudioTask] {
+        var seen = Set<Int64>()
+        return tasks
+            .filter { isQueued($0) && seen.insert($0.id).inserted }
+            .sorted { lhs, rhs in
+                if lhs.priority != rhs.priority { return lhs.priority > rhs.priority }
+                return lhs.id < rhs.id
+            }
+    }
+}
+
+/// Selects the tasks listed in the Completed subtab.
 public enum RecentlyCompletedTasks {
     public static let defaultLimit = 10
     public static let defaultMaxAge: TimeInterval = 7 * 24 * 60 * 60
@@ -183,13 +201,14 @@ public enum RecentlyCompletedTasks {
     }
 }
 
-/// Where a tap or a push notification lands in the Inbox tab's navigation stack.
+/// A screen on the Tasks tab's navigation stack, which its three subtabs share: where a row's tap
+/// or a push notification lands.
 public enum InboxRoute: Hashable, Sendable {
     case task(Int64)
     case question(Question)
-    /// A task's details screen, opened from a running or draft row in the Next segment.
+    /// A task's details screen, opened from a row that lists the task itself.
     case taskDetail(Int64)
-    /// An open or revising review, opened in the web view from an Inbox row or a push.
+    /// A review, opened in the web view from a row or a push.
     case review(Int64)
 
     /// The path that opens a question: through its task's screen when it has a task.
@@ -201,19 +220,45 @@ public enum InboxRoute: Hashable, Sendable {
     }
 }
 
-/// Where a tap or a push notification lands in the Completed tab's navigation stack.
-public enum CompletedRoute: Hashable, Sendable {
-    case taskDetail(Int64)
-    /// An answered question, from the Completed list or a push.
-    case question(Question)
-    /// A decided or superseded review, from the Completed list or a push.
-    case review(Int64)
+/// The Tasks tab's subtabs, in the order they are shown: what needs the user next, the approved
+/// tasks waiting to run, and what is finished. The Mac sidebar's Tasks group has the same three.
+public enum TasksSubtab: String, Hashable, Sendable, CaseIterable, Identifiable {
+    case inbox, queued, completed
 
-    /// The Completed path after review `id` closes: drops the review when it is the top
-    /// screen, else returns the path unchanged (see InboxRoute.path(_:closingReview:)).
-    public static func path(_ path: [CompletedRoute], closingReview id: Int64) -> [CompletedRoute] {
-        guard path.last == .review(id) else { return path }
-        return Array(path.dropLast())
+    public var id: Self { self }
+
+    public var title: String {
+        switch self {
+        case .inbox: "Inbox"
+        case .queued: "Queued"
+        case .completed: "Completed"
+        }
+    }
+
+    public var systemImage: String {
+        switch self {
+        case .inbox: "tray"
+        case .queued: "clock"
+        case .completed: "checkmark.circle"
+        }
+    }
+
+    /// The subtab that lists a question: the Inbox while it is open, Completed once answered.
+    public static func listing(_ question: Question) -> TasksSubtab {
+        question.isOpen ? .inbox : .completed
+    }
+
+    /// The subtab that lists a review: the Inbox while it is open or revising, Completed once
+    /// decided or superseded.
+    public static func listing(_ review: Review) -> TasksSubtab {
+        review.status == .open || review.status == .revising ? .inbox : .completed
+    }
+
+    /// The subtab that lists a task: Completed once done, Queued while it waits to run (also
+    /// while held for an edit), else the Inbox.
+    public static func listing(_ task: ClaudioTask) -> TasksSubtab {
+        if task.status == "done" { return .completed }
+        return QueuedTasks.isQueued(task) ? .queued : .inbox
     }
 }
 
@@ -223,7 +268,7 @@ public enum CompletedRoute: Hashable, Sendable {
 /// `newTask` is an action item, not a real tab: tapping it opens the New Task sheet and the
 /// tab that was selected stays selected (see `selecting(_:from:)`).
 public enum AppTab: Hashable, Sendable, CaseIterable {
-    case newTask, inbox, apps, completed
+    case newTask, tasks, apps
 
     /// Whether tapping this item runs an action instead of showing a tab's content.
     public var isAction: Bool { self == .newTask }
@@ -232,36 +277,18 @@ public enum AppTab: Hashable, Sendable, CaseIterable {
     /// and whether to present the New Task sheet. Action items never become the selection.
     public static func selecting(_ tapped: AppTab, from current: AppTab) -> (selection: AppTab, presentsNewTask: Bool) {
         if tapped.isAction {
-            return (current.isAction ? .inbox : current, tapped == .newTask)
+            return (current.isAction ? .tasks : current, tapped == .newTask)
         }
         return (tapped, false)
     }
-
-    /// The tab that lists a question: the Inbox while it is open, Completed once answered.
-    public static func tab(for question: Question) -> AppTab {
-        question.isOpen ? .inbox : .completed
-    }
-
-    /// The tab that lists a review: the Inbox while it is open or revising, Completed once
-    /// decided or superseded.
-    public static func tab(for review: Review) -> AppTab {
-        review.status == .open || review.status == .revising ? .inbox : .completed
-    }
-
-    /// The tab a tapped push opens in, given the question or review it names as the store has
-    /// it (nil when the store does not know it): open questions and reviews, and unknown ones,
-    /// in the Inbox; answered questions, decided reviews and task pushes in Completed.
-    public static func tab(for route: PushRoute, question: Question? = nil, review: Review? = nil) -> AppTab {
-        PushDestination.resolve(route, question: question, review: review).tab
-    }
 }
 
-/// Where a tapped push lands: a tab and the navigation path to set on that tab's stack.
+/// Where a tapped push lands: a subtab of Tasks and the path to set on the Tasks tab's stack.
 public enum PushDestination: Hashable, Sendable {
     case inbox([InboxRoute])
-    case completed([CompletedRoute])
+    case completed([InboxRoute])
 
-    public var tab: AppTab {
+    public var subtab: TasksSubtab {
         switch self {
         case .inbox: .inbox
         case .completed: .completed
@@ -280,11 +307,11 @@ public enum PushDestination: Hashable, Sendable {
         switch route {
         case .question(let id):
             guard let question, question.id == id else { return .inbox([]) }
-            return AppTab.tab(for: question) == .inbox
+            return TasksSubtab.listing(question) == .inbox
                 ? .inbox(InboxRoute.path(to: question))
                 : .completed([.question(question)])
         case .review(let id):
-            if let review, review.id == id, AppTab.tab(for: review) == .completed {
+            if let review, review.id == id, TasksSubtab.listing(review) == .completed {
                 return .completed([.review(id)])
             }
             return .inbox([.review(id)])
@@ -306,7 +333,7 @@ public enum PushDestination: Hashable, Sendable {
         case .review: "review"
         case .taskDetail: "task"
         }
-        let place = tab == .completed ? "Completed" : "the Inbox"
+        let place = subtab == .completed ? "Completed" : "the Inbox"
         return "The \(item) you tapped is in \(place)."
     }
 }

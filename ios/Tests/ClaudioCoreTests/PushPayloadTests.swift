@@ -63,13 +63,18 @@ import ClaudioCore
 
     @Test func settingsIsNotABottomTab() {
         // Settings opens from the three-dot menu next to the connection icon; New Task is first.
-        #expect(AppTab.allCases == [.newTask, .inbox, .apps, .completed])
+        #expect(AppTab.allCases == [.newTask, .tasks, .apps])
     }
 
-    @Test func appsComesRightAfterInbox() throws {
+    @Test func tasksHasThreeSubtabsStartingWithTheInbox() {
+        #expect(TasksSubtab.allCases == [.inbox, .queued, .completed])
+        #expect(TasksSubtab.allCases.map(\.title) == ["Inbox", "Queued", "Completed"])
+    }
+
+    @Test func appsComesRightAfterTasks() throws {
         let tabs = AppTab.allCases
-        let inbox = try #require(tabs.firstIndex(of: .inbox))
-        #expect(tabs[tabs.index(after: inbox)] == .apps)
+        let tasks = try #require(tabs.firstIndex(of: .tasks))
+        #expect(tabs[tabs.index(after: tasks)] == .apps)
     }
 
     @Test func onlyNewTaskIsAnActionItem() {
@@ -77,7 +82,7 @@ import ClaudioCore
     }
 
     @Test func tappingNewTaskPresentsTheSheetAndKeepsTheSelectedTab() {
-        for current in [AppTab.inbox, .apps, .completed] {
+        for current in [AppTab.tasks, .apps] {
             let result = AppTab.selecting(.newTask, from: current)
             #expect(result.selection == current)
             #expect(result.presentsNewTask)
@@ -85,8 +90,8 @@ import ClaudioCore
     }
 
     @Test func tappingARealTabSelectsItWithoutTheSheet() {
-        for tapped in [AppTab.inbox, .apps, .completed] {
-            let result = AppTab.selecting(tapped, from: .inbox)
+        for tapped in [AppTab.tasks, .apps] {
+            let result = AppTab.selecting(tapped, from: .tasks)
             #expect(result.selection == tapped)
             #expect(!result.presentsNewTask)
         }
@@ -94,14 +99,14 @@ import ClaudioCore
 
     @Test func anActionItemNeverStaysSelected() {
         let result = AppTab.selecting(.newTask, from: .newTask)
-        #expect(result.selection == .inbox)
+        #expect(result.selection == .tasks)
         #expect(result.presentsNewTask)
     }
 
     @Test func questionPushesOpenInInboxAndTaskPushesInCompleted() {
-        #expect(AppTab.tab(for: .question(42)) == .inbox)
-        #expect(AppTab.tab(for: .taskDetail(15)) == .completed)
-        let tab = { (info: [AnyHashable: Any]) in PushPayload.route(from: info).map { AppTab.tab(for: $0) } }
+        let tab = { (info: [AnyHashable: Any]) in
+            PushPayload.route(from: info).map { PushDestination.resolve($0, question: nil, review: nil).subtab }
+        }
         #expect(tab(["question_id": 42, "task_id": 15]) == .inbox)
         #expect(tab(["task_id": 15, "event": "task_done"]) == .completed)
         #expect(tab(["task_id": 15, "project_id": 7, "event": "project_done"]) == .completed)
@@ -138,7 +143,7 @@ import ClaudioCore
     }
 
     @Test func unknownReviewPushesOpenInTheInbox() {
-        #expect(AppTab.tab(for: .review(42)) == .inbox)
+        #expect(PushDestination.resolve(.review(42), question: nil, review: nil).subtab == .inbox)
         #expect(InboxRoute.review(42) == InboxRoute.review(42))
     }
 }

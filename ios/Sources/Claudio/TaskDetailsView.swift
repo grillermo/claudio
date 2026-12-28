@@ -6,7 +6,7 @@ private let holdLog = Logger(subsystem: "Claudio", category: "TaskHold")
 
 /// The one screen for a single task, wherever it is opened: a sheet over the app graph
 /// (TaskDetailsSheet), or pushed in the Inbox (a draft, a task with open questions) and the
-/// Completed tab (a done task, a task push). What it shows comes from TaskDetailsLayout,
+/// Completed list (a done task, a task push). What it shows comes from TaskDetailsLayout,
 /// so the context only hides what makes no sense there.
 struct TaskDetailsView: View {
     @Environment(InboxStore.self) private var store

@@ -1,48 +1,61 @@
 import Foundation
 
-/// A row in the Mac window's sidebar. Inbox, Completed and the Orchestrator Queue are fixed rows
-/// (⌘1–⌘3); every app from GET /api/apps follows, opening its graph.
+/// A row in the Mac window's sidebar. The Tasks group (Inbox, Queued, Completed) and the
+/// Orchestrator Queue are fixed rows (⌘1–⌘4); every app from GET /api/apps follows, opening its graph.
 public enum SidebarItem: Hashable, Sendable, Identifiable {
-    case inbox, completed, queue
+    case inbox, queued, completed
+    /// The Orchestrator Queue: the orchestrator's jobs, not the queued tasks.
+    case queue
     case app(String)
 
     public var id: String {
         switch self {
         case .inbox: "inbox"
+        case .queued: "queued"
         case .completed: "completed"
         case .queue: "queue"
         case .app(let name): "app:\(name)"
         }
     }
 
-    public static let fixed: [SidebarItem] = [.inbox, .completed, .queue]
+    /// The row for one of the Tasks group's lists.
+    public init(_ subtab: TasksSubtab) {
+        switch subtab {
+        case .inbox: self = .inbox
+        case .queued: self = .queued
+        case .completed: self = .completed
+        }
+    }
+
+    public static let fixed: [SidebarItem] = TasksSubtab.allCases.map { SidebarItem($0) } + [.queue]
 
     public static func rows(apps: [String]) -> [SidebarItem] {
         fixed + apps.map(SidebarItem.app)
     }
 
-    /// ⌘1, ⌘2, ⌘3.
+    /// ⌘1 to ⌘4.
     public static func forShortcut(_ digit: Int) -> SidebarItem? {
         (1...fixed.count).contains(digit) ? fixed[digit - 1] : nil
     }
 
-    /// Inbox and Completed show sidebar · list · detail; the queue and an app graph take the
+    /// The Tasks lists show sidebar · list · detail; the queue and an app graph take the
     /// list and detail columns together.
     public var hasListColumn: Bool {
         switch self {
-        case .inbox, .completed: true
+        case .inbox, .queued, .completed: true
         case .queue, .app: false
         }
     }
 }
 
-/// What the Mac window shows: the sidebar row and, for Inbox and Completed, the selected row
+/// What the Mac window shows: the sidebar row and, for the Tasks lists, the selected row
 /// whose screen fills the detail column. Every way of opening something (a row click, a
 /// notification, the palette, Show in app graph, a created task) goes through here.
 public struct MacWindowState: Hashable, Sendable {
     public var sidebar: SidebarItem = .inbox
     public var inboxSelection: InboxRoute?
-    public var completedSelection: CompletedRoute?
+    public var queuedSelection: InboxRoute?
+    public var completedSelection: InboxRoute?
 
     public init() {}
 
@@ -58,13 +71,13 @@ public struct MacWindowState: Hashable, Sendable {
         }
     }
 
-    public mutating func open(taskID: Int64, isDone: Bool) {
-        if isDone {
-            sidebar = .completed
-            completedSelection = .taskDetail(taskID)
-        } else {
-            sidebar = .inbox
-            inboxSelection = .taskDetail(taskID)
+    /// Opens a task's details in the list that holds it (TasksSubtab.listing).
+    public mutating func open(taskID: Int64, in subtab: TasksSubtab) {
+        sidebar = SidebarItem(subtab)
+        switch subtab {
+        case .inbox: inboxSelection = .taskDetail(taskID)
+        case .queued: queuedSelection = .taskDetail(taskID)
+        case .completed: completedSelection = .taskDetail(taskID)
         }
     }
 
@@ -105,6 +118,7 @@ public struct MacWindowState: Hashable, Sendable {
     /// Task `id` was deleted from its details screen: leave that screen if it is the one shown.
     public mutating func taskDeleted(_ id: Int64) {
         if inboxSelection == .task(id) || inboxSelection == .taskDetail(id) { inboxSelection = nil }
+        if queuedSelection == .taskDetail(id) { queuedSelection = nil }
         if completedSelection == .taskDetail(id) { completedSelection = nil }
     }
 }

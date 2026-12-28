@@ -5,12 +5,13 @@ struct InboxView: View {
     @Environment(InboxStore.self) private var store
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
-    @State private var selectedTab: AppTab = .inbox
-    @State private var openPath: [InboxRoute] = []
-    /// The Completed tab's stack: a done task's details, an answered question or a decided review.
-    @State private var completedPath: [CompletedRoute] = []
-    /// Counts the visits to the Completed tab. The tab's view stays alive between them, so this
-    /// is what tells it to place its "New" divider afresh.
+    @State private var selectedTab: AppTab = .tasks
+    @State private var tasksSubtab: TasksSubtab = .inbox
+    /// The Tasks tab's stack, over whichever subtab is picked.
+    @State private var tasksPath: [InboxRoute] = []
+    /// Counts the visits to the Completed subtab. Its view stays alive while another tab is
+    /// shown or the app is in the background, so this is what tells it to place its "New"
+    /// divider afresh.
     @State private var completedVisit = 0
     /// Set in the background, until the app is active again.
     @State private var wasInBackground = false
@@ -48,12 +49,14 @@ struct InboxView: View {
                 Tab("New Task", systemImage: "plus.circle.fill", value: AppTab.newTask) {
                     Color.clear
                 }
-                Tab("Inbox", systemImage: "tray", value: AppTab.inbox) {
-                    NavigationStack(path: $openPath) {
-                        InboxRootView(
+                Tab("Tasks", systemImage: "checklist", value: AppTab.tasks) {
+                    NavigationStack(path: $tasksPath) {
+                        TasksRootView(
+                            subtab: $tasksSubtab,
+                            completedVisit: completedVisit,
                             onCreated: showCreatedTask,
                             onShowInGraph: showInGraph,
-                            onReviewClosed: { openPath = InboxRoute.path(openPath, closingReview: $0) }
+                            onReviewClosed: { tasksPath = InboxRoute.path(tasksPath, closingReview: $0) }
                         )
                             // No title: the tab bar already names this tab.
                             #if os(iOS)
@@ -62,28 +65,13 @@ struct InboxView: View {
                             .statusToolbar()
                     }
                 }
-                // The number of rows in the Inbox's Next list (the app icon badge still
+                // The number of rows in the Inbox subtab (the app icon badge still
                 // counts open questions and reviews: see InboxStore.badgeCount). Hidden at 0,
                 // "99+" above 99 (InboxTabBadge); drawn in blue by TabBarBadgeTint below.
                 .badge(InboxTabBadge.text(count: store.inboxSections.itemCount).map { Text($0) })
                 Tab("Apps", systemImage: "point.3.connected.trianglepath.dotted", value: AppTab.apps) {
                     NavigationStack(path: $appsPath) {
                         AppsView(onCreated: showCreatedTask)
-                    }
-                }
-                Tab("Completed", systemImage: "checkmark.circle", value: AppTab.completed) {
-                    NavigationStack(path: $completedPath) {
-                        CompletedTasksView(
-                            onCreated: showCreatedTask,
-                            onShowInGraph: showInGraph,
-                            onReviewClosed: { completedPath = CompletedRoute.path(completedPath, closingReview: $0) },
-                            visit: completedVisit
-                        )
-                            // No title: the tab bar already names this tab.
-                            #if os(iOS)
-                            .navigationBarTitleDisplayMode(.inline)
-                            #endif
-                            .statusToolbar()
                     }
                 }
             }
@@ -144,11 +132,16 @@ struct InboxView: View {
         .onAppear { updateInstaller.beforeExit = { store.flushViewed() } }
         #endif
         .onChange(of: selectedTab) { old, new in
-            if new == .completed { completedVisit += 1 }
             DevLog.event("tab.changed", [
                 "from": DevLog.describe(old), "to": DevLog.describe(new),
                 "appsPath": DevLog.describe(appsPath), "focus": DevLog.describe(store.graphFocus),
             ])
+        }
+        .onChange(of: tasksSubtab) { old, new in
+            DevLog.event("tasksSubtab.changed", ["from": old.rawValue, "to": new.rawValue])
+        }
+        .onChange(of: selectedTab == .tasks && tasksSubtab == .completed) { _, shown in
+            if shown { completedVisit += 1 }
         }
         .onChange(of: appsPath) { old, new in
             DevLog.event("appsPath.changed", [
@@ -351,20 +344,21 @@ struct InboxView: View {
         case .taskDetail:
             break
         }
-        // Open questions and reviews open in the Inbox; answered questions, decided reviews
-        // and tasks in Completed.
+        // Open questions and reviews open in Tasks › Inbox; answered questions, decided reviews
+        // and tasks in Tasks › Completed.
         let destination = PushDestination.resolve(route, question: question, review: review)
         if let held = destination.heldNotice(for: route, waited: waited, blockers: blockers) {
             store.notice = held
         } else {
-            selectedTab = destination.tab
+            selectedTab = .tasks
             switch destination {
             case .inbox(let path):
                 // An unknown question leaves the Inbox where it was.
-                if !path.isEmpty { openPath = path }
+                if !path.isEmpty || tasksSubtab != .inbox { tasksPath = path }
             case .completed(let path):
-                completedPath = path
+                tasksPath = path
             }
+            tasksSubtab = destination.subtab
         }
         pushAttempt = nil
         PushManager.shared.pendingRoute = nil
@@ -383,20 +377,36 @@ struct InboxView: View {
     #endif
 }
 
-/// The Inbox tab's root: the Next list (what needs you next) and the screens it pushes.
-/// Answered questions and decided reviews live in the Completed tab (CompletedTasksView).
-struct InboxRootView: View {
+/// The Tasks tab's root: the subtab control over the list it picks (the Inbox's Next list, the
+/// queued tasks, or everything finished), and the screens those lists push. The list is made
+/// anew each time its subtab is picked.
+struct TasksRootView: View {
+    @Binding var subtab: TasksSubtab
+    /// See CompletedTasksView.visit.
+    var completedVisit = 0
     var onCreated: (ClaudioTask) -> Void = { _ in }
     var onShowInGraph: (GraphFocusTarget) -> Void = { _ in }
-    /// A review screen reported a decision: pop review `id` off the Inbox path.
+    /// A review screen reported a decision: pop review `id` off the path.
     var onReviewClosed: (Int64) -> Void = { _ in }
     @Environment(InboxStore.self) private var store
 
     var body: some View {
-        OpenInboxList(sections: store.inboxSections)
+        list
+            // An inset, so the list stays the scroll view the navigation bar follows (Completed's
+            // pull-down search field).
+            .safeAreaInset(edge: .top, spacing: 0) {
+                Picker("Tasks", selection: $subtab) {
+                    ForEach(TasksSubtab.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .padding(.horizontal)
+                .padding(.vertical, 8)
+                .background(.bar)
+            }
             .navigationDestination(for: InboxRoute.self) { route in
                 switch route {
-                // A task with open questions, a running task, and a draft open the same task details screen.
+                // Every row that stands for a task opens the same task details screen.
                 case .task(let id), .taskDetail(let id):
                     TaskDetailsView(
                         taskID: id,
@@ -409,6 +419,59 @@ struct InboxRootView: View {
                     ReviewScreen(reviewID: id) { onReviewClosed(id) }
                 }
             }
+    }
+
+    @ViewBuilder private var list: some View {
+        switch subtab {
+        case .inbox: OpenInboxList(sections: store.inboxSections)
+        case .queued: QueuedTasksList()
+        case .completed: CompletedTasksView(visit: completedVisit)
+        }
+    }
+}
+
+/// The Queued list: approved tasks waiting to run, in running order (QueuedTasks.select), those
+/// of one project together as in the Inbox's drafts (DraftGrouping).
+struct QueuedTasksList: View {
+    /// The Mac split view's selection: rows set it instead of pushing. iOS passes none.
+    var selection: Binding<InboxRoute?>? = nil
+    @Environment(InboxStore.self) private var store
+
+    var body: some View {
+        let sections = DraftGrouping.sections(
+            inOrder: QueuedTasks.select(from: store.tasks), projectName: store.projectTitle(for:)
+        )
+        SelectableList(selection: selection) {
+            ForEach(sections) { section in
+                Section {
+                    ForEach(section.tasks) { task in
+                        NavigationLink(value: InboxRoute.taskDetail(task.id)) {
+                            DraftTaskRow(
+                                task: task,
+                                projectTitle: store.projectTitle(for: task),
+                                showApp: section.showsAppOnRows
+                            )
+                        }
+                    }
+                } header: {
+                    if let project = section.project {
+                        Text(project.headerTitle).textCase(nil)
+                    } else {
+                        Text("Queued")
+                    }
+                }
+            }
+        }
+        .overlay {
+            if sections.isEmpty {
+                ContentUnavailableView(
+                    "Nothing queued",
+                    systemImage: TasksSubtab.queued.systemImage,
+                    description: Text("Approved tasks wait here for their turn to run.")
+                )
+            }
+        }
+        .refreshable { try? await store.refresh() }
     }
 }
 
@@ -656,7 +719,7 @@ struct SelectableList<Selection: Hashable, Content: View>: View {
     }
 }
 
-/// The Completed tab's root: done tasks, answered questions and reviewed (decided or
+/// The Completed list: done tasks, answered questions and reviewed (decided or
 /// superseded) documents. A filter menu beside the search field (remembered under
 /// CompletedFilter.storageKey) picks All, one mixed list newest first with each row tagged by
 /// its kind, or only one kind. Done tasks load a page at a time as the last row scrolls into
@@ -671,14 +734,10 @@ struct SelectableList<Selection: Hashable, Content: View>: View {
 /// (store.completedSearch) and matches questions and documents locally; clearing it brings
 /// back the normal list scrolled where it was.
 struct CompletedTasksView: View {
-    var onCreated: (ClaudioTask) -> Void = { _ in }
-    var onShowInGraph: (GraphFocusTarget) -> Void = { _ in }
-    /// A review screen reported a decision: pop review `id` off the Completed path.
-    var onReviewClosed: (Int64) -> Void = { _ in }
     /// The Mac split view's selection: rows set it instead of pushing. iOS passes none.
-    var selection: Binding<CompletedRoute?>? = nil
+    var selection: Binding<InboxRoute?>? = nil
     /// Changes on every visit, for a container that keeps this view alive between visits (the
-    /// iOS tabs). The Mac makes a new view each time, which is a new visit by itself.
+    /// iOS tabs). A new view, as the Mac makes each time, is a new visit by itself.
     var visit = 0
     @Environment(InboxStore.self) private var store
     @AppStorage(CompletedFilter.storageKey) private var storedFilter = CompletedFilter.all.rawValue
@@ -708,13 +767,11 @@ struct CompletedTasksView: View {
 
     private var filter: CompletedFilter { CompletedFilter(stored: storedFilter) }
 
-    #if os(macOS)
     /// Puts the store's active query in the field unless the field already means it (a
     /// trailing space while typing a second word is kept).
     private func syncSearchText(to query: String) {
         if (CompletedSearch.normalizedQuery(searchText) ?? "") != query { searchText = query }
     }
-    #endif
 
     var body: some View {
         let searching = store.completedSearch.isActive
@@ -806,9 +863,10 @@ struct CompletedTasksView: View {
         .searchable(text: $searchText, placement: .toolbar, prompt: filter.searchPrompt)
         #endif
         .onChange(of: searchText) { store.setCompletedSearchText(searchText) }
-        #if os(macOS)
-        // The ⌘K palette drives the same search (store.completedSearch): show its query here.
+        // The search outlives this view (store.completedSearch): coming back shows its query.
         .onAppear { syncSearchText(to: store.completedSearch.query) }
+        #if os(macOS)
+        // The ⌘K palette drives the same search.
         .onChange(of: store.completedSearch.query) { _, query in syncSearchText(to: query) }
         #endif
         .toolbar {
@@ -829,20 +887,6 @@ struct CompletedTasksView: View {
                 divider.begin()
                 await store.reloadCompleted()
                 try? await store.refresh()
-            }
-        }
-        .navigationDestination(for: CompletedRoute.self) { route in
-            switch route {
-            case .taskDetail(let id):
-                TaskDetailsView(
-                    taskID: id,
-                    context: .list,
-                    onShowInGraph: onShowInGraph,
-                    onFollowUpCreated: onCreated
-                )
-            case .question(let q): QuestionDetailView(question: q)
-            case .review(let id):
-                ReviewScreen(reviewID: id) { onReviewClosed(id) }
             }
         }
     }
@@ -904,7 +948,7 @@ struct CompletedTasksView: View {
                 state: rowState,
                 selection: selection?.wrappedValue
             )
-            NavigationLink(value: CompletedRoute.taskDetail(task.id)) {
+            NavigationLink(value: InboxRoute.taskDetail(task.id)) {
                 CompletedTaskRow(
                     task: task,
                     projectTitle: store.projectTitle(for: task),
@@ -926,12 +970,12 @@ struct CompletedTasksView: View {
             }
             .onDisappear { if !searching { visibleFeedIDs.remove(task.id) } }
         case .question(let q):
-            NavigationLink(value: CompletedRoute.question(q)) {
+            NavigationLink(value: InboxRoute.question(q)) {
                 QuestionRow(question: q, kindTag: tagged ? .questions : nil)
             }
             .id(item.id)
         case .review(let review):
-            NavigationLink(value: CompletedRoute.review(review.id)) {
+            NavigationLink(value: InboxRoute.review(review.id)) {
                 ReviewRow(review: review, kindTag: tagged ? .documents : nil)
             }
             .id(item.id)
@@ -1170,12 +1214,12 @@ struct RunningTaskRow: View {
     }
 }
 
-/// A draft task in the Next segment: its title, subtitle, app and status, tagged when it
+/// A draft or queued task: its title, subtitle, app and status, tagged when it
 /// waits for the user's approval.
 struct DraftTaskRow: View {
     var task: ClaudioTask
     var projectTitle: String?
-    /// False when the section header already names the app (a project draft group).
+    /// False when the section header already names the app (a project group).
     var showApp: Bool = true
 
     var body: some View {
@@ -1271,11 +1315,11 @@ struct TaskSubtitle: View {
     }
 }
 
-/// One review in the Inbox or the Completed tab: document icon, title, app, version, annotations.
+/// One review in the Inbox or the Completed list: document icon, title, app, version, annotations.
 /// A revising review shows a spinner (an agent is on it); a decided one shows its decision.
 struct ReviewRow: View {
     var review: Review
-    /// The kind tag the Completed tab's mixed All list shows; nil elsewhere.
+    /// The kind tag the Completed list's mixed All list shows; nil elsewhere.
     var kindTag: CompletedFilter?
 
     var body: some View {
@@ -1311,7 +1355,7 @@ struct ReviewRow: View {
 
 struct QuestionRow: View {
     var question: Question
-    /// The kind tag the Completed tab's mixed All list shows; nil elsewhere.
+    /// The kind tag the Completed list's mixed All list shows; nil elsewhere.
     var kindTag: CompletedFilter?
 
     var body: some View {

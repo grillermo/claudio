@@ -7,7 +7,7 @@ public enum TaskDetailsContext: Hashable, Sendable {
     /// is hidden (the graph is already behind the sheet) and "Depends on…" is offered, since
     /// picking the other node happens on that graph.
     case appGraph
-    /// Pushed in the Inbox or Completed tab: a draft row, a task with open questions, a done
+    /// Pushed in the Inbox or Completed list: a draft row, a task with open questions, a done
     /// task, or a task push notification.
     case list
 }
@@ -116,7 +116,7 @@ public enum TaskDetails {
     }
 
     /// Finds the task among the store's lists: the live task list first, then the app's graph
-    /// (which also holds cancelled tasks), then the Completed tab's pages, then the copy loaded
+    /// (which also holds cancelled tasks), then the Completed list's pages, then the copy loaded
     /// by itself because no list has it (a task cancelled elsewhere).
     public static func task(
         id: Int64,

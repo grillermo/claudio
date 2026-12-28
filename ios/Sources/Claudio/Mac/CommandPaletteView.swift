@@ -99,8 +99,8 @@ struct CommandPaletteView: View {
         case .app(let name):
             window.state.showGraph(app: name)
         case .task(let id):
-            let isDone = store.tasks.first { $0.id == id }.map { $0.status == "done" } ?? true
-            window.state.open(taskID: id, isDone: isDone)
+            let subtab = store.tasks.first { $0.id == id }.map { TasksSubtab.listing($0) } ?? .completed
+            window.state.open(taskID: id, in: subtab)
         case .question(let id):
             if let q = store.open.first(where: { $0.id == id }) ?? store.answered.first(where: { $0.id == id }) {
                 window.state.open(question: q)

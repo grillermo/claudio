@@ -84,6 +84,7 @@ so after reproducing a blank Apps screen the log shows which step did not happen
 | `showInGraph.start` / `.end` | `InboxView.showInGraph` before and after setting focus, tab and path |
 | `store.graphFocus` | `InboxStore.graphFocus` changes (from, to) |
 | `tab.changed` | `selectedTab` changes |
+| `tasksSubtab.changed` | The Tasks tab shows another subtab (from, to) |
 | `appsPath.changed` | The Apps tab's navigation path changes, with its value |
 | `apps.appear` / `.disappear` / `.listChanged` | The Apps list, with the apps it holds |
 | `apps.destination` | The Apps stack builds a GraphView for a path entry |
