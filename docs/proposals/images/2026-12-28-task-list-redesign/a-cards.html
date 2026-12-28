@@ -1,0 +1,21 @@
+<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="shared.css">
+<title>A. App cards</title>
+<style>
+.scroll{padding:0 16px 24px}
+.st{display:flex;align-items:baseline;gap:8px;margin:20px 4px 9px;font-size:22px;font-weight:700;letter-spacing:-.4px}
+.st .n{font-size:17px;font-weight:400;color:var(--text2)}.st .b{margin-left:auto;font-size:15px;font-weight:400;color:var(--blue);letter-spacing:0}
+.app{background:var(--card);border-radius:14px;overflow:hidden;margin-bottom:10px}
+.ah{display:flex;align-items:center;gap:7px;padding:9px 14px;font-size:15px;font-weight:600;background:color-mix(in srgb,var(--s) 13%,white)}
+.ah .n{font-weight:400;color:var(--text2)}.ah svg{margin-left:auto;color:var(--text2)}.ah .f{font-size:12px;font-weight:600;color:var(--blue)}
+.r{padding:10px 30px 11px 14px;position:relative}.r+.r:before,.dv+.r:before{content:"";position:absolute;top:0;left:14px;right:0;border-top:.5px solid var(--line)}
+.dv+.r:before{display:none}
+.r>.go{position:absolute;right:11px;top:50%;margin-top:-7px;color:var(--text3)}
+.tag{background:var(--b);color:var(--c);padding:2px 8px;border-radius:10px;font-weight:500}
+.ap{padding:11px 14px;color:#1F8A3B;font-weight:600;font-size:15px;border-top:.5px solid var(--line);border-bottom:.5px solid var(--line);display:flex;gap:7px;align-items:center}
+.mo{padding:11px 14px;color:var(--blue);font-size:15px;border-top:.5px solid var(--line)}
+.dv{display:flex;align-items:center;gap:8px;color:var(--blue);font-size:11px;font-weight:700;padding:7px 14px 0}.dv:before{content:"";flex:1;height:1px;background:var(--blue)}
+.ans{font-size:15px;color:var(--text2)}
+</style><body><script src="shared.js"></script><script>
+const R=r=>r.divider?'<div class="dv">New above</div>':r.approve?`<div class="ap">${I('check',17)}${r.approve}</div>`:`<div class="r" style="${r.wash?'background:var(--wash)':''}"><div style="${r.seen?'opacity:.65':''}">${line(r)}${tags(r.g)}</div><span class="go">${I('chev',14)}</span></div>`
+mount(d=>d.map(s=>`<div style="--s:var(--${s.c})"><div class="st">${s.s}<span class="n">${s.n??''}</span>${s.btn?`<span class="b">${s.btn}</span>`:''}</div>${s.apps.map(a=>`<div class="app"><div class="ah">${a.a}<span class="n">${a.n}</span>${a.fresh?`<span class="f">${a.fresh} new</span>`:''}${I(a.shut?'chev':'down',14)}</div>${a.shut?'':a.r.map(R).join('')+(a.more?`<div class="mo">${a.more}</div>`:'')}</div>`).join('')}</div>`).join(''),9999)
+</script>
