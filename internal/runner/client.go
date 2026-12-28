@@ -47,7 +47,7 @@ func NewClient(baseURL string, httpClient *http.Client) *Client {
 }
 
 // NextWork long-polls /api/runner/next. runner names this runner when it claims an
-// orchestrate job; canRun=false asks for no run work; started=true says the runner has just
+// orchestrate job; canRun=false asks for no run work but forced tasks; started=true says the runner has just
 // started, so the server queues again a job it claimed before.
 func (c *Client) NextWork(ctx context.Context, runner string, canRun, started bool, timeoutSec int) (model.RunnerWork, error) {
 	q := url.Values{}

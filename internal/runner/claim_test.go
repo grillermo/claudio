@@ -267,3 +267,35 @@ func TestARepeatedClaimOfACompletingTaskKeepsTheAgentWithoutASlot(t *testing.T) 
 		t.Fatalf("killed %v, slots %d; want the agent left alone and no slot", killed, slots)
 	}
 }
+
+// A task the user forced takes no slot of a runner started with -slots, neither when it is
+// claimed nor when a restarted runner finds it running.
+func TestForcedTaskTakesNoRunnerSlot(t *testing.T) {
+	st, ts := newTestAPI(t)
+	normal, forced := queuedTask(t, st), queuedTask(t, st)
+	if _, err := st.Fire(forced.ID, lifecycle.ForceRun, store.FireOpts{}); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := claimRunner(t, ts.URL)
+	// The task as it was handed out: the claim's reply says whether it is forced by now.
+	if err := r.claimLaunched(context.Background(), forced, launched{Session: "s2"}, "/w", "b"); err != nil {
+		t.Fatal(err)
+	}
+	if r.ActiveSlots() != 0 {
+		t.Fatalf("a forced task took a slot: %d", r.ActiveSlots())
+	}
+	if err := r.claimLaunched(context.Background(), normal, launched{Session: "s3"}, "/w", "b"); err != nil {
+		t.Fatal(err)
+	}
+	if r.ActiveSlots() != 1 {
+		t.Fatalf("want the normal task counted, got %d", r.ActiveSlots())
+	}
+
+	again, _ := claimRunner(t, ts.URL) // its tmux finds every session
+	if err := again.Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if again.ActiveSlots() != 1 {
+		t.Fatalf("after a restart: %d slots, want 1", again.ActiveSlots())
+	}
+}

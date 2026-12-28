@@ -32,6 +32,7 @@ var AllStatuses = []Status{Draft, Queued, OnHold, Running, Completing, NeedsRevi
 
 const (
 	Approve      Trigger = "approve"
+	ForceRun     Trigger = "force_run" // skip the agent cap; the status stays the same
 	MoveToDraft  Trigger = "move_to_draft"
 	Cancel       Trigger = "cancel"
 	Hold         Trigger = "hold"
@@ -47,11 +48,11 @@ const (
 )
 
 // AllTriggers lists every trigger, in spec order.
-var AllTriggers = []Trigger{Approve, MoveToDraft, Cancel, Hold, Release, Claim, LaunchFailed,
+var AllTriggers = []Trigger{Approve, ForceRun, MoveToDraft, Cancel, Hold, Release, Claim, LaunchFailed,
 	Complete, RetryMerge, Merged, MergeFailed, SessionLost, Resolve}
 
 // UserFacing are the triggers that can show up as a button, in the order the server sends them.
-var UserFacing = []Trigger{Approve, MoveToDraft, Complete, RetryMerge, Resolve, Cancel}
+var UserFacing = []Trigger{Approve, ForceRun, MoveToDraft, Complete, RetryMerge, Resolve, Cancel}
 
 // Style is the button style of a user-facing trigger: "destructive" or "default".
 func Style(t Trigger) string {
@@ -103,7 +104,13 @@ func ValidActor(a string) bool {
 type Row struct {
 	Status     Status
 	PrevStatus Status // on_hold only: the status release goes back to
+	Forced     bool   // the user already forced it past the agent cap
 }
+
+// KeepsForce reports whether a forced task that enters status to stays forced: only on its way to
+// running and while it runs. Every other status forgets it, so a task that comes back to the
+// queue counts against the agent cap until the user forces it again.
+func KeepsForce(to Status) bool { return to == Queued || to == OnHold || to == Running }
 
 // DisplayStatus is the status to show: prev_status for a held task (draft when empty), else
 // the status itself.
@@ -146,6 +153,7 @@ type Hooks interface {
 	SetStatus(ctx context.Context, from, to Status) error
 	OnHold(ctx context.Context, lease time.Duration) error // entering on_hold, and the lease refresh
 	OnExitHold(ctx context.Context) error
+	OnForceRun(ctx context.Context) error
 	OnClaim(ctx context.Context, a ClaimArgs) error
 	OnCompleting(ctx context.Context, summary string) error
 	OnNeedsReview(ctx context.Context, errText string) error
@@ -161,6 +169,7 @@ type NopHooks struct{}
 func (NopHooks) SetStatus(context.Context, Status, Status) error { return nil }
 func (NopHooks) OnHold(context.Context, time.Duration) error     { return nil }
 func (NopHooks) OnExitHold(context.Context) error                { return nil }
+func (NopHooks) OnForceRun(context.Context) error                { return nil }
 func (NopHooks) OnClaim(context.Context, ClaimArgs) error        { return nil }
 func (NopHooks) OnCompleting(context.Context, string) error      { return nil }
 func (NopHooks) OnNeedsReview(context.Context, string) error     { return nil }

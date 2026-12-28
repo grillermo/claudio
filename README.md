@@ -81,7 +81,8 @@ flowchart LR
   **Needs approval** tag. Drafts of the same project are listed together under its name, with
   one **Approve project** button; tap the name to show or hide them.
 - **Queued**, the approved tasks waiting to run, in the order the runner takes them. Drag a
-  task (long press first on the iPhone) to change when it runs.
+  task (long press first on the iPhone) to change when it runs. **Swipe right** on one (or
+  right-click it on the Mac) to **force** it past the agent limit; it then shows a **Forced** tag.
 - **Completed** with **fuzzy search** (title, project, session, app, branch) and
   **infinite scroll** over every finished task.
 - **Apps** tab with each app's **graph**: every project drawn as a cluster, task cards with
@@ -142,7 +143,12 @@ any Mac (`--download` installs the published release instead). See the
   the job available again, a runner that restarts during a pass gets its job queued again at
   once, and you can retry failed jobs from the phone.
 - **Agent cap**: running tasks plus the orchestrator are capped by the `max_agents` setting,
-  then `CLAUDIO_MAX_AGENTS`, then a default of 4.
+  then `CLAUDIO_MAX_AGENTS`, then a default of 4. A queued task you **force** (swipe right on it
+  in the Queued list) skips the cap: it starts even when every slot is taken, before the other
+  queued tasks, and takes no slot while it runs, neither here nor in a runner's own `-slots`. It
+  still waits for the tasks and questions it depends on. The force lasts until the task stops
+  running, or goes back to draft or is cancelled; a task that comes back to the queue later counts
+  again.
 - **APNs push notifications** for open questions (silent, badge or buzz), document reviews,
   finished deploys (`project_done`), errors (`needs_review`, `merge_failed`) and what agents
   send with [`claudio notify`](#agent-notifications-claudio-notify). Ordinary task
@@ -452,7 +458,7 @@ the tools with their arguments, example prompts and troubleshooting are in
 | `CLAUDIO_APPS_DIR` | server, runner | Folder holding one repo per app (default `~/c`); New App tasks create their folder here |
 | `JEV_API_KEY`, `JEV_URL`, `PICK_MIN_CONFIDENCE` | server | App picker for spoken requests (off without a key) |
 | `APNS_KEY_PATH`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_TOPIC` | server | Push notifications (off without the first three; set the topic to your bundle id) |
-| `CLAUDIO_SLOTS` | runner | Per-runner cap on running tasks (0 leaves it to the server) |
+| `CLAUDIO_SLOTS` | runner | Per-runner cap on running tasks, not counting forced ones (0 leaves it to the server) |
 | `CLAUDIO_AGENT_CMD` | runner | `agent`, `agy` or `clauto`; explainer tasks try agy with any of them |
 | `CLAUDIO_PLAN_MODEL`, `CLAUDIO_EXECUTE_MODEL` | runner | Claude model per task kind (defaults `opus`, `sonnet`); the execute one also covers plain tasks that carry out a plan |
 | `CLAUDIO_PLAN_EFFORT`, `CLAUDIO_EXECUTE_EFFORT` | runner | Claude effort per task kind |

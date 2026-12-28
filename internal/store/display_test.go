@@ -39,10 +39,10 @@ func TestTaskReadsCarryDisplayFields(t *testing.T) {
 	if got.DisplayStatus != "queued" || !got.Holdable {
 		t.Fatalf("queued: %+v", got)
 	}
-	if want := []string{"move_to_draft", "cancel"}; !equalStrings(triggers(got.Actions), want) {
+	if want := []string{"force_run", "move_to_draft", "cancel"}; !equalStrings(triggers(got.Actions), want) {
 		t.Fatalf("queued actions = %v, want %v", triggers(got.Actions), want)
 	}
-	if got.Actions[1].Style != "destructive" || got.Actions[0].Style != "default" {
+	if got.Actions[2].Style != "destructive" || got.Actions[0].Style != "default" {
 		t.Fatalf("styles: %+v", got.Actions)
 	}
 
@@ -53,7 +53,7 @@ func TestTaskReadsCarryDisplayFields(t *testing.T) {
 	if held.Status != model.TaskStatusOnHold || held.DisplayStatus != "queued" || !held.Holdable {
 		t.Fatalf("held: %+v", held)
 	}
-	if want := []string{"move_to_draft", "cancel"}; !equalStrings(triggers(held.Actions), want) {
+	if want := []string{"force_run", "move_to_draft", "cancel"}; !equalStrings(triggers(held.Actions), want) {
 		t.Fatalf("held actions = %v, want %v", triggers(held.Actions), want)
 	}
 }

@@ -122,7 +122,7 @@ type Runner struct {
 	BinaryReplaced func() bool
 
 	mu     sync.Mutex
-	active map[int64]string // taskID -> tmux_session
+	active map[int64]string // taskID -> tmux_session, of the tasks that take a slot (see occupy)
 	orch   sync.WaitGroup   // the orchestrator pass running in the background, if any
 	orchN  atomic.Int32     // how many orchestrator passes are in flight
 
@@ -165,7 +165,18 @@ func (r *Runner) init() {
 	}
 }
 
-// ActiveSlots returns the current number of occupied execution slots.
+// occupy records that t runs in session. A task the user forced takes no slot: it neither counts
+// against Slots here nor against the server's cap.
+func (r *Runner) occupy(t model.Task, session string) {
+	if t.Forced {
+		return
+	}
+	r.mu.Lock()
+	r.active[t.ID] = session
+	r.mu.Unlock()
+}
+
+// ActiveSlots returns the current number of occupied execution slots, forced tasks not counted.
 func (r *Runner) ActiveSlots() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -182,9 +193,7 @@ func (r *Runner) Reconcile(ctx context.Context) error {
 	}
 	for _, t := range tasks {
 		if t.TmuxSession != "" && r.tmuxHasSession(ctx, t.TmuxSession) {
-			r.mu.Lock()
-			r.active[t.ID] = t.TmuxSession
-			r.mu.Unlock()
+			r.occupy(t, t.TmuxSession)
 			continue
 		}
 		log.Printf("reconcile: task #%d (%s) tmux session %q missing -> needs_review", t.ID, t.Title, t.TmuxSession)
@@ -238,6 +247,7 @@ func (r *Runner) Run(ctx context.Context) error {
 // one job at a time.
 func (r *Runner) Step(ctx context.Context) error {
 	r.init()
+	// At its own cap the runner still gets merges, orchestrate jobs and forced tasks.
 	canRun := r.Slots <= 0 || r.ActiveSlots() < r.Slots
 	work, err := r.Client.NextWork(ctx, r.Machine, canRun, !r.polled, r.PollTimeoutS)
 	if err != nil {
@@ -409,9 +419,8 @@ func (r *Runner) claimLaunched(ctx context.Context, task model.Task, l launched,
 			// A task that has moved on since (completing, say) keeps its agent but needs no slot.
 			// An older server may answer a claim without the task's status.
 			if claimed.Status == model.TaskStatusRunning || claimed.Status == "" {
-				r.mu.Lock()
-				r.active[task.ID] = l.Session
-				r.mu.Unlock()
+				claimed.ID = task.ID
+				r.occupy(claimed, l.Session)
 			}
 			return nil
 		case errors.Is(err, ErrConflict), errors.Is(err, ErrNotFound):

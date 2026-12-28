@@ -32,7 +32,7 @@ func TestOrchestrateJobJSON(t *testing.T) {
 	}
 
 	b, _ = json.Marshal(OrchestrateQueue{Jobs: []OrchestrateJob{}, Load: AgentLoad{Running: 2, Orchestrating: true, Max: 4}})
-	if string(b) != `{"jobs":[],"load":{"running":2,"orchestrating":true,"max":4}}` {
+	if string(b) != `{"jobs":[],"load":{"running":2,"forced":0,"orchestrating":true,"max":4}}` {
 		t.Errorf("queue: %s", b)
 	}
 	b, _ = json.Marshal(Event{Type: "orchestrate.updated", OrchestrateJob: &OrchestrateJob{ID: 1}})

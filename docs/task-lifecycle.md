@@ -5,7 +5,8 @@ The only transition table is `internal/lifecycle/machine.go`. This page shows it
 `docs/superpowers/specs/2026-12-23-task-state-machine-design.md`.
 
 Every edge label is a trigger. `hold` on `on_hold` only moves the lease (no history row).
-`approve` and `move_to_draft` from `on_hold` are guarded on `prev_status`. Nothing leaves `done`
+`force_run` changes no status and writes no history row either (see "Forced tasks").
+`approve`, `move_to_draft` and `force_run` from `on_hold` are guarded on `prev_status`. Nothing leaves `done`
 or `cancelled`.
 
 ```mermaid
@@ -14,6 +15,8 @@ stateDiagram-v2
     [*] --> queued
     draft --> queued: approve
     on_hold --> queued: approve
+    queued --> queued: force_run
+    on_hold --> on_hold: force_run
     queued --> draft: move_to_draft
     on_hold --> draft: move_to_draft
     draft --> cancelled: cancel
@@ -39,12 +42,12 @@ stateDiagram-v2
 
 ## Buttons by status (user-facing triggers, in this order)
 
-`approve`, `move_to_draft`, `complete`, `retry_merge`, `resolve`, `cancel`.
+`approve`, `force_run`, `move_to_draft`, `complete`, `retry_merge`, `resolve`, `cancel`.
 
 | Status | Buttons |
 |---|---|
 | `draft`, `on_hold` (prev `draft`) | Approve · Cancel |
-| `queued`, `on_hold` (prev `queued`) | Move to draft · Cancel |
+| `queued`, `on_hold` (prev `queued`) | Force run (unless already forced) · Move to draft · Cancel |
 | `running` | Complete · Cancel |
 | `needs_review` | Retry merge · Resolve |
 | `completing`, `done`, `cancelled` | none |
@@ -76,6 +79,23 @@ errors. The body is optional JSON (`model.TransitionRequest`):
 | 422 | The trigger lacks arguments it needs (`claim` without `runner_machine` and `tmux_session`) |
 
 A fired trigger publishes `task.updated` on the hub (the hold lease refresh included).
+
+### Forced tasks
+
+`force_run` sets `forced` on a queued task (or a held one that returns to the queue), so it runs
+past the agent cap. A second `force_run` answers 409.
+
+- `GET /api/runner/next` hands out a ready forced task before the other queued ones, also when the
+  server's cap is full and when the runner sends `can_run=0` (its own `-slots` are full).
+- Forcing skips only the cap: the task still waits for its task and question dependencies, and is
+  not handed out while it is on hold.
+- While it runs it takes no slot, in the server's cap or in the runner's `-slots`. `load` in
+  `GET /api/orchestrate/jobs` counts it in `forced`, not in `running`.
+- The flag lasts while the task is queued, on hold on its way back to the queue, or running
+  (`lifecycle.KeepsForce`). A launch the server refused (the task was edited meanwhile) leaves the
+  task queued, so its relaunch is still forced. Moving it to draft, cancelling it, completing it, a
+  failed launch and a lost session clear it. A retried merge is not forced; merges have no cap.
+- Like `priority`, it does not change `revision`, so a runner launching the task keeps its claim.
 
 ### Several editors
 
@@ -203,6 +223,7 @@ fields the app renders from:
 - `holdable`: whether the task may be held and its title and prompt edited.
 - `actions`: `[{trigger, style, confirm}]`, the buttons to show, in display order (the table
   above). `confirm`, when present, is the text to ask before posting the trigger.
+- `forced`: always present; see "Forced tasks".
 - `revision`: counts the changes to the title, prompt, app (moved by the user), shown status and incoming edges. Holds and
   releases do not change it. Clients send it back to act only on what they had on screen.
 

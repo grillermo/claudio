@@ -116,12 +116,17 @@ private struct AgentLoadRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            LabeledContent("Agents running") {
+            LabeledContent("Agent slots in use") {
                 Text("\(load.used) of \(load.max)")
                     .monospacedDigit()
             }
             if load.orchestrating {
                 Text("One of them is the orchestrator.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if let forced = load.forcedText {
+                Text(forced)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

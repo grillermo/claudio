@@ -397,6 +397,7 @@ struct TaskDetailsView: View {
             PillFlowLayout(spacing: 8) {
                 StatusPill(text: statusText, color: taskStatusColor(task.badgeStatus))
                     .copyOnTap(CopyOnTap.text(for: statusText, field: .status, editable: false))
+                ForcedTag(task: task)
                 if TaskAppChange.isOffered(for: task) {
                     AwaitingOrchestratorTag(task: task)
                 }

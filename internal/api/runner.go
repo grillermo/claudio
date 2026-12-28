@@ -60,7 +60,8 @@ func (s *Server) orchestrateLease() time.Duration {
 // runnerNext long-polls until there is work for a runner. Priority: kill (a session of a
 // deleted task on this runner's machine), merge (never capped),
 // then orchestrate (when no job is claimed and a slot is free), then run (while under the
-// cap). ?can_run=0 still holds back run work, for runners that keep a cap of their own.
+// cap). ?can_run=0 says the runner is at a cap of its own (-slots). Neither cap holds back a task
+// the user forced.
 // ?runner= names the runner that claims an orchestrate job, and ?documents=1 says it knows the
 // jobs of approved documents that are neither a spec nor a plan. ?started=1 says the runner has
 // just started and has no pass in flight, so a job it still holds is queued again first.
@@ -131,19 +132,21 @@ func (s *Server) runnerNext(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		nextTask := s.Store.NextForcedTask
 		if canRun && load.CanRun() {
-			if t, err := s.Store.NextReadyTask(); err != nil {
+			nextTask = s.Store.NextReadyTask
+		}
+		if t, err := nextTask(); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		} else if t != nil {
+			upTasks, upQs, err := s.Store.UpstreamForTask(t.ID)
+			if err != nil {
 				writeErr(w, 500, err.Error())
 				return
-			} else if t != nil {
-				upTasks, upQs, err := s.Store.UpstreamForTask(t.ID)
-				if err != nil {
-					writeErr(w, 500, err.Error())
-					return
-				}
-				writeJSON(w, 200, model.RunnerWork{Kind: "run", Task: t, UpstreamTasks: upTasks, UpstreamQs: upQs})
-				return
 			}
+			writeJSON(w, 200, model.RunnerWork{Kind: "run", Task: t, UpstreamTasks: upTasks, UpstreamQs: upQs})
+			return
 		}
 		select {
 		case <-changed:

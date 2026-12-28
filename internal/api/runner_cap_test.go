@@ -1,8 +1,11 @@
 package api
 
 import (
+	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,7 +25,8 @@ func TestAgentLoadCapMath(t *testing.T) {
 		{model.AgentLoad{Running: 3, Orchestrating: true, Max: 4}, 4, false, false},
 		{model.AgentLoad{Running: 2, Orchestrating: true, Max: 4}, 3, false, true},
 		{model.AgentLoad{Running: 4, Max: 4}, 4, false, false},
-		{model.AgentLoad{Running: 6, Max: 4}, 6, false, false}, // the cap was lowered under running tasks
+		{model.AgentLoad{Running: 6, Max: 4}, 6, false, false},          // the cap was lowered under running tasks
+		{model.AgentLoad{Running: 3, Forced: 5, Max: 4}, 3, true, true}, // forced tasks take no slot
 		{model.AgentLoad{Running: 0, Max: 1}, 0, true, true},
 		{model.AgentLoad{Running: 0, Orchestrating: true, Max: 1}, 1, false, false},
 	} {
@@ -143,5 +147,59 @@ func TestRunnerNextNamesARunnerWithoutAnID(t *testing.T) {
 	w := nextWork(t, srv, "")
 	if w.Kind != "orchestrate" || w.OrchestrateJob.ClaimedBy != "runner at 127.0.0.1" {
 		t.Fatalf("want the old runner named by its address, got %+v", w.OrchestrateJob)
+	}
+}
+
+// A forced task passes the server's cap and the runner's own, and takes no slot of either.
+func TestRunnerNextHandsOutForcedTasksPastBothCaps(t *testing.T) {
+	srv, st, _ := newCappedServer(t, 1)
+	first, normal, forced := readyTask(t, st, "claudio"), readyTask(t, st, "claudio"), readyTask(t, st, "claudio")
+	st.ClaimTask(first.ID, model.ClaimRequest{RunnerMachine: "pc", TmuxSession: "a"}) // 1 of 1
+
+	// Forcing it wakes a poll that is already waiting, also one with can_run=0.
+	got := make(chan model.RunnerWork, 1)
+	go func() {
+		var w model.RunnerWork
+		if resp, err := http.Get(srv.URL + "/api/runner/next?timeout=5&runner=pc&can_run=0"); err == nil {
+			json.NewDecoder(resp.Body).Decode(&w)
+			resp.Body.Close()
+		}
+		got <- w
+	}()
+	select {
+	case w := <-got:
+		t.Fatalf("the cap is full, got %+v", w)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if code, raw := transition(t, srv.URL, forced.ID, "force_run", nil); code != 200 {
+		t.Fatalf("force_run: %d %s", code, raw)
+	}
+	if w := <-got; w.Kind != "run" || w.Task.ID != forced.ID || !w.Task.Forced {
+		t.Fatalf("want forced task %d, got %+v", forced.ID, w)
+	}
+	if w := nextWork(t, srv, "runner=pc"); w.Kind != "run" || w.Task.ID != forced.ID {
+		t.Fatalf("want forced task %d at the server's cap, got %+v", forced.ID, w)
+	}
+	if code, raw := transition(t, srv.URL, forced.ID, "force_run", nil); code != 409 || !strings.Contains(string(raw), "already forced") {
+		t.Fatalf("a second force_run: %d %s", code, raw)
+	}
+
+	st.ClaimTask(forced.ID, model.ClaimRequest{RunnerMachine: "pc", TmuxSession: "b"})
+	var q model.OrchestrateQueue
+	getJSON(t, srv.URL+"/api/orchestrate/jobs", &q)
+	if q.Load != (model.AgentLoad{Running: 1, Forced: 1, Max: 1}) {
+		t.Fatalf("load = %+v", q.Load)
+	}
+	if w := nextWork(t, srv, "runner=pc"); w.Kind != "none" {
+		t.Fatalf("the cap still holds back a normal task, got %+v", w)
+	}
+	st.CompleteTask(first.ID, "")
+	st.MarkMerged(first.ID, model.MergedRequest{OK: true})
+	if w := nextWork(t, srv, "runner=pc"); w.Kind != "run" || w.Task.ID != normal.ID {
+		t.Fatalf("the running forced task takes no slot: want run %d, got %+v", normal.ID, w)
+	}
+	job, _ := st.QueueOrchestrate("claudio", model.OrchestrateRequest{Summary: "x"})
+	if w := nextWork(t, srv, "runner=pc"); w.Kind != "orchestrate" || w.OrchestrateJob.ID != job.ID {
+		t.Fatalf("nor the orchestrator's: want job %d, got %+v", job.ID, w)
 	}
 }

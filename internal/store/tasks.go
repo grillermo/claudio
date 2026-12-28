@@ -162,6 +162,7 @@ func (s *Store) addTaskColumns() error {
 		{"effort", "TEXT NOT NULL DEFAULT ''"},         // claim: the effort the runner passed
 		{"model_observed", "TEXT NOT NULL DEFAULT ''"}, // the model the live session uses (ReportTaskModel)
 		{"priority", "INTEGER NOT NULL DEFAULT 0"},     // model.Task.Priority
+		{"forced", "INTEGER NOT NULL DEFAULT 0"},       // model.Task.Forced
 		{"commits", "TEXT NOT NULL DEFAULT '[]'"},      // JSON []string; model.Task.Commits, set by OnDone
 	} {
 		if cols[c.name] {
@@ -739,7 +740,7 @@ func (s *Store) demote(ts []model.Task) ([]model.Task, error) {
 	for _, t := range ts {
 		var err error
 		if t.Status == model.TaskStatusOnHold {
-			_, err = s.db.Exec(`UPDATE tasks SET prev_status='draft', revision=revision+1 WHERE id=?`, t.ID)
+			_, err = s.db.Exec(`UPDATE tasks SET prev_status='draft', revision=revision+1, forced=0 WHERE id=?`, t.ID)
 		} else {
 			_, err = s.fire(t.ID, lifecycle.MoveToDraft, FireOpts{Actor: lifecycle.ActorSystem})
 		}
@@ -962,7 +963,7 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 	rows, err := s.db.Query(`SELECT t.id, t.revision, t.app, t.project_id, COALESCE(tp.title, ''), t.kind, t.plan_path, t.title, t.prompt, t.status, t.prev_status, t.hold_until, t.orchestrator_needed, t.app_confirmed,
 		t.orchestrator_error, t.runner_machine, t.worktree_path, t.branch, t.tmux_session,
 		t.summary, t.error, t.created_at, t.started_at, t.completed_at,
-		t.approval_status, t.approval_note, t.approved_at, t.agent, t.model, t.model_observed, t.priority, t.commits,
+		t.approval_status, t.approval_note, t.approved_at, t.agent, t.model, t.model_observed, t.priority, t.forced, t.commits,
 		EXISTS(SELECT 1 FROM questions q WHERE q.task_id=t.id AND q.status='open' AND q.deleted_at IS NULL),
 		COALESCE(tp.approved, 0), `+revisionReviewOf("t.id")+`
 		FROM tasks t LEFT JOIN projects tp ON tp.id=t.project_id `+where, args...)
@@ -980,7 +981,7 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 		if err := rows.Scan(&t.ID, &t.Revision, &t.App, &projectID, &t.ProjectTitle, &t.Kind, &t.PlanPath, &t.Title, &t.Prompt, &t.Status, &t.PrevStatus, &holdUntil, &t.OrchestratorNeeded, &t.AppConfirmed,
 			&t.OrchestratorError, &t.RunnerMachine, &t.WorktreePath, &t.Branch, &t.TmuxSession,
 			&t.Summary, &t.Error, &created, &started, &completed, &t.ApprovalStatus, &t.ApprovalNote, &approved,
-			&t.Agent, &t.ModelRequested, &t.ModelObserved, &t.Priority, &commits, &waiting, &projectApproved, &revisionReview); err != nil {
+			&t.Agent, &t.ModelRequested, &t.ModelObserved, &t.Priority, &t.Forced, &commits, &waiting, &projectApproved, &revisionReview); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(commits), &t.Commits); err != nil {
@@ -1119,11 +1120,16 @@ func (s *Store) SetTaskOrder(ids []int64) (ordered, changed []model.Task, err er
 	return ordered, changed, nil
 }
 
-// NextReadyTask returns the queued task with the highest priority, the oldest among equals,
-// whose incoming task dependencies are all done and whose incoming question dependencies are
-// all answered.
-func (s *Store) NextReadyTask() (*model.Task, error) {
-	ts, err := s.queryTasks(`WHERE t.status='queued'
+// NextReadyTask returns the queued task to run next when a slot is free: a forced one first, then
+// the one with the highest priority, the oldest among equals. Its incoming task dependencies are
+// all done and its incoming question dependencies all answered.
+func (s *Store) NextReadyTask() (*model.Task, error) { return s.nextReady(false) }
+
+// NextForcedTask is NextReadyTask among the forced tasks only: what may run when no slot is free.
+func (s *Store) NextForcedTask() (*model.Task, error) { return s.nextReady(true) }
+
+func (s *Store) nextReady(forcedOnly bool) (*model.Task, error) {
+	ts, err := s.queryTasks(`WHERE t.status='queued' AND (t.forced OR NOT ?)
 		AND NOT EXISTS (
 			SELECT 1 FROM task_dependencies d
 			JOIN tasks up ON d.dep_kind='task' AND up.id=d.dep_id
@@ -1134,7 +1140,7 @@ func (s *Store) NextReadyTask() (*model.Task, error) {
 			JOIN questions q ON d.dep_kind='question' AND q.id=d.dep_id
 			WHERE d.task_id=t.id AND q.status != 'answered' AND q.deleted_at IS NULL
 		)
-		ORDER BY t.priority DESC, t.id ASC LIMIT 1`)
+		ORDER BY t.forced DESC, t.priority DESC, t.id ASC LIMIT 1`, forcedOnly)
 	if err != nil || len(ts) == 0 {
 		return nil, err
 	}

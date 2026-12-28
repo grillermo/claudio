@@ -143,6 +143,9 @@ func (s *Server) writeFireError(w http.ResponseWriter, id int64, t lifecycle.Tri
 		if t == lifecycle.Approve && cur.RevisionReviewID != nil {
 			msg = store.RevisionPending(cur)
 		}
+		if t == lifecycle.ForceRun && cur.Forced {
+			msg = "the task is already forced to run"
+		}
 		writeJSON(w, 409, conflictBody(msg, cur))
 	default:
 		writeErr(w, 500, err.Error())

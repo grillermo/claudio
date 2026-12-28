@@ -41,6 +41,10 @@ func New(row Row, hooks Hooks) *stateless.StateMachine {
 	prevIsDraft := func(context.Context, ...any) bool { return r.PrevStatus == Draft || r.PrevStatus == "" }
 	prevIsQueued := func(context.Context, ...any) bool { return r.PrevStatus == Queued }
 
+	notForced := func(context.Context, ...any) bool { return !r.Forced }
+	// force_run keeps the status (an internal transition), so no mutator call and no history row.
+	forceAction := func(ctx context.Context, _ ...any) error { return hooks.OnForceRun(ctx) }
+
 	sm.Configure(Draft).
 		Permit(Approve, Queued).
 		Permit(Cancel, Cancelled).
@@ -48,6 +52,7 @@ func New(row Row, hooks Hooks) *stateless.StateMachine {
 		OnEntryFrom(Release, func(ctx context.Context, _ ...any) error { return hooks.OnReleased(ctx, Draft) })
 
 	sm.Configure(Queued).
+		InternalTransition(ForceRun, forceAction, notForced).
 		Permit(MoveToDraft, Draft).
 		Permit(Cancel, Cancelled).
 		Permit(Hold, OnHold).
@@ -58,6 +63,7 @@ func New(row Row, hooks Hooks) *stateless.StateMachine {
 	holdAction := func(ctx context.Context, a ...any) error { return hooks.OnHold(ctx, argsOf(a).Lease) }
 	sm.Configure(OnHold).
 		Permit(Approve, Queued, prevIsDraft).
+		InternalTransition(ForceRun, forceAction, prevIsQueued, notForced).
 		Permit(MoveToDraft, Draft, prevIsQueued).
 		Permit(Cancel, Cancelled).
 		// A hold on a held task only moves the lease: an internal transition, so no mutator

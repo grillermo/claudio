@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -86,7 +87,7 @@ func TestTransitionConflictBody(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.Status != "queued" || c.Error != "cannot approve a queued task" ||
-		len(c.Permitted) != 2 || c.Permitted[0] != "move_to_draft" || c.Permitted[1] != "cancel" ||
+		!slices.Equal(c.Permitted, []string{"force_run", "move_to_draft", "cancel"}) ||
 		c.Task == nil || c.Task.ID != task.ID {
 		t.Fatalf("conflict: %+v", c)
 	}

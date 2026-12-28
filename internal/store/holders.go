@@ -63,6 +63,7 @@ func (s *Store) shareHold(t model.Task, trig lifecycle.Trigger, o FireOpts) (boo
 	if trig == lifecycle.MoveToDraft {
 		back = model.TaskStatusDraft
 	}
-	_, err := s.db.Exec(`UPDATE tasks SET prev_status=?, revision=revision+1 WHERE id=?`, back, t.ID)
+	_, err := s.db.Exec(`UPDATE tasks SET prev_status=?, revision=revision+1, forced=(forced AND ?) WHERE id=?`,
+		back, back == model.TaskStatusQueued, t.ID)
 	return true, err
 }
