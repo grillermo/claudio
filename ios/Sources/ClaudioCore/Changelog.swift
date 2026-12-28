@@ -52,6 +52,97 @@ public enum Changelog {
 private let embeddedJSON = #"""
 [
   {
+    "platform": "macos",
+    "version": "0.9.0",
+    "build": "31",
+    "date": "2026-12-27",
+    "notes": "Tasks in the sidebar, with Inbox, Queued and Completed\n\n• The sidebar has a Tasks group with Inbox, Queued and Completed\n• Queued lists the tasks waiting to run, in running order; drag one to change when it runs\n• Shortcuts changed: Cmd-1 Inbox, Cmd-2 Queued, Cmd-3 Completed, Cmd-4 Orchestrator Queue\n• The command palette has Open Queued"
+  },
+  {
+    "platform": "macos",
+    "version": "0.8.0",
+    "build": "30",
+    "date": "2026-12-27",
+    "notes": "Verification in task details\n\n• The details of a finished Claude task now have a Verification section, below Result\n• It lists the tests, type checks, linters and builds the agent ran, and how each one last ended\n• Unknown means the agent's command hid the result, so it is never counted as a pass\n• Only tasks merged from now on have it"
+  },
+  {
+    "platform": "macos",
+    "version": "0.7.15",
+    "build": "29",
+    "date": "2026-12-27",
+    "notes": "Clearer follow-up button\n\n• The \"Add follow-up\" button in a task's details is now called \"Follow-up task\"."
+  },
+  {
+    "platform": "macos",
+    "version": "0.7.14",
+    "build": "28",
+    "date": "2026-12-27",
+    "notes": "Inbox projects collapse into accordions\n\n• Each project's drafts in the Inbox start collapsed, showing the title and how many drafts it has\n• Click a project header to show or hide its drafts\n• Approve project is its own button, so it works without opening the section\n• Sections you open stay open while you read a task and come back"
+  },
+  {
+    "platform": "macos",
+    "version": "0.7.13",
+    "build": "27",
+    "date": "2026-12-27",
+    "notes": "New tasks send in the background\n\n• New Task closes as soon as you tap Send, so you can keep using the app\n• A failed send shows a banner with Retry, Copy and Dismiss, and your text is kept\n• Retrying never creates the same task twice"
+  },
+  {
+    "platform": "macos",
+    "version": "0.7.12",
+    "build": "26",
+    "date": "2026-12-27",
+    "notes": "A smaller emblem on the app icon\n\n• The white emblem on the Dock icon is 25% smaller, with more green around it."
+  },
+  {
+    "platform": "macos",
+    "version": "0.7.11",
+    "build": "25",
+    "date": "2026-12-27",
+    "notes": "The New line sits above the project name\n\n• Completed with Group by project on: one New line now sits above the name of the first project with nothing new, outside the cards\n• A project with both new and seen tasks stays whole above the line"
+  },
+  {
+    "platform": "macos",
+    "version": "0.7.10",
+    "build": "24",
+    "date": "2026-12-27",
+    "notes": "The New line in Completed is more reliable\n\n• The New line between unseen and already seen tasks shows whenever there are new ones on top\n• Grouped by project, each project gets its own New line"
+  },
+  {
+    "platform": "macos",
+    "version": "0.7.9",
+    "build": "23",
+    "date": "2026-12-26",
+    "notes": "Green app icon\n\n• Updated the Claudio app icon to a green (#006847) background with a white sunburst"
+  },
+  {
+    "platform": "macos",
+    "version": "0.7.8",
+    "build": "22",
+    "date": "2026-12-26",
+    "notes": "New Task text now survives closes, crashes and freezes\n\n• If you close, crash, freeze or swipe down out of a half-written New Task, your text is still there when you reopen it\n• Cancel still discards it"
+  },
+  {
+    "platform": "macos",
+    "version": "0.7.7",
+    "build": "21",
+    "date": "2026-12-26",
+    "notes": "Completed list now shows a NEW divider instead of per-row dots\n\n• A single NEW line marks where todays unseen tasks end, instead of a blue dot on each row\n• Works in both the flat and the grouped-by-project Completed list"
+  },
+  {
+    "platform": "macos",
+    "version": "0.7.6",
+    "build": "20",
+    "date": "2026-12-26",
+    "notes": "Current release."
+  },
+  {
+    "platform": "ios",
+    "version": "0.63.1",
+    "build": "108",
+    "date": "2026-12-28",
+    "notes": "The Tasks tab number counts only what needs you\n\n• The number on the Tasks tab now counts tasks with open questions, documents to review, tasks that need review, drafts you can approve and new tasks that failed to send.\n• Running tasks no longer add to it, so no number means nothing is waiting for you.\n• A task that needs you for several reasons counts once."
+  },
+  {
     "platform": "ios",
     "version": "0.63.0",
     "build": "107",
@@ -139,90 +230,6 @@ private let embeddedJSON = #"""
     "platform": "ios",
     "version": "0.60.0",
     "build": "95",
-    "date": "2026-12-26",
-    "notes": "Current release."
-  },
-  {
-    "platform": "macos",
-    "version": "0.9.0",
-    "build": "31",
-    "date": "2026-12-27",
-    "notes": "Tasks in the sidebar, with Inbox, Queued and Completed\n\n• The sidebar has a Tasks group with Inbox, Queued and Completed\n• Queued lists the tasks waiting to run, in running order; drag one to change when it runs\n• Shortcuts changed: Cmd-1 Inbox, Cmd-2 Queued, Cmd-3 Completed, Cmd-4 Orchestrator Queue\n• The command palette has Open Queued"
-  },
-  {
-    "platform": "macos",
-    "version": "0.8.0",
-    "build": "30",
-    "date": "2026-12-27",
-    "notes": "Verification in task details\n\n• The details of a finished Claude task now have a Verification section, below Result\n• It lists the tests, type checks, linters and builds the agent ran, and how each one last ended\n• Unknown means the agent's command hid the result, so it is never counted as a pass\n• Only tasks merged from now on have it"
-  },
-  {
-    "platform": "macos",
-    "version": "0.7.15",
-    "build": "29",
-    "date": "2026-12-27",
-    "notes": "Clearer follow-up button\n\n• The \"Add follow-up\" button in a task's details is now called \"Follow-up task\"."
-  },
-  {
-    "platform": "macos",
-    "version": "0.7.14",
-    "build": "28",
-    "date": "2026-12-27",
-    "notes": "Inbox projects collapse into accordions\n\n• Each project's drafts in the Inbox start collapsed, showing the title and how many drafts it has\n• Click a project header to show or hide its drafts\n• Approve project is its own button, so it works without opening the section\n• Sections you open stay open while you read a task and come back"
-  },
-  {
-    "platform": "macos",
-    "version": "0.7.13",
-    "build": "27",
-    "date": "2026-12-27",
-    "notes": "New tasks send in the background\n\n• New Task closes as soon as you tap Send, so you can keep using the app\n• A failed send shows a banner with Retry, Copy and Dismiss, and your text is kept\n• Retrying never creates the same task twice"
-  },
-  {
-    "platform": "macos",
-    "version": "0.7.12",
-    "build": "26",
-    "date": "2026-12-27",
-    "notes": "A smaller emblem on the app icon\n\n• The white emblem on the Dock icon is 25% smaller, with more green around it."
-  },
-  {
-    "platform": "macos",
-    "version": "0.7.11",
-    "build": "25",
-    "date": "2026-12-27",
-    "notes": "The New line sits above the project name\n\n• Completed with Group by project on: one New line now sits above the name of the first project with nothing new, outside the cards\n• A project with both new and seen tasks stays whole above the line"
-  },
-  {
-    "platform": "macos",
-    "version": "0.7.10",
-    "build": "24",
-    "date": "2026-12-27",
-    "notes": "The New line in Completed is more reliable\n\n• The New line between unseen and already seen tasks shows whenever there are new ones on top\n• Grouped by project, each project gets its own New line"
-  },
-  {
-    "platform": "macos",
-    "version": "0.7.9",
-    "build": "23",
-    "date": "2026-12-26",
-    "notes": "Green app icon\n\n• Updated the Claudio app icon to a green (#006847) background with a white sunburst"
-  },
-  {
-    "platform": "macos",
-    "version": "0.7.8",
-    "build": "22",
-    "date": "2026-12-26",
-    "notes": "New Task text now survives closes, crashes and freezes\n\n• If you close, crash, freeze or swipe down out of a half-written New Task, your text is still there when you reopen it\n• Cancel still discards it"
-  },
-  {
-    "platform": "macos",
-    "version": "0.7.7",
-    "build": "21",
-    "date": "2026-12-26",
-    "notes": "Completed list now shows a NEW divider instead of per-row dots\n\n• A single NEW line marks where todays unseen tasks end, instead of a blue dot on each row\n• Works in both the flat and the grouped-by-project Completed list"
-  },
-  {
-    "platform": "macos",
-    "version": "0.7.6",
-    "build": "20",
     "date": "2026-12-26",
     "notes": "Current release."
   }
