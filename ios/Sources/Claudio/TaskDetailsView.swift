@@ -41,6 +41,8 @@ struct TaskDetailsView: View {
     @State private var errorMessage: String?
     /// What agents notified about this task, as last fetched.
     @State private var notifications: [TaskNotification] = []
+    /// The checks the task's agent ran, as last fetched.
+    @State private var checks: [TaskCheck] = []
     /// Claudio's install link was tapped while this screen is a sheet.
     @State private var closeToInstall = false
     /// The task as it was when Delete was asked for, until the user answers.
@@ -94,7 +96,7 @@ struct TaskDetailsView: View {
         var task: ClaudioTask
     }
 
-    private struct NotificationsKey: Equatable {
+    private struct FetchKey: Equatable {
         var id: Int64
         var updates: Int
         var connected: Bool
@@ -191,21 +193,25 @@ struct TaskDetailsView: View {
             lockedMessage = nil
             edit = TaskEdit()
             notifications = []
+            checks = []
             closeToInstall = false
             forgetLookup()
         }
         .onChange(of: taskID) {
             notifications = []
+            checks = []
             closeToInstall = false
             forgetLookup()
         }
-        .task(id: NotificationsKey(
+        .task(id: FetchKey(
             id: taskID,
             updates: store.taskUpdates[taskID, default: 0],
             connected: store.connected,
             server: store.serverURL
         )) {
-            await loadNotifications()
+            async let notified: Void = loadNotifications()
+            async let checked: Void = loadChecks()
+            _ = await (notified, checked)
         }
         // Cancelled or deleted elsewhere: no list has the task any more.
         .task(id: MissingTaskKey(
@@ -282,6 +288,7 @@ struct TaskDetailsView: View {
                     CopyableSectionHeader("Result", copyText: summary)
                 }
             }
+            TaskVerificationSection(checks: checks)
             TaskNotificationsSection(notifications: notifications, closeToInstall: closeToInstall, open: openLink)
             FixProblemButton(task: task, onCreated: onFollowUpCreated)
             actionsSection(for: task, actions: layout.actions)
@@ -831,12 +838,19 @@ struct TaskDetailsView: View {
         }
     }
 
-    // MARK: Notifications
+    // MARK: Notifications and checks
 
     /// A failed fetch keeps what is on screen; the next event or reconnect tries again.
     private func loadNotifications() async {
         guard let loaded = try? await store.taskNotifications(taskID), !Task.isCancelled else { return }
         notifications = loaded
+    }
+
+    /// Like loadNotifications. The runner posts the checks just before the task turns done, whose
+    /// task.updated fetches them.
+    private func loadChecks() async {
+        guard let loaded = try? await store.taskChecks(taskID), !Task.isCancelled else { return }
+        checks = loaded
     }
 
     private func openLink(_ url: URL) {
