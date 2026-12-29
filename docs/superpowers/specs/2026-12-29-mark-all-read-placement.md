@@ -13,35 +13,11 @@ Three ways to place a "Mark all as read" button in the iPhone and Mac apps, with
 **When it shows**
 - Only while on the Completed screen and `unseenCompletedCount > 0`. Hidden when caught up (and while searching), so it adds zero chrome the rest of the time.
 
-**Mockup**
+**Mockups**
 
-iPhone:
-```text
-[ Filter ]                         [ ✓ ] [ 🔌 ] [ ••• ]
-┌─────────────────────────────────────────────────────┐
-│ [    Inbox    |   Queued   |     Completed₃     ]   │
-├─────────────────────────────────────────────────────┤
-│ Project Alpha                                       │
-│   Fix login redirect                      2m ago    │
-│   Deploy: Project Alpha                   5m ago    │
-│ ──────────────────────────────────────────── NEW    │
-│ Project Beta                                        │
-│   Add dark mode icons                     1h ago    │
-└─────────────────────────────────────────────────────┘
-```
+![Option 1 on iPhone: checkmark button in the Completed navigation bar](images/2026-12-29-mark-all-read-placement/option-1-iphone.png)
 
-Mac:
-```text
-┌──────────────┬───────────────────────────┬──────────┐
-│ Tasks        │ Completed  [Filter] [✓]   │ [🔍][+][•••]
-│   Inbox    2 ├───────────────────────────┤          │
-│   Queued     │ Project Alpha             │  Detail  │
-│ > Completed 3│   Fix login redirect   2m │  column  │
-│              │   Deploy: Project Alpha   │          │
-│ Apps         │ ─────────────────── NEW   │          │
-│   claudio    │ Project Beta              │          │
-└──────────────┴───────────────────────────┴──────────┘
-```
+![Option 1 on Mac: checkmark button beside the filter icon in the Completed toolbar](images/2026-12-29-mark-all-read-placement/option-1-mac.png)
 
 **Pros**
 - One tap or click to clear a whole backlog without scrolling.
@@ -66,37 +42,11 @@ Mac:
 **When it shows**
 - Only on the Completed screen while `unseenCompletedCount > 0` and not searching.
 
-**Mockup**
+**Mockups**
 
-iPhone:
-```text
-[ Filter ]                               [ 🔌 ] [ ••• ]
-┌─────────────────────────────────────────────────────┐
-│ [    Inbox    |   Queued   |     Completed₃     ]   │
-├─────────────────────────────────────────────────────┤
-│  3 new completed                [ Mark all read ]   │
-├─────────────────────────────────────────────────────┤
-│ Project Alpha                                       │
-│   Fix login redirect                      2m ago    │
-│   Deploy: Project Alpha                   5m ago    │
-│ ──────────────────────────────────────────── NEW    │
-│ Project Beta                                        │
-│   Add dark mode icons                     1h ago    │
-└─────────────────────────────────────────────────────┘
-```
+![Option 2 on iPhone: compact banner with "3 new completed" and "Mark all read" below the segmented control](images/2026-12-29-mark-all-read-placement/option-2-iphone.png)
 
-Mac:
-```text
-┌──────────────┬───────────────────────────┬──────────┐
-│ Tasks        │ Completed  [Filter]       │ [🔍][+][•••]
-│   Inbox    2 ├───────────────────────────┤          │
-│   Queued     │ 3 new     [Mark all read] │  Detail  │
-│ > Completed 3├───────────────────────────┤  column  │
-│              │ Project Alpha             │          │
-│ Apps         │   Fix login redirect   2m │          │
-│   claudio    │ ─────────────────── NEW   │          │
-└──────────────┴───────────────────────────┴──────────┘
-```
+![Option 2 on Mac: compact banner pinned at the top of the Completed list column](images/2026-12-29-mark-all-read-placement/option-2-mac.png)
 
 **Pros**
 - Clear text button—no icon to guess.
@@ -119,35 +69,11 @@ Mac:
 **When it shows**
 - Shown (or enabled) only while `unseenCompletedCount > 0`.
 
-**Mockup**
+**Mockups**
 
-iPhone:
-```text
-[ Filter ]                               [ 🔌 ] [ ••• ]
-┌─────────────────────────┐───────────────────────────┐
-│  ✓ All                  │  Queued   |  Completed₃ ] │
-│    Tasks                │───────────────────────────┤
-│    Questions            │                           │
-│    Documents            │ login redirect    2m ago  │
-│ ─────────────────────── │ oy: Project Alpha 5m ago  │
-│  ✓ Group by project     │ ─────────────────── NEW   │
-│ ─────────────────────── │                           │
-│  ✓ Mark all as read     │ dark mode icons   1h ago  │
-└─────────────────────────┘───────────────────────────┘
-```
+![Option 3 on iPhone: "Mark all as read" inside the top-left filter menu](images/2026-12-29-mark-all-read-placement/option-3-iphone.png)
 
-Mac (sidebar context menu):
-```text
-┌──────────────┬───────────────────────────┬──────────┐
-│ Tasks        │ Inbox                     │          │
-│   Inbox    2 │   ...                     │  Detail  │
-│   Queued     │                           │  column  │
-│   Completed 3│                           │          │
-│  ┌────────────────────┐                  │          │
-│  │ Mark all as read   │                  │          │
-│  └────────────────────┘                  │          │
-└──────────────┴───────────────────────────┴──────────┘
-```
+![Option 3 on Mac: right-click context menu on Completed in the sidebar](images/2026-12-29-mark-all-read-placement/option-3-mac.png)
 
 **Pros**
 - Zero extra buttons or bars on screen.
@@ -167,12 +93,15 @@ Go with **Option 1 (Toolbar button on the Completed screen)**. Clearing a batch 
 
 ```radio
 Which placement do you want?
-- Option 1: Toolbar button on the Completed screen (recommended)
+- **Option 1. Toolbar button on the Completed screen** (recommended)
   One tap on iPhone and Mac; hidden when there are no unseen tasks.
-- Option 2: Compact banner at the top of the Completed list
+  ![Option 1: checkmark button in the Completed navigation bar](images/2026-12-29-mark-all-read-placement/option-1-iphone.png)
+- **Option 2. Compact banner at the top of the Completed list**
   Explicit "Mark all read" text button above the rows; hidden when caught up.
-- Option 3: Inside the filter menu (+ Mac sidebar right-click)
+  ![Option 2: compact banner below the segmented control](images/2026-12-29-mark-all-read-placement/option-2-iphone.png)
+- **Option 3. Inside the filter menu (+ Mac sidebar right-click)**
   Zero added chrome; two taps on iPhone.
+  ![Option 3: "Mark all as read" inside the filter menu](images/2026-12-29-mark-all-read-placement/option-3-iphone.png)
 ```
 
 ---
