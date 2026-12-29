@@ -179,6 +179,13 @@ private let embeddedJSON = #"""
   },
   {
     "platform": "ios",
+    "version": "0.67.0",
+    "build": "115",
+    "date": "2026-12-29",
+    "notes": "Swipe from the screen edge to switch Tasks lists\n\n• On the Tasks tab, swipe inward from the left or right screen edge to move between Inbox, Queued, and Completed\n• Edge swipes work alongside list scrolling and row swipe actions without interfering with the system back gesture on pushed screens"
+  },
+  {
+    "platform": "ios",
     "version": "0.66.1",
     "build": "114",
     "date": "2026-12-29",
