@@ -54,6 +54,7 @@ struct InboxView: View {
                         TasksRootView(
                             subtab: $tasksSubtab,
                             completedVisit: completedVisit,
+                            isAtRoot: tasksPath.isEmpty,
                             onCreated: showCreatedTask,
                             onShowInGraph: showInGraph,
                             onReviewClosed: { tasksPath = InboxRoute.path(tasksPath, closingReview: $0) }
@@ -385,6 +386,9 @@ struct TasksRootView: View {
     @Binding var subtab: TasksSubtab
     /// See CompletedTasksView.visit.
     var completedVisit = 0
+    /// False while a screen is pushed onto the Tasks tab's stack; disables edge-swipe switching
+    /// so pushed screens keep the system back gesture.
+    var isAtRoot = true
     var onCreated: (ClaudioTask) -> Void = { _ in }
     var onShowInGraph: (GraphFocusTarget) -> Void = { _ in }
     /// A review screen reported a decision: pop review `id` off the path.
@@ -415,6 +419,9 @@ struct TasksRootView: View {
                 .padding(.vertical, 8)
                 .background(.bar)
             }
+            #if os(iOS)
+            .tasksSubtabEdgeSwipe(subtab: $subtab, isEnabled: isAtRoot)
+            #endif
             .navigationDestination(for: InboxRoute.self) { route in
                 switch route {
                 // Every row that stands for a task opens the same task details screen.
