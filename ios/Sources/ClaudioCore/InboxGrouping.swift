@@ -336,22 +336,29 @@ public enum TasksSubtab: String, Hashable, Sendable, CaseIterable, Identifiable 
         }
     }
 
-    /// The label shown in the iOS segmented picker: adds a Unicode subscript count to Completed
-    /// when there are unseen done tasks (for example "Completed₃" or "Completed₉₉₊").
-    public func segmentTitle(unseenCompleted: Int) -> String {
-        guard self == .completed, let sub = InboxTabBadge.subscriptText(count: unseenCompleted) else {
-            return title
+    /// The label shown in the iOS segmented picker, with a Unicode subscript count: on Inbox what
+    /// needs attention (the Tasks tab badge's number, for example "Inbox₆"), on Completed the
+    /// unseen done tasks ("Completed₃"). No count at 0, "₉₉₊" above 99; Queued never has one.
+    public func segmentTitle(inboxAttention: Int, unseenCompleted: Int) -> String {
+        let count = switch self {
+        case .inbox: inboxAttention
+        case .queued: 0
+        case .completed: unseenCompleted
         }
-        return "\(title)\(sub)"
+        return title + (InboxTabBadge.subscriptText(count: count) ?? "")
     }
 
     /// The readable accessibility label for the iOS segmented picker (for example
-    /// "Completed, 3 new" or "Completed, 99+ new").
-    public func segmentAccessibilityLabel(unseenCompleted: Int) -> String {
-        guard self == .completed, let count = InboxTabBadge.text(count: unseenCompleted) else {
-            return title
+    /// "Inbox, 6 needing attention" or "Completed, 99+ new").
+    public func segmentAccessibilityLabel(inboxAttention: Int, unseenCompleted: Int) -> String {
+        switch self {
+        case .inbox:
+            InboxTabBadge.text(count: inboxAttention).map { "\(title), \($0) needing attention" } ?? title
+        case .queued:
+            title
+        case .completed:
+            InboxTabBadge.text(count: unseenCompleted).map { "\(title), \($0) new" } ?? title
         }
-        return "\(title), \(count) new"
     }
 
     public var systemImage: String {

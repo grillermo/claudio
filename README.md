@@ -75,7 +75,8 @@ flowchart LR
 ### iOS app
 
 - **Tasks** tab with three subtabs, **Inbox**, **Queued** and **Completed**.
-- **Inbox**, an outline of what needs you next: status groups (*Needs review*, *Documents to
+- **Inbox** with a count of what needs your attention (subscript on iOS, sidebar badge on macOS),
+  an outline of what needs you next: status groups (*Needs review*, *Documents to
   review*, *Waiting for your answer*, *Other questions*, *Running*, *Completing* and *Drafts*),
   each split into collapsible app groups beside a colored status line. Task rows show
   `Project: Title`, documents their title and other questions the question, followed by outlined

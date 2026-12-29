@@ -398,11 +398,15 @@ struct TasksRootView: View {
             .safeAreaInset(edge: .top, spacing: 0) {
                 Picker("Tasks", selection: $subtab) {
                     ForEach(TasksSubtab.allCases) { item in
-                        Text(item.segmentTitle(unseenCompleted: store.unseenCompletedCount))
-                            .accessibilityLabel(
-                                item.segmentAccessibilityLabel(unseenCompleted: store.unseenCompletedCount)
-                            )
-                            .tag(item)
+                        Text(item.segmentTitle(
+                            inboxAttention: store.attentionCount,
+                            unseenCompleted: store.unseenCompletedCount
+                        ))
+                        .accessibilityLabel(item.segmentAccessibilityLabel(
+                            inboxAttention: store.attentionCount,
+                            unseenCompleted: store.unseenCompletedCount
+                        ))
+                        .tag(item)
                     }
                 }
                 .pickerStyle(.segmented)
