@@ -56,6 +56,9 @@ public struct MacWindowState: Hashable, Sendable {
     public var inboxSelection: InboxRoute?
     public var queuedSelection: InboxRoute?
     public var completedSelection: InboxRoute?
+    /// How many times something was opened into the Inbox, so that opening the item that is
+    /// already selected opens its app group again. Row clicks do not count.
+    public private(set) var inboxOpenRequests = 0
 
     public init() {}
 
@@ -65,6 +68,7 @@ public struct MacWindowState: Hashable, Sendable {
         if question.isOpen {
             sidebar = .inbox
             inboxSelection = question.taskId.map(InboxRoute.task) ?? .question(question)
+            inboxOpenRequests += 1
         } else {
             sidebar = .completed
             completedSelection = .question(question)
@@ -75,7 +79,9 @@ public struct MacWindowState: Hashable, Sendable {
     public mutating func open(taskID: Int64, in subtab: TasksSubtab) {
         sidebar = SidebarItem(subtab)
         switch subtab {
-        case .inbox: inboxSelection = .taskDetail(taskID)
+        case .inbox:
+            inboxSelection = .taskDetail(taskID)
+            inboxOpenRequests += 1
         case .queued: queuedSelection = .taskDetail(taskID)
         case .completed: completedSelection = .taskDetail(taskID)
         }
@@ -88,6 +94,7 @@ public struct MacWindowState: Hashable, Sendable {
         } else {
             sidebar = .inbox
             inboxSelection = .review(reviewID)
+            inboxOpenRequests += 1
         }
     }
 
@@ -99,6 +106,7 @@ public struct MacWindowState: Hashable, Sendable {
         case .inbox(let path):
             sidebar = .inbox
             inboxSelection = path.first
+            inboxOpenRequests += 1
         case .completed(let path):
             sidebar = .completed
             completedSelection = path.first

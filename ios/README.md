@@ -221,8 +221,16 @@ checks them, swaps the bundle and relaunches.
 
 Run on immunemac before each Mac release (none of it is covered by automated tests):
 
-1. **Tasks › Inbox:** every Next section shows; ⌘1 to ⌘4; select a question, answer with option
-   digits and ⌘↩; delete by right-click and ⌫.
+1. **Tasks › Inbox:** the outline shows status groups (Running split from Completing) and
+   collapsible app groups beside a continuous status line, with no trailing arrows; Running starts
+   closed, Completing and Drafts start with the first app open, the rest start open; ⌘1 to ⌘4;
+   arrow keys skip headings and app rows; collapsing an app group keeps the open item on screen;
+   with the list column at 300 pt, titles and tags wrap with no clipping or horizontal scroll;
+   opening an item from a notification, the menu bar or ⌘K expands its app group and highlights it;
+   select a question, answer with option digits and ⌘↩; swipe right on a draft approves it and
+   right-click offers Approve and Approve project; right-click Copy Session Name works on Needs
+   review, Waiting for your answer, Running and Completing tasks; ⌫ deletes the selected task
+   after confirming.
 2. **Tasks › Queued:** approved tasks waiting to run, in running order; one being edited stays listed;
    open one; drag one to another place and check it stays there after View › Reconnect to Server.
    With the agent cap full, right-click one › Force run: it shows "Forced", starts, and Orchestrator

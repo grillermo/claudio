@@ -69,8 +69,8 @@ public struct InboxSections: Hashable, Sendable {
         needsReview.isEmpty && taskGroups.isEmpty && taskless.isEmpty && running.isEmpty && completing.isEmpty && drafts.isEmpty
     }
 
-    /// The title of the taskless questions section: "Other questions" when the Tasks section
-    /// is listed above it, else "Questions".
+    /// The title of the taskless questions section: "Other questions" when tasks with open
+    /// questions are listed above it, else "Questions".
     public static func tasklessTitle(hasTaskGroups: Bool) -> String {
         hasTaskGroups ? "Other questions" : "Questions"
     }

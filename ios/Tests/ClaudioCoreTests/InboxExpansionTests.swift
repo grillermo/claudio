@@ -264,12 +264,64 @@ import ClaudioCore
         // Alpha is first (open by default); selecting a task in it must not record a user override.
         e.reveal(initial.locate(.taskDetail(1)), in: initial)
 
-        // When an older app arrives ahead of alpha, alpha becomes second and follows the default (closed).
+        // Once nothing is selected, an older app arriving ahead of alpha leaves alpha second,
+        // following the default (closed).
+        e.reveal(nil, in: initial)
         let withOlder = build(tasks: [
             task(0, app: "aardvark", status: "draft", created: 0),
             task(1, app: "alpha", status: "draft", created: 1),
             task(2, app: "beta", status: "draft", created: 2),
         ])
         #expect(!e.isExpanded(InboxAppKey(status: .drafts, app: "alpha"), in: withOlder))
+    }
+
+    @Test func selectedItemsAppStaysOpenWhenAnotherAppBecomesFirst() {
+        let initial = build(tasks: [task(1, app: "alpha", status: "draft", created: 1)])
+        let withOlder = build(tasks: [
+            task(0, app: "aardvark", status: "draft", created: 0),
+            task(1, app: "alpha", status: "draft", created: 1),
+            task(2, app: "alpha", status: "draft", created: 2),
+        ])
+        let alpha = InboxAppKey(status: .drafts, app: "alpha")
+        var e = InboxExpansion()
+        e.reveal(initial.locate(.taskDetail(1)), in: initial)
+        #expect(e.isExpanded(alpha, in: withOlder))
+
+        // Picking another row of the same app records no choice either.
+        e.reveal(withOlder.locate(.taskDetail(2)), in: withOlder)
+        #expect(e.isExpanded(alpha, in: withOlder))
+        var cleared = e
+        cleared.reveal(nil, in: withOlder)
+        #expect(!cleared.isExpanded(alpha, in: withOlder))
+
+        // Closing it by hand still wins.
+        e.toggle(alpha, in: withOlder)
+        #expect(!e.isExpanded(alpha, in: withOlder))
+    }
+
+    @Test func aNewOpenRequestReopensTheSelectedItemsClosedGroup() {
+        let outline = build(tasks: [task(10, app: "claudio", status: "running", created: 1, started: 1)])
+        let key = InboxAppKey(status: .running, app: "claudio")
+        let location = outline.locate(.taskDetail(10))
+        var e = InboxExpansion()
+        e.reveal(location, request: 1, in: outline)
+        e.toggle(key, in: outline)
+        e.reveal(location, request: 1, in: outline)
+        #expect(!e.isExpanded(key, in: outline))
+        e.reveal(location, request: 2, in: outline)
+        #expect(e.isExpanded(key, in: outline))
+    }
+
+    @Test func clearingWhileTheSelectedItemMovesToAnOpenGroupKeepsIt() {
+        let before = build(tasks: [task(10, app: "claudio", status: "running", created: 1, started: 1)])
+        let after = build(tasks: [task(10, app: "claudio", status: "completing", created: 1, started: 1)])
+        var e = InboxExpansion()
+        e.reveal(before.locate(.taskDetail(10)), in: before)
+
+        // Completing's only app is open, and the List clears before reveal has seen the move.
+        #expect(e.selection(from: .taskDetail(10), to: nil, in: after) == .taskDetail(10))
+        // Once revealed there, clearing clears.
+        e.reveal(after.locate(.taskDetail(10)), in: after)
+        #expect(e.selection(from: .taskDetail(10), to: nil, in: after) == nil)
     }
 }

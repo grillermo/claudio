@@ -151,6 +151,9 @@ public struct InboxStatusGroup: Identifiable, Hashable, Sendable {
     public var id: InboxStatus { status }
     public var count: Int { apps.reduce(0) { $0 + $1.count } }
 
+    /// Whether `key` is this group's first app, which some groups open by default.
+    public func isFirst(_ key: InboxAppKey) -> Bool { apps.first?.key == key }
+
     public init(status: InboxStatus, title: String, apps: [InboxAppGroup]) {
         self.status = status
         self.title = title

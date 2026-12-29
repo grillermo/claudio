@@ -7,7 +7,7 @@ the result. The lights stay off: your part is to answer the questions the agents
 review the documents they write, from an inbox in your pocket.
 
 <p align="center">
-  <img src="docs/screenshots/inbox.png" width="220" alt="Inbox with questions from agents">
+  <img src="docs/screenshots/inbox.png" width="220" alt="Inbox outline grouped by status and app">
   <img src="docs/screenshots/graph.png" width="220" alt="App graph with project clusters">
   <img src="docs/screenshots/task-details.png" width="220" alt="Task details">
   <img src="docs/screenshots/review.png" width="220" alt="Document review on the phone">
@@ -75,11 +75,14 @@ flowchart LR
 ### iOS app
 
 - **Tasks** tab with three subtabs, **Inbox**, **Queued** and **Completed**.
-- **Inbox**, what needs you next: questions from agents and the
-  orchestrator (single or multiple choice, or free text), grouped by task, with swipe to
-  delete. Tasks there that will not run until you approve them (or their project) carry a
-  **Needs approval** tag. Drafts of the same project are listed together under its name, with
-  one **Approve project** button; tap the name to show or hide them.
+- **Inbox**, an outline of what needs you next: status groups (*Needs review*, *Documents to
+  review*, *Waiting for your answer*, *Other questions*, *Running*, *Completing* and *Drafts*),
+  each split into collapsible app groups beside a colored status line. Task rows show
+  `Project: Title`, documents their title and other questions the question, followed by outlined
+  tags (*Needs approval*, *Not placed yet*, *Being placed*, *On hold while you edit*, *Forced*,
+  question and comment counts, a spinner while a document is revised). On the iPhone, **swipe
+  right** on a draft halfway to approve the task, or all the way to approve its project. On the
+  Mac, swipe right approves the task and right-click also offers the project.
 - **Queued**, first the drafts **waiting to be placed**, in the order the orchestrator takes them
   across every app (the one it works on now says **Being placed**), then the approved tasks waiting
   to run, in the order the runner takes them. Drag a
