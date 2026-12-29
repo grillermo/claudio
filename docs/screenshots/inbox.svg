@@ -1,52 +1,104 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="390" height="780" viewBox="0 0 390 780" font-family="Inter, Helvetica, Arial, sans-serif">
   <rect width="390" height="780" rx="36" fill="#0b0b0d"/>
+  <!-- status bar -->
   <text x="28" y="36" fill="#f2f2f7" font-size="15" font-weight="600">9:41</text>
-  <text x="20" y="96" fill="#f2f2f7" font-size="32" font-weight="700">Inbox</text>
-  <circle cx="352" cy="86" r="18" fill="#0a84ff"/>
-  <path d="M352 78v16M344 86h16" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/>
+  <text x="362" y="36" fill="#f2f2f7" font-size="13" font-weight="600" text-anchor="end">5G  82%</text>
+  <!-- toolbar icons (connection + more) -->
+  <circle cx="316" cy="70" r="5" fill="#30d158"/>
+  <circle cx="352" cy="70" r="11" fill="none" stroke="#0a84ff" stroke-width="1.8"/>
+  <circle cx="347" cy="70" r="1.4" fill="#0a84ff"/><circle cx="352" cy="70" r="1.4" fill="#0a84ff"/><circle cx="357" cy="70" r="1.4" fill="#0a84ff"/>
   <!-- segmented control -->
-  <rect x="20" y="116" width="350" height="34" rx="9" fill="#1c1c1f"/>
-  <rect x="23" y="119" width="172" height="28" rx="7" fill="#3a3a3f"/>
-  <text x="109" y="138" fill="#f2f2f7" font-size="14" font-weight="600" text-anchor="middle">Next · 3</text>
-  <text x="282" y="138" fill="#8e8e93" font-size="14" text-anchor="middle">Answered</text>
+  <rect x="16" y="94" width="358" height="32" rx="9" fill="#1c1c1f"/>
+  <rect x="19" y="97" width="117" height="26" rx="7" fill="#3a3a3f"/>
+  <text x="77" y="114" fill="#f2f2f7" font-size="13" font-weight="600" text-anchor="middle">Inbox</text>
+  <text x="195" y="114" fill="#8e8e93" font-size="13" text-anchor="middle">Queued</text>
+  <text x="313" y="114" fill="#8e8e93" font-size="13" text-anchor="middle">Completed</text>
+  <line x1="0" y1="136" x2="390" y2="136" stroke="#2c2c30"/>
 
-  <!-- card 1: question with options -->
-  <rect x="20" y="166" width="350" height="196" rx="16" fill="#1c1c1f"/>
-  <text x="36" y="192" fill="#8e8e93" font-size="12">pebble-notes · orchestrator · 2m ago</text>
-  <text x="36" y="220" fill="#f2f2f7" font-size="16" font-weight="600">Where should offline sync live?</text>
-  <text x="36" y="242" fill="#aeaeb2" font-size="13">The spec needs sync; two projects could own it.</text>
-  <rect x="36" y="256" width="318" height="40" rx="10" fill="#0a84ff" fill-opacity="0.18" stroke="#0a84ff"/>
-  <text x="50" y="281" fill="#f2f2f7" font-size="14">Join "Sync engine" (recommended)</text>
-  <rect x="36" y="304" width="318" height="40" rx="10" fill="#2c2c30"/>
-  <text x="50" y="329" fill="#f2f2f7" font-size="14">Start a new project</text>
+  <!-- Needs review (red) -->
+  <rect x="16" y="152" width="14" height="14" rx="4" fill="#ff453a"/>
+  <text x="40" y="165" fill="#f2f2f7" font-size="17" font-weight="700">Needs review</text>
+  <text x="374" y="165" fill="#8e8e93" font-size="15" text-anchor="end">1</text>
+  <rect x="22" y="176" width="2" height="76" fill="#ff453a"/>
+  <path d="M41 187l4 4 4-4" fill="none" stroke="#8e8e93" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="58" y="193" fill="#f2f2f7" font-size="15" font-weight="600">pebble-notes</text>
+  <text x="374" y="193" fill="#8e8e93" font-size="14" text-anchor="end">1</text>
+  <text x="58" y="218" font-size="14"><tspan fill="#8e8e93">Offline sync:</tspan><tspan dx="4" fill="#f2f2f7" font-weight="600">Fix conflict merge test</tspan></text>
+  <rect x="58" y="228" width="66" height="21" rx="5" fill="none" stroke="#48484a"/>
+  <path d="M73 232l-6 8h4l-2 6 7-9h-4z" fill="#ffb340"/>
+  <text x="98" y="242" fill="#ffb340" font-size="11" text-anchor="middle">Forced</text>
 
-  <!-- card 2: agent question from task -->
-  <rect x="20" y="376" width="350" height="128" rx="16" fill="#1c1c1f"/>
-  <text x="36" y="402" fill="#8e8e93" font-size="12">tidepool · task #412 · execute</text>
-  <text x="36" y="430" fill="#f2f2f7" font-size="16" font-weight="600">Keep the v1 CSV export?</text>
-  <text x="36" y="452" fill="#aeaeb2" font-size="13">The new exporter covers JSON. Dropping CSV</text>
-  <text x="36" y="470" fill="#aeaeb2" font-size="13">removes 300 lines and one dependency.</text>
-  <text x="300" y="494" fill="#0a84ff" font-size="13" text-anchor="middle">Answer ›</text>
+  <g transform="translate(0 -6)">
+  <!-- Documents to review (purple) -->
+  <rect x="16" y="272" width="14" height="14" rx="4" fill="#bf5af2"/>
+  <text x="40" y="285" fill="#f2f2f7" font-size="17" font-weight="700">Documents to review</text>
+  <text x="374" y="285" fill="#8e8e93" font-size="15" text-anchor="end">1</text>
+  <rect x="22" y="296" width="2" height="76" fill="#bf5af2"/>
+  <path d="M41 307l4 4 4-4" fill="none" stroke="#8e8e93" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="58" y="313" fill="#f2f2f7" font-size="15" font-weight="600">lumen-api</text>
+  <text x="374" y="313" fill="#8e8e93" font-size="14" text-anchor="end">1</text>
+  <text x="58" y="338" fill="#f2f2f7" font-size="14" font-weight="600">Rate limiter design</text>
+  <rect x="58" y="348" width="68" height="21" rx="5" fill="none" stroke="#48484a"/>
+  <text x="92" y="362" fill="#aeaeb2" font-size="11" text-anchor="middle">Version 2</text>
+  <rect x="132" y="348" width="84" height="21" rx="5" fill="none" stroke="#48484a"/>
+  <text x="174" y="362" fill="#aeaeb2" font-size="11" text-anchor="middle">3 comments</text>
+  </g>
 
-  <!-- card 3: document review -->
-  <rect x="20" y="518" width="350" height="112" rx="16" fill="#1c1c1f"/>
-  <text x="36" y="544" fill="#8e8e93" font-size="12">lumen-api · document review</text>
-  <rect x="290" y="530" width="66" height="20" rx="10" fill="#30d158" fill-opacity="0.2"/>
-  <text x="323" y="544" fill="#30d158" font-size="11" font-weight="600" text-anchor="middle">v2</text>
-  <text x="36" y="572" fill="#f2f2f7" font-size="16" font-weight="600">Rate limiter design</text>
-  <text x="36" y="594" fill="#aeaeb2" font-size="13">Revised: token bucket per API key.</text>
-  <text x="36" y="616" fill="#8e8e93" font-size="12">💬 3 comments</text>
+  <g transform="translate(0 -12)">
+  <!-- Waiting for your answer (orange) -->
+  <rect x="16" y="392" width="14" height="14" rx="4" fill="#ff9f0a"/>
+  <text x="40" y="405" fill="#f2f2f7" font-size="17" font-weight="700">Waiting for your answer</text>
+  <text x="374" y="405" fill="#8e8e93" font-size="15" text-anchor="end">1</text>
+  <rect x="22" y="416" width="2" height="76" fill="#ff9f0a"/>
+  <path d="M41 427l4 4 4-4" fill="none" stroke="#8e8e93" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="58" y="433" fill="#f2f2f7" font-size="15" font-weight="600">tidepool</text>
+  <text x="374" y="433" fill="#8e8e93" font-size="14" text-anchor="end">1</text>
+  <text x="58" y="458" font-size="14"><tspan fill="#8e8e93">Export v2:</tspan><tspan dx="4" fill="#f2f2f7" font-weight="600">Keep legacy CSV export?</tspan></text>
+  <rect x="58" y="468" width="84" height="21" rx="5" fill="none" stroke="#48484a"/>
+  <text x="100" y="482" fill="#ffb340" font-size="11" text-anchor="middle">2 questions</text>
+  </g>
 
-  <!-- tab bar -->
-  <rect x="0" y="690" width="390" height="90" fill="#151517"/>
+  <g transform="translate(0 -18)">
+  <!-- Running (indigo, closed) -->
+  <rect x="16" y="512" width="14" height="14" rx="4" fill="#5e5ce6"/>
+  <text x="40" y="525" fill="#f2f2f7" font-size="17" font-weight="700">Running</text>
+  <text x="374" y="525" fill="#8e8e93" font-size="15" text-anchor="end">2</text>
+  <rect x="22" y="536" width="2" height="26" fill="#5e5ce6"/>
+  <path d="M43 544l4 4-4 4" fill="none" stroke="#8e8e93" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="58" y="553" fill="#f2f2f7" font-size="15" font-weight="600">tidepool</text>
+  <text x="374" y="553" fill="#8e8e93" font-size="14" text-anchor="end">2</text>
+  </g>
+<g transform="translate(0 -24)">
+  <!-- Drafts (gray, first app open) -->
+  <rect x="16" y="582" width="14" height="14" rx="4" fill="#8e8e93"/>
+  <text x="40" y="595" fill="#f2f2f7" font-size="17" font-weight="700">Drafts</text>
+  <text x="374" y="595" fill="#8e8e93" font-size="15" text-anchor="end">3</text>
+  <rect x="22" y="606" width="2" height="100" fill="#8e8e93"/>
+  <path d="M41 617l4 4 4-4" fill="none" stroke="#8e8e93" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="58" y="623" fill="#f2f2f7" font-size="15" font-weight="600">pebble-notes</text>
+  <text x="374" y="623" fill="#8e8e93" font-size="14" text-anchor="end">1</text>
+  <text x="58" y="648" font-size="14"><tspan fill="#8e8e93">Theme polish:</tspan><tspan dx="4" fill="#f2f2f7" font-weight="600">Add a month picker</tspan></text>
+  <rect x="58" y="658" width="96" height="21" rx="5" fill="none" stroke="#48484a"/>
+  <text x="106" y="672" fill="#ffb340" font-size="11" text-anchor="middle">Needs approval</text>
+  <path d="M43 693l4 4-4 4" fill="none" stroke="#8e8e93" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="58" y="702" fill="#f2f2f7" font-size="15" font-weight="600">drift-cli</text>
+  <text x="374" y="702" fill="#8e8e93" font-size="14" text-anchor="end">2</text>
+  </g>
+
+  <!-- tab bar (New Task, Tasks, Apps) -->
+  <rect x="0" y="694" width="390" height="86" fill="#151517"/>
+  <line x1="0" y1="694" x2="390" y2="694" stroke="#2c2c30"/>
   <g font-size="11" text-anchor="middle">
-    <rect x="34" y="704" width="22" height="18" rx="4" fill="none" stroke="#0a84ff" stroke-width="2"/>
-    <text x="45" y="740" fill="#0a84ff">Inbox</text>
-    <circle cx="145" cy="713" r="10" fill="none" stroke="#8e8e93" stroke-width="2"/>
-    <text x="145" y="740" fill="#8e8e93">Completed</text>
-    <circle cx="238" cy="706" r="4" fill="#8e8e93"/><circle cx="230" cy="720" r="4" fill="#8e8e93"/><circle cx="248" cy="720" r="4" fill="#8e8e93"/>
-    <text x="240" y="740" fill="#8e8e93">Apps</text>
-    <circle cx="338" cy="713" r="9" fill="none" stroke="#8e8e93" stroke-width="3" stroke-dasharray="4 2"/>
-    <text x="338" y="740" fill="#8e8e93">Settings</text>
+    <circle cx="65" cy="716" r="10" fill="none" stroke="#8e8e93" stroke-width="2"/>
+    <path d="M65 711v10M60 716h10" stroke="#8e8e93" stroke-width="2" stroke-linecap="round"/>
+    <text x="65" y="744" fill="#8e8e93">New Task</text>
+    <path d="M185 710h20M185 716h20M185 722h20" stroke="#0a84ff" stroke-width="2" stroke-linecap="round"/>
+    <circle cx="209" cy="708" r="8" fill="#0a84ff"/>
+    <text x="209" y="712" fill="#ffffff" font-size="10" font-weight="700">6</text>
+    <text x="195" y="744" fill="#0a84ff">Tasks</text>
+    <circle cx="325" cy="709" r="3.5" fill="#8e8e93"/><circle cx="317" cy="723" r="3.5" fill="#8e8e93"/><circle cx="333" cy="723" r="3.5" fill="#8e8e93"/>
+    <line x1="325" y1="712" x2="318" y2="720" stroke="#8e8e93" stroke-width="1.5"/>
+    <line x1="325" y1="712" x2="332" y2="720" stroke="#8e8e93" stroke-width="1.5"/>
+    <text x="325" y="744" fill="#8e8e93">Apps</text>
   </g>
 </svg>

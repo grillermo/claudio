@@ -378,7 +378,7 @@ struct InboxView: View {
     #endif
 }
 
-/// The Tasks tab's root: the subtab control over the list it picks (the Inbox's Next list, the
+/// The Tasks tab's root: the subtab control over the list it picks (the Inbox outline, the
 /// queued tasks, or everything finished), and the screens those lists push. The list is made
 /// anew each time its subtab is picked.
 struct TasksRootView: View {
