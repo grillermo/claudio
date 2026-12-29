@@ -40,7 +40,8 @@ extension InboxStatus {
 }
 
 extension InboxTag.Tone {
-    /// Foreground color with at least 4.5:1 contrast in both light and dark mode.
+    /// Tag foreground color. Orange and purple have at least 4.5:1 contrast in both light and dark
+    /// mode; gray is the system secondary style.
     /// Light orange matches the spec mockup (`#B25E00`, 4.67:1 on white); dark orange is `#FFB340`.
     /// Light purple is `#7A3BB8` (6.66:1 on white); dark purple is `#D09CFF`.
     var outlineColor: Color {
@@ -96,6 +97,7 @@ struct InboxOutlineRail: View {
             .frame(width: InboxOutlineMetrics.railWidth)
             .padding(.leading, InboxOutlineMetrics.leadingMargin)
             .accessibilityHidden(true)
+            .allowsHitTesting(false)
     }
 }
 
@@ -151,6 +153,7 @@ struct InboxAppGroupRow: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     .frame(width: InboxOutlineMetrics.chevronWidth, alignment: .center)
                     .accessibilityHidden(true)
                 Text(name)
@@ -185,6 +188,9 @@ struct InboxAppGroupRow: View {
 struct InboxOutlineTagView: View {
     var tag: InboxTag
 
+    /// `.increased` on a selected Mac row, where the tone colors would not read on the highlight.
+    @Environment(\.backgroundProminence) private var backgroundProminence
+
     var body: some View {
         HStack(alignment: tag.icon == .spinner ? .center : .firstTextBaseline, spacing: 4) {
             iconView
@@ -194,7 +200,9 @@ struct InboxOutlineTagView: View {
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .foregroundStyle(tag.tone.outlineColor)
+        .foregroundStyle(backgroundProminence == .increased
+            ? AnyShapeStyle(.primary)
+            : AnyShapeStyle(tag.tone.outlineColor))
         .padding(.horizontal, 7)
         .padding(.vertical, 3)
         .overlay {
