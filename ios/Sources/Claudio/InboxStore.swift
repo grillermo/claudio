@@ -12,10 +12,14 @@ final class InboxStore {
     var open: [Question] = []
     var answered: [Question] = []
     /// Every review the server lists (open, revising, decided, superseded), kept in sync by review.* events.
-    var reviews: [Review] = []
+    var reviews: [Review] = [] {
+        didSet { sortApps() }
+    }
     var apps: [AppSummary] = []
     /// Every non-cancelled task, so the Inbox can show the task of each open question.
-    var tasks: [ClaudioTask] = []
+    var tasks: [ClaudioTask] = [] {
+        didSet { sortApps() }
+    }
     /// The Queued list's order from a drag the server has not confirmed yet; nil otherwise.
     private(set) var queuedOrder: [Int64]?
     /// The same for the drafts waiting to be placed.
@@ -1459,7 +1463,13 @@ final class InboxStore {
 
     private func setApps(_ list: [AppSummary], generation: UInt64) {
         guard generation == appsGen else { return }
-        apps = list.sorted { $0.app.localizedCaseInsensitiveCompare($1.app) == .orderedAscending }
+        let sorted = AppOrdering.sort(list, reviews: reviews, tasks: tasks)
+        if sorted != apps { apps = sorted }
+    }
+
+    private func sortApps() {
+        let sorted = AppOrdering.sort(apps, reviews: reviews, tasks: tasks)
+        if sorted != apps { apps = sorted }
     }
 
     /// Shows a fetched graph unless a newer fetch's graph is on screen already.
