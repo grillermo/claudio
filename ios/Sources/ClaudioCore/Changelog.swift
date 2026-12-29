@@ -179,6 +179,13 @@ private let embeddedJSON = #"""
   },
   {
     "platform": "ios",
+    "version": "0.67.1",
+    "build": "116",
+    "date": "2026-12-29",
+    "notes": "Wrap Tasks tab edge swipes around\n\n• Swipe from the left edge on Inbox to jump to Completed\n• Swipe from the right edge on Completed to jump back to Inbox\n• Pin apps with Inbox or Queued work to the top of the Apps list"
+  },
+  {
+    "platform": "ios",
     "version": "0.67.0",
     "build": "115",
     "date": "2026-12-29",
