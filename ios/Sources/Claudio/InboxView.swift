@@ -424,7 +424,7 @@ struct TasksRootView: View {
 
     @ViewBuilder private var list: some View {
         switch subtab {
-        case .inbox: OpenInboxList(sections: store.inboxSections)
+        case .inbox: OpenInboxList(outline: store.inboxOutline)
         case .queued: QueuedTasksList()
         case .completed: CompletedTasksView(visit: completedVisit)
         }
@@ -550,151 +550,211 @@ struct QueuedTasksList: View {
     }
 }
 
-/// The Inbox's Next list: tasks that need review, documents to review, tasks with open questions,
-/// open questions with no task, running tasks, then draft tasks, those of one project together
-/// (DraftGrouping) in a section that opens and closes with a tap (DraftExpansion).
+/// The Inbox outline: status groups, collapsible app groups beside a vertical status line,
+/// and item rows (tasks, documents, taskless questions). Shared by iPhone (`TasksRootView`) and
+/// Mac (`MacRootView`); stays a `List` so swiping, selection and keyboard navigation keep working.
 struct OpenInboxList: View {
-    var sections: InboxSections
+    var outline: InboxOutline
     /// The Mac split view's selection: rows set it instead of pushing. iOS passes none.
     var selection: Binding<InboxRoute?>? = nil
     @Environment(InboxStore.self) private var store
-    /// Projects whose approval is running: their header button is disabled.
+    /// Projects whose approval is running: a second approval is ignored until the first finishes.
     @State private var approvingProjects: Set<Int64> = []
 
     var body: some View {
-        let draftSections = DraftGrouping.sections(sections.drafts, projectName: store.projectTitle(for:))
-        let runningTasks = (sections.running + sections.completing).sorted { lhs, rhs in
-            let lDate = lhs.startedAt ?? lhs.createdAt
-            let rDate = rhs.startedAt ?? rhs.createdAt
-            if lDate != rDate { return lDate < rDate }
-            return lhs.id < rhs.id
-        }
-        SelectableList(selection: listSelection(draftSections)) {
-            if !sections.needsReview.isEmpty {
-                Section("Needs review") {
-                    ForEach(sections.needsReview) { task in
-                        NavigationLink(value: InboxRoute.taskDetail(task.id)) {
-                            RunningTaskRow(task: task, projectTitle: store.projectTitle(for: task))
+        SelectableList(selection: listSelection) {
+            ForEach(outline.groups) { group in
+                InboxStatusHeadingRow(
+                    status: group.status,
+                    title: group.title,
+                    count: group.count,
+                    isFirstGroup: group.status == outline.groups.first?.status
+                )
+                .id("status-\(group.status.rawValue)")
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
+                .selectionDisabled(true)
+
+                ForEach(group.apps) { app in
+                    let isExpanded = store.inboxExpansion.isExpanded(
+                        app.key,
+                        isFirst: group.apps.first?.key == app.key
+                    )
+                    let visibleItems = store.inboxExpansion.visibleItems(in: app, of: group)
+                    let lastItemID = visibleItems.last?.id
+
+                    InboxAppGroupRow(
+                        statusColor: group.status.outlineColor,
+                        name: app.name,
+                        count: app.count,
+                        isExpanded: isExpanded,
+                        onToggle: {
+                            withAnimation(.snappy(duration: 0.2)) {
+                                store.inboxExpansion.toggle(app.key, in: outline)
+                            }
                         }
-                    }
-                }
-            }
-            if !store.pendingReviews.isEmpty {
-                Section("Reviews") {
-                    ForEach(store.pendingReviews) { review in
-                        NavigationLink(value: InboxRoute.review(review.id)) { ReviewRow(review: review) }
-                    }
-                }
-            }
-            if !sections.taskGroups.isEmpty {
-                Section("Tasks") {
-                    ForEach(sections.taskGroups) { group in
-                        NavigationLink(value: InboxRoute.task(group.taskId)) { TaskGroupRow(group: group, projectTitle: group.task.flatMap(store.projectTitle(for:))) }
-                    }
-                }
-            }
-            if !sections.taskless.isEmpty {
-                Section(InboxSections.tasklessTitle(hasTaskGroups: !sections.taskGroups.isEmpty)) {
-                    ForEach(sections.taskless) { q in
-                        NavigationLink(value: InboxRoute.question(q)) { QuestionRow(question: q) }
-                    }
-                }
-            }
-            if !runningTasks.isEmpty {
-                Section("Running") {
-                    ForEach(runningTasks) { task in
-                        NavigationLink(value: InboxRoute.taskDetail(task.id)) {
-                            RunningTaskRow(task: task, projectTitle: store.projectTitle(for: task))
-                        }
-                    }
-                }
-            }
-            ForEach(draftSections) { section in
-                Section {
-                    ForEach(store.draftExpansion.visibleTasks(in: section)) { task in
-                        draftRow(task, showApp: section.showsAppOnRows)
-                    }
-                } header: {
-                    if let project = section.project {
-                        DraftProjectHeader(
-                            title: project.headerTitle,
-                            draftCount: section.tasks.count,
-                            isExpanded: store.draftExpansion.isExpanded(projectID: project.id),
-                            canApprove: section.canApproveProject,
-                            isApproving: approvingProjects.contains(project.id),
-                            onToggle: {
-                                withAnimation { store.draftExpansion.toggle(projectID: project.id) }
-                            },
-                            onApprove: { approveProject(project.id, app: project.app) }
+                    )
+                    .id("app-\(app.key.status.rawValue)-\(app.key.app)")
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+                    .selectionDisabled(true)
+
+                    ForEach(visibleItems) { item in
+                        itemRow(
+                            item,
+                            statusColor: group.status.outlineColor,
+                            showsSeparator: item.id != lastItemID
                         )
-                    } else {
-                        Text("Drafts")
                     }
                 }
             }
         }
+        .listStyle(.plain)
+        #if os(iOS)
+        .listRowSpacing(0)
+        #endif
+        .environment(\.defaultMinListRowHeight, 1)
         .overlay {
-            if sections.isEmpty && store.pendingReviews.isEmpty {
+            if outline.isEmpty {
                 ContentUnavailableView("Nothing next", systemImage: "tray")
             }
         }
-        // A draft opened from elsewhere (a notification, the palette) shows its row selected.
-        .onChange(of: DraftExpansion.draft(for: selection?.wrappedValue, in: draftSections), initial: true) { _, draft in
-            store.draftExpansion.reveal(draft)
+        // Opening an item from elsewhere (notification, menu bar, command palette) or an already-
+        // selected item moving to another group opens its app group so its row is highlighted.
+        .onChange(of: outline.locate(selection?.wrappedValue), initial: true) { _, location in
+            store.inboxExpansion.reveal(location, in: outline)
         }
     }
 
-    /// `selection`, except that collapsing the section around the selected draft keeps it, and so
-    /// does approving a task from its details screen.
-    private func listSelection(_ draftSections: [DraftSection]) -> Binding<InboxRoute?>? {
+    /// `selection`, keeping the detail screen open when its app group closes, when the selected
+    /// item moves between groups, or when a task is approved from its details screen.
+    private var listSelection: Binding<InboxRoute?>? {
         guard let selection else { return nil }
         return Binding {
-            selection.wrappedValue
+            // Map to the row's actual route in this outline so `.taskDetail` vs `.task` (and
+            // refreshed question values) highlights the row immediately.
+            outline.locate(selection.wrappedValue)?.rowRoute ?? selection.wrappedValue
         } set: { proposed in
             let current = selection.wrappedValue
-            let kept = store.draftExpansion.selection(from: current, to: proposed, in: draftSections)
-            // The store's sections, not this view's: the row may have left since it was drawn.
+            // Use the store's live outline, not this view's snapshot: the row may have moved or
+            // left since it was drawn.
+            let liveOutline = store.inboxOutline
+            let kept = store.inboxExpansion.selection(from: current, to: proposed, in: liveOutline)
             selection.wrappedValue = store.detailsApproval.selection(
-                from: current, to: kept, in: store.tasks, isListed: store.inboxSections.lists
+                from: current, to: kept, in: store.tasks, isListed: liveOutline.lists
             )
         }
     }
 
-    /// A draft's row. Its approvals are offered only when the server lists approve and the task
-    /// is placed (TaskDisplay.canSwipeApprove).
     @ViewBuilder
-    private func draftRow(_ task: ClaudioTask, showApp: Bool = true) -> some View {
-        let projectTitle = store.projectTitle(for: task)
-        let canApprove = TaskDisplay.canSwipeApprove(task)
-        #if os(macOS)
-        NavigationLink(value: InboxRoute.taskDetail(task.id)) {
-            DraftTaskRow(task: task, projectTitle: projectTitle, showApp: showApp)
+    private func itemRow(
+        _ item: InboxOutlineItem,
+        statusColor: Color,
+        showsSeparator: Bool
+    ) -> some View {
+        let draftInfo = draftApprovalInfo(for: item)
+        let sessionTask = sessionTask(for: item)
+
+        NavigationLink(value: item.route) {
+            VStack(alignment: .leading, spacing: 0) {
+                itemBody(item, draftInfo: draftInfo)
+                if showsSeparator {
+                    Divider()
+                        .padding(.leading, InboxOutlineMetrics.railToItemText)
+                        .padding(.trailing, InboxOutlineMetrics.trailingMargin)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.leading, InboxOutlineMetrics.railColumnWidth)
+            .overlay(alignment: .leading) {
+                InboxOutlineRail(color: statusColor)
+            }
         }
-        // The trackpad swipe approves the one task; the right-click offers both approvals.
+        .navigationLinkIndicatorVisibility(.hidden)
+        .listRowInsets(EdgeInsets())
+        .listRowSeparator(.hidden)
+        #if os(macOS)
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
-            if canApprove {
-                Button("Approve", systemImage: "checkmark.circle") { approve(task) }
+            if let draftInfo, draftInfo.canApprove {
+                Button("Approve", systemImage: "checkmark.circle") { approve(draftInfo.task) }
                     .tint(.green)
             }
         }
         .contextMenu {
-            if canApprove { approvalButtons(task, projectTitle: projectTitle) }
+            if let draftInfo, draftInfo.canApprove {
+                approvalButtons(draftInfo.task, projectTitle: draftInfo.projectTitle)
+            } else if let sessionTask {
+                CopySessionMenuItem(task: sessionTask)
+            }
         }
         #else
-        NavigationLink(value: InboxRoute.taskDetail(task.id)) {
-            DraftTaskRow(task: task, projectTitle: projectTitle, showApp: showApp)
-                .approveSwipe(
-                    isEnabled: canApprove,
-                    projectName: projectTitle,
-                    onApproveTask: { approve(task) },
-                    onApproveProject: task.projectId.map { id in { approveProject(id, app: task.app) } }
-                )
+        .contextMenu {
+            if let sessionTask {
+                CopySessionMenuItem(task: sessionTask)
+            }
         }
-        // The swipe's two approvals for VoiceOver.
         .accessibilityActions {
-            if canApprove { approvalButtons(task, projectTitle: projectTitle) }
+            if let draftInfo, draftInfo.canApprove {
+                approvalButtons(draftInfo.task, projectTitle: draftInfo.projectTitle)
+            }
         }
         #endif
+    }
+
+    /// Item body placed to the right of `InboxOutlineRail`. On iOS, `.approveSwipe` wraps only
+    /// this view so the status line and hairline separator stay still while a draft slides right.
+    @ViewBuilder
+    private func itemBody(_ item: InboxOutlineItem, draftInfo: DraftApprovalInfo?) -> some View {
+        let content = InboxOutlineItemContent(item: item)
+        #if os(iOS)
+        if let draftInfo {
+            content.approveSwipe(
+                isEnabled: draftInfo.canApprove,
+                projectName: draftInfo.projectTitle,
+                onApproveTask: { approve(draftInfo.task) },
+                onApproveProject: draftInfo.task.projectId.map { id in
+                    { approveProject(id, app: draftInfo.task.app) }
+                }
+            )
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+
+    private struct DraftApprovalInfo {
+        var task: ClaudioTask
+        var projectTitle: String?
+        var canApprove: Bool
+    }
+
+    private func draftApprovalInfo(for item: InboxOutlineItem) -> DraftApprovalInfo? {
+        guard item.status == .drafts, case .task(let task, let projectTitle) = item.payload else {
+            return nil
+        }
+        return DraftApprovalInfo(
+            task: task,
+            projectTitle: projectTitle,
+            canApprove: TaskDisplay.canSwipeApprove(task)
+        )
+    }
+
+    /// The task whose session name can be copied from the context menu: Needs review, Waiting for
+    /// your answer, Running, and Completing tasks with a session.
+    private func sessionTask(for item: InboxOutlineItem) -> ClaudioTask? {
+        switch (item.status, item.payload) {
+        case (.needsReview, .task(let task, _)),
+             (.running, .task(let task, _)),
+             (.completing, .task(let task, _)):
+            return task.resumeSessionLabel != nil ? task : nil
+        case (.waitingForAnswer, .taskGroup(let group, _)):
+            guard let task = group.task, task.resumeSessionLabel != nil else { return nil }
+            return task
+        default:
+            return nil
+        }
     }
 
     /// "Approve", and "Approve project" when the task has one: the Mac's right-click menu and

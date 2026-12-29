@@ -20,8 +20,8 @@ final class InboxStore {
     private(set) var queuedOrder: [Int64]?
     /// The same for the drafts waiting to be placed.
     private(set) var placementOrder: [Int64]?
-    /// The Inbox's open project sections, kept until the app quits or the server changes.
-    var draftExpansion = DraftExpansion()
+    /// Which app groups of the Inbox outline are open, kept until the app quits or the server changes.
+    var inboxExpansion = InboxExpansion()
     /// The tasks approved from their details screen, which stays open.
     private(set) var detailsApproval = DetailsApproval()
     /// The Completed list: done tasks loaded a page at a time, newest first.
@@ -98,7 +98,7 @@ final class InboxStore {
         tasks = []
         queuedOrder = nil
         placementOrder = nil
-        draftExpansion = DraftExpansion()
+        inboxExpansion = InboxExpansion()
         detailsApproval = DetailsApproval()
         open = []
         answered = []
@@ -347,6 +347,15 @@ final class InboxStore {
     /// The Inbox's Next list: tasks with open questions, questions with no task, running tasks, then draft tasks.
     var inboxSections: InboxSections {
         InboxSections.group(open: open, tasks: tasks)
+    }
+
+    /// The Inbox's three-level outline: status groups, app groups and items, all ordered.
+    var inboxOutline: InboxOutline {
+        InboxOutline(
+            sections: inboxSections,
+            pendingReviews: pendingReviews,
+            projectName: projectTitle(for:)
+        )
     }
 
     /// What needs the user's attention: the number on the Tasks tab and the Mac sidebar's Inbox.

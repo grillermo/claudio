@@ -105,7 +105,7 @@ struct MacRootView: View {
     @ViewBuilder private var listColumn: some View {
         switch window.state.sidebar {
         case .inbox:
-            OpenInboxList(sections: store.inboxSections, selection: $window.state.inboxSelection)
+            OpenInboxList(outline: store.inboxOutline, selection: $window.state.inboxSelection)
                 .navigationTitle("Inbox")
                 .refreshable { try? await store.refresh() }
         case .queued:
