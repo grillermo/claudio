@@ -958,6 +958,7 @@ struct CompletedTasksView: View {
             .onChange(of: store.completed.loaded) { _, loaded in
                 if !loaded { divider.begin() }
             }
+            .onChange(of: store.markAllViewedGen) { divider.begin() }
             .onChange(of: dividerInput, initial: true) { _, input in
                 placeDivider(input, items: items, sections: sections)
             }
@@ -1025,6 +1026,14 @@ struct CompletedTasksView: View {
             }
             Toggle(isOn: $groupByProject) {
                 Label("Group by project", systemImage: "folder")
+            }
+            if store.unseenCompletedCount > 0 {
+                Divider()
+                Button {
+                    store.markAllCompletedViewed()
+                } label: {
+                    Label("Mark all as read", systemImage: "checkmark.circle")
+                }
             }
         } label: {
             Image(systemName: filter == .all
