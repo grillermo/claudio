@@ -808,55 +808,6 @@ struct OpenInboxList: View {
     }
 }
 
-/// The header over the drafts of one project: its name, how many drafts are listed, and
-/// "Approve project" when the server permits approving one of them. A tap anywhere but on that
-/// button shows or hides the drafts.
-struct DraftProjectHeader: View {
-    var title: String
-    var draftCount: Int
-    var isExpanded: Bool
-    var canApprove: Bool
-    var isApproving: Bool
-    var onToggle: () -> Void
-    var onApprove: () -> Void
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Button(action: onToggle) {
-                HStack(spacing: 8) {
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(title).lineLimit(2).multilineTextAlignment(.leading)
-                        Text("\(draftCount) drafts").font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(title), \(draftCount) drafts")
-            .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
-            .accessibilityHint(isExpanded ? "Hides the drafts" : "Shows the drafts")
-            .accessibilityAddTraits(.isHeader)
-            if canApprove {
-                Button("Approve project", action: onApprove)
-                    .font(.subheadline.weight(.semibold))
-                    .buttonStyle(.bordered)
-                    .tint(.green)
-                    .fixedSize()
-                    .disabled(isApproving)
-                    .accessibilityLabel("Approve project \(title)")
-            }
-        }
-        .textCase(nil)
-        .padding(.vertical, 2)
-    }
-}
-
 /// A List that drives `selection` when it is given one, so in a NavigationSplitView its
 /// NavigationLink(value:) rows select instead of pushing (the Mac window). Without one it is a
 /// plain List whose links push (iOS).
@@ -1303,89 +1254,18 @@ struct CompletedSectionHeader: View {
     }
 }
 
-struct TaskGroupRow: View {
-    var group: InboxTaskGroup
-    var projectTitle: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(group.task.map { TaskDisplay.title(for: $0, projectTitle: projectTitle) } ?? group.title)
-                .font(.headline).lineLimit(2)
-            if let task = group.task {
-                TaskSubtitle(task: task, projectTitle: projectTitle)
-            }
-            HStack(spacing: 6) {
-                Text(group.app).font(.caption).foregroundStyle(.secondary)
-                ProjectNameLabel(name: projectTitle)
-                if let task = group.task {
-                    StatusPill(text: taskStatusLabel(task.badgeStatus), color: taskStatusColor(task.badgeStatus))
-                    ForcedTag(task: task)
-                    NeedsApprovalTag(task: task)
-                }
-                Spacer()
-                Text(group.questions.count == 1 ? "1 question" : "\(group.questions.count) questions")
-                    .font(.caption).foregroundStyle(.orange)
-            }
-            if let task = group.task {
-                TaskSessionLabel(task: task)
-            }
-        }
-        .padding(.vertical, 2)
-        .contextMenu {
-            if let task = group.task {
-                CopySessionMenuItem(task: task)
-            }
-        }
-    }
-}
-
-/// A running, completing or needs-review task in the Next segment: its title, subtitle, app, status pill,
-/// and tmux session name so it can be resumed.
-struct RunningTaskRow: View {
-    var task: ClaudioTask
-    var projectTitle: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(TaskDisplay.title(for: task, projectTitle: projectTitle))
-                .font(.headline)
-                .lineLimit(2)
-            TaskSubtitle(task: task, projectTitle: projectTitle)
-            HStack(spacing: 6) {
-                Text(task.app)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                ProjectNameLabel(name: projectTitle)
-                StatusPill(text: taskStatusLabel(task.badgeStatus), color: taskStatusColor(task.badgeStatus))
-                ForcedTag(task: task)
-                NeedsApprovalTag(task: task)
-                Spacer()
-            }
-            TaskSessionLabel(task: task)
-        }
-        .padding(.vertical, 2)
-        .contextMenu {
-            CopySessionMenuItem(task: task)
-        }
-    }
-}
-
-/// A draft or queued task: its title, subtitle, app and status, tagged when it
-/// waits for the user's approval.
+/// A queued task (or draft waiting to be placed): its title, subtitle, app and status, tagged when
+/// it waits for the user's approval.
 struct DraftTaskRow: View {
     var task: ClaudioTask
     var projectTitle: String?
-    /// False when the section header already names the app (a project group).
-    var showApp: Bool = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(TaskDisplay.title(for: task, projectTitle: projectTitle)).font(.headline).lineLimit(2)
             TaskSubtitle(task: task, projectTitle: projectTitle)
             HStack(spacing: 6) {
-                if showApp {
-                    Text(task.app).font(.caption).foregroundStyle(.secondary)
-                }
+                Text(task.app).font(.caption).foregroundStyle(.secondary)
                 ProjectNameLabel(name: projectTitle)
                 AwaitingOrchestratorTag(task: task)
                 StatusPill(text: TaskStatusText.detailsPill(task.status == TaskHold.onHoldStatus ? TaskHold.onHoldStatus : task.badgeStatus), color: taskStatusColor(task.badgeStatus))

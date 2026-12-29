@@ -344,7 +344,7 @@ final class InboxStore {
         }
     }
 
-    /// The Inbox's Next list: tasks with open questions, questions with no task, running tasks, then draft tasks.
+    /// The open questions and tasks sorted into the sections the Inbox outline is built from.
     var inboxSections: InboxSections {
         InboxSections.group(open: open, tasks: tasks)
     }
