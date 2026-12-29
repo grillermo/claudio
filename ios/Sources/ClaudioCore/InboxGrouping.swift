@@ -388,6 +388,73 @@ public enum TasksSubtab: String, Hashable, Sendable, CaseIterable, Identifiable 
     }
 }
 
+/// The rules for switching between Tasks subtabs by swiping from the left or right screen edge:
+/// a swipe from the left edge moves right to the previous subtab; one from the right edge moves
+/// left to the next. Ends do not wrap.
+public enum TasksSubtabSwipe {
+    /// Which horizontal screen edge a swipe started from.
+    public enum Edge: Hashable, Sendable {
+        case left
+        case right
+    }
+
+    /// Minimum horizontal travel (in points) in the edge's inward direction to switch on release.
+    public static let distanceThreshold: Double = 60
+    /// Minimum inward horizontal velocity (points/second) to switch on a quick flick, even if
+    /// the drag was shorter than `distanceThreshold`.
+    public static let velocityThreshold: Double = 350
+    /// A flick still needs at least this much inward travel (in points), so a tap or tiny jitter
+    /// at the edge never switches lists.
+    public static let flickMinDistance: Double = 16
+    /// A drag is a horizontal edge swipe only when it moves inward at least this many times
+    /// faster than vertically; otherwise vertical scrolling keeps it.
+    public static let horizontalBias: Double = 1.25
+
+    /// The subtab a swipe starting at `edge` leads to from `current`, or nil at the ends
+    /// (Inbox has no previous list; Completed has no next list).
+    public static func target(from current: TasksSubtab, edge: Edge) -> TasksSubtab? {
+        let all = TasksSubtab.allCases
+        guard let index = all.firstIndex(of: current) else { return nil }
+        let nextIndex = switch edge {
+        case .left: index - 1
+        case .right: index + 1
+        }
+        guard all.indices.contains(nextIndex) else { return nil }
+        return all[nextIndex]
+    }
+
+    /// True when a drag starting at `edge` with this direction (right and down are positive) is
+    /// moving inward and mostly horizontally.
+    public static func claims(edge: Edge, dx: Double, dy: Double) -> Bool {
+        let inward = inwardAmount(dx, from: edge)
+        return inward > 0 && inward >= abs(dy) * horizontalBias
+    }
+
+    /// The subtab to switch to when an edge swipe from `edge` ends with horizontal translation
+    /// `translationX` (points) and velocity `velocityX` (points/second), or nil if the swipe was
+    /// too short or slow, went the wrong way, was flicked back to cancel, or is already at an end.
+    public static func destination(
+        from current: TasksSubtab,
+        edge: Edge,
+        translationX: Double,
+        velocityX: Double
+    ) -> TasksSubtab? {
+        guard let next = target(from: current, edge: edge) else { return nil }
+        let distance = inwardAmount(translationX, from: edge)
+        let speed = inwardAmount(velocityX, from: edge)
+        if distance >= distanceThreshold && speed > -velocityThreshold { return next }
+        if distance >= flickMinDistance && speed >= velocityThreshold { return next }
+        return nil
+    }
+
+    private static func inwardAmount(_ value: Double, from edge: Edge) -> Double {
+        switch edge {
+        case .left: value
+        case .right: -value
+        }
+    }
+}
+
 /// The app's bottom tab bar items, in the order they are shown. Settings is not a tab: it opens
 /// from the three-dot menu next to the connection icon.
 ///
