@@ -34,25 +34,44 @@ import ClaudioCore
     #expect(InboxTabBadge.subscriptText(count: 1234) == "₉₉₊")
 }
 
-@Test func tasksSubtabSegmentTitleAddsSubscriptOnlyToCompleted() {
-    #expect(TasksSubtab.completed.segmentTitle(unseenCompleted: 0) == "Completed")
-    #expect(TasksSubtab.completed.segmentTitle(unseenCompleted: -1) == "Completed")
-    #expect(TasksSubtab.completed.segmentTitle(unseenCompleted: 3) == "Completed₃")
-    #expect(TasksSubtab.completed.segmentTitle(unseenCompleted: 99) == "Completed₉₉")
-    #expect(TasksSubtab.completed.segmentTitle(unseenCompleted: 100) == "Completed₉₉₊")
-
-    #expect(TasksSubtab.inbox.segmentTitle(unseenCompleted: 5) == "Inbox")
-    #expect(TasksSubtab.queued.segmentTitle(unseenCompleted: 5) == "Queued")
+@Test func inboxSegmentTitleShowsTheAttentionCount() {
+    #expect(TasksSubtab.inbox.segmentTitle(inboxAttention: 0, unseenCompleted: 5) == "Inbox")
+    #expect(TasksSubtab.inbox.segmentTitle(inboxAttention: -1, unseenCompleted: 5) == "Inbox")
+    #expect(TasksSubtab.inbox.segmentTitle(inboxAttention: 6, unseenCompleted: 5) == "Inbox₆")
+    #expect(TasksSubtab.inbox.segmentTitle(inboxAttention: 99, unseenCompleted: 5) == "Inbox₉₉")
+    #expect(TasksSubtab.inbox.segmentTitle(inboxAttention: 100, unseenCompleted: 5) == "Inbox₉₉₊")
 }
 
-@Test func tasksSubtabSegmentAccessibilityLabelIsReadable() {
-    #expect(TasksSubtab.completed.segmentAccessibilityLabel(unseenCompleted: 0) == "Completed")
-    #expect(TasksSubtab.completed.segmentAccessibilityLabel(unseenCompleted: -2) == "Completed")
-    #expect(TasksSubtab.completed.segmentAccessibilityLabel(unseenCompleted: 1) == "Completed, 1 new")
-    #expect(TasksSubtab.completed.segmentAccessibilityLabel(unseenCompleted: 3) == "Completed, 3 new")
-    #expect(TasksSubtab.completed.segmentAccessibilityLabel(unseenCompleted: 99) == "Completed, 99 new")
-    #expect(TasksSubtab.completed.segmentAccessibilityLabel(unseenCompleted: 100) == "Completed, 99+ new")
+@Test func completedSegmentTitleShowsTheUnseenCount() {
+    #expect(TasksSubtab.completed.segmentTitle(inboxAttention: 6, unseenCompleted: 0) == "Completed")
+    #expect(TasksSubtab.completed.segmentTitle(inboxAttention: 6, unseenCompleted: -1) == "Completed")
+    #expect(TasksSubtab.completed.segmentTitle(inboxAttention: 6, unseenCompleted: 3) == "Completed₃")
+    #expect(TasksSubtab.completed.segmentTitle(inboxAttention: 6, unseenCompleted: 99) == "Completed₉₉")
+    #expect(TasksSubtab.completed.segmentTitle(inboxAttention: 6, unseenCompleted: 100) == "Completed₉₉₊")
+}
 
-    #expect(TasksSubtab.inbox.segmentAccessibilityLabel(unseenCompleted: 3) == "Inbox")
-    #expect(TasksSubtab.queued.segmentAccessibilityLabel(unseenCompleted: 3) == "Queued")
+@Test func queuedSegmentTitleIgnoresBothCounts() {
+    #expect(TasksSubtab.queued.segmentTitle(inboxAttention: 6, unseenCompleted: 5) == "Queued")
+}
+
+@Test func inboxSegmentAccessibilityLabelSaysWhatNeedsAttention() {
+    #expect(TasksSubtab.inbox.segmentAccessibilityLabel(inboxAttention: 0, unseenCompleted: 5) == "Inbox")
+    #expect(TasksSubtab.inbox.segmentAccessibilityLabel(inboxAttention: -2, unseenCompleted: 5) == "Inbox")
+    #expect(TasksSubtab.inbox.segmentAccessibilityLabel(inboxAttention: 1, unseenCompleted: 5) == "Inbox, 1 needing attention")
+    #expect(TasksSubtab.inbox.segmentAccessibilityLabel(inboxAttention: 6, unseenCompleted: 5) == "Inbox, 6 needing attention")
+    #expect(TasksSubtab.inbox.segmentAccessibilityLabel(inboxAttention: 99, unseenCompleted: 5) == "Inbox, 99 needing attention")
+    #expect(TasksSubtab.inbox.segmentAccessibilityLabel(inboxAttention: 100, unseenCompleted: 5) == "Inbox, 99+ needing attention")
+}
+
+@Test func completedSegmentAccessibilityLabelSaysWhatIsNew() {
+    #expect(TasksSubtab.completed.segmentAccessibilityLabel(inboxAttention: 6, unseenCompleted: 0) == "Completed")
+    #expect(TasksSubtab.completed.segmentAccessibilityLabel(inboxAttention: 6, unseenCompleted: -2) == "Completed")
+    #expect(TasksSubtab.completed.segmentAccessibilityLabel(inboxAttention: 6, unseenCompleted: 1) == "Completed, 1 new")
+    #expect(TasksSubtab.completed.segmentAccessibilityLabel(inboxAttention: 6, unseenCompleted: 3) == "Completed, 3 new")
+    #expect(TasksSubtab.completed.segmentAccessibilityLabel(inboxAttention: 6, unseenCompleted: 99) == "Completed, 99 new")
+    #expect(TasksSubtab.completed.segmentAccessibilityLabel(inboxAttention: 6, unseenCompleted: 100) == "Completed, 99+ new")
+}
+
+@Test func queuedSegmentAccessibilityLabelIgnoresBothCounts() {
+    #expect(TasksSubtab.queued.segmentAccessibilityLabel(inboxAttention: 6, unseenCompleted: 5) == "Queued")
 }

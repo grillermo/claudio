@@ -418,7 +418,8 @@ final class InboxStore {
         )
     }
 
-    /// What needs the user's attention: the number on the Tasks tab and the Mac sidebar's Inbox.
+    /// What needs the user's attention: the number on the Tasks tab, the subindex on the iOS
+    /// Inbox subtab and the badge on the Mac sidebar's Inbox.
     var attentionCount: Int {
         inboxSections.attentionCount(reviews: reviews, failedSends: failedTaskSends.count)
     }
