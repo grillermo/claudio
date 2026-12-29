@@ -15,6 +15,15 @@ struct MacSidebar: View {
                 ForEach(TasksSubtab.allCases) { subtab in
                     Label(subtab.title, systemImage: subtab.systemImage)
                         .badge(badgeText(for: subtab).map { Text($0) })
+                        .contextMenu {
+                            if subtab == .completed, store.unseenCompletedCount > 0 {
+                                Button {
+                                    store.markAllCompletedViewed()
+                                } label: {
+                                    Label("Mark all as read", systemImage: "checkmark.circle")
+                                }
+                            }
+                        }
                         .tag(SidebarItem(subtab))
                 }
             }

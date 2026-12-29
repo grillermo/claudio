@@ -189,3 +189,177 @@ private let before = base.addingTimeInterval(-60)
         #expect(CompletedRowState.unseenCount(in: tasks, opened: [], viewed: [], baseline: base) == 2)
     }
 }
+
+@Test func viewedTasksBatchMarkingDedupesPreservesOrderAndCaps() {
+    #expect(ViewedTasks.marking([2, 4, 2, 5], in: [1, 2, 3]) == [1, 3, 4, 2, 5])
+    #expect(ViewedTasks.marking([], in: [1, 2, 3]) == [1, 2, 3])
+    #expect(ViewedTasks.marking([4, 5], in: [1, 2, 3], cap: 3) == [3, 4, 5])
+    #expect(ViewedTasks.marking([1, 2], in: [3, 4], cap: 0) == [])
+    let large = ViewedTasks.marking(Array(Int64(1)...2500), in: [])
+    #expect(large.count == ViewedTasks.defaultCap)
+    #expect(large.first == 501)
+    #expect(large.last == 2500)
+}
+
+@Test func viewedBeforeKeyAndStorageRoundTrip() {
+    #expect(ViewedTasks.viewedBeforeKey == "completedViewedBefore")
+    #expect(ViewedTasks.viewedBeforeKey != ViewedTasks.storageKey)
+    #expect(ViewedTasks.viewedBeforeKey != ViewedTasks.baselineKey)
+
+    let encoded = ViewedTasks.encodeBaseline(base)
+    #expect(ViewedTasks.viewedBefore(stored: encoded) == base)
+    #expect(ViewedTasks.viewedBefore(stored: nil) == nil)
+    #expect(ViewedTasks.viewedBefore(stored: 0.0) == nil)
+    #expect(ViewedTasks.viewedBefore(stored: -10.0) == nil)
+    #expect(ViewedTasks.viewedBefore(stored: Double.nan) == nil)
+    #expect(ViewedTasks.viewedBefore(stored: Double.infinity) == nil)
+    #expect(ViewedTasks.viewedBefore(stored: "junk") == nil)
+}
+
+@Suite struct ViewedBeforeTests {
+    private func done(_ id: Int64, at seconds: TimeInterval, status: String = "done") -> ClaudioTask {
+        ClaudioTask(
+            id: id,
+            app: "claudio",
+            title: "Task \(id)",
+            prompt: "p",
+            status: status,
+            completedAt: Date(timeIntervalSince1970: seconds)
+        )
+    }
+
+    @Test func ofAppliesViewedBeforeWatermark() {
+        let watermark = base.addingTimeInterval(30)
+        // Completed at or before viewedBefore -> unopened.
+        #expect(CompletedRowState.of(opened: false, viewed: false, baseline: base, viewedBefore: watermark, completedAt: watermark) == .unopened)
+        #expect(CompletedRowState.of(opened: false, viewed: false, baseline: base, viewedBefore: watermark, completedAt: base.addingTimeInterval(10)) == .unopened)
+        // Completed after viewedBefore -> unseen.
+        #expect(CompletedRowState.of(opened: false, viewed: false, baseline: base, viewedBefore: watermark, completedAt: watermark.addingTimeInterval(0.1)) == .unseen)
+        // Opened still wins over viewedBefore.
+        #expect(CompletedRowState.of(opened: true, viewed: false, baseline: base, viewedBefore: watermark, completedAt: watermark) == .opened)
+        // nil viewedBefore preserves existing behavior.
+        #expect(CompletedRowState.of(opened: false, viewed: false, baseline: base, viewedBefore: nil, completedAt: after) == .unseen)
+    }
+
+    @Test func unseenTasksFiltersDedupesAndSortsAscendingByID() {
+        let t0 = base.timeIntervalSince1970
+        let watermark = Date(timeIntervalSince1970: t0 + 20)
+        let list = [
+            done(30, at: t0 + 40),
+            done(10, at: t0 + 30),
+            done(20, at: t0 + 20), // at watermark -> excluded
+            done(10, at: t0 + 30), // duplicate id -> deduped
+            done(40, at: t0 + 50, status: "running"), // non-done -> excluded
+            done(50, at: t0 + 60), // opened -> excluded
+            done(60, at: t0 + 70), // viewed -> excluded
+        ]
+        let unseen = CompletedRowState.unseenTasks(
+            in: list,
+            opened: [50],
+            viewed: [60],
+            baseline: base,
+            viewedBefore: watermark
+        )
+        #expect(unseen.map(\.id) == [10, 30])
+        #expect(
+            CompletedRowState.unseenCount(
+                in: list,
+                opened: [50],
+                viewed: [60],
+                baseline: base,
+                viewedBefore: watermark
+            ) == 2
+        )
+    }
+
+    @Test func largeBacklogPastCapClearsToZeroWithoutDisturbingOpenedOrNewerTasks() {
+        let t0 = base.timeIntervalSince1970
+        // 2,500 unseen done tasks plus 1 already-opened task (#2501).
+        // Give the newest unseen task (#2500) a sub-second fractional timestamp.
+        var tasks: [ClaudioTask] = (Int64(1)...2500).map { id in
+            let offset = id == 2500 ? Double(id) + 0.6 : Double(id)
+            return done(id, at: t0 + offset)
+        }
+        let alreadyOpened = done(2501, at: t0 + 100)
+        tasks.append(alreadyOpened)
+
+        let opened: Set<Int64> = [alreadyOpened.id]
+        let unseen = CompletedRowState.unseenTasks(in: tasks, opened: opened, viewed: [], baseline: base)
+        #expect(unseen.count == 2500)
+        #expect(unseen.first?.id == 1)
+        #expect(unseen.last?.id == 2500)
+
+        let viewedOrder = ViewedTasks.marking(unseen.map(\.id), in: [])
+        #expect(viewedOrder.count == ViewedTasks.defaultCap)
+        #expect(viewedOrder.first == 501)
+        #expect(viewedOrder.last == 2500)
+
+        let maxCompleted = unseen.compactMap(\.completedAt).max()!
+        let watermark = Date(timeIntervalSince1970: TimeInterval(Int64(maxCompleted.timeIntervalSince1970)))
+        let viewedSet = Set(viewedOrder)
+
+        #expect(
+            CompletedRowState.unseenCount(
+                in: tasks,
+                opened: opened,
+                viewed: viewedSet,
+                baseline: base,
+                viewedBefore: watermark
+            ) == 0
+        )
+        // Already-opened task remains .opened.
+        #expect(
+            CompletedRowState.of(
+                opened: opened.contains(alreadyOpened.id),
+                viewed: viewedSet.contains(alreadyOpened.id),
+                baseline: base,
+                viewedBefore: watermark,
+                completedAt: alreadyOpened.completedAt
+            ) == .opened
+        )
+        // A task completing 100ms after maxCompleted remains .unseen.
+        let newer = done(2502, at: maxCompleted.timeIntervalSince1970 + 0.1)
+        #expect(
+            CompletedRowState.of(
+                opened: false,
+                viewed: viewedSet.contains(newer.id),
+                baseline: base,
+                viewedBefore: watermark,
+                completedAt: newer.completedAt
+            ) == .unseen
+        )
+    }
+
+    @Test func evictingPreviouslyViewedIDsDoesNotResurrectThemWhenWatermarkIsSet() {
+        let t0 = base.timeIntervalSince1970
+        let previouslyViewed = (Int64(1)...1800).map { done($0, at: t0 + Double($0)) }
+        let newlyUnseen = (Int64(1801)...2300).map { done($0, at: t0 + Double($0)) }
+        let allTasks = previouslyViewed + newlyUnseen
+
+        var viewedOrder = previouslyViewed.map(\.id)
+        let unseen = CompletedRowState.unseenTasks(
+            in: allTasks,
+            opened: [],
+            viewed: Set(viewedOrder),
+            baseline: base
+        )
+        #expect(unseen.count == 500)
+
+        // Marking 500 new IDs on top of 1,800 viewed IDs evicts IDs 1...300 from viewedOrder.
+        viewedOrder = ViewedTasks.marking(unseen.map(\.id), in: viewedOrder)
+        #expect(viewedOrder.count == 2000)
+        #expect(viewedOrder.first == 301)
+
+        let maxCompleted = unseen.compactMap(\.completedAt).max()!
+        let watermark = Date(timeIntervalSince1970: TimeInterval(Int64(maxCompleted.timeIntervalSince1970)))
+        #expect(
+            CompletedRowState.unseenCount(
+                in: allTasks,
+                opened: [],
+                viewed: Set(viewedOrder),
+                baseline: base,
+                viewedBefore: watermark
+            ) == 0
+        )
+    }
+}

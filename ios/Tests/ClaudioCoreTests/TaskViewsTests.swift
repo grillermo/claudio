@@ -26,3 +26,39 @@ import ClaudioCore
     let e = try JSON.decoder.decode(ServerEvent.self, from: Data(#"{"type":"task_views.updated","task_views":{"viewed":[4],"opened":[]}}"#.utf8))
     #expect(e.taskViews == TaskViews(viewed: [4]))
 }
+
+@Test func mergingKeepsMaxViewedBeforeAndIgnoresNilOrZero() {
+    let a = TaskViews(viewed: [1], baseline: 200, viewedBefore: 500)
+    let b = TaskViews(viewed: [2], baseline: 100, viewedBefore: 800)
+    #expect(a.merging(b) == TaskViews(viewed: [1, 2], baseline: 100, viewedBefore: 800))
+    #expect(b.merging(a).viewedBefore == 800)
+    #expect(TaskViews(viewedBefore: 0).merging(TaskViews(viewedBefore: nil)).viewedBefore == nil)
+    #expect(TaskViews(viewedBefore: 0).merging(TaskViews(viewedBefore: 300)).viewedBefore == 300)
+}
+
+@Test func missingSendsViewedBeforeOnlyWhenStrictlyNewer() {
+    let local = TaskViews(viewedBefore: 500)
+    #expect(!local.isEmpty)
+    #expect(local.missing(from: TaskViews()) == TaskViews(viewedBefore: 500))
+    #expect(local.missing(from: TaskViews(viewedBefore: 400)) == TaskViews(viewedBefore: 500))
+    #expect(local.missing(from: TaskViews(viewedBefore: 500)).isEmpty)
+    #expect(local.missing(from: TaskViews(viewedBefore: 600)).isEmpty)
+}
+
+@Test func viewEventDecodesWithAndWithoutViewedBefore() throws {
+    let withWatermark = try JSON.decoder.decode(
+        ServerEvent.self,
+        from: Data(#"{"type":"task_views.updated","task_views":{"viewed":[4],"opened":[],"viewed_before":1700000000}}"#.utf8)
+    )
+    #expect(withWatermark.taskViews == TaskViews(viewed: [4], viewedBefore: 1_700_000_000))
+
+    let legacy = try JSON.decoder.decode(
+        ServerEvent.self,
+        from: Data(#"{"type":"task_views.updated","task_views":{"viewed":[4],"opened":[]}}"#.utf8)
+    )
+    #expect(legacy.taskViews == TaskViews(viewed: [4], viewedBefore: nil))
+
+    let encoded = try JSON.encoder.encode(TaskViews(viewed: [4], viewedBefore: 1_700_000_000))
+    let json = String(decoding: encoded, as: UTF8.self)
+    #expect(json.contains(#""viewed_before":1700000000"#))
+}

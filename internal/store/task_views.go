@@ -13,13 +13,17 @@ CREATE TABLE IF NOT EXISTS task_view_baseline (
 	id INTEGER PRIMARY KEY CHECK (id = 1),
 	at INTEGER NOT NULL -- unix seconds
 );
+CREATE TABLE IF NOT EXISTS task_view_watermark (
+	id INTEGER PRIMARY KEY CHECK (id = 1),
+	at INTEGER NOT NULL -- unix seconds
+);
 `
 
 // taskViewLimit is how many of the newest marks are returned; the app keeps as many.
 const taskViewLimit = 2000
 
-// AddTaskViews records v on top of what is known. Tasks that no longer exist are skipped, and
-// the earliest baseline wins.
+// AddTaskViews records v on top of what is known. Tasks that no longer exist are skipped, the
+// earliest baseline wins, and the latest viewed_before watermark wins.
 func (s *Store) AddTaskViews(v model.TaskViews) error {
 	return s.inTx(func(tx *Store) error {
 		for opened, ids := range map[int][]int64{0: v.Viewed, 1: v.Opened} {
@@ -30,12 +34,19 @@ func (s *Store) AddTaskViews(v model.TaskViews) error {
 				}
 			}
 		}
-		if v.Baseline <= 0 {
-			return nil
+		if v.Baseline > 0 {
+			if _, err := tx.db.Exec(`INSERT INTO task_view_baseline (id, at) VALUES (1, ?)
+				ON CONFLICT(id) DO UPDATE SET at=MIN(at, excluded.at)`, v.Baseline); err != nil {
+				return err
+			}
 		}
-		_, err := tx.db.Exec(`INSERT INTO task_view_baseline (id, at) VALUES (1, ?)
-			ON CONFLICT(id) DO UPDATE SET at=MIN(at, excluded.at)`, v.Baseline)
-		return err
+		if v.ViewedBefore > 0 {
+			if _, err := tx.db.Exec(`INSERT INTO task_view_watermark (id, at) VALUES (1, ?)
+				ON CONFLICT(id) DO UPDATE SET at=MAX(at, excluded.at)`, v.ViewedBefore); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
@@ -43,6 +54,9 @@ func (s *Store) AddTaskViews(v model.TaskViews) error {
 func (s *Store) TaskViews() (model.TaskViews, error) {
 	v := model.TaskViews{Viewed: []int64{}, Opened: []int64{}}
 	if err := s.db.QueryRow(`SELECT COALESCE(MIN(at), 0) FROM task_view_baseline`).Scan(&v.Baseline); err != nil {
+		return v, err
+	}
+	if err := s.db.QueryRow(`SELECT COALESCE(MAX(at), 0) FROM task_view_watermark`).Scan(&v.ViewedBefore); err != nil {
 		return v, err
 	}
 	rows, err := s.db.Query(`SELECT task_id, opened FROM

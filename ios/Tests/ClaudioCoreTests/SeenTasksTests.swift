@@ -53,3 +53,16 @@ import ClaudioCore
     #expect(SeenTasks.decode("1,2,1,3") == [2, 1, 3])
     #expect(SeenTasks.decode("1,2,3,4", cap: 2) == [3, 4])
 }
+
+@Test func batchMarkingAppendsDedupesMovesToEndAndCaps() {
+    #expect(SeenTasks.marking([3, 4], in: [1, 2]) == [1, 2, 3, 4])
+    #expect(SeenTasks.marking([], in: [1, 2, 3]) == [1, 2, 3])
+    #expect(SeenTasks.marking([], in: [1, 2, 3], cap: 2) == [2, 3])
+    #expect(SeenTasks.marking([2, 4, 2, 5], in: [1, 2, 3], cap: 4) == [3, 4, 2, 5])
+    #expect(SeenTasks.marking([1, 2], in: [3, 4], cap: 0) == [])
+    #expect(SeenTasks.marking([1, 2], in: [3, 4], cap: -1) == [])
+    let batch = SeenTasks.marking(Array(Int64(1)...2500), in: [])
+    #expect(batch.count == SeenTasks.defaultCap)
+    #expect(batch.first == 501)
+    #expect(batch.last == 2500)
+}
