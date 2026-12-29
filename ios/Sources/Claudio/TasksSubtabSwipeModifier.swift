@@ -5,9 +5,8 @@ import ClaudioCore
 
 extension View {
     /// Switches `subtab` when the user swipes inward from the left or right screen edge
-    /// (previous or next subtab, without wrapping). Disabled when `isEnabled` is false (for
-    /// example while a detail screen is pushed onto the navigation stack) or when there is no
-    /// subtab in that edge's direction.
+    /// (previous or next subtab, wrapping around at the ends). Disabled when `isEnabled` is false
+    /// (for example while a detail screen is pushed onto the navigation stack).
     func tasksSubtabEdgeSwipe(subtab: Binding<TasksSubtab>, isEnabled: Bool) -> some View {
         modifier(TasksSubtabSwipeModifier(subtab: subtab, isEnabled: isEnabled))
     }
@@ -19,16 +18,14 @@ private struct TasksSubtabSwipeModifier: ViewModifier {
     @State private var switchCount = 0
 
     func body(content: Content) -> some View {
-        let canSwipeLeft = isEnabled && TasksSubtabSwipe.target(from: subtab, edge: .left) != nil
-        let canSwipeRight = isEnabled && TasksSubtabSwipe.target(from: subtab, edge: .right) != nil
         content
             .gesture(
-                ScreenEdgePan(edge: .left, isEnabled: canSwipeLeft) { translationX, velocityX in
+                ScreenEdgePan(edge: .left, isEnabled: isEnabled) { translationX, velocityX in
                     handleEnd(edge: .left, translationX: translationX, velocityX: velocityX)
                 }
             )
             .gesture(
-                ScreenEdgePan(edge: .right, isEnabled: canSwipeRight) { translationX, velocityX in
+                ScreenEdgePan(edge: .right, isEnabled: isEnabled) { translationX, velocityX in
                     handleEnd(edge: .right, translationX: translationX, velocityX: velocityX)
                 }
             )

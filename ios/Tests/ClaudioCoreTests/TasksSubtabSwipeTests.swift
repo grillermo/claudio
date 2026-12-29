@@ -2,15 +2,15 @@ import Testing
 import ClaudioCore
 
 @Test(arguments: [
-    (TasksSubtab.inbox, TasksSubtabSwipe.Edge.left, nil as TasksSubtab?),
+    (TasksSubtab.inbox, TasksSubtabSwipe.Edge.left, TasksSubtab.completed),
     (.inbox, .right, .queued),
     (.queued, .left, .inbox),
     (.queued, .right, .completed),
     (.completed, .left, .queued),
-    (.completed, .right, nil),
+    (.completed, .right, .inbox),
 ])
-func targetFollowsTasksSubtabOrderWithoutWrapping(
-    current: TasksSubtab, edge: TasksSubtabSwipe.Edge, expected: TasksSubtab?
+func targetWrapsAroundTasksSubtabOrder(
+    current: TasksSubtab, edge: TasksSubtabSwipe.Edge, expected: TasksSubtab
 ) {
     #expect(TasksSubtabSwipe.target(from: current, edge: edge) == expected)
 }
@@ -57,9 +57,13 @@ func targetFollowsTasksSubtabOrderWithoutWrapping(
     // Middle subtab goes both ways.
     (.queued, .left, 60.0, 0.0, .inbox),
     (.queued, .right, -60.0, 0.0, .completed),
-    // Ends never wrap, no matter how far or fast.
-    (.inbox, .left, 200.0, 1000.0, nil),
-    (.completed, .right, -200.0, -1000.0, nil),
+    // Ends wrap around in both directions (and still respect distance/velocity thresholds).
+    (.inbox, .left, 60.0, 0.0, .completed),
+    (.inbox, .left, 16.0, 350.0, .completed),
+    (.inbox, .left, 59.9, 0.0, nil),
+    (.completed, .right, -60.0, 0.0, .inbox),
+    (.completed, .right, -16.0, -350.0, .inbox),
+    (.completed, .right, -59.9, 0.0, nil),
 ])
 func destinationDecision(
     current: TasksSubtab,
