@@ -35,6 +35,12 @@ final class InboxStore {
     /// Tasks completed at or before this start as unopened (not new): when this device first
     /// kept marks for the server, or an earlier device did, so old history is not all marked new.
     private(set) var completedStatesBaseline: Date?
+    /// Tasks completed at or before this count as viewed (set by "Mark all as read"), so a
+    /// backlog past the 2,000-ID cap stays marked across evictions and devices.
+    private(set) var completedViewedBefore: Date?
+    /// Incremented by "Mark all as read" (local or synced via `viewedBefore`) so an open
+    /// `CompletedTasksView` resets its `NEW` divider immediately.
+    private(set) var markAllViewedGen = 0
     /// Whether the lists and the seen marks are up to date with the server: false until the first
     /// catch-up, while disconnected, and from returning to the foreground until the refresh ends.
     private(set) var isCurrent = false
@@ -191,18 +197,27 @@ final class InboxStore {
         if baseline.needsSave {
             defaults.set(ViewedTasks.encodeBaseline(baseline.date), forKey: markKey(ViewedTasks.baselineKey))
         }
+        completedViewedBefore = ViewedTasks.viewedBefore(
+            stored: defaults.object(forKey: markKey(ViewedTasks.viewedBeforeKey))
+        )
     }
 
     /// This device's marks, as the server takes them.
     private var views: TaskViews {
-        TaskViews(viewed: viewedOrder, opened: seenOrder,
-                  baseline: completedStatesBaseline.map { Int64($0.timeIntervalSince1970) })
+        TaskViews(
+            viewed: viewedOrder,
+            opened: seenOrder,
+            baseline: completedStatesBaseline.map { Int64($0.timeIntervalSince1970) },
+            viewedBefore: completedViewedBefore.map { Int64($0.timeIntervalSince1970) }
+        )
     }
 
     /// Adds the marks other devices made, and keeps them for the next launch.
     private func merge(_ others: TaskViews) {
-        let merged = views.merging(others)
-        guard merged != views else { return }
+        let current = views
+        let merged = current.merging(others)
+        guard merged != current else { return }
+        let previousViewedBefore = current.viewedBefore ?? 0
         viewedOrder = merged.viewed
         viewedTaskIDs = Set(viewedOrder)
         seenOrder = merged.opened
@@ -214,6 +229,14 @@ final class InboxStore {
             let date = Date(timeIntervalSince1970: TimeInterval(baseline))
             completedStatesBaseline = date
             defaults.set(ViewedTasks.encodeBaseline(date), forKey: markKey(ViewedTasks.baselineKey))
+        }
+        if let viewedBefore = merged.viewedBefore {
+            let date = Date(timeIntervalSince1970: TimeInterval(viewedBefore))
+            completedViewedBefore = date
+            defaults.set(ViewedTasks.encodeBaseline(date), forKey: markKey(ViewedTasks.viewedBeforeKey))
+            if viewedBefore > previousViewedBefore {
+                markAllViewedGen &+= 1
+            }
         }
     }
 
@@ -246,12 +269,12 @@ final class InboxStore {
 
     /// Remembers that this done task's Completed row was on screen for the dwell. The set
     /// changes right away; the UserDefaults write is batched (flushViewed).
-    func markViewed(_ id: Int64) {
-        guard !viewedTaskIDs.contains(id) else { return }
-        markedHere.insert(id)
-        viewedOrder = ViewedTasks.marking(id, in: viewedOrder)
+    func markViewed(_ task: ClaudioTask) {
+        guard completedRowState(task) == .unseen else { return }
+        markedHere.insert(task.id)
+        viewedOrder = ViewedTasks.marking(task.id, in: viewedOrder)
         viewedTaskIDs = Set(viewedOrder)
-        viewedUnsent.append(id)
+        viewedUnsent.append(task.id)
         guard viewedFlush == nil else { return }
         viewedFlush = Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
@@ -269,6 +292,43 @@ final class InboxStore {
         Task { try? await c.addTaskViews(TaskViews(viewed: ids)) }
     }
 
+    /// Marks every unseen done task across all apps as viewed (`.unopened`), advances
+    /// `completedViewedBefore`, clears the `NEW` divider via `markAllViewedGen`, and sends one
+    /// capped batch to the server. Does not touch `seenTaskIDs` or `markedHere`.
+    func markAllCompletedViewed() {
+        let unseen = CompletedRowState.unseenTasks(
+            in: tasks + completed.tasks,
+            opened: seenTaskIDs,
+            viewed: viewedTaskIDs,
+            baseline: completedStatesBaseline,
+            viewedBefore: completedViewedBefore
+        )
+        guard !unseen.isEmpty else { return }
+        let newIDs = unseen.map(\.id)
+        let watermarkSeconds = unseen.compactMap(\.completedAt)
+            .max()
+            .map { Int64($0.timeIntervalSince1970) }
+            .flatMap { $0 > 0 ? $0 : nil }
+
+        viewedOrder = ViewedTasks.marking(newIDs, in: viewedOrder)
+        viewedTaskIDs = Set(viewedOrder)
+        if let watermarkSeconds {
+            let candidate = Date(timeIntervalSince1970: TimeInterval(watermarkSeconds))
+            let updated = completedViewedBefore.map { max($0, candidate) } ?? candidate
+            completedViewedBefore = updated
+            UserDefaults.standard.set(
+                ViewedTasks.encodeBaseline(updated),
+                forKey: markKey(ViewedTasks.viewedBeforeKey)
+            )
+        }
+        let toSend = ViewedTasks.marking(newIDs, in: viewedUnsent)
+        viewedUnsent = []
+        saveViewed(server: serverURL)
+        markAllViewedGen &+= 1
+        let c = client
+        Task { try? await c.addTaskViews(TaskViews(viewed: toSend, viewedBefore: watermarkSeconds)) }
+    }
+
     /// Writes the viewed ids as `server`'s and drops a pending write.
     private func saveViewed(server: URL) {
         viewedFlush?.cancel()
@@ -283,6 +343,7 @@ final class InboxStore {
             opened: seenTaskIDs.contains(task.id),
             viewed: viewedTaskIDs.contains(task.id),
             baseline: completedStatesBaseline,
+            viewedBefore: completedViewedBefore,
             completedAt: task.completedAt
         )
     }
@@ -370,7 +431,8 @@ final class InboxStore {
             in: tasks,
             opened: seenTaskIDs,
             viewed: viewedTaskIDs,
-            baseline: completedStatesBaseline
+            baseline: completedStatesBaseline,
+            viewedBefore: completedViewedBefore
         )
     }
 

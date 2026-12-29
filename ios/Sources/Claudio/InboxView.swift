@@ -1066,7 +1066,7 @@ struct CompletedTasksView: View {
                     state: rowState,
                     kindTag: tagged ? .tasks : nil,
                     showApp: showApp,
-                    onViewed: { store.markViewed(task.id) }
+                    onViewed: { store.markViewed(task) }
                 )
             }
             .listRowBackground(wash.backgroundColor)
