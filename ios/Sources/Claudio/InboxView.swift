@@ -397,7 +397,13 @@ struct TasksRootView: View {
             // pull-down search field).
             .safeAreaInset(edge: .top, spacing: 0) {
                 Picker("Tasks", selection: $subtab) {
-                    ForEach(TasksSubtab.allCases) { Text($0.title).tag($0) }
+                    ForEach(TasksSubtab.allCases) { item in
+                        Text(item.segmentTitle(unseenCompleted: store.unseenCompletedCount))
+                            .accessibilityLabel(
+                                item.segmentAccessibilityLabel(unseenCompleted: store.unseenCompletedCount)
+                            )
+                            .tag(item)
+                    }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()

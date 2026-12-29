@@ -88,8 +88,9 @@ flowchart LR
   to run, in the order the runner takes them. Drag a
   row (long press first on the iPhone) to change its place in its own list. **Swipe right** on one (or
   right-click it on the Mac) to **force** it past the agent limit; it then shows a **Forced** tag.
-- **Completed** with **fuzzy search** (title, project, session, app, branch) and
-  **infinite scroll** over every finished task.
+- **Completed** with an unseen finished-tasks count (subscript on iOS, sidebar badge on macOS),
+  **fuzzy search** (title, project, session, app, branch) and **infinite scroll** over every
+  finished task.
 - **Apps** tab with each app's **graph**: every project drawn as a cluster, task cards with
   plan, execute and deploy badges and status, question nodes, and edges you can inspect or
   remove. Pan, pinch to zoom, switch between top-down and left-right layouts, connect tasks

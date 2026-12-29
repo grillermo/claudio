@@ -336,6 +336,24 @@ public enum TasksSubtab: String, Hashable, Sendable, CaseIterable, Identifiable 
         }
     }
 
+    /// The label shown in the iOS segmented picker: adds a Unicode subscript count to Completed
+    /// when there are unseen done tasks (for example "Completed₃" or "Completed₉₉₊").
+    public func segmentTitle(unseenCompleted: Int) -> String {
+        guard self == .completed, let sub = InboxTabBadge.subscriptText(count: unseenCompleted) else {
+            return title
+        }
+        return "\(title)\(sub)"
+    }
+
+    /// The readable accessibility label for the iOS segmented picker (for example
+    /// "Completed, 3 new" or "Completed, 99+ new").
+    public func segmentAccessibilityLabel(unseenCompleted: Int) -> String {
+        guard self == .completed, let count = InboxTabBadge.text(count: unseenCompleted) else {
+            return title
+        }
+        return "\(title), \(count) new"
+    }
+
     public var systemImage: String {
         switch self {
         case .inbox: "tray"
