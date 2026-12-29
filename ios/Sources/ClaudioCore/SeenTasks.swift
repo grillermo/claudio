@@ -23,6 +23,23 @@ public enum SeenTasks {
         return out
     }
 
+    /// Appends `newIDs` in order (oldest first) in O(|ids| + |newIDs|), moving any duplicate
+    /// to its latest position in `newIDs`, then trims from the front to `max(cap, 0)`.
+    public static func marking(_ newIDs: [Int64], in ids: [Int64], cap: Int = defaultCap) -> [Int64] {
+        let limit = max(cap, 0)
+        guard limit > 0 else { return [] }
+        var kept: Set<Int64> = []
+        var newestFirst: [Int64] = []
+        newestFirst.reserveCapacity(min(ids.count + newIDs.count, limit))
+        for id in newIDs.reversed() where newestFirst.count < limit && kept.insert(id).inserted {
+            newestFirst.append(id)
+        }
+        for id in ids.reversed() where newestFirst.count < limit && kept.insert(id).inserted {
+            newestFirst.append(id)
+        }
+        return newestFirst.reversed()
+    }
+
     public static func isSeen(_ id: Int64, in ids: Set<Int64>) -> Bool { ids.contains(id) }
 
     /// The stored form: ids comma-separated, oldest first.

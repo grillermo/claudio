@@ -88,6 +88,10 @@ public enum ViewedTasks {
     /// completed at or before it start as unopened.
     public static let baselineKey = "completedRowStatesBaseline"
 
+    /// The name, per server (PerServerKey), of the stored `viewedBefore` watermark (seconds since
+    /// 1970): tasks completed at or before it count as viewed even when evicted past the ID cap.
+    public static let viewedBeforeKey = "completedViewedBefore"
+
     /// How long a row must stay on screen before it counts as viewed.
     public static let dwell: Duration = .milliseconds(600)
 
@@ -97,20 +101,35 @@ public enum ViewedTasks {
         SeenTasks.marking(id, in: ids, cap: cap)
     }
 
+    public static func marking(_ newIDs: [Int64], in ids: [Int64], cap: Int = defaultCap) -> [Int64] {
+        SeenTasks.marking(newIDs, in: ids, cap: cap)
+    }
+
     public static func encode(_ ids: [Int64]) -> String { SeenTasks.encode(ids) }
 
     public static func decode(_ stored: String?, cap: Int = defaultCap) -> [Int64] {
         SeenTasks.decode(stored, cap: cap)
     }
 
+    private static func decodeDate(_ stored: Any?) -> Date? {
+        guard let seconds = stored as? Double, seconds.isFinite, seconds > 0 else { return nil }
+        return Date(timeIntervalSince1970: seconds)
+    }
+
     /// The baseline from its stored value (anything UserDefaults returned), and whether it has
     /// to be saved: a missing or unreadable value becomes `now`, the first time marks are kept
     /// for the server.
     public static func baseline(stored: Any?, now: Date) -> (date: Date, needsSave: Bool) {
-        if let seconds = stored as? Double, seconds.isFinite, seconds > 0 {
-            return (Date(timeIntervalSince1970: seconds), false)
+        if let date = decodeDate(stored) {
+            return (date, false)
         }
         return (now, true)
+    }
+
+    /// The `viewedBefore` watermark from its stored value (anything UserDefaults returned), or
+    /// `nil` when unset or unreadable.
+    public static func viewedBefore(stored: Any?) -> Date? {
+        decodeDate(stored)
     }
 
     /// The stored form of a baseline.

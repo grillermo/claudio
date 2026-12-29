@@ -189,3 +189,29 @@ private let before = base.addingTimeInterval(-60)
         #expect(CompletedRowState.unseenCount(in: tasks, opened: [], viewed: [], baseline: base) == 2)
     }
 }
+
+@Test func viewedTasksBatchMarkingDedupesPreservesOrderAndCaps() {
+    #expect(ViewedTasks.marking([2, 4, 2, 5], in: [1, 2, 3]) == [1, 3, 4, 2, 5])
+    #expect(ViewedTasks.marking([], in: [1, 2, 3]) == [1, 2, 3])
+    #expect(ViewedTasks.marking([4, 5], in: [1, 2, 3], cap: 3) == [3, 4, 5])
+    #expect(ViewedTasks.marking([1, 2], in: [3, 4], cap: 0) == [])
+    let large = ViewedTasks.marking(Array(Int64(1)...2500), in: [])
+    #expect(large.count == ViewedTasks.defaultCap)
+    #expect(large.first == 501)
+    #expect(large.last == 2500)
+}
+
+@Test func viewedBeforeKeyAndStorageRoundTrip() {
+    #expect(ViewedTasks.viewedBeforeKey == "completedViewedBefore")
+    #expect(ViewedTasks.viewedBeforeKey != ViewedTasks.storageKey)
+    #expect(ViewedTasks.viewedBeforeKey != ViewedTasks.baselineKey)
+
+    let encoded = ViewedTasks.encodeBaseline(base)
+    #expect(ViewedTasks.viewedBefore(stored: encoded) == base)
+    #expect(ViewedTasks.viewedBefore(stored: nil) == nil)
+    #expect(ViewedTasks.viewedBefore(stored: 0.0) == nil)
+    #expect(ViewedTasks.viewedBefore(stored: -10.0) == nil)
+    #expect(ViewedTasks.viewedBefore(stored: Double.nan) == nil)
+    #expect(ViewedTasks.viewedBefore(stored: Double.infinity) == nil)
+    #expect(ViewedTasks.viewedBefore(stored: "junk") == nil)
+}
