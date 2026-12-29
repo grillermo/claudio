@@ -563,6 +563,12 @@ struct OpenInboxList: View {
 
     var body: some View {
         let draftSections = DraftGrouping.sections(sections.drafts, projectName: store.projectTitle(for:))
+        let runningTasks = (sections.running + sections.completing).sorted { lhs, rhs in
+            let lDate = lhs.startedAt ?? lhs.createdAt
+            let rDate = rhs.startedAt ?? rhs.createdAt
+            if lDate != rDate { return lDate < rDate }
+            return lhs.id < rhs.id
+        }
         SelectableList(selection: listSelection(draftSections)) {
             if !sections.needsReview.isEmpty {
                 Section("Needs review") {
@@ -594,9 +600,9 @@ struct OpenInboxList: View {
                     }
                 }
             }
-            if !sections.running.isEmpty {
+            if !runningTasks.isEmpty {
                 Section("Running") {
-                    ForEach(sections.running) { task in
+                    ForEach(runningTasks) { task in
                         NavigationLink(value: InboxRoute.taskDetail(task.id)) {
                             RunningTaskRow(task: task, projectTitle: store.projectTitle(for: task))
                         }

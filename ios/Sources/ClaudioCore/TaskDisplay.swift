@@ -34,6 +34,46 @@ public enum TaskDisplay {
             ?? nonEmpty(fallback?.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
+    /// The two parts of an Inbox task row's first line: an optional project name (shown before a
+    /// colon in secondary gray) and the task title (shown in heavier primary text).
+    public struct InboxHeading: Hashable, Sendable {
+        public var project: String?
+        public var title: String
+
+        public init(project: String?, title: String) {
+            self.project = project
+            self.title = title
+        }
+    }
+
+    /// Returns the project and title separately for an Inbox row.
+    ///
+    /// - Deploy tasks show `project: "Deploy"` using the task's project name or, failing that,
+    ///   the project name parsed from its prompt. If neither has one, `project` is nil and `title`
+    ///   is the task's own title (or `"Task #id"` when empty).
+    /// - All other tasks show their project name (when known) and their own title (or `"Task #id"`).
+    public static func inboxHeading(for task: ClaudioTask, projectTitle: String?) -> InboxHeading {
+        let own = task.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallbackTitle = own.isEmpty ? "Task #\(task.id)" : own
+        let resolvedProject = projectName(for: task, fallback: projectTitle)
+        if task.taskKind == .deploy {
+            if let name = resolvedProject ?? projectTitleInPrompt(task.prompt) {
+                return InboxHeading(project: name, title: "Deploy")
+            }
+            return InboxHeading(project: nil, title: fallbackTitle)
+        }
+        return InboxHeading(project: resolvedProject, title: fallbackTitle)
+    }
+
+    /// Returns the project and title separately for a task group in "Waiting for your answer".
+    /// Falls back to `group.title` (`"Task #id"`) with no project when the task is not loaded.
+    public static func inboxHeading(for group: InboxTaskGroup, projectTitle: String?) -> InboxHeading {
+        if let task = group.task {
+            return inboxHeading(for: task, projectTitle: projectTitle)
+        }
+        return InboxHeading(project: nil, title: group.title)
+    }
+
     /// The tag shown on a task the orchestrator has not placed in a project yet.
     public static let awaitingOrchestratorText = "Not placed yet"
 

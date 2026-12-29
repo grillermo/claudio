@@ -141,3 +141,91 @@ private func deployTask(prompt: String = boilerplate, status: String = "queued",
     // A running task.
     #expect(!TaskDisplay.canSwipeApprove(task(status: "running", actions: ["cancel"])))
 }
+
+@Test func inboxHeadingSeparatesProjectAndTitle() {
+    let task = ClaudioTask(
+        id: 12, app: "claudio", projectId: 3, projectTitle: "Tele playback",
+        title: "Execute plan 6: downloads", prompt: "p"
+    )
+    #expect(
+        TaskDisplay.inboxHeading(for: task, projectTitle: nil)
+            == TaskDisplay.InboxHeading(project: "Tele playback", title: "Execute plan 6: downloads")
+    )
+
+    let fromStore = ClaudioTask(id: 13, app: "claudio", projectId: 3, title: "Add a month picker", prompt: "p")
+    #expect(
+        TaskDisplay.inboxHeading(for: fromStore, projectTitle: "  Statistics by month ")
+            == TaskDisplay.InboxHeading(project: "Statistics by month", title: "Add a month picker")
+    )
+}
+
+@Test func inboxHeadingOmitsProjectWhenNoneIsKnown() {
+    let task = ClaudioTask(id: 14, app: "claudio", title: "Shake the phone to report a bug", prompt: "p")
+    #expect(
+        TaskDisplay.inboxHeading(for: task, projectTitle: nil)
+            == TaskDisplay.InboxHeading(project: nil, title: "Shake the phone to report a bug")
+    )
+    #expect(
+        TaskDisplay.inboxHeading(for: task, projectTitle: "  ")
+            == TaskDisplay.InboxHeading(project: nil, title: "Shake the phone to report a bug")
+    )
+}
+
+@Test func inboxHeadingFormatsDeployTasksWithProjectOrFallsBackToOwnTitle() {
+    let withTaskProject = ClaudioTask(
+        id: 7, app: "media-server", projectId: 3, projectTitle: "Tele playback",
+        kind: "deploy", title: "Integrate, deploy and notify", prompt: "Ship it."
+    )
+    #expect(
+        TaskDisplay.inboxHeading(for: withTaskProject, projectTitle: nil)
+            == TaskDisplay.InboxHeading(project: "Tele playback", title: "Deploy")
+    )
+
+    let fromStore = deployTask(prompt: "Ship it.")
+    #expect(
+        TaskDisplay.inboxHeading(for: fromStore, projectTitle: "Voice input")
+            == TaskDisplay.InboxHeading(project: "Voice input", title: "Deploy")
+    )
+
+    let fromPrompt = deployTask()
+    #expect(
+        TaskDisplay.inboxHeading(for: fromPrompt, projectTitle: nil)
+            == TaskDisplay.InboxHeading(project: "App graph: follow-up button", title: "Deploy")
+    )
+
+    let noProject = deployTask(prompt: "Ship it.")
+    #expect(
+        TaskDisplay.inboxHeading(for: noProject, projectTitle: nil)
+            == TaskDisplay.InboxHeading(project: nil, title: "Integrate, deploy and notify")
+    )
+
+    let untitledDeploy = ClaudioTask(
+        id: 1244, app: "claudio", kind: "deploy", title: "  ", prompt: "Ship it."
+    )
+    #expect(
+        TaskDisplay.inboxHeading(for: untitledDeploy, projectTitle: nil)
+            == TaskDisplay.InboxHeading(project: nil, title: "Task #1244")
+    )
+}
+
+@Test func inboxHeadingFallsBackToTaskNumberWhenTitleIsMissing() {
+    let untitled = ClaudioTask(id: 1244, app: "claudio", title: " \n ", prompt: "p")
+    #expect(
+        TaskDisplay.inboxHeading(for: untitled, projectTitle: nil)
+            == TaskDisplay.InboxHeading(project: nil, title: "Task #1244")
+    )
+
+    let untitledInProject = ClaudioTask(
+        id: 1244, app: "claudio", projectId: 3, projectTitle: "Alpha", title: "", prompt: "p"
+    )
+    #expect(
+        TaskDisplay.inboxHeading(for: untitledInProject, projectTitle: nil)
+            == TaskDisplay.InboxHeading(project: "Alpha", title: "Task #1244")
+    )
+
+    let missingTaskGroup = InboxTaskGroup(taskId: 99, task: nil, questions: [])
+    #expect(
+        TaskDisplay.inboxHeading(for: missingTaskGroup, projectTitle: "Ignored")
+            == TaskDisplay.InboxHeading(project: nil, title: "Task #99")
+    )
+}

@@ -106,7 +106,10 @@ struct AttentionCountTests {
     }
 
     @Test func everythingAddsUp() throws {
-        let tasks = [task(1, "running"), task(2, "needs_review"), approvable(3), task(4, "running"), task(5, "draft")]
+        let tasks = [
+            task(1, "running"), task(2, "needs_review"), approvable(3),
+            task(4, "running"), task(5, "draft"), task(6, "completing"),
+        ]
         let total = count(
             open: [question(1, task: 1), question(2, task: 1), question(3)],
             tasks: tasks,
