@@ -134,3 +134,58 @@ private let before = base.addingTimeInterval(-60)
         }
     }
 }
+
+@Suite struct UnseenCompletedCountTests {
+    private func task(
+        _ id: Int64,
+        app: String = "claudio",
+        status: String = "done",
+        completedAt: Date? = after
+    ) -> ClaudioTask {
+        ClaudioTask(id: id, app: app, title: "Task \(id)", prompt: "p", status: status, completedAt: completedAt)
+    }
+
+    @Test func countsUnseenDoneTasksAcrossApps() {
+        let tasks = [
+            task(1, app: "claudio"),
+            task(2, app: "vvterm"),
+            task(3, app: "patatatube"),
+        ]
+        #expect(CompletedRowState.unseenCount(in: tasks, opened: [], viewed: [], baseline: base) == 3)
+    }
+
+    @Test func ignoresNonDoneTasks() {
+        let tasks = [
+            task(1, status: "done"),
+            task(2, status: "running"),
+            task(3, status: "queued"),
+            task(4, status: "draft"),
+            task(5, status: "needs_review"),
+            task(6, status: "completing"),
+            task(7, status: "cancelled"),
+        ]
+        #expect(CompletedRowState.unseenCount(in: tasks, opened: [], viewed: [], baseline: base) == 1)
+    }
+
+    @Test func excludesOpenedViewedBaselineAndMissingDates() {
+        let tasks = [
+            task(1, completedAt: after),   // unseen
+            task(2, completedAt: after),   // opened
+            task(3, completedAt: after),   // viewed
+            task(4, completedAt: base),    // at baseline
+            task(5, completedAt: before),  // before baseline
+            task(6, completedAt: nil),     // no completion date
+        ]
+        #expect(CompletedRowState.unseenCount(in: tasks, opened: [2], viewed: [3], baseline: base) == 1)
+        #expect(CompletedRowState.unseenCount(in: tasks, opened: [], viewed: [], baseline: nil) == 0)
+    }
+
+    @Test func deduplicatesByTaskID() {
+        let tasks = [
+            task(1, app: "claudio"),
+            task(1, app: "claudio"),
+            task(2, app: "vvterm"),
+        ]
+        #expect(CompletedRowState.unseenCount(in: tasks, opened: [], viewed: [], baseline: base) == 2)
+    }
+}

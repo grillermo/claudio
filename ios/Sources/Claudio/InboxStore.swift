@@ -363,6 +363,17 @@ final class InboxStore {
         inboxSections.attentionCount(reviews: reviews, failedSends: failedTaskSends.count)
     }
 
+    /// Done tasks across all apps whose Completed row has not been seen or opened yet:
+    /// the subindex on the iOS Completed subtab and the badge on the Mac sidebar's Completed row.
+    var unseenCompletedCount: Int {
+        CompletedRowState.unseenCount(
+            in: tasks,
+            opened: seenTaskIDs,
+            viewed: viewedTaskIDs,
+            baseline: completedStatesBaseline
+        )
+    }
+
     /// Reviews waiting on the user or on a revising agent, newest first.
     var pendingReviews: [Review] { ReviewGrouping.pending(reviews) }
     /// Decided and superseded reviews, newest first.

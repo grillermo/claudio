@@ -29,6 +29,29 @@ public enum CompletedRowState: Equatable, Sendable {
         case .opened: "Opened"
         }
     }
+
+    /// Counts done tasks whose row state is `.unseen`, deduped by id, across all apps.
+    public static func unseenCount(
+        in tasks: [ClaudioTask],
+        opened: Set<Int64>,
+        viewed: Set<Int64>,
+        baseline: Date?
+    ) -> Int {
+        var counted = Set<Int64>()
+        var count = 0
+        for task in tasks where task.status == "done" {
+            guard counted.insert(task.id).inserted else { continue }
+            if of(
+                opened: opened.contains(task.id),
+                viewed: viewed.contains(task.id),
+                baseline: baseline,
+                completedAt: task.completedAt
+            ) == .unseen {
+                count += 1
+            }
+        }
+        return count
+    }
 }
 
 /// Which background wash a completed task row receives in the Completed list:

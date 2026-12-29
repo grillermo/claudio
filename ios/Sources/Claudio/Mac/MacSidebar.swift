@@ -14,7 +14,7 @@ struct MacSidebar: View {
             Section("Tasks") {
                 ForEach(TasksSubtab.allCases) { subtab in
                     Label(subtab.title, systemImage: subtab.systemImage)
-                        .badge(subtab == .inbox ? store.attentionCount : 0)
+                        .badge(badgeText(for: subtab).map { Text($0) })
                         .tag(SidebarItem(subtab))
                 }
             }
@@ -39,6 +39,14 @@ struct MacSidebar: View {
                 Spacer()
             }
             .padding(8)
+        }
+    }
+
+    private func badgeText(for subtab: TasksSubtab) -> String? {
+        switch subtab {
+        case .inbox: InboxTabBadge.text(count: store.attentionCount)
+        case .queued: nil
+        case .completed: InboxTabBadge.text(count: store.unseenCompletedCount)
         }
     }
 }

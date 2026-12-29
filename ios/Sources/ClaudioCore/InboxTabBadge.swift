@@ -12,4 +12,28 @@ public enum InboxTabBadge {
         if count > cap { return "\(cap)+" }
         return String(count)
     }
+
+    /// The same count rendered in Unicode subscript digits (e.g. "₃", "₉₉₊") for plain-text
+    /// controls such as the iOS segmented picker; nil at 0 or below.
+    public static func subscriptText(count: Int) -> String? {
+        guard let plain = text(count: count) else { return nil }
+        return String(plain.map(subscriptCharacter))
+    }
+
+    private static func subscriptCharacter(_ ch: Character) -> Character {
+        switch ch {
+        case "0": "₀"
+        case "1": "₁"
+        case "2": "₂"
+        case "3": "₃"
+        case "4": "₄"
+        case "5": "₅"
+        case "6": "₆"
+        case "7": "₇"
+        case "8": "₈"
+        case "9": "₉"
+        case "+": "₊"
+        default: ch
+        }
+    }
 }
