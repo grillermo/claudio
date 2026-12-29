@@ -231,9 +231,7 @@ final class InboxStore {
             defaults.set(ViewedTasks.encodeBaseline(date), forKey: markKey(ViewedTasks.baselineKey))
         }
         if let viewedBefore = merged.viewedBefore {
-            let date = Date(timeIntervalSince1970: TimeInterval(viewedBefore))
-            completedViewedBefore = date
-            defaults.set(ViewedTasks.encodeBaseline(date), forKey: markKey(ViewedTasks.viewedBeforeKey))
+            saveViewedBefore(Date(timeIntervalSince1970: TimeInterval(viewedBefore)))
             if viewedBefore > previousViewedBefore {
                 markAllViewedGen &+= 1
             }
@@ -277,7 +275,7 @@ final class InboxStore {
         viewedUnsent.append(task.id)
         guard viewedFlush == nil else { return }
         viewedFlush = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2))
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
             self?.flushViewed()
         }
     }
@@ -314,12 +312,7 @@ final class InboxStore {
         viewedTaskIDs = Set(viewedOrder)
         if let watermarkSeconds {
             let candidate = Date(timeIntervalSince1970: TimeInterval(watermarkSeconds))
-            let updated = completedViewedBefore.map { max($0, candidate) } ?? candidate
-            completedViewedBefore = updated
-            UserDefaults.standard.set(
-                ViewedTasks.encodeBaseline(updated),
-                forKey: markKey(ViewedTasks.viewedBeforeKey)
-            )
+            saveViewedBefore(completedViewedBefore.map { max($0, candidate) } ?? candidate)
         }
         let toSend = ViewedTasks.marking(newIDs, in: viewedUnsent)
         viewedUnsent = []
@@ -327,6 +320,12 @@ final class InboxStore {
         markAllViewedGen &+= 1
         let c = client
         Task { try? await c.addTaskViews(TaskViews(viewed: toSend, viewedBefore: watermarkSeconds)) }
+    }
+
+    /// Sets `completedViewedBefore` and persists it for the current server.
+    private func saveViewedBefore(_ date: Date) {
+        completedViewedBefore = date
+        UserDefaults.standard.set(ViewedTasks.encodeBaseline(date), forKey: markKey(ViewedTasks.viewedBeforeKey))
     }
 
     /// Writes the viewed ids as `server`'s and drops a pending write.
