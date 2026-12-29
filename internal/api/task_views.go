@@ -37,6 +37,7 @@ func (s *Server) addTaskViews(w http.ResponseWriter, r *http.Request) {
 		v.Opened = []int64{}
 	}
 	v.Baseline = max(v.Baseline, 0)
+	v.ViewedBefore = max(v.ViewedBefore, 0)
 	if err := s.Store.AddTaskViews(v); err != nil {
 		writeErr(w, 500, err.Error())
 		return

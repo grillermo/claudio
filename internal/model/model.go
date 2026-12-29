@@ -103,6 +103,9 @@ type TaskViews struct {
 	Opened []int64 `json:"opened"` // the details were opened
 	// Baseline is when the user began using these marks (unix seconds): older tasks count as viewed.
 	Baseline int64 `json:"baseline,omitempty"`
+	// ViewedBefore is a monotonic watermark set by "Mark all as read" (unix seconds): tasks
+	// completed at or before it count as viewed even if evicted past the ID cap.
+	ViewedBefore int64 `json:"viewed_before,omitempty"`
 }
 
 // Agent names used in AvailableModels and ModelWarning.
