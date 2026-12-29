@@ -390,7 +390,7 @@ public enum TasksSubtab: String, Hashable, Sendable, CaseIterable, Identifiable 
 
 /// The rules for switching between Tasks subtabs by swiping from the left or right screen edge:
 /// a swipe from the left edge moves right to the previous subtab; one from the right edge moves
-/// left to the next. Ends do not wrap.
+/// left to the next, wrapping around at the ends.
 public enum TasksSubtabSwipe {
     /// Which horizontal screen edge a swipe started from.
     public enum Edge: Hashable, Sendable {
@@ -410,16 +410,16 @@ public enum TasksSubtabSwipe {
     /// faster than vertically; otherwise vertical scrolling keeps it.
     public static let horizontalBias: Double = 1.25
 
-    /// The subtab a swipe starting at `edge` leads to from `current`, or nil at the ends
-    /// (Inbox has no previous list; Completed has no next list).
-    public static func target(from current: TasksSubtab, edge: Edge) -> TasksSubtab? {
+    /// The subtab a swipe starting at `edge` leads to from `current`, wrapping around at the ends
+    /// (Inbox wraps left to Completed; Completed wraps right to Inbox).
+    public static func target(from current: TasksSubtab, edge: Edge) -> TasksSubtab {
         let all = TasksSubtab.allCases
-        guard let index = all.firstIndex(of: current) else { return nil }
+        let index = all.firstIndex(of: current) ?? 0
+        let count = all.count
         let nextIndex = switch edge {
-        case .left: index - 1
-        case .right: index + 1
+        case .left: (index - 1 + count) % count
+        case .right: (index + 1) % count
         }
-        guard all.indices.contains(nextIndex) else { return nil }
         return all[nextIndex]
     }
 
@@ -432,14 +432,14 @@ public enum TasksSubtabSwipe {
 
     /// The subtab to switch to when an edge swipe from `edge` ends with horizontal translation
     /// `translationX` (points) and velocity `velocityX` (points/second), or nil if the swipe was
-    /// too short or slow, went the wrong way, was flicked back to cancel, or is already at an end.
+    /// too short or slow, went the wrong way, or was flicked back to cancel.
     public static func destination(
         from current: TasksSubtab,
         edge: Edge,
         translationX: Double,
         velocityX: Double
     ) -> TasksSubtab? {
-        guard let next = target(from: current, edge: edge) else { return nil }
+        let next = target(from: current, edge: edge)
         let distance = inwardAmount(translationX, from: edge)
         let speed = inwardAmount(velocityX, from: edge)
         if distance >= distanceThreshold && speed > -velocityThreshold { return next }
