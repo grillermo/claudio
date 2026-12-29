@@ -28,13 +28,14 @@ public struct InboxTaskGroup: Identifiable, Hashable, Sendable {
 
 /// The Next segment's sections: tasks that need review (stuck: a merge conflict, a failed
 /// check, a task that could not start), tasks with open questions, questions with no task,
-/// running (and completing) tasks, then draft tasks (not yet approved or queued) that have no
+/// running tasks, completing tasks, then draft tasks (not yet approved or queued) that have no
 /// open question.
 public struct InboxSections: Hashable, Sendable {
     public var needsReview: [ClaudioTask]
     public var taskGroups: [InboxTaskGroup]
     public var taskless: [Question]
     public var running: [ClaudioTask]
+    public var completing: [ClaudioTask]
     public var drafts: [ClaudioTask]
 
     public init(
@@ -42,12 +43,14 @@ public struct InboxSections: Hashable, Sendable {
         taskGroups: [InboxTaskGroup],
         taskless: [Question],
         running: [ClaudioTask] = [],
+        completing: [ClaudioTask] = [],
         drafts: [ClaudioTask] = []
     ) {
         self.needsReview = needsReview
         self.taskGroups = taskGroups
         self.taskless = taskless
         self.running = running
+        self.completing = completing
         self.drafts = drafts
     }
 
@@ -62,7 +65,9 @@ public struct InboxSections: Hashable, Sendable {
         return taskIds.count + taskless.count + reviews.filter { $0.status == .open }.count + failedSends
     }
 
-    public var isEmpty: Bool { needsReview.isEmpty && taskGroups.isEmpty && taskless.isEmpty && running.isEmpty && drafts.isEmpty }
+    public var isEmpty: Bool {
+        needsReview.isEmpty && taskGroups.isEmpty && taskless.isEmpty && running.isEmpty && completing.isEmpty && drafts.isEmpty
+    }
 
     /// The title of the taskless questions section: "Other questions" when the Tasks section
     /// is listed above it, else "Questions".
@@ -73,9 +78,10 @@ public struct InboxSections: Hashable, Sendable {
     /// Groups the open questions by task_id. Answered questions are dropped, so a task with
     /// no open question gets no group. Groups are ordered by their oldest open question, and
     /// questions inside each group and in the taskless list by id. Tasks that need review and
-    /// have no open question come first (picked by NextReviewTasks.select). Running (and completing)
-    /// tasks without an open question follow (picked by NextRunningTasks.select), then draft
-    /// tasks without an open question (picked by NextDraftTasks.select).
+    /// have no open question come first (picked by NextReviewTasks.select). Running tasks without
+    /// an open question follow (picked by NextRunningTasks.select), then completing tasks without
+    /// an open question (picked by NextCompletingTasks.select), then draft tasks without an open
+    /// question (picked by NextDraftTasks.select).
     public static func group(open: [Question], tasks: [ClaudioTask]) -> InboxSections {
         let byId = Dictionary(tasks.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         var buckets: [Int64: [Question]] = [:]
@@ -97,6 +103,7 @@ public struct InboxSections: Hashable, Sendable {
             taskGroups: groups,
             taskless: taskless.sorted { $0.id < $1.id },
             running: NextRunningTasks.select(from: tasks, excluding: groupedTaskIds),
+            completing: NextCompletingTasks.select(from: tasks, excluding: groupedTaskIds),
             drafts: NextDraftTasks.select(from: tasks, excluding: groupedTaskIds)
         )
     }
@@ -117,26 +124,40 @@ public enum NextReviewTasks {
     }
 }
 
-/// Selects the running and completing tasks listed in the Next segment's Running section.
+/// Selects the running tasks listed in the Next segment's Running section.
 public enum NextRunningTasks {
-    /// Returns tasks whose status is "running" or "completing", deduped by id, excluding any
+    /// Returns tasks whose server `display_status` is "running", deduped by id, excluding any
     /// id in `excluding` (tasks already listed under their open questions), oldest started first
     /// (falling back to createdAt when startedAt is nil, and by id on ties).
     public static func select(from tasks: [ClaudioTask], excluding: Set<Int64> = []) -> [ClaudioTask] {
-        var seen = Set<Int64>()
-        return tasks
-            .filter {
-                ($0.status == "running" || $0.status == "completing")
-                    && !excluding.contains($0.id)
-                    && seen.insert($0.id).inserted
-            }
-            .sorted { lhs, rhs in
-                let lDate = lhs.startedAt ?? lhs.createdAt
-                let rDate = rhs.startedAt ?? rhs.createdAt
-                if lDate != rDate { return lDate < rDate }
-                return lhs.id < rhs.id
-            }
+        selectByStart(from: tasks, displayStatus: "running", excluding: excluding)
     }
+}
+
+/// Selects the completing tasks listed in the Next segment's Completing section.
+public enum NextCompletingTasks {
+    /// Returns tasks whose server `display_status` is "completing", deduped by id, excluding any
+    /// id in `excluding` (tasks already listed under their open questions), oldest started first
+    /// (falling back to createdAt when startedAt is nil, and by id on ties).
+    public static func select(from tasks: [ClaudioTask], excluding: Set<Int64> = []) -> [ClaudioTask] {
+        selectByStart(from: tasks, displayStatus: "completing", excluding: excluding)
+    }
+}
+
+private func selectByStart(from tasks: [ClaudioTask], displayStatus: String, excluding: Set<Int64>) -> [ClaudioTask] {
+    var seen = Set<Int64>()
+    return tasks
+        .filter {
+            $0.displayStatus == displayStatus
+                && !excluding.contains($0.id)
+                && seen.insert($0.id).inserted
+        }
+        .sorted { lhs, rhs in
+            let lDate = lhs.startedAt ?? lhs.createdAt
+            let rDate = rhs.startedAt ?? rhs.createdAt
+            if lDate != rDate { return lDate < rDate }
+            return lhs.id < rhs.id
+        }
 }
 
 /// Selects the draft tasks listed in the Next segment's Drafts section.

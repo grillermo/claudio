@@ -35,6 +35,7 @@ private func question(_ id: Int64, task: Int64? = nil, status: String = "open", 
     #expect(s.taskGroups.isEmpty)
     #expect(s.taskless.isEmpty)
     #expect(s.running.isEmpty)
+    #expect(s.completing.isEmpty)
     #expect(s.drafts.isEmpty)
     #expect(s.isEmpty)
 }
@@ -79,7 +80,7 @@ private func task(_ id: Int64, status: String, created: Double, started: Double?
                 startedAt: started.map { Date(timeIntervalSince1970: $0) })
 }
 
-@Test func nextRunningKeepsOnlyRunningAndCompletingOldestStartedFirst() {
+@Test func nextRunningAndCompletingSplitByDisplayStatusOldestStartedFirst() {
     let tasks = [
         task(1, status: "running", created: 1, started: 30),
         task(2, status: "queued", created: 1, started: 5),
@@ -91,35 +92,45 @@ private func task(_ id: Int64, status: String, created: Double, started: Double?
         task(8, status: "on_hold", created: 1, started: 6),
         task(9, status: "running", created: 50, started: 10),
         task(10, status: "running", created: 15, started: nil),
+        task(11, status: "completing", created: 20, started: nil),
+        // Server display_status wins over raw status (ios/AGENTS.md).
+        ClaudioTask(id: 12, app: "claudio", title: "T12", prompt: "p", status: "running",
+                    createdAt: Date(timeIntervalSince1970: 5),
+                    startedAt: Date(timeIntervalSince1970: 15), displayStatus: "completing"),
     ]
-    // 4 (started 10, id 4), 9 (started 10, id 9), 10 (fallback created 15), 1 (started 30)
-    #expect(NextRunningTasks.select(from: tasks).map(\.id) == [4, 9, 10, 1])
+    #expect(NextRunningTasks.select(from: tasks).map(\.id) == [9, 10, 1])
+    #expect(NextCompletingTasks.select(from: tasks).map(\.id) == [4, 12, 11])
 }
 
-@Test func nextRunningSkipsExcludedTasksAndDeduplicatesById() {
+@Test func nextRunningAndCompletingSkipExcludedTasksAndDeduplicateById() {
     let tasks = [
         task(1, status: "running", created: 1, started: 10),
         task(2, status: "running", created: 2, started: 20),
         task(2, status: "running", created: 2, started: 20),
         task(3, status: "completing", created: 3, started: 15),
         task(3, status: "completing", created: 3, started: 15),
+        task(4, status: "completing", created: 4, started: 25),
     ]
-    #expect(NextRunningTasks.select(from: tasks, excluding: [1]).map(\.id) == [3, 2])
+    #expect(NextRunningTasks.select(from: tasks, excluding: [1]).map(\.id) == [2])
     #expect(NextRunningTasks.select(from: []).isEmpty)
+    #expect(NextCompletingTasks.select(from: tasks, excluding: [3]).map(\.id) == [4])
+    #expect(NextCompletingTasks.select(from: []).isEmpty)
 }
 
-@Test func groupListsARunningTaskWithOpenQuestionsOnlyInItsTaskGroup() {
+@Test func groupSeparatesRunningAndCompletingAndKeepsOpenQuestionTasksInTaskGroups() {
     let tasks = [
         task(10, status: "running", created: 1, started: 10),
         task(11, status: "running", created: 2, started: 20),
         task(12, status: "completing", created: 3, started: 15),
+        task(16, status: "completing", created: 4, started: 12),
         task(13, status: "cancelled", created: 0, started: 1),
         task(14, status: "done", created: 0, started: 2),
         task(15, status: "needs_review", created: 0, started: 3),
     ]
-    let s = InboxSections.group(open: [question(1, task: 10)], tasks: tasks)
-    #expect(s.taskGroups.map(\.taskId) == [10])
-    #expect(s.running.map(\.id) == [12, 11])
+    let s = InboxSections.group(open: [question(1, task: 10), question(2, task: 16)], tasks: tasks)
+    #expect(s.taskGroups.map(\.taskId) == [10, 16])
+    #expect(s.running.map(\.id) == [11])
+    #expect(s.completing.map(\.id) == [12])
     #expect(s.needsReview.map(\.id) == [15])
     #expect(!s.isEmpty)
 }
@@ -148,13 +159,19 @@ private func task(_ id: Int64, status: String, created: Double, started: Double?
     #expect(grouped.taskGroups.map(\.taskId) == [1])
 }
 
-@Test func sectionsWithOnlyRunningAreNotEmpty() {
+@Test func sectionsWithOnlyRunningOrOnlyCompletingAreNotEmpty() {
     let onlyRunning = InboxSections.group(open: [], tasks: [task(1, status: "running", created: 1, started: 5)])
     #expect(onlyRunning.running.map(\.id) == [1])
+    #expect(onlyRunning.completing.isEmpty)
     #expect(onlyRunning.taskGroups.isEmpty)
     #expect(onlyRunning.taskless.isEmpty)
     #expect(onlyRunning.drafts.isEmpty)
     #expect(!onlyRunning.isEmpty)
+
+    let onlyCompleting = InboxSections.group(open: [], tasks: [task(2, status: "completing", created: 1, started: 5)])
+    #expect(onlyCompleting.completing.map(\.id) == [2])
+    #expect(onlyCompleting.running.isEmpty)
+    #expect(!onlyCompleting.isEmpty)
 }
 
 @Test func nextDraftsKeepOnlyDraftTasksOldestFirst() {

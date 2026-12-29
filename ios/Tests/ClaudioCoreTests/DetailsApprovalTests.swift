@@ -8,8 +8,20 @@ private func task(_ id: Int64, _ status: String) -> ClaudioTask {
 
 private let opened = InboxRoute.taskDetail(1)
 
-private func inbox(needsReview: [ClaudioTask] = [], running: [ClaudioTask] = [], drafts: [ClaudioTask] = []) -> InboxSections {
-    InboxSections(needsReview: needsReview, taskGroups: [], taskless: [], running: running, drafts: drafts)
+private func inbox(
+    needsReview: [ClaudioTask] = [],
+    running: [ClaudioTask] = [],
+    completing: [ClaudioTask] = [],
+    drafts: [ClaudioTask] = []
+) -> InboxSections {
+    InboxSections(
+        needsReview: needsReview,
+        taskGroups: [],
+        taskless: [],
+        running: running,
+        completing: completing,
+        drafts: drafts
+    )
 }
 
 private func selection(
@@ -66,9 +78,12 @@ private func selection(
     let sections = InboxSections(
         needsReview: [task(1, "needs_review")],
         taskGroups: [InboxTaskGroup(taskId: 4, task: nil, questions: [])],
-        taskless: [], running: [task(2, "running")], drafts: [task(3, "draft")]
+        taskless: [],
+        running: [task(2, "running")],
+        completing: [task(5, "completing")],
+        drafts: [task(3, "draft")]
     )
-    #expect([1, 2, 3].allSatisfy { sections.lists(.taskDetail($0)) })
+    #expect([1, 2, 3, 5].allSatisfy { sections.lists(.taskDetail($0)) })
     #expect(sections.lists(.task(4)))
     #expect(!sections.lists(.taskDetail(4)) && !sections.lists(.task(1)) && !sections.lists(.review(1)))
 }

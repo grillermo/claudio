@@ -51,7 +51,7 @@ extension InboxSections {
     public func lists(_ route: InboxRoute) -> Bool {
         switch route {
         case .task(let id): taskGroups.contains { $0.taskId == id }
-        case .taskDetail(let id): [needsReview, running, drafts].contains { $0.contains { $0.id == id } }
+        case .taskDetail(let id): [needsReview, running, completing, drafts].contains { $0.contains { $0.id == id } }
         case .question(let question): taskless.contains { $0.id == question.id }
         case .review: false
         }
