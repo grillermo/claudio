@@ -557,6 +557,8 @@ struct OpenInboxList: View {
     var outline: InboxOutline
     /// The Mac split view's selection: rows set it instead of pushing. iOS passes none.
     var selection: Binding<InboxRoute?>? = nil
+    /// MacWindowState.inboxOpenRequests; iOS passes none.
+    var openRequests = 0
     @Environment(InboxStore.self) private var store
     /// Projects whose approval is running: a second approval is ignored until the first finishes.
     @State private var approvingProjects: Set<Int64> = []
@@ -578,7 +580,7 @@ struct OpenInboxList: View {
                 ForEach(group.apps) { app in
                     let isExpanded = store.inboxExpansion.isExpanded(
                         app.key,
-                        isFirst: group.apps.first?.key == app.key
+                        isFirst: group.isFirst(app.key)
                     )
                     let visibleItems = store.inboxExpansion.visibleItems(in: app, of: group)
                     let lastItemID = visibleItems.last?.id
@@ -621,9 +623,16 @@ struct OpenInboxList: View {
         }
         // Opening an item from elsewhere (notification, menu bar, command palette) or an already-
         // selected item moving to another group opens its app group so its row is highlighted.
-        .onChange(of: outline.locate(selection?.wrappedValue), initial: true) { _, location in
-            store.inboxExpansion.reveal(location, in: outline)
+        .onChange(of: RevealInput(
+            location: outline.locate(selection?.wrappedValue), request: openRequests
+        ), initial: true) { _, input in
+            store.inboxExpansion.reveal(input.location, request: input.request, in: outline)
         }
+    }
+
+    private struct RevealInput: Equatable {
+        var location: InboxOutline.Location?
+        var request: Int
     }
 
     /// `selection`, keeping the detail screen open when its app group closes, when the selected

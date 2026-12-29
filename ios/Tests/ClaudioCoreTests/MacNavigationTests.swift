@@ -165,3 +165,24 @@ private func q(_ id: Int64, task: Int64? = nil, status: String = "open") -> Ques
     #expect(s.sidebar == .inbox)
     #expect(s.inboxSelection == .review(12))
 }
+
+@Test func everyOpenIntoTheInboxCountsAsARequest() {
+    var w = MacWindowState()
+    w.open(taskID: 6, in: .inbox)
+    w.open(taskID: 6, in: .inbox)
+    #expect(w.inboxOpenRequests == 2)
+    w.open(question: q(7, task: 3))
+    w.open(question: q(8))
+    w.open(reviewID: 9, isDecided: false)
+    w.open(.inbox([.review(9)]))
+    #expect(w.inboxOpenRequests == 6)
+
+    // Opening elsewhere, and a row click setting the selection, do not count.
+    w.open(question: q(7, status: "answered"))
+    w.open(taskID: 5, in: .completed)
+    w.open(taskID: 8, in: .queued)
+    w.open(reviewID: 9, isDecided: true)
+    w.open(.completed([.review(9)]))
+    w.inboxSelection = .taskDetail(1)
+    #expect(w.inboxOpenRequests == 6)
+}
