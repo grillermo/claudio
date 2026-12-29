@@ -8,13 +8,21 @@ import Foundation
 public enum CompletedRowState: Equatable, Sendable {
     case unseen, unopened, opened
 
-    /// The state of one row. Opened wins over viewed, viewed over the baseline. A task completed
-    /// at or before `baseline` (when marks were first kept for the server) starts as unopened,
-    /// so old history never counts as new; so does one with no baseline or no completion date.
-    public static func of(opened: Bool, viewed: Bool, baseline: Date?, completedAt: Date?) -> CompletedRowState {
+    /// The state of one row. Opened wins over viewed, viewed over the baseline and watermark.
+    /// A task completed at or before `baseline` (when marks were first kept for the server) or
+    /// at or before `viewedBefore` (set by "Mark all as read") is unopened; so is one with no
+    /// baseline or no completion date.
+    public static func of(
+        opened: Bool,
+        viewed: Bool,
+        baseline: Date?,
+        viewedBefore: Date? = nil,
+        completedAt: Date?
+    ) -> CompletedRowState {
         if opened { return .opened }
         if viewed { return .unopened }
         guard let baseline, let completedAt, completedAt > baseline else { return .unopened }
+        if let viewedBefore, completedAt <= viewedBefore { return .unopened }
         return .unseen
     }
 
@@ -30,27 +38,59 @@ public enum CompletedRowState: Equatable, Sendable {
         }
     }
 
+    /// Done tasks whose row state is `.unseen`, deduped by id and sorted ascending by id so
+    /// merging them into oldest-first `viewedOrder` keeps the newest (highest-id) tasks at the tail.
+    public static func unseenTasks(
+        in tasks: [ClaudioTask],
+        opened: Set<Int64>,
+        viewed: Set<Int64>,
+        baseline: Date?,
+        viewedBefore: Date? = nil
+    ) -> [ClaudioTask] {
+        var result: [ClaudioTask] = []
+        forEachUnseen(in: tasks, opened: opened, viewed: viewed, baseline: baseline, viewedBefore: viewedBefore) {
+            result.append($0)
+        }
+        result.sort { $0.id < $1.id }
+        return result
+    }
+
     /// Counts done tasks whose row state is `.unseen`, deduped by id, across all apps.
     public static func unseenCount(
         in tasks: [ClaudioTask],
         opened: Set<Int64>,
         viewed: Set<Int64>,
-        baseline: Date?
+        baseline: Date?,
+        viewedBefore: Date? = nil
     ) -> Int {
-        var counted = Set<Int64>()
         var count = 0
+        forEachUnseen(in: tasks, opened: opened, viewed: viewed, baseline: baseline, viewedBefore: viewedBefore) { _ in
+            count += 1
+        }
+        return count
+    }
+
+    private static func forEachUnseen(
+        in tasks: [ClaudioTask],
+        opened: Set<Int64>,
+        viewed: Set<Int64>,
+        baseline: Date?,
+        viewedBefore: Date?,
+        _ body: (ClaudioTask) -> Void
+    ) {
+        var seen = Set<Int64>()
         for task in tasks where task.status == "done" {
-            guard counted.insert(task.id).inserted else { continue }
+            guard seen.insert(task.id).inserted else { continue }
             if of(
                 opened: opened.contains(task.id),
                 viewed: viewed.contains(task.id),
                 baseline: baseline,
+                viewedBefore: viewedBefore,
                 completedAt: task.completedAt
             ) == .unseen {
-                count += 1
+                body(task)
             }
         }
-        return count
     }
 }
 
