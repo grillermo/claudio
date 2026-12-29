@@ -339,3 +339,37 @@ private struct Phone {
     phone.show(left)
     #expect(phone.lines(left) == ["project-9"])
 }
+
+@Test func markAllAsReadClearsSettledDividerImmediatelyInFlatAndGroupedLists() {
+    // Flat list: settled visit with a row previously markedHere.
+    var flatPhone = Phone(seen: [1])
+    let flatList = items([done(3, at: 30), done(2, at: 20), done(1, at: 10)])
+    flatPhone.show(flatList, settled: true)
+    flatPhone.view(3) // markedHere contains 3; divider still holds above task-1.
+    flatPhone.show(flatList, settled: true)
+    #expect(flatPhone.lines(flatList) == ["task-1"])
+
+    // "Mark all as read" marks remaining unseen tasks viewed (without adding to markedHere)
+    // and triggers visit.begin().
+    flatPhone.seen.formUnion([2, 3])
+    flatPhone.visit.begin()
+    flatPhone.show(flatList, settled: true)
+    #expect(flatPhone.lines(flatList).isEmpty)
+
+    // Grouped-by-project list: settled visit with a row previously markedHere.
+    var groupedPhone = Phone(seen: [1])
+    let groupedList = grouped([
+        done(3, at: 30, project: 7),
+        done(2, at: 20, project: 8),
+        done(1, at: 10, project: 9),
+    ])
+    groupedPhone.show(groupedList, settled: true)
+    groupedPhone.view(3)
+    groupedPhone.show(groupedList, settled: true)
+    #expect(groupedPhone.lines(groupedList) == ["project-9"])
+
+    groupedPhone.seen.formUnion([2, 3])
+    groupedPhone.visit.begin()
+    groupedPhone.show(groupedList, settled: true)
+    #expect(groupedPhone.lines(groupedList).isEmpty)
+}
