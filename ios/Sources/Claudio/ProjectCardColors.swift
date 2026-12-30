@@ -58,13 +58,7 @@ extension ProjectCardColor {
 enum ProjectCardPalette {
     /// Elevated inner Task + Action slide background (crisp white in Light mode, elevated surface in Dark mode).
     static var innerSlideBackground: Color {
-        #if canImport(UIKit)
-        Color(uiColor: .systemBackground)
-        #elseif canImport(AppKit)
-        Color(nsColor: .controlBackgroundColor)
-        #else
-        Color.white
-        #endif
+        adaptive(lightHex: 0xFFFFFF, darkHex: 0x2C2C2E)
     }
 
     static func innerSlideBorder(colorScheme: ColorScheme) -> Color {
