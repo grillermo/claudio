@@ -1,0 +1,323 @@
+import ClaudioCore
+import SwiftUI
+
+/// The Cards screen shared by iPhone (`InboxView`) and Mac (`MacRootView`):
+/// live filter chips (`All`, `Needs me`, `Active`, `Done`), newest-first adaptive grid of
+/// Proposal C cards, CTA execution with `409` notice handling, Follow-up sheet, and confirmation
+/// dialog for destructive context-menu actions.
+struct ProjectCardsView: View {
+    var onNavigate: (InboxRoute) -> Void
+    var onShowInGraph: (GraphFocusTarget) -> Void
+    var onShowAppGraph: (String) -> Void
+
+    @Environment(InboxStore.self) private var store
+    @Environment(\.colorScheme) private var colorScheme
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
+
+    @State private var filter: ProjectCardFilter = .all
+    /// Stable displayed page ID per card ID, preserved across live WebSocket refreshes.
+    @State private var selectedPages: [String: String] = [:]
+    /// Card IDs with an in-flight transition or project approval (guards double-taps).
+    @State private var busyCards: Set<String> = []
+    /// Task opened in `VoiceTaskSheet(followUpTo:)` from a Done card's Follow up CTA.
+    @State private var followUpTask: ClaudioTask?
+    /// Context-menu secondary action waiting on user confirmation (e.g. Cancel while running).
+    @State private var confirmingAction: PendingCardAction?
+
+    private struct PendingCardAction {
+        var cardID: String
+        var action: TaskAction
+        var task: ClaudioTask
+    }
+
+    var body: some View {
+        let allCards = store.projectCards
+        let counts = ProjectCardFilter.counts(for: allCards)
+        let filteredCards = filter.filter(allCards)
+
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                filterStrip(counts: counts)
+
+                if filteredCards.isEmpty {
+                    emptyState(hasAnyCards: !allCards.isEmpty)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 48)
+                } else {
+                    LazyVGrid(columns: gridColumns, spacing: gridSpacing) {
+                        ForEach(filteredCards) { card in
+                            ProjectCardView(
+                                card: card,
+                                selectedPageID: selectedPageBinding(for: card),
+                                isBusy: busyCards.contains(card.id),
+                                onCTA: { page in handleCTA(page.cta, card: card, page: page) },
+                                onOpenBody: { page in onNavigate(page.route) },
+                                onShowInGraph: { page in handleShowInGraph(card: card, page: page) },
+                                onSecondaryAction: { action, task in
+                                    handleSecondaryAction(action, on: task, cardID: card.id)
+                                }
+                            )
+                        }
+                    }
+                    .padding(.horizontal, gridHorizontalPadding)
+                    .padding(.bottom, 16)
+                }
+            }
+            .padding(.top, 4)
+        }
+        .refreshable { try? await store.refresh() }
+        .navigationTitle("Cards")
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.large)
+        #endif
+        .statusToolbar()
+        .onChange(of: allCards) { _, updated in
+            withAnimation(.snappy(duration: 0.25)) {
+                selectedPages = ProjectCard.reconcileSelections(selectedPages, for: updated)
+            }
+        }
+        .sheet(item: $followUpTask) { task in
+            VoiceTaskSheet(followUpTo: task)
+        }
+        .confirmationDialog(
+            confirmingTitle,
+            isPresented: Binding(
+                get: { confirmingAction != nil },
+                set: { if !$0 { confirmingAction = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: confirmingAction
+        ) { pending in
+            let cancelsTask = pending.action.trigger == "cancel"
+            Button(
+                cancelsTask ? "Cancel task" : TaskStatusText.label(pending.action.trigger),
+                role: pending.action.isDestructive ? .destructive : nil
+            ) {
+                fireTransition(pending.action.trigger, on: pending.task, cardID: pending.cardID)
+            }
+            if cancelsTask {
+                Button("Keep it", role: .cancel) {}
+            }
+        } message: { pending in
+            Text(pending.action.confirm ?? "")
+        }
+    }
+
+    // MARK: - Grid Metrics (iPhone Compact, iPhone Landscape / iPad, Mac)
+
+    private var gridColumns: [GridItem] {
+        #if os(macOS)
+        [GridItem(.adaptive(minimum: 220, maximum: 260), spacing: 12)]
+        #else
+        if horizontalSizeClass == .compact {
+            [
+                GridItem(.flexible(), spacing: 10),
+                GridItem(.flexible(), spacing: 10),
+            ]
+        } else {
+            [GridItem(.adaptive(minimum: 175, maximum: 220), spacing: 12)]
+        }
+        #endif
+    }
+
+    private var gridSpacing: CGFloat {
+        #if os(macOS)
+        12
+        #else
+        horizontalSizeClass == .compact ? 10 : 12
+        #endif
+    }
+
+    private var gridHorizontalPadding: CGFloat {
+        #if os(macOS)
+        16
+        #else
+        12
+        #endif
+    }
+
+    // MARK: - Filter Chips
+
+    private func filterStrip(counts: [ProjectCardFilter: Int]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(ProjectCardFilter.allCases) { chip in
+                    let isSelected = filter == chip
+                    let count = counts[chip, default: 0]
+                    Button {
+                        withAnimation(.snappy(duration: 0.2)) {
+                            filter = chip
+                        }
+                    } label: {
+                        Text("\(chip.title) (\(count))")
+                            .font(.subheadline.weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(
+                                isSelected
+                                    ? ProjectCardPalette.selectedChipForeground(colorScheme: colorScheme)
+                                    : .primary
+                            )
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(
+                                Capsule()
+                                    .fill(
+                                        isSelected
+                                            ? ProjectCardPalette.selectedChipBackground(colorScheme: colorScheme)
+                                            : ProjectCardPalette.unselectedChipBackground(colorScheme: colorScheme)
+                                    )
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal, gridHorizontalPadding)
+            .padding(.vertical, 2)
+        }
+    }
+
+    // MARK: - Empty States
+
+    @ViewBuilder
+    private func emptyState(hasAnyCards: Bool) -> some View {
+        if !hasAnyCards {
+            ContentUnavailableView(
+                "No projects yet",
+                systemImage: "square.grid.2x2",
+                description: Text("Project clusters and standalone tasks appear here newest first.")
+            )
+        } else {
+            ContentUnavailableView {
+                Label("Nothing in \(filter.title)", systemImage: "square.grid.2x2")
+            } description: {
+                Text("No cards match the \(filter.title) filter right now.")
+            } actions: {
+                Button("Show all") {
+                    withAnimation(.snappy(duration: 0.2)) {
+                        filter = .all
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        }
+    }
+
+    // MARK: - Selection Binding
+
+    private func selectedPageBinding(for card: ProjectCard) -> Binding<String?> {
+        Binding(
+            get: { card.resolvedPageID(selected: selectedPages[card.id]) },
+            set: { newID in
+                if let newID {
+                    selectedPages[card.id] = newID
+                }
+            }
+        )
+    }
+
+    // MARK: - CTA, Context Menu & 409 Handling
+
+    private func handleCTA(_ cta: ProjectCardCTA, card: ProjectCard, page: ProjectCardPage) {
+        switch cta {
+        case .transition(let taskID, let trigger, _, _):
+            guard let task = liveTask(id: taskID, fallback: page.task) else {
+                onNavigate(.taskDetail(taskID))
+                return
+            }
+            fireTransition(trigger, on: task, cardID: card.id)
+
+        case .approveProject(let projectID, let app, let taskIDs):
+            approveProject(projectID, app: app, taskIDs: taskIDs, cardID: card.id)
+
+        case .answerTask(let taskID, _):
+            let openForTask = store.open
+                .filter { $0.isOpen && $0.taskId == taskID }
+                .sorted { $0.id < $1.id }
+            let questions = openForTask.isEmpty ? page.questions : openForTask
+            if questions.count == 1, let only = questions.first {
+                onNavigate(.question(only))
+            } else {
+                onNavigate(.task(taskID))
+            }
+
+        case .answerQuestion(let question):
+            let live = store.open.first(where: { $0.id == question.id }) ?? question
+            onNavigate(.question(live))
+
+        case .openReview(let reviewID):
+            onNavigate(.review(reviewID))
+
+        case .openTask(let taskID):
+            onNavigate(.taskDetail(taskID))
+
+        case .followUp(let taskID):
+            guard let task = liveTask(id: taskID, fallback: page.task) else {
+                onNavigate(.taskDetail(taskID))
+                return
+            }
+            followUpTask = task
+        }
+    }
+
+    private func handleShowInGraph(card: ProjectCard, page: ProjectCardPage) {
+        if let task = page.task ?? card.pages.compactMap(\.task).first,
+           let target = GraphFocusTarget(task: task) {
+            onShowInGraph(target)
+            return
+        }
+        onShowAppGraph(card.app)
+    }
+
+    private func handleSecondaryAction(_ action: TaskAction, on task: ClaudioTask, cardID: String) {
+        let live = liveTask(id: task.id, fallback: task) ?? task
+        if action.confirm != nil {
+            confirmingAction = PendingCardAction(cardID: cardID, action: action, task: live)
+        } else {
+            fireTransition(action.trigger, on: live, cardID: cardID)
+        }
+    }
+
+    /// Fires a single-task transition via `InboxStore.fire`. On a `409`, `store.fire` swaps in the
+    /// server's returned task and refreshes the app before rethrowing; this shows the server's
+    /// refusal message in `store.notice` without retrying or mutating optimistically.
+    private func fireTransition(_ trigger: String, on task: ClaudioTask, cardID: String) {
+        guard busyCards.insert(cardID).inserted else { return }
+        Task {
+            defer { busyCards.remove(cardID) }
+            do {
+                try await store.fire(trigger, on: task)
+            } catch {
+                store.notice = error.localizedDescription
+            }
+        }
+    }
+
+    /// Approves the project's visible drafts via `InboxStore.approveProject`. On a `409`, shows
+    /// the server's message in `store.notice` and refreshes from the server so the card updates.
+    private func approveProject(_ projectID: Int64, app: String, taskIDs: [Int64], cardID: String) {
+        guard busyCards.insert(cardID).inserted else { return }
+        Task {
+            defer { busyCards.remove(cardID) }
+            do {
+                try await store.approveProject(projectID, app: app, taskIDs: taskIDs)
+            } catch {
+                store.notice = error.localizedDescription
+                if (error as? APIError)?.statusCode == 409 {
+                    try? await store.refresh()
+                }
+            }
+        }
+    }
+
+    private func liveTask(id: Int64, fallback: ClaudioTask?) -> ClaudioTask? {
+        store.tasks.first(where: { $0.id == id }) ?? fallback
+    }
+
+    private var confirmingTitle: String {
+        guard let pending = confirmingAction else { return "" }
+        return "\(TaskStatusText.label(pending.action.trigger)) task #\(pending.task.id)?"
+    }
+}
