@@ -1484,6 +1484,7 @@ final class InboxStore {
     private func refreshApps(_ changed: [String]) async {
         appSyncTask?.cancel()
         let c = client
+        let server = serverURL
         let listGen = nextAppsGen()
         let tGen = nextTasksGen()
         let pGen = nextProjectsGen()
@@ -1496,6 +1497,7 @@ final class InboxStore {
         async let fetchedProjects: ProjectsFetch = probeProjects ? Self.fetchAllProjects(using: c) : .unsupported
         let (list, gotGraphs, taskList) = await (fetchedApps, graphsFetched, fetchedTasks)
         let projectsResult = await fetchedProjects
+        guard server == serverURL else { return }
         if let list { setApps(list, generation: listGen) }
         if let taskList { setTasks(taskList, generation: tGen) }
         let gotProjects = applyProjectsFetch(projectsResult, generation: pGen)
