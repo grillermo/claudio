@@ -222,8 +222,8 @@ checks them, swaps the bundle and relaunches.
 Run on immunemac before each Mac release (none of it is covered by automated tests):
 
 1. **Tasks › Inbox:** the outline shows status groups (Running split from Completing) and
-   collapsible app groups beside a continuous status line, with no trailing arrows; Running starts
-   closed, Completing and Drafts start with the first app open, the rest start open; ⌘1 to ⌘4;
+   collapsible app groups beside a continuous status line, with no trailing arrows; every app
+   group starts open and collapsed groups stay collapsed across relaunches; ⌘1 to ⌘4;
    arrow keys skip headings and app rows; collapsing an app group keeps the open item on screen;
    with the list column at 300 pt, titles and tags wrap with no clipping or horizontal scroll;
    opening an item from a notification, the menu bar or ⌘K expands its app group and highlights it;

@@ -10,25 +10,6 @@ public enum InboxStatus: String, CaseIterable, Hashable, Sendable {
     case completing
     case drafts
 
-    /// How a status group's app rows start before the user opens or closes any of them.
-    public enum DefaultExpansion: Hashable, Sendable {
-        case allOpen
-        case allClosed
-        case firstOpen
-    }
-
-    /// Default expansion rule for apps in this status group.
-    public var defaultExpansion: DefaultExpansion {
-        switch self {
-        case .needsReview, .reviews, .waitingForAnswer, .otherQuestions:
-            .allOpen
-        case .running:
-            .allClosed
-        case .completing, .drafts:
-            .firstOpen
-        }
-    }
-
     func title(hasTaskGroups: Bool) -> String {
         switch self {
         case .needsReview: "Needs review"
@@ -150,9 +131,6 @@ public struct InboxStatusGroup: Identifiable, Hashable, Sendable {
 
     public var id: InboxStatus { status }
     public var count: Int { apps.reduce(0) { $0 + $1.count } }
-
-    /// Whether `key` is this group's first app, which some groups open by default.
-    public func isFirst(_ key: InboxAppKey) -> Bool { apps.first?.key == key }
 
     public init(status: InboxStatus, title: String, apps: [InboxAppGroup]) {
         self.status = status

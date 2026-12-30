@@ -24,8 +24,8 @@ final class InboxStore {
     private(set) var queuedOrder: [Int64]?
     /// The same for the drafts waiting to be placed.
     private(set) var placementOrder: [Int64]?
-    /// Which app groups of the Inbox outline are open, kept until the app quits or the server changes.
-    var inboxExpansion = InboxExpansion()
+    /// Which app groups of the Inbox outline are collapsed, persisted across relaunches and server changes.
+    var inboxExpansion = InboxExpansion(storage: UserDefaults.standard)
     /// The tasks approved from their details screen, which stays open.
     private(set) var detailsApproval = DetailsApproval()
     /// The Completed list: done tasks loaded a page at a time, newest first.
@@ -108,7 +108,7 @@ final class InboxStore {
         tasks = []
         queuedOrder = nil
         placementOrder = nil
-        inboxExpansion = InboxExpansion()
+        inboxExpansion.resetReveal()
         detailsApproval = DetailsApproval()
         open = []
         answered = []

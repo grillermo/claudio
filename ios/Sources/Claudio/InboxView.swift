@@ -595,11 +595,8 @@ struct OpenInboxList: View {
                 .selectionDisabled(true)
 
                 ForEach(group.apps) { app in
-                    let isExpanded = store.inboxExpansion.isExpanded(
-                        app.key,
-                        isFirst: group.isFirst(app.key)
-                    )
-                    let visibleItems = store.inboxExpansion.visibleItems(in: app, of: group)
+                    let isExpanded = store.inboxExpansion.isExpanded(app.key)
+                    let visibleItems = store.inboxExpansion.visibleItems(in: app)
                     let lastItemID = visibleItems.last?.id
 
                     InboxAppGroupRow(
@@ -609,7 +606,7 @@ struct OpenInboxList: View {
                         isExpanded: isExpanded,
                         onToggle: {
                             withAnimation(.snappy(duration: 0.2)) {
-                                store.inboxExpansion.toggle(app.key, in: outline)
+                                store.inboxExpansion.toggle(app.key)
                             }
                         }
                     )
@@ -643,7 +640,7 @@ struct OpenInboxList: View {
         .onChange(of: RevealInput(
             location: outline.locate(selection?.wrappedValue), request: openRequests
         ), initial: true) { _, input in
-            store.inboxExpansion.reveal(input.location, request: input.request, in: outline)
+            store.inboxExpansion.reveal(input.location, request: input.request)
         }
     }
 
