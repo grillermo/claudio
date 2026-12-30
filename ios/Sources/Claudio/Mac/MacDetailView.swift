@@ -36,7 +36,7 @@ struct MacDetailView: View {
             if let route = window.state.queuedSelection { screen(route) } else { placeholder }
         case .completed:
             if let route = window.state.completedSelection { screen(route) } else { placeholder }
-        case .queue, .app:
+        case .cards, .queue, .app:
             // MacRootView shows these in a two-column split view, never here.
             EmptyView()
         }

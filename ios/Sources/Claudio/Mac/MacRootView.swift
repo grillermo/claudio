@@ -3,7 +3,7 @@ import ClaudioCore
 import SwiftUI
 
 /// The Mac window: sidebar · list · detail for the Tasks lists; sidebar · content for the
-/// Orchestrator Queue and an app's graph, which need the full width (SidebarItem.hasListColumn).
+/// Cards screen, the Orchestrator Queue and an app's graph, which need the full width (SidebarItem.hasListColumn).
 struct MacRootView: View {
     @Environment(InboxStore.self) private var store
     @Environment(\.scenePhase) private var scenePhase
@@ -15,6 +15,8 @@ struct MacRootView: View {
     @State private var installingUpdate = false
     /// The three-dot menu's Change Log item.
     @State private var showingChangeLog = false
+    /// Navigation stack for screens pushed from the Cards wide column; popping restores scroll position.
+    @State private var cardsPath: [InboxRoute] = []
     /// The task on screen in the detail column, for ⌫ in the list (Edit › Delete).
     @FocusedValue(\.focusedTask) private var focusedTask
 
@@ -35,6 +37,10 @@ struct MacRootView: View {
                 }
             }
             .focusedSceneValue(\.macWindow, window)
+            .onChange(of: window.state.sidebar) { old, new in
+                // Queue and app graphs share the wide column's stack: don't leave a card's screen on them.
+                if old == .cards && new != .cards { cardsPath = [] }
+            }
             .task { await updateChecker.checkIfNeeded() }
             .onAppear { MacRouter.shared.openWindow = openWindow }
             .onChange(of: MacRouter.shared.pending, initial: true) { applyPendingRoute() }
@@ -91,7 +97,12 @@ struct MacRootView: View {
             NavigationSplitView {
                 sidebar
             } detail: {
-                NavigationStack { wideColumn }
+                NavigationStack(path: $cardsPath) {
+                    wideColumn
+                        .navigationDestination(for: InboxRoute.self) { route in
+                            wideColumnDestination(route)
+                        }
+                }
             }
         }
     }
@@ -118,14 +129,22 @@ struct MacRootView: View {
         case .completed:
             CompletedTasksView(selection: $window.state.completedSelection)
                 .navigationTitle("Completed")
-        case .queue, .app:
+        case .cards, .queue, .app:
             EmptyView()
         }
     }
 
-    /// The Orchestrator Queue or an app's graph, across the list and detail columns.
+    /// Cards, the Orchestrator Queue or an app's graph, across the list and detail columns.
     @ViewBuilder private var wideColumn: some View {
         switch window.state.sidebar {
+        case .cards:
+            ProjectCardsView(
+                onNavigate: { cardsPath.append($0) },
+                onShowInGraph: { window.showInGraph($0, store: store) },
+                onShowAppGraph: { app in
+                    if !app.isEmpty { window.state.showGraph(app: app) }
+                }
+            )
         case .queue:
             OrchestratorQueueView()
         case .app(let name):
@@ -134,6 +153,29 @@ struct MacRootView: View {
                 .id(name)
         case .inbox, .queued, .completed:
             EmptyView()
+        }
+    }
+
+    /// A screen pushed from the Cards column.
+    @ViewBuilder private func wideColumnDestination(_ route: InboxRoute) -> some View {
+        switch route {
+        case .task(let id), .taskDetail(let id):
+            TaskDetailsView(
+                taskID: id,
+                context: .list,
+                onShowInGraph: { window.showInGraph($0, store: store) },
+                onFollowUpCreated: { window.showCreated($0, store: store) },
+                onDelete: { deletedID in
+                    cardsPath.removeAll { $0 == .task(deletedID) || $0 == .taskDetail(deletedID) }
+                }
+            )
+            .id(id)
+        case .question(let q):
+            QuestionDetailView(question: q)
+        case .review(let id):
+            ReviewScreen(reviewID: id) {
+                cardsPath = InboxRoute.path(cardsPath, closingReview: id)
+            }
         }
     }
 
@@ -181,6 +223,7 @@ struct MacRootView: View {
         case .inbox: window.state.sidebar = .inbox
         case .queued: window.state.sidebar = .queued
         case .completed: window.state.sidebar = .completed
+        case .cards: window.state.sidebar = .cards
         case .queue: window.state.sidebar = .queue
         case .settings: openSettings()
         case .refresh: Task { try? await store.refresh() }

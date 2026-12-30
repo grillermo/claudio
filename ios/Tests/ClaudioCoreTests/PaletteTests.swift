@@ -64,3 +64,10 @@ private func task(_ id: Int64, _ title: String, status: String = "running", app:
     let done = Palette.groups(query: "sync", input: input).first { $0.kind == .done }!
     #expect(done.items.count == 30)
 }
+
+@Test func cardsAndQueueCommandsCarryUpdatedShortcuts() {
+    #expect(PaletteCommand.cards.shortcut == "⌘4")
+    #expect(PaletteCommand.queue.shortcut == "⌘5")
+    let groups = Palette.groups(query: "cards", input: PaletteInput())
+    #expect(groups.first?.items.first?.target == .command(.cards))
+}
