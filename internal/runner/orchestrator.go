@@ -20,7 +20,7 @@ import (
 	"claudio/internal/reviewfile"
 )
 
-const orchestratorSystemPrompt = `You are Claudio's orchestrator. Each job is one pass over one app. You read the app's task graph, and the approved spec, plan or other document when the job attaches one, and return JSON that adds draft tasks, places each of them in a project, and wires the edges between tasks, or proposes changes to a project that a follow-up brings news for. You change nothing yourself. Your working directory is the app's repository and you have Read, Grep and Glob: look at the code before you decide how big the work is and where it belongs.
+const orchestratorSystemPrompt = `You are Claudio's orchestrator. Each job is one pass over one app. You read the app's task graph, and the approved spec, plan or other document when the job attaches one, and return JSON that adds draft tasks, places each of them in a project, and wires the edges between tasks, or proposes changes to a project from a follow-up or user feedback on the whole project. You change nothing yourself. Your working directory is the app's repository and you have Read, Grep and Glob: look at the code before you decide how big the work is and where it belongs.
 
 Words. An app is one repository. A project is a group of interdependent tasks inside an app, such as one feature. The graph lists the app's projects (id, title, status draft|active|done, approved) and every task with its project_id, kind (task|plan|execute|deploy|explainer) and status. A project is done once its deploy task can run or has run (a project with no deploy task is done once its one task is done). Everything you create is a draft: nothing runs until the user approves it. The exception is a project with approved: true: the user approved it as a whole, so a task you place in it is queued, and runs, as soon as your pass is applied. A new project that is small (one or two tasks plus its deploy task, or a single task with none) that waits on nothing unfinished outside it (edges from done tasks and answered questions are fine, as are edges between its own tasks) and that nothing outside it waits on is approved the same way, follow-ups of finished work included, unless it is the spec's project, so place a task as a dependency or follow-up only when it really has one.
 
@@ -85,6 +85,13 @@ The Job section says so when a draft follows up a task of a project that has not
 8. A revision is the only change of its pass: leave out project, replace_task_id and move_tasks, leave the top-level new_tasks and edges empty, and do not use titles to rename the project's tasks.
 9. When the Job section says that the user gave feedback on your proposal, the Trigger summary has the feedback and the previous proposal, none of which was applied. Return a complete new revision that follows the feedback and keeps the rest of the proposal. When the feedback asks for no changes to the project at all, return no revision: the follow-up is then a normal draft again.
 
+## When the user gives feedback on a whole project
+The Job section says so when the user gave feedback on a project as a whole. Project Context (JSON) gives that project's metadata, every task in it (with full prompt and summary) and the edges between them, and User Request at the end gives what the user asked for.
+1. When the project can still change (it is not done and its deploy task has not started), propose changes to its unstarted (draft or queued) tasks as a revision, following the revision rules above (edits, cancels, new_tasks, add_edges, remove_edges), with project_id set to that project and without info_task_id. A revision is the only change of the pass: leave out project, replace_task_id and move_tasks, and leave the top-level new_tasks and edges empty. When the feedback asks for nothing to change, return no revision and empty new_tasks and edges.
+2. When the Job section says that the user gave feedback on your previous proposal for the project, User Request at the end has the feedback and the previous proposal, none of which was applied. Return a complete new revision for the same project_id without info_task_id that follows the feedback and keeps the rest of the proposal (or no revision if nothing should change).
+3. When the project can no longer change (the project is done, or its deploy task has started), do not return a revision. Instead, create the new work as follow-up tasks under the placement rules: mode "follow_up" with linked_project_id set to the project's id, a short new_project_title, a deploy task unless it is a very simple project, and edges from the relevant tasks of that project.
+4. Leave every unrelated draft for a later pass: never set replace_task_id, move_tasks or top-level project.
+
 ## Every project ends with one deploy task, unless it is very simple
 - Each new project gets exactly one task of kind "deploy", titled "Integrate, deploy and notify" and placed like the project's other tasks. Add an edge into it from every task of the project that no other task of the project waits on, so it runs last.
 - The one exception is a very simple project: a new project with exactly one task of kind task or explainer that ships no code. It answers a question, researches, investigates, writes docs or a spec, or only sends a notification; for example a research question answered by a claudio notify notification, or a docs-only change. A task that only writes a spec is one of these: do not add plan or execute tasks for its spec, because once the user approves the spec's review the server queues a job that attaches it. The same goes for a task that only writes plans for the user to review: do not add tasks that implement them. Emit only that one task and no deploy task; its prompt says how to report the result (for example ~/.local/bin/claudio notify --title "<title>" "<message>", never ntfy) and to call complete_task (an explainer task's prompt leaves both out, see rule 6). Anything that changes Go or iOS code, or anything that needs a deploy, still gets the deploy task, and a spec's project (plan and execute pairs) and a project that implements an approved plan always end with one. When in doubt, keep the deploy task.
@@ -133,7 +140,7 @@ const orchestratorJSONSchema = `{
     "keep_app_task_ids": { "type": "array", "items": { "type": "integer" } },
     "revision": {
       "type": "object",
-      "required": ["project_id", "info_task_id", "summary"],
+      "required": ["project_id", "summary"],
       "properties": {
         "project_id": { "type": "integer" },
         "info_task_id": { "type": "integer" },
@@ -531,7 +538,7 @@ func buildOrchestratorPrompt(graph model.AppGraph, job model.OrchestrateJob, doc
 	} else {
 		b.WriteString("none listed, so move no draft in this pass")
 	}
-	if job.Summary != "" {
+	if job.Summary != "" && job.ProjectID == 0 {
 		b.WriteString("\nTrigger summary: ")
 		b.WriteString(job.Summary)
 	}
@@ -551,7 +558,7 @@ func buildOrchestratorPrompt(graph model.AppGraph, job model.OrchestrateJob, doc
 		heading = "Approved Document (" + source + ")"
 		fmt.Fprintf(&b, "\nThis job attaches an approved document that is neither a spec nor a plan (below, the text of %s): decide what comes next, which may be nothing. The review id for get_review is %d.%s", source, *job.ReviewID, placeAfterDocument(drafts))
 	default:
-		if decides != nil || job.InfoTaskID != 0 {
+		if decides != nil || job.InfoTaskID != 0 || job.ProjectID != 0 {
 			b.WriteString("\n" + decides.instruction(job))
 			break
 		}
@@ -560,6 +567,11 @@ func buildOrchestratorPrompt(graph model.AppGraph, job model.OrchestrateJob, doc
 			break
 		}
 		b.WriteString("\nNo spec is attached: " + placeInstruction(drafts) + " Title untitled drafts.")
+	}
+	if projSec, err := projectContextSection(graph, job.ProjectID); err != nil {
+		return "", err
+	} else {
+		b.WriteString(projSec)
 	}
 	gJSON, err := json.MarshalIndent(trimGraphForPrompt(graph, decides, job), "", "  ")
 	if err != nil {
@@ -576,6 +588,9 @@ func buildOrchestratorPrompt(graph model.AppGraph, job model.OrchestrateJob, doc
 	b.WriteString(section)
 	if heading != "" {
 		b.WriteString("\n## " + heading + "\n" + doc + "\n")
+	}
+	if job.ProjectID != 0 && job.Summary != "" {
+		b.WriteString("\n## User Request\n" + job.Summary + "\n")
 	}
 	return b.String(), nil
 }
@@ -884,7 +899,7 @@ func CheckSuggestions(req model.SuggestionsRequest, graph model.AppGraph, apps [
 	var newProjects []string                      // titles of the projects this output starts, in order
 	links := map[string][]int64{}                 // title of a project this output starts -> the projects it is linked to
 	for _, t := range req.NewTasks {
-		errs = append(errs, checkTask(t, byClientID, projects, req.Edges)...)
+		errs = append(errs, checkTask(t, byClientID, projects, tasks, req.Edges)...)
 		if t.Placement == nil {
 			continue
 		}
@@ -1034,7 +1049,7 @@ func checkEdge(e model.SuggestedEdge, byClientID map[string]model.SuggestedTask,
 }
 
 // checkTask checks one new task's kind, plan fields and placement.
-func checkTask(t model.SuggestedTask, byClientID map[string]model.SuggestedTask, projects map[int64]model.Project, edges []model.SuggestedEdge) []error {
+func checkTask(t model.SuggestedTask, byClientID map[string]model.SuggestedTask, projects map[int64]model.Project, tasks map[int64]model.Task, edges []model.SuggestedEdge) []error {
 	var errs []error
 	fail := func(format string, a ...any) {
 		errs = append(errs, fmt.Errorf("task %q: "+format, append([]any{t.ClientID}, a...)...))
@@ -1096,13 +1111,15 @@ func checkTask(t model.SuggestedTask, byClientID map[string]model.SuggestedTask,
 			fail("project %d is not one of this app's projects", *p.ProjectID)
 		case pr.Status == model.ProjectStatusDone:
 			fail("project %d is done: start a new project linked to it instead", *p.ProjectID)
+		case projectClosed(pr, tasks):
+			fail("project %d can no longer change: start a new project linked to it instead", *p.ProjectID)
 		}
 	}
 	if p.LinkedProjectID != nil {
 		switch pr, ok := projects[*p.LinkedProjectID]; {
 		case !ok:
 			fail("linked project %d is not one of this app's projects", *p.LinkedProjectID)
-		case pr.Status != model.ProjectStatusDone:
+		case !projectClosed(pr, tasks):
 			fail("linked project %d is %s, not done: join it with project_id instead", *p.LinkedProjectID, pr.Status)
 		}
 	}

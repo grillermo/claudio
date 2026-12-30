@@ -6,14 +6,16 @@ import (
 )
 
 // ProjectRevision is a set of changes to the unstarted part of one project, proposed by an
-// orchestrator pass because a follow-up draft (the information task) brought news. It is the
-// `revision` field of SuggestionsRequest. Nothing in it is applied until the user approves the
-// document review the server publishes for it. An older runner never sends one.
+// orchestrator pass because a follow-up draft (the information task) brought news or because the
+// user gave feedback on the whole project. It is the `revision` field of SuggestionsRequest.
+// Nothing in it is applied until the user approves the document review the server publishes for
+// it. An older runner never sends one.
 type ProjectRevision struct {
 	ProjectID int64 `json:"project_id"`
-	// InfoTaskID is the draft that brought the news. It cannot run or be approved while the review
-	// waits for a decision, and is cancelled as absorbed when the revision is applied.
-	InfoTaskID int64            `json:"info_task_id"`
+	// InfoTaskID is the draft that brought the news, or 0 for whole-project feedback. When set, it
+	// cannot run or be approved while the review waits for a decision, and is cancelled as absorbed
+	// when the revision is applied.
+	InfoTaskID int64            `json:"info_task_id,omitempty"`
 	Summary    string           `json:"summary"` // why the project changes, for the user
 	Edits      []RevisionEdit   `json:"edits,omitempty"`
 	Cancels    []RevisionCancel `json:"cancels,omitempty"`
@@ -68,8 +70,8 @@ func (r ProjectRevision) Check() []error {
 	if r.ProjectID <= 0 {
 		fail("project_id required")
 	}
-	if r.InfoTaskID <= 0 {
-		fail("info_task_id required")
+	if r.InfoTaskID < 0 {
+		fail("info_task_id must not be negative")
 	}
 	if blank(r.Summary) {
 		fail("summary required")

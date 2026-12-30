@@ -1303,8 +1303,10 @@ func (s *Store) failPass(app string, jobID int64, errText string) error {
 		if err != nil {
 			return err
 		}
-		if err := tx.settleDrafts(app, job, errText, false, nil); err != nil {
-			return err
+		if job.ProjectID == 0 {
+			if err := tx.settleDrafts(app, job, errText, false, nil); err != nil {
+				return err
+			}
 		}
 		return tx.finishPass(jobID, errText)
 	})
@@ -1423,8 +1425,10 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 		if edited, err := s.revisionEdited(*req.Revision, job); err != nil {
 			return p.res, err
 		} else if edited {
-			if err := s.awaitPass(req.Revision.InfoTaskID); err != nil {
-				return p.res, err
+			if req.Revision.InfoTaskID != 0 {
+				if err := s.awaitPass(req.Revision.InfoTaskID); err != nil {
+					return p.res, err
+				}
 			}
 			return p.res, s.requeueJob(job.ID)
 		}
@@ -1533,7 +1537,7 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 		return p.res, err
 	}
 	if req.Revision != nil {
-		if err := p.proposeRevision(*req.Revision); err != nil {
+		if err := p.proposeRevision(*req.Revision, job); err != nil {
 			return p.res, err
 		}
 	}
@@ -1543,16 +1547,19 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 	if err := p.loadProjects(); err != nil {
 		return p.res, err
 	}
-	// The orchestrator places one draft per pass, and a spec's pass may place none. The app's
-	// other drafts without a project then wait for the next pass. Only a pass that placed a
-	// draft that had no project (placedOne) keeps the others waiting: replacing a draft that
-	// already had a project, or placing nothing, settles them, so passes end.
-	placedOne := p.replaced != nil && p.replaced.ProjectID == nil && p.replaced.OrchestratorNeeded && len(p.joined) > 0
-	// Skipping a held draft, or moving one, placed nothing, so the app's other unplaced drafts wait too.
-	// Nor did proposing a revision. One that an open review already covers does not count, so passes end.
-	keepWaiting := job.AttachesDocument() || placedOne || heldSkipped || len(req.MoveTasks) > 0 || p.res.ReviewCreated
-	if err := s.settleDrafts(app, job, "", keepWaiting, req.WaitingTaskIDs); err != nil {
-		return p.res, err
+	// A project feedback pass places no unrelated drafts, so it never settles them.
+	if job.ProjectID == 0 {
+		// The orchestrator places one draft per pass, and a spec's pass may place none. The app's
+		// other drafts without a project then wait for the next pass. Only a pass that placed a
+		// draft that had no project (placedOne) keeps the others waiting: replacing a draft that
+		// already had a project, or placing nothing, settles them, so passes end.
+		placedOne := p.replaced != nil && p.replaced.ProjectID == nil && p.replaced.OrchestratorNeeded && len(p.joined) > 0
+		// Skipping a held draft, or moving one, placed nothing, so the app's other unplaced drafts wait too.
+		// Nor did proposing a revision. One that an open review already covers does not count, so passes end.
+		keepWaiting := job.AttachesDocument() || placedOne || heldSkipped || len(req.MoveTasks) > 0 || p.res.ReviewCreated
+		if err := s.settleDrafts(app, job, "", keepWaiting, req.WaitingTaskIDs); err != nil {
+			return p.res, err
+		}
 	}
 	if err := p.reloadTasks(); err != nil {
 		return p.res, err
