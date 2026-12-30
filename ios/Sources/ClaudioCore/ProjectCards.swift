@@ -567,7 +567,7 @@ public enum ProjectCardBuilder {
         for task in tasks where task.status != "cancelled" && task.displayStatus != "cancelled" {
             byID[task.id] = task
         }
-        return Array(byID.values)
+        return byID.values.sorted { $0.id < $1.id }
     }
 
     static func synthesizeProject(
@@ -837,15 +837,16 @@ extension ProjectCardBuilder {
         for (tid, qs) in sortedQuestionGroups {
             let task = tasksByID[tid]
             let title = task.map { TaskDisplay.title(for: $0, projectTitle: resolvedTitle) } ?? "Task #\(tid)"
+            let cta = ProjectCardCTA.answerTask(taskID: tid, questionIDs: qs.map(\.id))
             pages.append(ProjectCardPage(
                 id: "question-task:\(tid)",
                 stage: .question,
                 title: title,
-                cta: .answerTask(taskID: tid, questionIDs: qs.map(\.id)),
+                cta: cta,
                 route: .task(tid),
                 task: task,
                 questions: qs,
-                secondaryActions: task.map { secondaryActions(for: $0, primaryCTA: .answerTask(taskID: tid, questionIDs: qs.map(\.id))) } ?? [],
+                secondaryActions: task.map { secondaryActions(for: $0, primaryCTA: cta) } ?? [],
                 tmuxSession: task.flatMap { sessionIfActive($0, stage: .question) }
             ))
         }
@@ -930,20 +931,26 @@ extension ProjectCardBuilder {
             pages.append(makeTaskPage(representative, stage: .done, projectTitle: resolvedTitle))
         }
 
-        // Safety fallback: if a project only has revision-blocked drafts whose review is revising,
-        // emit a non-approvable Draft page so a non-empty project card never has zero pages.
-        if pages.isEmpty, let first = tasks.sorted(by: oldestCreated).first {
-            let fallbackCTA = ProjectCardCTA.openTask(taskID: first.id)
-            pages.append(ProjectCardPage(
-                id: "project-drafts:\(project.id)",
-                stage: .draft,
-                title: TaskDisplay.title(for: first, projectTitle: resolvedTitle),
-                cta: fallbackCTA,
-                route: .taskDetail(first.id),
-                task: first,
-                draftCount: tasks.count,
-                secondaryActions: secondaryActions(for: first, primaryCTA: fallbackCTA)
-            ))
+        // Safety fallback: if a project only has revision-blocked drafts whose review is revising
+        // (possibly alongside older done tasks), emit a non-approvable Draft page so a non-empty
+        // project card never has zero pages or mislabels a done task as a draft.
+        if pages.isEmpty {
+            let draftTasks = tasks.filter { $0.displayStatus == "draft" }.sorted(by: oldestCreated)
+            if let first = draftTasks.first {
+                let fallbackCTA = ProjectCardCTA.openTask(taskID: first.id)
+                pages.append(ProjectCardPage(
+                    id: "project-drafts:\(project.id)",
+                    stage: .draft,
+                    title: TaskDisplay.title(for: first, projectTitle: resolvedTitle),
+                    cta: fallbackCTA,
+                    route: .taskDetail(first.id),
+                    task: first,
+                    draftCount: draftTasks.count,
+                    secondaryActions: secondaryActions(for: first, primaryCTA: fallbackCTA)
+                ))
+            } else if let first = tasks.sorted(by: oldestCreated).first {
+                pages.append(makeTaskPage(first, stage: stage(for: first), projectTitle: resolvedTitle))
+            }
         }
 
         let lastActivity = latestActivity(

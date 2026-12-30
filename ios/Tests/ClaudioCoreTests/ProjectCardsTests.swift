@@ -518,6 +518,21 @@ import ClaudioCore
         #expect(soloCards[0].pages.map(\.stage) == [.draft])
         #expect(soloCards[0].pages[0].cta == .openTask(taskID: 1))
         #expect(!soloCards[0].pages[0].needsUserAttention)
+
+        // When an older done task sits alongside a newer revision-blocked draft whose review is revising,
+        // the fallback picks the draft task (never the done task) with draftCount == 1.
+        let olderDone = makeTask(10, projectId: 50, title: "Done earlier", status: "done", created: 5, completed: 15)
+        let newerDraft = makeTask(11, projectId: 50, title: "Blocked draft", status: "draft", created: 25, actions: [TaskAction(trigger: "approve")], revisionReviewId: 77)
+        let mixedCards = ProjectCardBuilder.build(projects: [project], tasks: [olderDone, newerDraft], openQuestions: [], reviews: [revising])
+        #expect(mixedCards.count == 1)
+        #expect(mixedCards[0].pages.count == 1)
+        let fallbackPage = mixedCards[0].pages[0]
+        #expect(fallbackPage.stage == .draft)
+        #expect(fallbackPage.task?.id == 11)
+        #expect(fallbackPage.title == "Blocked draft")
+        #expect(fallbackPage.draftCount == 1)
+        #expect(fallbackPage.cta == .openTask(taskID: 11))
+        #expect(!fallbackPage.needsUserAttention)
     }
 
     @Test func carouselOrdersAllTiersDeterministicallyAndCollapsesDraftsAndQueued() throws {
