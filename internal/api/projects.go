@@ -20,6 +20,15 @@ func (s *Server) listProjects(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, ps)
 }
 
+func (s *Server) listAllProjects(w http.ResponseWriter, r *http.Request) {
+	ps, err := s.Store.ListAllProjects()
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, ps)
+}
+
 // approveProject queues every draft task of a project: approving the project approves its tasks.
 // With task_ids, only the drafts the client had on screen (model.ApproveProjectRequest).
 func (s *Server) approveProject(w http.ResponseWriter, r *http.Request) {
