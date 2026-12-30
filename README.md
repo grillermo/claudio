@@ -6,6 +6,12 @@ on your own machines in isolated git worktrees, tests every change before it mer
 the result. The lights stay off: your part is to answer the questions the agents ask and to
 review the documents they write, from an inbox in your pocket.
 
+**Status:** a personal project, built by one developer and used every day to build his own
+apps. It runs on his machines, and a few parts assume his setup: the `clauto` and `clauton`
+wrapper commands that start Claude Code, a [mema](#prerequisites) speech-to-text server, and a
+file host for the iOS builds. Everything else is configurable, and the sections below say
+what to swap. It is shared as a working example under the [AGPL-3.0](#license); expect to adapt it.
+
 <p align="center">
   <img src="docs/screenshots/inbox.png" width="220" alt="Inbox outline grouped by status and app">
   <img src="docs/screenshots/graph.png" width="220" alt="App graph with project clusters">
@@ -129,7 +135,7 @@ The same SwiftUI code also builds a native Mac app (the `ClaudioMac` target): a 
 and detail window with menus and keyboard shortcuts, a ⌘K command palette that also searches
 completed work, a menu bar item, a global New Task hotkey (⌃⌥Space) with a floating composer,
 local notifications with a Dock badge, and an in-app updater. `./deploy-mac` builds, publishes
-and installs it on immunemac. `scripts/install-mac` builds the checkout and installs it on
+and installs it on the Mac you run it on. `scripts/install-mac` builds the checkout and installs it on
 any Mac (`--download` installs the published release instead). See the
 [macOS app section of `ios/README.md`](ios/README.md#macos-app-claudiomac).
 
@@ -342,14 +348,13 @@ curl -s http://<server-host>:4610/health
 
 `./serve` is the author's wrapper for this. It builds the review UI bundle
 (`pnpm install --frozen-lockfile` and `pnpm build`, stopping on failure), builds the server,
-loads `.env` and runs the server in
-the tmux session `claudio`, but it needs `serve-in-place.sh` from a separate server
-repository, so outside that setup run the binary as above. `./serve --no-build` restarts the
-last build. The author's server runs on the PC at `http://192.168.1.3:4610`;
-[docs/server-move.md](docs/server-move.md) covers its move there from the Mac Mini, on 2026-12-24, and how to roll back.
+loads `.env` and runs the server in the tmux session `claudio`, but it needs
+`serve-in-place.sh` from a separate, private repository, so outside that setup run the binary
+as above. `./serve --no-build` restarts the last build.
 
-git-sync runs `./activate`, which restarts the server, only on machines that receive a commit.
-After merging server changes on the server's own machine, run `./activate` there yourself.
+If you sync your checkouts with [git-sync](https://github.com/grillermo/git-sync), it runs
+`./activate`, which restarts the server, only on machines that receive a commit. After merging
+server changes on the server's own machine, run `./activate` there yourself.
 
 ### 3. Register the MCP proxy with your agents
 
@@ -460,7 +465,7 @@ the tools with their arguments, example prompts and troubleshooting are in
 
 | Variable | Read by | Meaning |
 |---|---|---|
-| `CLAUDIO_URL` | runner, proxy, `claudio` CLI, `claudio-mcp` | Server base URL. Unset, it is the PC, `http://192.168.1.3:4610`, or the Mac Mini while only that one answers (`internal/serverurl`) |
+| `CLAUDIO_URL` | runner, proxy, `claudio` CLI, `claudio-mcp` | Server base URL. Unset, it falls back to the author's own LAN addresses (`internal/serverurl`), so set it on every other setup |
 | `CLAUDIO_PUBLIC_URL` | server | Base URL used in document review links (`/r/{id}`) |
 | `CLAUDIO_IOS_MANIFEST_URL` | server | OTA manifest `./deploy` publishes, e.g. `https://<files-host>/files/claudio-manifest.plist`. The server polls it every 15 s and sends its version to the apps over the WebSocket as `{"type":"app.version","ios_version":"0.47.0"}`: on connect, with each 30 s heartbeat, and as soon as it changes (off when unset) |
 | `CLAUDIO_MAX_AGENTS` | server | Agent cap when the `max_agents` setting is unset (default 4) |
@@ -515,4 +520,6 @@ cd ios && CLAUDIO_CORE_ONLY=1 swift test
 
 ## License
 
-There is no license file yet. All rights reserved until one is added.
+Claudio is free software, licensed under the GNU Affero General Public License v3.0. See
+[LICENSE](LICENSE). If you run a modified version as a network service, the license asks you to
+offer its users the source of your version.
