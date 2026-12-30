@@ -9,6 +9,8 @@ struct InboxView: View {
     @State private var tasksSubtab: TasksSubtab = .inbox
     /// The Tasks tab's stack, over whichever subtab is picked.
     @State private var tasksPath: [InboxRoute] = []
+    /// The Cards tab's stack: tapping a card body or non-sheet CTA pushes here.
+    @State private var cardsPath: [InboxRoute] = []
     /// Counts the visits to the Completed subtab. Its view stays alive while another tab is
     /// shown or the app is in the background, so this is what tells it to place its "New"
     /// divider afresh.
@@ -48,6 +50,35 @@ struct InboxView: View {
                 // previous tab selected, so this content is never shown.
                 Tab("New Task", systemImage: "plus.circle.fill", value: AppTab.newTask) {
                     Color.clear
+                }
+                Tab("Cards", systemImage: "square.grid.2x2", value: AppTab.cards) {
+                    NavigationStack(path: $cardsPath) {
+                        ProjectCardsView(
+                            onNavigate: { cardsPath.append($0) },
+                            onShowInGraph: showInGraph,
+                            onShowAppGraph: showAppGraph
+                        )
+                        .navigationDestination(for: InboxRoute.self) { route in
+                            switch route {
+                            case .task(let id), .taskDetail(let id):
+                                TaskDetailsView(
+                                    taskID: id,
+                                    context: .list,
+                                    onShowInGraph: showInGraph,
+                                    onFollowUpCreated: showCreatedTask,
+                                    onDelete: { deletedID in
+                                        cardsPath.removeAll { $0 == .task(deletedID) || $0 == .taskDetail(deletedID) }
+                                    }
+                                )
+                            case .question(let q):
+                                QuestionDetailView(question: q)
+                            case .review(let id):
+                                ReviewScreen(reviewID: id) {
+                                    cardsPath = InboxRoute.path(cardsPath, closingReview: id)
+                                }
+                            }
+                        }
+                    }
                 }
                 Tab("Tasks", systemImage: "checklist", value: AppTab.tasks) {
                     NavigationStack(path: $tasksPath) {
@@ -275,6 +306,16 @@ struct InboxView: View {
             "target": DevLog.describe(target), "tab": DevLog.describe(selectedTab),
             "appsPath": DevLog.describe(appsPath), "focus": DevLog.describe(store.graphFocus),
         ])
+    }
+
+    /// Opens an app's graph in the Apps tab without isolating a single task node
+    /// (used by taskless question/review cards' "Show in app graph" context menu).
+    private func showAppGraph(_ app: String) {
+        let trimmed = app.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        store.graphFocus = nil
+        selectedTab = .apps
+        appsPath = [trimmed]
     }
 
     #if canImport(UIKit)
