@@ -418,7 +418,7 @@ final class InboxStore {
             changed = true
         }
         if changed && projectsUnsupported {
-            self.projects = ProjectCardBuilder.fallbackProjects(from: tasks, titles: projectTitles)
+            setProjectsIfChanged(ProjectCardBuilder.fallbackProjects(from: tasks, titles: projectTitles))
         }
     }
 
@@ -1408,14 +1408,14 @@ final class InboxStore {
         let shown = watchedApps.keys
         let listGen = nextAppsGen()
         let tGen = nextTasksGen()
-        let pGen = nextProjectsGen()
         let probeProjects = !projectsUnsupported
+        let pGen: UInt64? = probeProjects ? nextProjectsGen() : nil
         let retry = reviewsOrder.needsRetry
             ? (reviews: reviewsOrder.begin(), changes: changesDuringFetch.begin()) : nil
         async let refreshedReviews: [Review]? = retry == nil ? nil : try? c.reviews()
         async let refreshedApps: [AppSummary]? = try? c.apps()
         async let refreshedTasks: [ClaudioTask]? = try? c.tasks()
-        async let refreshedProjects: ProjectsFetch = probeProjects ? Self.fetchAllProjects(using: c) : .unsupported
+        async let refreshedProjects: ProjectsFetch? = probeProjects ? Self.fetchAllProjects(using: c) : nil
         async let graphsFetched = fetchGraphs(shown)
         let (list, taskList, gotGraphs) = await (refreshedApps, refreshedTasks, graphsFetched)
         let projectsResult = await refreshedProjects
@@ -1442,7 +1442,12 @@ final class InboxStore {
         if let taskList {
             setTasks(taskList, generation: tGen)
         }
-        let gotProjects = applyProjectsFetch(projectsResult, generation: pGen)
+        let gotProjects: Bool
+        if let pGen, let projectsResult {
+            gotProjects = applyProjectsFetch(projectsResult, generation: pGen)
+        } else {
+            gotProjects = true
+        }
         return list != nil && taskList != nil && gotProjects && gotGraphs && !reviewsOrder.needsRetry
     }
 
@@ -1487,20 +1492,25 @@ final class InboxStore {
         let server = serverURL
         let listGen = nextAppsGen()
         let tGen = nextTasksGen()
-        let pGen = nextProjectsGen()
         let probeProjects = !projectsUnsupported
+        let pGen: UInt64? = probeProjects ? nextProjectsGen() : nil
         // The cancelled sync may have been about another graph on screen, so fetch them all.
         let shown = Set(watchedApps.keys).union(changed).sorted()
         async let fetchedApps: [AppSummary]? = try? c.apps()
         async let graphsFetched = fetchGraphs(shown)
         async let fetchedTasks: [ClaudioTask]? = try? c.tasks()
-        async let fetchedProjects: ProjectsFetch = probeProjects ? Self.fetchAllProjects(using: c) : .unsupported
+        async let fetchedProjects: ProjectsFetch? = probeProjects ? Self.fetchAllProjects(using: c) : nil
         let (list, gotGraphs, taskList) = await (fetchedApps, graphsFetched, fetchedTasks)
         let projectsResult = await fetchedProjects
         guard server == serverURL else { return }
         if let list { setApps(list, generation: listGen) }
         if let taskList { setTasks(taskList, generation: tGen) }
-        let gotProjects = applyProjectsFetch(projectsResult, generation: pGen)
+        let gotProjects: Bool
+        if let pGen, let projectsResult {
+            gotProjects = applyProjectsFetch(projectsResult, generation: pGen)
+        } else {
+            gotProjects = true
+        }
         if list == nil || !gotGraphs || taskList == nil || !gotProjects || reviewsOrder.needsRetry { scheduleAppSync() }
     }
 
@@ -1533,10 +1543,14 @@ final class InboxStore {
         guard generation == tasksGen else { return }
         tasks = list
         if projectsUnsupported {
-            projects = ProjectCardBuilder.fallbackProjects(from: list, titles: projectTitles)
+            setProjectsIfChanged(ProjectCardBuilder.fallbackProjects(from: list, titles: projectTitles))
         }
         completed = CompletedPaging.apply(allTasks: list, to: completed)
         loadMissingProjectTitles()
+    }
+
+    private func setProjectsIfChanged(_ list: [Project]) {
+        if projects != list { projects = list }
     }
 
     private enum ProjectsFetch: Sendable {
@@ -1562,12 +1576,12 @@ final class InboxStore {
         switch result {
         case .loaded(let list):
             projectsUnsupported = false
-            projects = list
+            setProjectsIfChanged(list)
             setProjectTitles(list)
             return true
         case .unsupported:
             projectsUnsupported = true
-            projects = ProjectCardBuilder.fallbackProjects(from: tasks, titles: projectTitles)
+            setProjectsIfChanged(ProjectCardBuilder.fallbackProjects(from: tasks, titles: projectTitles))
             return true
         case .failed:
             return false
