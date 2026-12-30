@@ -47,7 +47,7 @@ struct ProjectCardView: View {
             let stageColor = page.stage.color
 
             VStack(alignment: .leading, spacing: 8) {
-                anchoredHeader(for: page)
+                pageAdjustable(anchoredHeader(for: page))
                 innerCarousel
             }
             .padding(.top, 10)
@@ -61,6 +61,9 @@ struct ProjectCardView: View {
                 outerBorder(for: page)
             }
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            // Padding and gaps open the page too; buttons and the slides take precedence.
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .onTapGesture { onOpenBody(page) }
             .animation(.snappy(duration: 0.22), value: page.id)
             #if os(macOS)
             .onHover { hovering in
@@ -73,14 +76,24 @@ struct ProjectCardView: View {
                 cardContextMenu(for: page)
             }
             .accessibilityElement(children: .contain)
-            .accessibilityAdjustableAction { direction in
-                guard card.isMultiPage else { return }
-                switch direction {
-                case .increment: stepPage(by: 1)
-                case .decrement: stepPage(by: -1)
-                @unknown default: break
+        }
+    }
+
+    /// Lets VoiceOver step through the pages from the header of a multi-page card.
+    @ViewBuilder
+    private func pageAdjustable(_ header: some View) -> some View {
+        if card.isMultiPage {
+            header
+                .accessibilityValue("Page \(activeIndex + 1) of \(card.pages.count)")
+                .accessibilityAdjustableAction { direction in
+                    switch direction {
+                    case .increment: stepPage(by: 1)
+                    case .decrement: stepPage(by: -1)
+                    @unknown default: break
+                    }
                 }
-            }
+        } else {
+            header
         }
     }
 
@@ -117,6 +130,12 @@ struct ProjectCardView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(
+                            ProjectCardPalette.innerSlideBackground.opacity(0.7),
+                            in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        )
                     Spacer(minLength: 4)
                     stageCue(for: page)
                 }
@@ -125,14 +144,14 @@ struct ProjectCardView: View {
                     Text(projectTitle)
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(.primary)
-                        .lineLimit(2)
+                        .lineLimit(2, reservesSpace: true)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
                     Text(ProjectCard.standaloneLabel)
                         .font(.subheadline.weight(.semibold).italic())
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .lineLimit(2, reservesSpace: true)
                 }
             }
             .padding(.horizontal, 10)
@@ -178,6 +197,8 @@ struct ProjectCardView: View {
                         .containerRelativeFrame(.horizontal) { length, _ in
                             max(120, length - peekReduction)
                         }
+                        // A tap on the peeking neighbor must not fire its CTA.
+                        .allowsHitTesting(page.id == activePage?.id)
                         .id(page.id)
                 }
             }
@@ -185,7 +206,7 @@ struct ProjectCardView: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         .scrollTargetBehavior(.viewAligned)
-        .scrollPosition(id: scrollPositionBinding)
+        .scrollPosition(id: scrollPositionBinding, anchor: .center)
         .safeAreaPadding(.horizontal, 10)
         .scrollDisabled(!card.isMultiPage)
         .overlay {
@@ -205,7 +226,7 @@ struct ProjectCardView: View {
                     Text(page.title)
                         .font(.caption)
                         .foregroundStyle(.primary)
-                        .lineLimit(3)
+                        .lineLimit(3, reservesSpace: true)
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -254,6 +275,12 @@ struct ProjectCardView: View {
                 .strokeBorder(ProjectCardPalette.innerSlideBorder(colorScheme: colorScheme), lineWidth: 1)
         }
         .shadow(color: .black.opacity(colorScheme == .dark ? 0.22 : 0.05), radius: 2, y: 1)
+        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .onTapGesture {
+            // A disabled CTA lets its taps through, so ignore them while busy.
+            guard !isBusy else { return }
+            onOpenBody(page)
+        }
     }
 
     // MARK: - CTA Button
