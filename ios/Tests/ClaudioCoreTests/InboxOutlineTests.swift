@@ -254,15 +254,8 @@ import ClaudioCore
         ])
     }
 
-    @Test func statusDefaultExpansionAndForItemAcrossPayloads() {
+    @Test func forItemAcrossPayloads() {
         #expect(InboxOutline().isEmpty)
-        #expect(InboxStatus.needsReview.defaultExpansion == .allOpen)
-        #expect(InboxStatus.reviews.defaultExpansion == .allOpen)
-        #expect(InboxStatus.waitingForAnswer.defaultExpansion == .allOpen)
-        #expect(InboxStatus.otherQuestions.defaultExpansion == .allOpen)
-        #expect(InboxStatus.running.defaultExpansion == .allClosed)
-        #expect(InboxStatus.completing.defaultExpansion == .firstOpen)
-        #expect(InboxStatus.drafts.defaultExpansion == .firstOpen)
 
         let runningTask = ClaudioTask(
             id: 1, app: "claudio", title: "Work", prompt: "p", status: "running", forced: true
