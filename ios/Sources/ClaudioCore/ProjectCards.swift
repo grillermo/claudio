@@ -137,7 +137,7 @@ public enum ProjectCardStage: String, CaseIterable, Hashable, Sendable {
         }
     }
 
-    /// Whether a page in this stage qualifies its card for the "Active" filter chip.
+    /// Whether a page in this stage makes its card active (see `ProjectCard.isActive`).
     public var isActive: Bool {
         switch self {
         case .placing, .queued, .planning, .running, .merging, .deploying: true
@@ -307,7 +307,7 @@ public struct ProjectCardPage: Identifiable, Hashable, Sendable {
     /// The five Proposal C track segments for this page's stage.
     public var trackSegments: [ProjectTrackSegment] { stage.trackSegments }
 
-    /// True when this page, as page 1 of a card, places the card in the "Needs me" filter.
+    /// True when this page, as page 1 of a card, makes the card need the user (see `ProjectCard.needsMe`).
     public var needsUserAttention: Bool {
         switch stage {
         case .needsReview, .question, .review: true
@@ -364,6 +364,31 @@ public struct ProjectCard: Identifiable, Hashable, Sendable {
     public var isMultiPage: Bool { pages.count > 1 }
     public var primaryPage: ProjectCardPage? { pages.first }
 
+    /// The card's most urgent page waits on the user. These cards are pinned first in the grid.
+    public var needsMe: Bool { pages.first?.needsUserAttention ?? false }
+
+    /// Any page is being placed, queued, worked on, merged or deployed. These cards are pinned
+    /// right after the ones that need the user.
+    public var isActive: Bool { pages.contains { $0.stage.isActive } }
+
+    /// Pins the cards that need the user to the top, then the other active cards, then the rest.
+    /// Each group keeps the order `cards` came in.
+    public static func pinned(_ cards: [ProjectCard]) -> [ProjectCard] {
+        var needsMe: [ProjectCard] = []
+        var active: [ProjectCard] = []
+        var others: [ProjectCard] = []
+        for card in cards {
+            if card.needsMe {
+                needsMe.append(card)
+            } else if card.isActive {
+                active.append(card)
+            } else {
+                others.append(card)
+            }
+        }
+        return needsMe + active + others
+    }
+
     /// Keeps `selectedPageID` if that page still exists on this card after a live update;
     /// otherwise falls back to the first page (highest urgency).
     public func resolvedPageID(selected selectedPageID: String?) -> String? {
@@ -401,59 +426,6 @@ public struct ProjectCard: Identifiable, Hashable, Sendable {
             next[card.id] = resolved
         }
         return next
-    }
-}
-
-/// Quick filter chips along the top of the Cards grid.
-public enum ProjectCardFilter: String, CaseIterable, Identifiable, Hashable, Sendable {
-    case all
-    case needsMe
-    case active
-    case done
-
-    public var id: Self { self }
-
-    public var title: String {
-        switch self {
-        case .all: "All"
-        case .needsMe: "Needs me"
-        case .active: "Active"
-        case .done: "Done"
-        }
-    }
-
-    public func matches(_ card: ProjectCard) -> Bool {
-        switch self {
-        case .all:
-            return true
-        case .needsMe:
-            return card.pages.first?.needsUserAttention ?? false
-        case .active:
-            return card.pages.contains { $0.stage.isActive }
-        case .done:
-            return card.pages.first?.stage == .done
-        }
-    }
-
-    /// Returns cards matching this filter, preserving their newest-first order.
-    public func filter(_ cards: [ProjectCard]) -> [ProjectCard] {
-        self == .all ? cards : cards.filter(matches)
-    }
-
-    /// Live chip counts across all four filters from a single pass.
-    public static func counts(for cards: [ProjectCard]) -> [ProjectCardFilter: Int] {
-        var result: [ProjectCardFilter: Int] = [
-            .all: cards.count,
-            .needsMe: 0,
-            .active: 0,
-            .done: 0,
-        ]
-        for card in cards {
-            if ProjectCardFilter.needsMe.matches(card) { result[.needsMe, default: 0] += 1 }
-            if ProjectCardFilter.active.matches(card) { result[.active, default: 0] += 1 }
-            if ProjectCardFilter.done.matches(card) { result[.done, default: 0] += 1 }
-        }
-        return result
     }
 }
 
@@ -611,8 +583,9 @@ public enum ProjectCardBuilder {
 }
 
 extension ProjectCardBuilder {
-    /// Builds all project and standalone cards across all apps, sorted newest-first by `lastActivityAt`
-    /// with higher numeric ID as tie-breaker.
+    /// Builds all project and standalone cards across all apps in display order: pinned groups
+    /// first (`ProjectCard.pinned`), and inside each group newest-first by `lastActivityAt` with
+    /// higher numeric ID as tie-breaker.
     public static func build(
         projects: [Project],
         tasks: [ClaudioTask],
@@ -788,7 +761,7 @@ extension ProjectCardBuilder {
             ))
         }
 
-        return cards.sorted { lhs, rhs in
+        let newestFirst = cards.sorted { lhs, rhs in
             if lhs.lastActivityAt != rhs.lastActivityAt {
                 return lhs.lastActivityAt > rhs.lastActivityAt
             }
@@ -797,6 +770,7 @@ extension ProjectCardBuilder {
             }
             return lhs.id < rhs.id
         }
+        return ProjectCard.pinned(newestFirst)
     }
 
     // MARK: - Project Cluster Card

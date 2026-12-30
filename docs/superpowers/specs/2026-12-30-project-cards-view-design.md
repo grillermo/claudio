@@ -10,7 +10,7 @@ questions, reviews, running, needs review), **Tasks › Queued** (placement queu
 
 This spec adds a new main view called **Cards** — a tab in the bottom tab bar on iPhone (next to
 New Task, Tasks and Apps) and a wide-column row in the Mac sidebar — that shows every project
-cluster as a single card in a newest-first grid. Each card evolves visually as its project moves
+cluster as a single card in one grid: what needs the user first, then active work, then the rest. Each card evolves visually as its project moves
 through Claudio's real lifecycle stages, puts its call-to-action buttons directly on the card, and
 acts as a horizontal carousel when a project has multiple active or actionable states at once.
 
@@ -19,7 +19,7 @@ acts as a horizontal carousel when a project has multiple active or actionable s
 you pick in this review (or in your approval note) is the one to build; if you pick none, Proposal
 A (recommended) is built.**
 
-![Cards tab on iPhone showing the newest-first 2-column grid and bottom tab bar](images/project-cards/grid-overview.png)
+![Cards tab on iPhone showing the 2-column grid and bottom tab bar; the filter chips at the top were later removed](images/project-cards/grid-overview.png)
 
 ## 2. Three Card Proposals (Choose One)
 
@@ -125,7 +125,7 @@ is always what needs the user's attention right now:
 - **Stable selection across WebSocket updates:** Each card tracks its currently displayed page by a stable page ID (`"task:\(id)"`, `"question-task:\(taskID)"`, `"review:\(id)"`, `"project-drafts:\(projectID)"`). While the user is looking at page 2, background refreshes keep page 2 visible if that page still exists. If the user acts on a page (e.g. approves drafts or answers a question) and that page disappears, the carousel animates smoothly to the new page 1.
 - **Tap targets:** Tapping the **CTA button** runs the action (or opens the question/review/follow-up sheet). Tapping anywhere else on the **card body** pushes the current page's detail screen (`TaskDetailsView`, `QuestionDetailView`, or `ReviewScreen`), which already has "Show in app graph". Long-pressing (iOS) or right-clicking (Mac) a card offers quick links: **Show in app graph**, **Copy session** (when running/needs review), and secondary server-permitted actions (`Resolve`, `Move to draft`, `Cancel`).
 
-## 5. Grouping, Ordering, and Filtering
+## 5. Grouping and Ordering
 
 ### Grouping
 
@@ -135,22 +135,22 @@ is always what needs the user's attention right now:
 
 ### Ordering
 
-Cards are sorted **newest first**, so scrolling down always finds older projects:
+The grid always shows every card; there is no filtering. Cards come in three groups, one after the
+other in the same grid, with no section headers or extra badges:
+
+1. **Needs me** — cards whose first page is Needs review, Question, Review, or Draft awaiting approval
+2. **Active** — the remaining cards with any Placing, Queued, Planning, Running, Merging, or Deploying page
+3. **Everything else** — finished projects and tasks, and drafts that cannot be approved yet
+
+A card that both needs the user and is active appears once, in the first group. Inside each group
+cards are sorted **newest first**:
 
 - Each card computes `lastActivityAt`: the latest timestamp among `project.createdAt`, its tasks' `createdAt`, `startedAt`, `completedAt`, its open questions' `createdAt`, and its open reviews' `createdAt`.
 - Tie-breaker: higher `project.id` (or `task.id` / `review.id` / `question.id`) first.
-- Because `lastActivityAt` updates when a task starts, asks a question, opens a review, fails, or finishes, active projects naturally stay near the top while older finished projects drift down into scroll history.
+- On a live update a card moves to its new group or position and keeps the page the user was looking at (Section 4). Pull-to-refresh calls `store.refresh()`.
 
-### Quick filter chips
-
-A compact horizontal filter strip sits at the top of the grid (matching `grid-overview.png`):
-
-- **All** (default) — every project and standalone card, newest first
-- **Needs me** — cards whose first page is Needs review, Question, Review, or Draft awaiting approval
-- **Active** — cards with any Placing, Queued, Planning, Running, Merging, or Deploying page
-- **Done** — completed projects and standalone tasks
-
-Counts update live beside each chip. Pull-to-refresh calls `store.refresh()`.
+The first release had filter chips (`All`, `Needs me`, `Active`, `Done`) above a single newest-first
+grid, as `grid-overview.png` still shows. They were removed in favor of the pinned groups (task #1357).
 
 ## 6. Navigation and Grid Layout (iPhone and Mac)
 
@@ -199,7 +199,7 @@ All card grouping, stage derivation, carousel ordering, and sorting logic lives 
 - **Grouping:** tasks with matching `projectId` merge into one card; tasks with `projectId == nil` stay individual cards; cancelled tasks are excluded; taskless open questions and open reviews get standalone cards; open questions and reviews (including `revisionReviewId`) attach to their task's project cluster.
 - **Stage derivation:** every row of the Section 3 table maps to the exact expected stage, color token, and CTA; `isAwaitingOrchestrator` never exposes `Approve`; `revising` reviews do not create a Review page; CTAs strictly follow `task.actions`.
 - **Carousel ordering & stability:** multi-state project surfaces Needs review → Question → Review → Draft → Placing → Deploying → Planning/Running → Merging → Queued → Done in exact priority order; multiple drafts collapse into one project-approval page; multiple queued tasks collapse into one next-queued page; active page ID stays pinned across live updates and falls back to page 1 when resolved.
-- **Ordering & filtering:** newest-first by `lastActivityAt` with deterministic ID tie-breaker; `All` / `Needs me` / `Active` / `Done` filter predicates and counts.
+- **Ordering:** needs-me cards, then active cards, then the rest; a card in both groups appears once, in the first; newest-first by `lastActivityAt` with deterministic ID tie-breaker inside each group; the needs-me and active rules; a card changing group keeps its selected page.
 - **Navigation & decoding:** `AppTab.selecting` with `.cards`; `SidebarItem.cards` (`hasListColumn == false`, `forShortcut`); `ClaudioTask` decoding with and without `revision_review_id`.
 
 ### Manual verification (iPhone and Mac)

@@ -54,7 +54,7 @@ extension ProjectCardColor {
     }
 }
 
-/// Shared adaptive surfaces for Proposal C cards, inner slides, 5-segment track, and filter chips.
+/// Shared adaptive surfaces for Proposal C cards, inner slides, and the 5-segment track.
 enum ProjectCardPalette {
     /// Elevated inner Task + Action slide background (crisp white in Light mode, elevated surface in Dark mode).
     static var innerSlideBackground: Color {
@@ -77,20 +77,6 @@ enum ProjectCardPalette {
 
     static func secondaryButtonBorder(colorScheme: ColorScheme) -> Color {
         Color.primary.opacity(colorScheme == .dark ? 0.20 : 0.14)
-    }
-
-    /// Selected filter chip: high-contrast inverted capsule (matching `grid-overview.png`).
-    static func selectedChipBackground(colorScheme: ColorScheme) -> Color {
-        colorScheme == .dark ? .white : Color(red: 0.11, green: 0.11, blue: 0.12)
-    }
-
-    static func selectedChipForeground(colorScheme: ColorScheme) -> Color {
-        colorScheme == .dark ? .black : .white
-    }
-
-    /// Unselected filter chip background.
-    static func unselectedChipBackground(colorScheme: ColorScheme) -> Color {
-        Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.07)
     }
 
     /// Mac hover chevron circle backing.
