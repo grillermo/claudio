@@ -456,3 +456,156 @@ public enum ProjectCardFilter: String, CaseIterable, Identifiable, Hashable, Sen
         return result
     }
 }
+
+/// Pure builder transforming projects, tasks, open questions, and reviews into sorted `ProjectCard`s.
+public enum ProjectCardBuilder {
+    static let retryMergeTrigger = "retry_merge"
+    static let completeTrigger = "complete"
+    static let contextMenuTriggers: Set<String> = ["resolve", "move_to_draft", "cancel"]
+
+    /// Derives the card stage for a single task (ignoring open questions/reviews, which produce
+    /// their own `.question` / `.review` pages during card assembly).
+    public static func stage(for task: ClaudioTask) -> ProjectCardStage {
+        if task.displayStatus == "needs_review" {
+            return .needsReview
+        }
+        if TaskDisplay.isAwaitingOrchestrator(task) {
+            return .placing
+        }
+        switch task.displayStatus {
+        case "draft":
+            return .draft
+        case "queued":
+            return .queued
+        case "running":
+            switch task.taskKind {
+            case .deploy: return .deploying
+            case .plan: return .planning
+            case .task, .execute, .explainer: return .running
+            }
+        case "completing":
+            switch task.taskKind {
+            case .deploy: return .deploying
+            case .plan: return .planning
+            case .task, .execute, .explainer: return .merging
+            }
+        case "done":
+            return .done
+        default:
+            return .draft
+        }
+    }
+
+    /// Selects the primary CTA for a single-task page, strictly honoring server-permitted `task.actions`.
+    public static func cta(for task: ClaudioTask, stage: ProjectCardStage) -> ProjectCardCTA {
+        switch stage {
+        case .needsReview:
+            if hasAction(task, trigger: retryMergeTrigger) {
+                return .transition(taskID: task.id, trigger: retryMergeTrigger, title: "Retry merge", emphasis: .prominent(.red))
+            }
+            return .openTask(taskID: task.id)
+        case .draft:
+            if task.revisionReviewId == nil && TaskDisplay.canSwipeApprove(task) {
+                return .transition(taskID: task.id, trigger: TaskDisplay.approveTrigger, title: "Approve", emphasis: .prominent(.blue))
+            }
+            return .openTask(taskID: task.id)
+        case .placing:
+            // Never expose Approve on an unplaced draft (prevents races with the orchestrator).
+            return .openTask(taskID: task.id)
+        case .queued:
+            if TaskDisplay.canForceRun(task) {
+                return .transition(taskID: task.id, trigger: TaskDisplay.forceRunTrigger, title: TaskDisplay.forceRunText, emphasis: .prominent(.blue))
+            }
+            return .openTask(taskID: task.id)
+        case .planning, .running, .deploying:
+            if task.displayStatus == "running" && hasAction(task, trigger: completeTrigger) {
+                return .transition(taskID: task.id, trigger: completeTrigger, title: "Complete", emphasis: .secondary)
+            }
+            return .openTask(taskID: task.id)
+        case .merging:
+            return .openTask(taskID: task.id)
+        case .done:
+            return .followUp(taskID: task.id)
+        case .question, .review:
+            return .openTask(taskID: task.id)
+        }
+    }
+
+    /// Server-permitted context-menu actions (`resolve`, `move_to_draft`, `cancel`) for a task page,
+    /// preserving server display order and confirmation prompts and excluding the primary CTA trigger.
+    public static func secondaryActions(for task: ClaudioTask, primaryCTA: ProjectCardCTA) -> [TaskAction] {
+        let primaryTrigger = primaryCTA.transitionTrigger
+        return task.actions.filter { action in
+            contextMenuTriggers.contains(action.trigger) && action.trigger != primaryTrigger
+        }
+    }
+
+    /// Synthesizes `[Project]` metadata from live tasks when an older server answers 404 to
+    /// `GET /api/projects`. Mirrors `internal/store/projects.go`'s `projectStatus` derivation.
+    public static func fallbackProjects(
+        from tasks: [ClaudioTask],
+        titles: [Int64: String] = [:]
+    ) -> [Project] {
+        let live = deduplicatedLiveTasks(tasks)
+        var byProject: [Int64: [ClaudioTask]] = [:]
+        for task in live {
+            guard let pid = task.projectId else { continue }
+            byProject[pid, default: []].append(task)
+        }
+        return byProject.keys.sorted(by: >).compactMap { pid in
+            guard let group = byProject[pid], !group.isEmpty else { return nil }
+            return synthesizeProject(id: pid, tasks: group, titles: titles)
+        }
+    }
+
+    static func hasAction(_ task: ClaudioTask, trigger: String) -> Bool {
+        task.actions.contains { $0.trigger == trigger }
+    }
+
+    static func deduplicatedLiveTasks(_ tasks: [ClaudioTask]) -> [ClaudioTask] {
+        var byID: [Int64: ClaudioTask] = [:]
+        for task in tasks where task.status != "cancelled" && task.displayStatus != "cancelled" {
+            byID[task.id] = task
+        }
+        return Array(byID.values)
+    }
+
+    static func synthesizeProject(
+        id: Int64,
+        tasks: [ClaudioTask],
+        titles: [Int64: String]
+    ) -> Project {
+        let sorted = tasks.sorted {
+            if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
+            return $0.id < $1.id
+        }
+        let app = sorted.first?.app ?? ""
+        let resolvedTitle = sorted.compactMap { task -> String? in
+            if let name = TaskDisplay.projectName(for: task, fallback: titles[id]) {
+                return name
+            }
+            if task.taskKind == .deploy {
+                return TaskDisplay.projectTitleInPrompt(task.prompt)
+            }
+            return nil
+        }.first ?? "Project #\(id)"
+        let status = derivedProjectStatus(for: sorted)
+        let createdAt = sorted.map(\.createdAt).min() ?? .distantPast
+        return Project(id: id, app: app, title: resolvedTitle, status: status, createdAt: createdAt)
+    }
+
+    private static func derivedProjectStatus(for tasks: [ClaudioTask]) -> String {
+        guard !tasks.isEmpty else { return "draft" }
+        if tasks.contains(where: { $0.taskKind == .deploy && $0.displayStatus == "done" }) {
+            return "done"
+        }
+        if tasks.allSatisfy({ $0.displayStatus == "draft" }) {
+            return "draft"
+        }
+        let work = tasks.filter { $0.taskKind != .deploy }
+        if work.allSatisfy({ $0.displayStatus == "done" }) {
+            return "done"
+        }
+        return "active"
+    }
+}

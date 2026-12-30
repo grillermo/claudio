@@ -191,4 +191,196 @@ import ClaudioCore
         let counts = ProjectCardFilter.counts(for: all)
         #expect(counts == [.all: 5, .needsMe: 2, .active: 2, .done: 1])
     }
+
+    // MARK: - Helpers
+
+    private func makeTask(
+        _ id: Int64,
+        app: String = "claudio",
+        projectId: Int64? = nil,
+        projectTitle: String? = nil,
+        kind: TaskKind = .task,
+        title: String = "",
+        prompt: String = "do work",
+        status: String = "draft",
+        displayStatus: String? = nil,
+        waitingForAnswer: Bool = false,
+        orchestratorNeeded: Bool = false,
+        orchestratorError: String? = nil,
+        tmuxSession: String? = nil,
+        created: Double = 100,
+        started: Double? = nil,
+        completed: Double? = nil,
+        needsApproval: Bool = false,
+        actions: [TaskAction] = [],
+        priority: Int = 0,
+        forced: Bool = false,
+        beingPlaced: Bool = false,
+        revisionReviewId: Int64? = nil
+    ) -> ClaudioTask {
+        ClaudioTask(
+            id: id,
+            app: app,
+            projectId: projectId,
+            projectTitle: projectTitle,
+            kind: kind.rawValue,
+            title: title.isEmpty ? "Task \(id)" : title,
+            prompt: prompt,
+            status: status,
+            waitingForAnswer: waitingForAnswer,
+            orchestratorNeeded: orchestratorNeeded,
+            orchestratorError: orchestratorError,
+            tmuxSession: tmuxSession,
+            createdAt: Date(timeIntervalSince1970: created),
+            startedAt: started.map { Date(timeIntervalSince1970: $0) },
+            completedAt: completed.map { Date(timeIntervalSince1970: $0) },
+            needsApproval: needsApproval,
+            displayStatus: displayStatus ?? status,
+            actions: actions,
+            priority: priority,
+            forced: forced,
+            beingPlaced: beingPlaced,
+            revisionReviewId: revisionReviewId
+        )
+    }
+
+    // MARK: - Stage Derivation, Server-Driven CTAs & 404 Fallback
+
+    @Test func taskStageDerivationCoversEverySpecRow() {
+        // Needs review
+        #expect(ProjectCardBuilder.stage(for: makeTask(1, status: "needs_review")) == .needsReview)
+        // Draft (placed or non-orchestrator)
+        #expect(ProjectCardBuilder.stage(for: makeTask(2, status: "draft")) == .draft)
+        // Held draft still displays as draft
+        #expect(ProjectCardBuilder.stage(for: makeTask(3, status: "on_hold", displayStatus: "draft")) == .draft)
+        // Placing (unplaced draft awaiting orchestrator)
+        #expect(ProjectCardBuilder.stage(for: makeTask(4, status: "draft", orchestratorNeeded: true)) == .placing)
+        // Queued (including held queued)
+        #expect(ProjectCardBuilder.stage(for: makeTask(5, status: "queued")) == .queued)
+        #expect(ProjectCardBuilder.stage(for: makeTask(6, status: "on_hold", displayStatus: "queued")) == .queued)
+        // Planning (running & completing)
+        #expect(ProjectCardBuilder.stage(for: makeTask(7, kind: .plan, status: "running")) == .planning)
+        #expect(ProjectCardBuilder.stage(for: makeTask(8, kind: .plan, status: "completing")) == .planning)
+        // Running (.task, .execute, .explainer)
+        #expect(ProjectCardBuilder.stage(for: makeTask(9, kind: .task, status: "running")) == .running)
+        #expect(ProjectCardBuilder.stage(for: makeTask(10, kind: .execute, status: "running")) == .running)
+        #expect(ProjectCardBuilder.stage(for: makeTask(11, kind: .explainer, status: "running")) == .running)
+        // Merging (.task, .execute, .explainer while completing)
+        #expect(ProjectCardBuilder.stage(for: makeTask(12, kind: .task, status: "completing")) == .merging)
+        #expect(ProjectCardBuilder.stage(for: makeTask(13, kind: .execute, status: "completing")) == .merging)
+        #expect(ProjectCardBuilder.stage(for: makeTask(14, kind: .explainer, status: "completing")) == .merging)
+        // Deploying (running & completing)
+        #expect(ProjectCardBuilder.stage(for: makeTask(15, kind: .deploy, status: "running")) == .deploying)
+        #expect(ProjectCardBuilder.stage(for: makeTask(16, kind: .deploy, status: "completing")) == .deploying)
+        // Done
+        #expect(ProjectCardBuilder.stage(for: makeTask(17, status: "done")) == .done)
+    }
+
+    @Test func ctasStrictlyFollowServerActionsAndGuardrails() {
+        // Needs review: Retry merge only when server permits retry_merge; never Resolve/Cancel as primary.
+        let mergeFailed = makeTask(1, status: "needs_review", actions: [
+            TaskAction(trigger: "retry_merge"),
+            TaskAction(trigger: "resolve"),
+            TaskAction(trigger: "cancel", style: "destructive"),
+        ])
+        #expect(ProjectCardBuilder.cta(for: mergeFailed, stage: .needsReview)
+            == .transition(taskID: 1, trigger: "retry_merge", title: "Retry merge", emphasis: .prominent(.red)))
+
+        let sessionLost = makeTask(2, status: "needs_review", actions: [
+            TaskAction(trigger: "resolve"),
+            TaskAction(trigger: "cancel", style: "destructive"),
+        ])
+        #expect(ProjectCardBuilder.cta(for: sessionLost, stage: .needsReview) == .openTask(taskID: 2))
+
+        // Draft standalone: Approve only when server includes approve AND revisionReviewId == nil.
+        let draftOK = makeTask(3, status: "draft", actions: [TaskAction(trigger: "approve")])
+        #expect(ProjectCardBuilder.cta(for: draftOK, stage: .draft)
+            == .transition(taskID: 3, trigger: "approve", title: "Approve", emphasis: .prominent(.blue)))
+
+        let draftNoAction = makeTask(4, status: "draft", actions: [])
+        #expect(ProjectCardBuilder.cta(for: draftNoAction, stage: .draft) == .openTask(taskID: 4))
+
+        let draftRevision = makeTask(5, status: "draft", actions: [TaskAction(trigger: "approve")], revisionReviewId: 99)
+        #expect(ProjectCardBuilder.cta(for: draftRevision, stage: .draft) == .openTask(taskID: 5))
+
+        // Placing: NEVER Approve, even if server actions include approve.
+        let placing = makeTask(6, status: "draft", orchestratorNeeded: true, actions: [TaskAction(trigger: "approve")])
+        #expect(ProjectCardBuilder.cta(for: placing, stage: .placing) == .openTask(taskID: 6))
+
+        // Queued: Force run only when server includes force_run.
+        let queuedForceable = makeTask(7, status: "queued", actions: [TaskAction(trigger: "force_run")])
+        #expect(ProjectCardBuilder.cta(for: queuedForceable, stage: .queued)
+            == .transition(taskID: 7, trigger: "force_run", title: "Force run", emphasis: .prominent(.blue)))
+
+        let queuedAlreadyForced = makeTask(8, status: "queued", actions: [], forced: true)
+        #expect(ProjectCardBuilder.cta(for: queuedAlreadyForced, stage: .queued) == .openTask(taskID: 8))
+
+        // Planning / Running / Deploying: Complete only while displayStatus == "running" and server permits complete.
+        let running = makeTask(9, status: "running", actions: [TaskAction(trigger: "complete")])
+        #expect(ProjectCardBuilder.cta(for: running, stage: .running)
+            == .transition(taskID: 9, trigger: "complete", title: "Complete", emphasis: .secondary))
+
+        let runningNoAction = makeTask(10, status: "running", actions: [])
+        #expect(ProjectCardBuilder.cta(for: runningNoAction, stage: .running) == .openTask(taskID: 10))
+
+        let planCompleting = makeTask(11, kind: .plan, status: "completing", actions: [TaskAction(trigger: "complete")])
+        #expect(ProjectCardBuilder.cta(for: planCompleting, stage: .planning) == .openTask(taskID: 11))
+
+        let deployRunning = makeTask(12, kind: .deploy, status: "running", actions: [TaskAction(trigger: "complete")])
+        #expect(ProjectCardBuilder.cta(for: deployRunning, stage: .deploying)
+            == .transition(taskID: 12, trigger: "complete", title: "Complete", emphasis: .secondary))
+
+        let deployCompleting = makeTask(13, kind: .deploy, status: "completing", actions: [TaskAction(trigger: "complete")])
+        #expect(ProjectCardBuilder.cta(for: deployCompleting, stage: .deploying) == .openTask(taskID: 13))
+
+        let merging = makeTask(14, status: "completing", actions: [TaskAction(trigger: "complete")])
+        #expect(ProjectCardBuilder.cta(for: merging, stage: .merging) == .openTask(taskID: 14))
+
+        // Done: Follow up.
+        let done = makeTask(15, status: "done")
+        #expect(ProjectCardBuilder.cta(for: done, stage: .done) == .followUp(taskID: 15))
+    }
+
+    @Test func secondaryActionsFilterToContextMenuTriggersAndKeepConfirmation() {
+        let cancelRunning = TaskAction(trigger: "cancel", style: "destructive", confirm: "This stops the running agent.")
+        let task = makeTask(1, status: "running", actions: [
+            TaskAction(trigger: "complete"),
+            TaskAction(trigger: "move_to_draft"),
+            TaskAction(trigger: "resolve"),
+            cancelRunning,
+        ])
+        let primary = ProjectCardBuilder.cta(for: task, stage: .running)
+        let secondary = ProjectCardBuilder.secondaryActions(for: task, primaryCTA: primary)
+        #expect(secondary.map(\.trigger) == ["move_to_draft", "resolve", "cancel"])
+        #expect(secondary.last?.confirm == "This stops the running agent.")
+        #expect(secondary.last?.isDestructive == true)
+    }
+
+    @Test func fallbackProjectsSynthesizeMetadataFromTasksOn404() {
+        let tasks = [
+            makeTask(1, app: "claudio", projectId: 10, projectTitle: "Cards", status: "draft", created: 200),
+            makeTask(2, app: "claudio", projectId: 10, projectTitle: "Cards", status: "draft", created: 100),
+            makeTask(3, app: "mema", projectId: 20, projectTitle: nil, status: "running", created: 300),
+            makeTask(4, app: "vvterm", projectId: 30, projectTitle: nil, kind: .deploy,
+                     prompt: #"Final task of the project "Mosh Keepalive". Ship it."#, status: "done", created: 400),
+            makeTask(5, app: "claudio", projectId: 40, projectTitle: "Cancelled", status: "cancelled", created: 500),
+            makeTask(6, app: "claudio", projectId: nil, status: "running", created: 600),
+        ]
+
+        let projects = ProjectCardBuilder.fallbackProjects(from: tasks, titles: [20: "Audio Cache"])
+        #expect(projects.map(\.id) == [30, 20, 10])
+
+        #expect(projects[0].app == "vvterm")
+        #expect(projects[0].title == "Mosh Keepalive")
+        #expect(projects[0].status == "done")
+
+        #expect(projects[1].app == "mema")
+        #expect(projects[1].title == "Audio Cache")
+        #expect(projects[1].status == "active")
+
+        #expect(projects[2].app == "claudio")
+        #expect(projects[2].title == "Cards")
+        #expect(projects[2].status == "draft")
+        #expect(projects[2].createdAt == Date(timeIntervalSince1970: 100))
+    }
 }
