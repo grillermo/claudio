@@ -609,3 +609,522 @@ public enum ProjectCardBuilder {
         return "active"
     }
 }
+
+extension ProjectCardBuilder {
+    /// Builds all project and standalone cards across all apps, sorted newest-first by `lastActivityAt`
+    /// with higher numeric ID as tie-breaker.
+    public static func build(
+        projects: [Project],
+        tasks: [ClaudioTask],
+        openQuestions: [Question],
+        reviews: [Review],
+        projectTitles: [Int64: String] = [:]
+    ) -> [ProjectCard] {
+        let liveTasks = deduplicatedLiveTasks(tasks)
+        let tasksByID = Dictionary(uniqueKeysWithValues: liveTasks.map { ($0.id, $0) })
+
+        var tasksByProject: [Int64: [ClaudioTask]] = [:]
+        var standaloneTasks: [ClaudioTask] = []
+        for task in liveTasks {
+            if let pid = task.projectId {
+                tasksByProject[pid, default: []].append(task)
+            } else {
+                standaloneTasks.append(task)
+            }
+        }
+
+        // Index known projects; synthesize fallback metadata for any projectId only seen on tasks.
+        var projectsByID = Dictionary(projects.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        for (pid, group) in tasksByProject where projectsByID[pid] == nil {
+            projectsByID[pid] = synthesizeProject(id: pid, tasks: group, titles: projectTitles)
+        }
+
+        // Group open questions by taskId (or taskless).
+        var questionsByTaskID: [Int64: [Question]] = [:]
+        var tasklessQuestions: [Question] = []
+        for q in openQuestions where q.isOpen {
+            if let tid = q.taskId {
+                questionsByTaskID[tid, default: []].append(q)
+            } else {
+                tasklessQuestions.append(q)
+            }
+        }
+        for tid in questionsByTaskID.keys {
+            questionsByTaskID[tid]?.sort { $0.id < $1.id }
+        }
+
+        // Map open reviews to project clusters, standalone tasks, or taskless cards.
+        // Revising reviews wait on an agent, not the user, so they never create Review pages.
+        var revisionReviewToProject: [Int64: Int64] = [:]
+        var revisionReviewToStandaloneTask: [Int64: Int64] = [:]
+        for task in liveTasks {
+            guard let rid = task.revisionReviewId else { continue }
+            if let pid = task.projectId {
+                revisionReviewToProject[rid] = pid
+            } else {
+                revisionReviewToStandaloneTask[rid] = task.id
+            }
+        }
+
+        var reviewsByProject: [Int64: [Review]] = [:]
+        var reviewsByStandaloneTask: [Int64: [Review]] = [:]
+        var tasklessReviews: [Review] = []
+        var seenReviewIDs = Set<Int64>()
+        for review in reviews where review.status == .open && seenReviewIDs.insert(review.id).inserted {
+            if let pid = revisionReviewToProject[review.id] {
+                reviewsByProject[pid, default: []].append(review)
+            } else if let tid = review.taskId, let task = tasksByID[tid] {
+                if let pid = task.projectId {
+                    reviewsByProject[pid, default: []].append(review)
+                } else {
+                    reviewsByStandaloneTask[task.id, default: []].append(review)
+                }
+            } else if let tid = revisionReviewToStandaloneTask[review.id] {
+                reviewsByStandaloneTask[tid, default: []].append(review)
+            } else {
+                tasklessReviews.append(review)
+            }
+        }
+
+        var cards: [ProjectCard] = []
+
+        // 1. Project cluster cards (only projects with >= 1 non-cancelled task).
+        for (pid, clusterTasks) in tasksByProject {
+            guard !clusterTasks.isEmpty, let project = projectsByID[pid] else { continue }
+            var clusterQuestions: [Int64: [Question]] = [:]
+            for task in clusterTasks {
+                if let qs = questionsByTaskID.removeValue(forKey: task.id) {
+                    clusterQuestions[task.id] = qs
+                }
+            }
+            let clusterReviews = reviewsByProject[pid] ?? []
+            if let card = buildProjectCard(
+                project: project,
+                tasks: clusterTasks,
+                questionsByTask: clusterQuestions,
+                reviews: clusterReviews,
+                projectTitles: projectTitles
+            ) {
+                cards.append(card)
+            }
+        }
+
+        // 2. Standalone task cards.
+        for task in standaloneTasks {
+            let qs = questionsByTaskID.removeValue(forKey: task.id) ?? []
+            let rs = reviewsByStandaloneTask[task.id] ?? []
+            if let card = buildStandaloneTaskCard(task: task, questions: qs, reviews: rs) {
+                cards.append(card)
+            }
+        }
+
+        // 3. Orphaned open questions whose taskId is not in liveTasks.
+        for (tid, qs) in questionsByTaskID where !qs.isEmpty {
+            let app = qs[0].app
+            let lastActivity = qs.map(\.createdAt).max() ?? .distantPast
+            let page = ProjectCardPage(
+                id: "question-task:\(tid)",
+                stage: .question,
+                title: "Task #\(tid)",
+                cta: .answerTask(taskID: tid, questionIDs: qs.map(\.id)),
+                route: .task(tid),
+                questions: qs
+            )
+            cards.append(ProjectCard(
+                id: "question-task:\(tid)",
+                appName: displayAppName(app),
+                app: app,
+                projectId: nil,
+                projectTitle: nil,
+                pages: [page],
+                lastActivityAt: lastActivity,
+                sortID: tid
+            ))
+        }
+
+        // 4. Taskless open question cards.
+        for q in tasklessQuestions {
+            let title = nonEmptyTrimmed(q.question) ?? nonEmptyTrimmed(q.header) ?? "Question #\(q.id)"
+            let page = ProjectCardPage(
+                id: "question:\(q.id)",
+                stage: .question,
+                title: title,
+                cta: .answerQuestion(q),
+                route: .question(q),
+                questions: [q]
+            )
+            cards.append(ProjectCard(
+                id: "question:\(q.id)",
+                appName: displayAppName(q.app),
+                app: q.app,
+                projectId: nil,
+                projectTitle: nil,
+                pages: [page],
+                lastActivityAt: q.createdAt,
+                sortID: q.id
+            ))
+        }
+
+        // 5. Taskless open review cards.
+        for review in tasklessReviews {
+            let title = nonEmptyTrimmed(review.title) ?? "Review #\(review.id)"
+            let page = ProjectCardPage(
+                id: "review:\(review.id)",
+                stage: .review,
+                title: title,
+                cta: .openReview(reviewID: review.id),
+                route: .review(review.id),
+                review: review
+            )
+            cards.append(ProjectCard(
+                id: "review:\(review.id)",
+                appName: displayAppName(review.app),
+                app: review.app,
+                projectId: nil,
+                projectTitle: nil,
+                pages: [page],
+                lastActivityAt: review.createdAt,
+                sortID: review.id
+            ))
+        }
+
+        return cards.sorted { lhs, rhs in
+            if lhs.lastActivityAt != rhs.lastActivityAt {
+                return lhs.lastActivityAt > rhs.lastActivityAt
+            }
+            if lhs.sortID != rhs.sortID {
+                return lhs.sortID > rhs.sortID
+            }
+            return lhs.id < rhs.id
+        }
+    }
+
+    // MARK: - Project Cluster Card
+
+    private static func buildProjectCard(
+        project: Project,
+        tasks: [ClaudioTask],
+        questionsByTask: [Int64: [Question]],
+        reviews: [Review],
+        projectTitles: [Int64: String]
+    ) -> ProjectCard? {
+        let resolvedTitle = nonEmptyTrimmed(project.title)
+            ?? nonEmptyTrimmed(projectTitles[project.id])
+            ?? "Project #\(project.id)"
+        let tasksByID = Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0) })
+        let questionTaskIDs = Set(questionsByTask.keys)
+        let allTasksDone = tasks.allSatisfy { $0.displayStatus == "done" }
+
+        var pages: [ProjectCardPage] = []
+
+        // 1. Needs review (oldest createdAt, then id asc).
+        let needsReview = tasks
+            .filter { $0.displayStatus == "needs_review" }
+            .sorted(by: oldestCreated)
+        for task in needsReview {
+            pages.append(makeTaskPage(task, stage: .needsReview, projectTitle: resolvedTitle))
+        }
+
+        // 2. Question (oldest open question.id asc).
+        let sortedQuestionGroups = questionsByTask
+            .filter { !$0.value.isEmpty }
+            .sorted { lhs, rhs in
+                let lid = lhs.value[0].id
+                let rid = rhs.value[0].id
+                if lid != rid { return lid < rid }
+                return lhs.key < rhs.key
+            }
+        for (tid, qs) in sortedQuestionGroups {
+            let task = tasksByID[tid]
+            let title = task.map { TaskDisplay.title(for: $0, projectTitle: resolvedTitle) } ?? "Task #\(tid)"
+            pages.append(ProjectCardPage(
+                id: "question-task:\(tid)",
+                stage: .question,
+                title: title,
+                cta: .answerTask(taskID: tid, questionIDs: qs.map(\.id)),
+                route: .task(tid),
+                task: task,
+                questions: qs,
+                secondaryActions: task.map { secondaryActions(for: $0, primaryCTA: .answerTask(taskID: tid, questionIDs: qs.map(\.id))) } ?? [],
+                tmuxSession: task.flatMap { sessionIfActive($0, stage: .question) }
+            ))
+        }
+
+        // 3. Review (newest review.createdAt desc, then id desc).
+        let sortedReviews = reviews.sorted { lhs, rhs in
+            if lhs.createdAt != rhs.createdAt { return lhs.createdAt > rhs.createdAt }
+            return lhs.id > rhs.id
+        }
+        for review in sortedReviews {
+            let title = nonEmptyTrimmed(review.title) ?? "Review #\(review.id)"
+            pages.append(ProjectCardPage(
+                id: "review:\(review.id)",
+                stage: .review,
+                title: title,
+                cta: .openReview(reviewID: review.id),
+                route: .review(review.id),
+                review: review
+            ))
+        }
+
+        // 4. Draft (collapse non-revision drafts into one project approval page).
+        let eligibleDrafts = tasks
+            .filter { $0.displayStatus == "draft" && !TaskDisplay.isAwaitingOrchestrator($0) && $0.revisionReviewId == nil }
+            .sorted(by: oldestCreated)
+        if let firstDraft = eligibleDrafts.first {
+            let approvableIDs = eligibleDrafts
+                .filter { hasAction($0, trigger: TaskDisplay.approveTrigger) }
+                .map(\.id)
+            let draftCTA: ProjectCardCTA = approvableIDs.isEmpty
+                ? .openTask(taskID: firstDraft.id)
+                : .approveProject(projectID: project.id, app: project.app, taskIDs: approvableIDs)
+            pages.append(ProjectCardPage(
+                id: "project-drafts:\(project.id)",
+                stage: .draft,
+                title: TaskDisplay.title(for: firstDraft, projectTitle: resolvedTitle),
+                cta: draftCTA,
+                route: .taskDetail(firstDraft.id),
+                task: firstDraft,
+                draftCount: eligibleDrafts.count,
+                secondaryActions: secondaryActions(for: firstDraft, primaryCTA: draftCTA)
+            ))
+        }
+
+        // 6. Deploying (running or completing deploy tasks without an open question).
+        let runningOrCompleting = tasks.filter {
+            ($0.displayStatus == "running" || $0.displayStatus == "completing") && !questionTaskIDs.contains($0.id)
+        }
+        let deploying = runningOrCompleting
+            .filter { $0.taskKind == .deploy }
+            .sorted(by: oldestStarted)
+        for task in deploying {
+            pages.append(makeTaskPage(task, stage: .deploying, projectTitle: resolvedTitle))
+        }
+
+        // 7. Planning / Running (shared tier, oldest startedAt ?? createdAt asc, then id asc).
+        let planningAndRunning = runningOrCompleting
+            .filter { task in
+                let s = stage(for: task)
+                return s == .planning || s == .running
+            }
+            .sorted(by: oldestStarted)
+        for task in planningAndRunning {
+            pages.append(makeTaskPage(task, stage: stage(for: task), projectTitle: resolvedTitle))
+        }
+
+        // 8. Merging (completing non-deploy, non-plan tasks).
+        let merging = runningOrCompleting
+            .filter { stage(for: $0) == .merging }
+            .sorted(by: oldestStarted)
+        for task in merging {
+            pages.append(makeTaskPage(task, stage: .merging, projectTitle: resolvedTitle))
+        }
+
+        // 9. Queued (collapse to the next task in QueuedTasks running order).
+        if let nextQueued = QueuedTasks.select(from: tasks).first {
+            pages.append(makeTaskPage(nextQueued, stage: .queued, projectTitle: resolvedTitle))
+        }
+
+        // 10. Done (all non-cancelled tasks are done; prefer deploy task else latest completed).
+        if allTasksDone, let representative = doneRepresentative(from: tasks) {
+            pages.append(makeTaskPage(representative, stage: .done, projectTitle: resolvedTitle))
+        }
+
+        // Safety fallback: if a project only has revision-blocked drafts whose review is revising,
+        // emit a non-approvable Draft page so a non-empty project card never has zero pages.
+        if pages.isEmpty, let first = tasks.sorted(by: oldestCreated).first {
+            let fallbackCTA = ProjectCardCTA.openTask(taskID: first.id)
+            pages.append(ProjectCardPage(
+                id: "project-drafts:\(project.id)",
+                stage: .draft,
+                title: TaskDisplay.title(for: first, projectTitle: resolvedTitle),
+                cta: fallbackCTA,
+                route: .taskDetail(first.id),
+                task: first,
+                draftCount: tasks.count,
+                secondaryActions: secondaryActions(for: first, primaryCTA: fallbackCTA)
+            ))
+        }
+
+        let lastActivity = latestActivity(
+            projectCreatedAt: project.createdAt,
+            tasks: tasks,
+            questions: questionsByTask.values.flatMap { $0 },
+            reviews: reviews
+        )
+
+        return ProjectCard(
+            id: "project:\(project.id)",
+            appName: displayAppName(project.app),
+            app: project.app,
+            projectId: project.id,
+            projectTitle: resolvedTitle,
+            pages: pages,
+            lastActivityAt: lastActivity,
+            sortID: project.id
+        )
+    }
+
+    // MARK: - Standalone Task Card
+
+    private static func buildStandaloneTaskCard(
+        task: ClaudioTask,
+        questions: [Question],
+        reviews: [Review]
+    ) -> ProjectCard? {
+        var pages: [ProjectCardPage] = []
+        let taskStage = stage(for: task)
+
+        if taskStage == .needsReview {
+            pages.append(makeTaskPage(task, stage: .needsReview, projectTitle: nil))
+        }
+
+        if !questions.isEmpty {
+            let cta = ProjectCardCTA.answerTask(taskID: task.id, questionIDs: questions.map(\.id))
+            pages.append(ProjectCardPage(
+                id: "question-task:\(task.id)",
+                stage: .question,
+                title: TaskDisplay.title(for: task, projectTitle: nil),
+                cta: cta,
+                route: .task(task.id),
+                task: task,
+                questions: questions,
+                secondaryActions: secondaryActions(for: task, primaryCTA: cta),
+                tmuxSession: sessionIfActive(task, stage: .question)
+            ))
+        }
+
+        let sortedReviews = reviews.sorted { lhs, rhs in
+            if lhs.createdAt != rhs.createdAt { return lhs.createdAt > rhs.createdAt }
+            return lhs.id > rhs.id
+        }
+        for review in sortedReviews {
+            let title = nonEmptyTrimmed(review.title) ?? "Review #\(review.id)"
+            pages.append(ProjectCardPage(
+                id: "review:\(review.id)",
+                stage: .review,
+                title: title,
+                cta: .openReview(reviewID: review.id),
+                route: .review(review.id),
+                review: review
+            ))
+        }
+
+        let suppressRunningForQuestion = !questions.isEmpty
+            && (task.displayStatus == "running" || task.displayStatus == "completing")
+        let suppressDraftForRevisionReview = taskStage == .draft
+            && task.revisionReviewId != nil
+            && !sortedReviews.isEmpty
+
+        if taskStage != .needsReview && !suppressRunningForQuestion && !suppressDraftForRevisionReview {
+            pages.append(makeTaskPage(task, stage: taskStage, projectTitle: nil))
+        }
+
+        guard !pages.isEmpty else { return nil }
+
+        let lastActivity = latestActivity(
+            projectCreatedAt: nil,
+            tasks: [task],
+            questions: questions,
+            reviews: reviews
+        )
+
+        return ProjectCard(
+            id: "task:\(task.id)",
+            appName: displayAppName(task.app),
+            app: task.app,
+            projectId: nil,
+            projectTitle: nil,
+            pages: pages,
+            lastActivityAt: lastActivity,
+            sortID: task.id
+        )
+    }
+
+    // MARK: - Page & Activity Helpers
+
+    private static func makeTaskPage(
+        _ task: ClaudioTask,
+        stage: ProjectCardStage,
+        projectTitle: String?
+    ) -> ProjectCardPage {
+        let primaryCTA = cta(for: task, stage: stage)
+        return ProjectCardPage(
+            id: "task:\(task.id)",
+            stage: stage,
+            title: TaskDisplay.title(for: task, projectTitle: projectTitle),
+            cta: primaryCTA,
+            route: .taskDetail(task.id),
+            task: task,
+            draftCount: stage == .draft ? 1 : 0,
+            isBeingPlaced: stage == .placing && task.beingPlaced,
+            orchestratorError: stage == .placing ? nonEmptyTrimmed(task.orchestratorError) : nil,
+            isForced: stage == .queued && task.forced,
+            secondaryActions: secondaryActions(for: task, primaryCTA: primaryCTA),
+            tmuxSession: sessionIfActive(task, stage: stage)
+        )
+    }
+
+    private static func sessionIfActive(_ task: ClaudioTask, stage: ProjectCardStage) -> String? {
+        switch stage {
+        case .needsReview, .question, .planning, .running, .merging, .deploying:
+            return nonEmptyTrimmed(task.tmuxSession)
+        default:
+            return nil
+        }
+    }
+
+    private static func doneRepresentative(from tasks: [ClaudioTask]) -> ClaudioTask? {
+        let deploys = tasks.filter { $0.taskKind == .deploy }
+        let pool = deploys.isEmpty ? tasks : deploys
+        return pool.max { lhs, rhs in
+            let lDate = lhs.completedAt ?? lhs.createdAt
+            let rDate = rhs.completedAt ?? rhs.createdAt
+            if lDate != rDate { return lDate < rDate }
+            return lhs.id < rhs.id
+        }
+    }
+
+    private static func latestActivity(
+        projectCreatedAt: Date?,
+        tasks: [ClaudioTask],
+        questions: [Question],
+        reviews: [Review]
+    ) -> Date {
+        var latest = projectCreatedAt ?? .distantPast
+        for task in tasks {
+            latest = max(latest, task.createdAt)
+            if let started = task.startedAt { latest = max(latest, started) }
+            if let completed = task.completedAt { latest = max(latest, completed) }
+        }
+        for q in questions {
+            latest = max(latest, q.createdAt)
+        }
+        for r in reviews {
+            latest = max(latest, r.createdAt)
+        }
+        return latest
+    }
+
+    private static func oldestCreated(_ lhs: ClaudioTask, _ rhs: ClaudioTask) -> Bool {
+        if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
+        return lhs.id < rhs.id
+    }
+
+    private static func oldestStarted(_ lhs: ClaudioTask, _ rhs: ClaudioTask) -> Bool {
+        let lDate = lhs.startedAt ?? lhs.createdAt
+        let rDate = rhs.startedAt ?? rhs.createdAt
+        if lDate != rDate { return lDate < rDate }
+        return lhs.id < rhs.id
+    }
+
+    private static func displayAppName(_ raw: String) -> String {
+        nonEmptyTrimmed(raw) ?? InboxOutline.noAppName
+    }
+
+    private static func nonEmptyTrimmed(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else { return nil }
+        return trimmed
+    }
+}

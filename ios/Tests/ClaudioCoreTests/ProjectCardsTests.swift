@@ -383,4 +383,300 @@ import ClaudioCore
         #expect(projects[2].status == "draft")
         #expect(projects[2].createdAt == Date(timeIntervalSince1970: 100))
     }
+
+    private static let reviewTemplateJSON = """
+    {"id":1,"version":1,"app":"claudio","title":"Spec","summary":"","attention":"silent",
+     "status":"open","annotation_count":0,"url":"http://h/r/1","created_at":"2026-12-30T10:00:00Z"}
+    """
+
+    private func makeQuestion(
+        _ id: Int64,
+        taskId: Int64? = nil,
+        app: String = "claudio",
+        text: String = "",
+        status: String = "open",
+        created: Double = 100
+    ) -> Question {
+        Question(
+            id: id,
+            sessionId: "s\(id)",
+            taskId: taskId,
+            machine: "pc",
+            cwd: "/c/\(app)",
+            app: app,
+            question: text.isEmpty ? "Question \(id)?" : text,
+            header: "Header",
+            options: [],
+            multiSelect: false,
+            summary: "",
+            attention: "silent",
+            status: status,
+            stale: false,
+            answer: nil,
+            createdAt: Date(timeIntervalSince1970: created),
+            answeredAt: nil
+        )
+    }
+
+    private func makeReview(
+        _ id: Int64,
+        app: String = "claudio",
+        taskId: Int64? = nil,
+        revisionTaskId: Int64? = nil,
+        title: String = "",
+        status: ReviewStatus = .open,
+        created: Double = 100
+    ) -> Review {
+        var review = try! JSON.decoder.decode(Review.self, from: Data(Self.reviewTemplateJSON.utf8))
+        review.id = id
+        review.app = app
+        review.taskId = taskId
+        review.revisionTaskId = revisionTaskId
+        review.title = title.isEmpty ? "Review \(id)" : title
+        review.status = status
+        review.createdAt = Date(timeIntervalSince1970: created)
+        return review
+    }
+
+    // MARK: - Grouping, Carousel Ordering & Sorting
+
+    @Test func groupingMergesProjectTasksExcludesCancelledAndKeepsStandaloneItems() throws {
+        let project = Project(id: 10, app: "claudio", title: "Cards View", status: "active", createdAt: Date(timeIntervalSince1970: 50))
+        let emptyProject = Project(id: 11, app: "claudio", title: "Empty", status: "draft", createdAt: Date(timeIntervalSince1970: 60))
+        let cancelledOnlyProject = Project(id: 12, app: "claudio", title: "All Cancelled", status: "draft", createdAt: Date(timeIntervalSince1970: 70))
+
+        let tasks = [
+            makeTask(1, projectId: 10, title: "API", status: "running", created: 100, started: 110),
+            makeTask(2, projectId: 10, title: "Views", status: "queued", created: 105),
+            makeTask(3, projectId: 10, title: "Dropped", status: "cancelled", created: 999),
+            makeTask(4, projectId: 12, title: "Gone", status: "cancelled", created: 80),
+            makeTask(5, projectId: nil, title: "Standalone fix", status: "draft", orchestratorNeeded: true, orchestratorError: "  boom  ", created: 200, beingPlaced: true),
+        ]
+        let questions = [
+            makeQuestion(20, taskId: 1, created: 150),
+            makeQuestion(21, taskId: nil, app: "mema", text: "Which model?", created: 300),
+            makeQuestion(22, taskId: nil, app: "mema", text: "Already answered", status: "answered", created: 400),
+        ]
+        let reviews = [
+            makeReview(30, app: "claudio", taskId: 1, title: "Design Spec", status: .open, created: 160),
+            makeReview(31, app: "claudio", taskId: 1, title: "Revising Spec", status: .revising, created: 170),
+            makeReview(32, app: "vvterm", taskId: nil, title: "Standalone RFC", status: .open, created: 250),
+            makeReview(33, app: "vvterm", taskId: nil, title: "Decided RFC", status: .decided, created: 500),
+        ]
+
+        let cards = ProjectCardBuilder.build(
+            projects: [project, emptyProject, cancelledOnlyProject],
+            tasks: tasks,
+            openQuestions: questions,
+            reviews: reviews
+        )
+
+        #expect(cards.map(\.id) == ["question:21", "review:32", "task:5", "project:10"])
+
+        // Standalone placing card checks.
+        let placingCard = try #require(cards.first { $0.id == "task:5" })
+        #expect(placingCard.isStandalone)
+        #expect(placingCard.projectTitle == nil)
+        #expect(placingCard.pages.count == 1)
+        let placingPage = placingCard.pages[0]
+        #expect(placingPage.stage == .placing)
+        #expect(placingPage.stageLabel == "Being placed")
+        #expect(placingPage.usesProgressSpinner)
+        #expect(placingPage.isDashedBorder)
+        #expect(placingPage.orchestratorError == "boom")
+        #expect(placingPage.cta == .openTask(taskID: 5))
+
+        // Project 10: task 1 has open question 20 (replaces its Running page), open review 30 attaches
+        // (revising review 31 is ignored), queued task 2 gets a Queued page.
+        let cluster = try #require(cards.first { $0.id == "project:10" })
+        #expect(cluster.projectTitle == "Cards View")
+        #expect(cluster.pages.map(\.id) == ["question-task:1", "review:30", "task:2"])
+        #expect(cluster.pages.map(\.stage) == [.question, .review, .queued])
+    }
+
+    @Test func revisionReviewLinksToProjectCardAndHidesDraftApprove() {
+        let project = Project(id: 50, app: "claudio", title: "Voice v2", status: "draft", createdAt: Date(timeIntervalSince1970: 10))
+        let tasks = [
+            makeTask(1, projectId: 50, title: "New scope", status: "draft", actions: [TaskAction(trigger: "approve")], revisionReviewId: 77),
+            makeTask(2, projectId: 50, title: "Existing work", status: "running", created: 20, started: 25),
+        ]
+        let review = makeReview(77, app: "claudio", taskId: nil, title: "Changes to Voice v2", status: .open, created: 30)
+
+        let cards = ProjectCardBuilder.build(projects: [project], tasks: tasks, openQuestions: [], reviews: [review])
+        #expect(cards.count == 1)
+        let card = cards[0]
+        // Review 77 attaches via task 1's revisionReviewId; task 1 does NOT create an Approve Draft page.
+        #expect(card.pages.map(\.id) == ["review:77", "task:2"])
+        #expect(card.pages.map(\.stage) == [.review, .running])
+        #expect(card.pages[0].cta == .openReview(reviewID: 77))
+
+        // When a revision-blocked draft is the ONLY task and its review is revising (no open review),
+        // the card falls back to a non-approvable Draft page so the card is never empty.
+        let revising = makeReview(77, app: "claudio", taskId: nil, title: "Changes to Voice v2", status: .revising, created: 30)
+        let soloCards = ProjectCardBuilder.build(projects: [project], tasks: [tasks[0]], openQuestions: [], reviews: [revising])
+        #expect(soloCards.count == 1)
+        #expect(soloCards[0].pages.map(\.stage) == [.draft])
+        #expect(soloCards[0].pages[0].cta == .openTask(taskID: 1))
+        #expect(!soloCards[0].pages[0].needsUserAttention)
+    }
+
+    @Test func carouselOrdersAllTiersDeterministicallyAndCollapsesDraftsAndQueued() throws {
+        let project = Project(id: 1, app: "claudio", title: "Mega", status: "active", createdAt: Date(timeIntervalSince1970: 1))
+        let tasks = [
+            // Needs review: oldest createdAt first (200 before 201)
+            makeTask(201, projectId: 1, title: "NR late", status: "needs_review", created: 20, actions: [TaskAction(trigger: "retry_merge")]),
+            makeTask(200, projectId: 1, title: "NR early", status: "needs_review", tmuxSession: "claudio-200", created: 10, actions: [TaskAction(trigger: "retry_merge")]),
+            // Question tasks: oldest open question id first (task 211 has q 5, task 210 has q 8)
+            makeTask(210, projectId: 1, title: "Q later", status: "running", waitingForAnswer: true, created: 30),
+            makeTask(211, projectId: 1, title: "Q earlier", status: "running", waitingForAnswer: true, created: 40),
+            // Drafts: collapse into one project-drafts:1 page with first draft title and all approvable IDs
+            makeTask(221, projectId: 1, title: "Draft 2", status: "draft", created: 60, actions: [TaskAction(trigger: "approve")]),
+            makeTask(220, projectId: 1, title: "Draft 1", status: "draft", created: 50, actions: [TaskAction(trigger: "approve")]),
+            // Deploying (tier 6)
+            makeTask(230, projectId: 1, kind: .deploy, title: "Integrate", status: "running", created: 70, started: 70, actions: [TaskAction(trigger: "complete")]),
+            // Planning & Running (shared tier 7, oldest startedAt ?? createdAt first)
+            makeTask(240, projectId: 1, kind: .task, title: "Run late", status: "running", tmuxSession: "claudio-240", created: 80, started: 95, actions: [TaskAction(trigger: "complete")]),
+            makeTask(241, projectId: 1, kind: .plan, title: "Plan early", status: "running", created: 85, started: 88, actions: [TaskAction(trigger: "complete")]),
+            // Merging (tier 8)
+            makeTask(250, projectId: 1, kind: .execute, title: "Merge me", status: "completing", created: 90, started: 90),
+            // Queued: collapse into ONE page for the first task in QueuedTasks order (forced wins over higher priority)
+            makeTask(260, projectId: 1, title: "Q low", status: "queued", created: 100, actions: [TaskAction(trigger: "force_run")], priority: 10),
+            makeTask(261, projectId: 1, title: "Q forced", status: "queued", created: 101, priority: 0, forced: true),
+        ]
+        let questions = [
+            makeQuestion(8, taskId: 210, created: 35),
+            makeQuestion(5, taskId: 211, created: 45),
+            makeQuestion(9, taskId: 211, created: 46),
+        ]
+        let reviews = [
+            // Reviews: newest createdAt desc, then id desc (301 before 300)
+            makeReview(300, taskId: 240, title: "Older spec", status: .open, created: 10),
+            makeReview(301, taskId: 240, title: "Newer spec", status: .open, created: 20),
+        ]
+
+        let cards = ProjectCardBuilder.build(projects: [project], tasks: tasks, openQuestions: questions, reviews: reviews)
+        #expect(cards.count == 1)
+        let pages = cards[0].pages
+
+        #expect(pages.map(\.id) == [
+            "task:200",
+            "task:201",
+            "question-task:211",
+            "question-task:210",
+            "review:301",
+            "review:300",
+            "project-drafts:1",
+            "task:230",
+            "task:241",
+            "task:240",
+            "task:250",
+            "task:261",
+        ])
+        #expect(pages.map(\.stage) == [
+            .needsReview, .needsReview,
+            .question, .question,
+            .review, .review,
+            .draft,
+            .deploying,
+            .planning, .running,
+            .merging,
+            .queued,
+        ])
+
+        // Collapsed Draft page checks.
+        let draftPage = try #require(pages.first { $0.id == "project-drafts:1" })
+        #expect(draftPage.title == "Draft 1")
+        #expect(draftPage.draftCount == 2)
+        #expect(draftPage.cta == .approveProject(projectID: 1, app: "claudio", taskIDs: [220, 221]))
+
+        // Collapsed Queued page checks (forced task 261 picked over priority-10 task 260).
+        let queuedPage = try #require(pages.first { $0.id == "task:261" })
+        #expect(queuedPage.isForced)
+        #expect(queuedPage.cta == .openTask(taskID: 261))
+
+        // Session exposed on running & needs_review pages.
+        #expect(pages[0].tmuxSession == "claudio-200")
+        #expect(pages.first { $0.id == "task:240" }?.tmuxSession == "claudio-240")
+    }
+
+    @Test func doneProjectShowsDeployTaskOrLatestCompletedAndNeverHidesActiveDeploy() {
+        // Server sets project.status = "done" as soon as work tasks finish, even while deploy is still running!
+        let deployingProject = Project(id: 1, app: "claudio", title: "Review Images", status: "done", createdAt: Date(timeIntervalSince1970: 10))
+        let deployingTasks = [
+            makeTask(1, projectId: 1, title: "Impl", status: "done", created: 10, completed: 20),
+            makeTask(2, projectId: 1, kind: .deploy, title: "Integrate, deploy and notify", status: "running", created: 10, started: 25, actions: [TaskAction(trigger: "complete")]),
+        ]
+        let deployingCards = ProjectCardBuilder.build(projects: [deployingProject], tasks: deployingTasks, openQuestions: [], reviews: [])
+        #expect(deployingCards.count == 1)
+        #expect(deployingCards[0].pages.map(\.stage) == [.deploying])
+        #expect(deployingCards[0].pages[0].title == "Deploy: Review Images")
+        #expect(ProjectCardFilter.done.matches(deployingCards[0]) == false)
+        #expect(ProjectCardFilter.active.matches(deployingCards[0]) == true)
+
+        // Once deploy is done, card becomes a single Done page showing the deploy task with Follow up.
+        let doneProject = Project(id: 2, app: "vvterm", title: "Mosh Keepalive", status: "done", createdAt: Date(timeIntervalSince1970: 10))
+        let doneTasks = [
+            makeTask(3, app: "vvterm", projectId: 2, title: "Impl", status: "done", created: 10, completed: 30),
+            makeTask(4, app: "vvterm", projectId: 2, kind: .deploy, title: "Integrate, deploy and notify", status: "done", created: 10, completed: 40),
+        ]
+        let doneCards = ProjectCardBuilder.build(projects: [doneProject], tasks: doneTasks, openQuestions: [], reviews: [])
+        #expect(doneCards.count == 1)
+        #expect(doneCards[0].pages.count == 1)
+        #expect(doneCards[0].pages[0].stage == .done)
+        #expect(doneCards[0].pages[0].title == "Deploy: Mosh Keepalive")
+        #expect(doneCards[0].pages[0].cta == .followUp(taskID: 4))
+        #expect(ProjectCardFilter.done.matches(doneCards[0]) == true)
+
+        // Done project with no deploy task picks the latest completed task.
+        let noDeployProject = Project(id: 3, app: "claudio", title: "Small Fix", status: "done", createdAt: Date(timeIntervalSince1970: 10))
+        let noDeployTasks = [
+            makeTask(5, projectId: 3, title: "Earlier", status: "done", created: 10, completed: 20),
+            makeTask(6, projectId: 3, title: "Latest", status: "done", created: 10, completed: 50),
+        ]
+        let noDeployCards = ProjectCardBuilder.build(projects: [noDeployProject], tasks: noDeployTasks, openQuestions: [], reviews: [])
+        #expect(noDeployCards[0].pages[0].id == "task:6")
+        #expect(noDeployCards[0].pages[0].title == "Latest")
+        #expect(noDeployCards[0].pages[0].cta == .followUp(taskID: 6))
+    }
+
+    @Test func cardsSortNewestFirstByLastActivityAtWithHigherIDTieBreaker() {
+        let pOld = Project(id: 1, app: "claudio", title: "Old", status: "active", createdAt: Date(timeIntervalSince1970: 100))
+        let pTieLow = Project(id: 2, app: "claudio", title: "Tie Low", status: "active", createdAt: Date(timeIntervalSince1970: 200))
+        let pTieHigh = Project(id: 5, app: "claudio", title: "Tie High", status: "active", createdAt: Date(timeIntervalSince1970: 200))
+        let pBumpedByReview = Project(id: 3, app: "claudio", title: "Bumped", status: "active", createdAt: Date(timeIntervalSince1970: 50))
+
+        let tasks = [
+            makeTask(10, projectId: 1, status: "done", created: 100, completed: 150),
+            makeTask(11, projectId: 2, status: "running", created: 100, started: 200),
+            makeTask(12, projectId: 5, status: "running", created: 100, started: 200),
+            makeTask(13, projectId: 3, status: "running", created: 50, started: 60),
+        ]
+        let reviews = [
+            makeReview(90, taskId: 13, status: .open, created: 500),
+        ]
+
+        let cards = ProjectCardBuilder.build(
+            projects: [pOld, pTieLow, pTieHigh, pBumpedByReview],
+            tasks: tasks,
+            openQuestions: [],
+            reviews: reviews
+        )
+
+        #expect(cards.map(\.id) == ["project:3", "project:5", "project:2", "project:1"])
+        #expect(cards[0].lastActivityAt == Date(timeIntervalSince1970: 500))
+        #expect(cards[1].lastActivityAt == Date(timeIntervalSince1970: 200))
+        #expect(cards[2].lastActivityAt == Date(timeIntervalSince1970: 200))
+        #expect(cards[3].lastActivityAt == Date(timeIntervalSince1970: 150))
+    }
+
+    @Test func standaloneRunningTaskWithOpenReviewHasTwoPagesInPriorityOrder() {
+        let task = makeTask(42, projectId: nil, title: "Write spec", status: "running", created: 100, started: 120, actions: [TaskAction(trigger: "complete")])
+        let review = makeReview(88, taskId: 42, title: "Spec v1", status: .open, created: 130)
+
+        let cards = ProjectCardBuilder.build(projects: [], tasks: [task], openQuestions: [], reviews: [review])
+        #expect(cards.count == 1)
+        #expect(cards[0].id == "task:42")
+        #expect(cards[0].pages.map(\.id) == ["review:88", "task:42"])
+        #expect(cards[0].pages.map(\.stage) == [.review, .running])
+    }
 }
