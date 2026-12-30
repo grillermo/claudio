@@ -70,30 +70,51 @@ public enum FixProblemContext {
     }
 }
 
-/// Where a voice New Task sheet was opened from: an existing task it continues.
-/// The sheet preselects that task's app as a manual choice and composes the prompt from it.
+/// Where a voice New Task sheet was opened from: an existing task it continues, or a whole
+/// project cluster receiving feedback.
 /// ("Fix this problem" has its own sheet; see FixProblemSheetModel.)
 public enum NewTaskOrigin: Equatable, Sendable {
     case followUp(ClaudioTask)
+    case projectFeedback(ProjectFeedbackTarget)
 
-    public var task: ClaudioTask {
-        switch self {
-        case .followUp(let t): t
-        }
+    public var followUpTask: ClaudioTask? {
+        if case .followUp(let t) = self { return t }
+        return nil
+    }
+
+    public var projectFeedbackTarget: ProjectFeedbackTarget? {
+        if case .projectFeedback(let target) = self { return target }
+        return nil
     }
 
     /// The app the sheet starts on, chosen as if by hand.
-    public var preselectedApp: String? { VoiceAppAutoPick.normalizedApp(task.app) }
+    public var preselectedApp: String? {
+        switch self {
+        case .followUp(let t): VoiceAppAutoPick.normalizedApp(t.app)
+        case .projectFeedback(let p): VoiceAppAutoPick.normalizedApp(p.app)
+        }
+    }
+
+    /// Whether the sheet shows the App dropdown and runs app auto-picking.
+    /// Project feedback targets a fixed project, so it has no app picker.
+    public var showsAppPicker: Bool {
+        switch self {
+        case .followUp: true
+        case .projectFeedback: false
+        }
+    }
 
     public var sheetTitle: String {
         switch self {
         case .followUp: "Follow-up Task"
+        case .projectFeedback: "Project Feedback"
         }
     }
 
     public func compose(userText: String) -> String {
         switch self {
         case .followUp(let t): FollowUpContext.compose(userText: userText, from: t)
+        case .projectFeedback: userText
         }
     }
 }

@@ -16,6 +16,7 @@ struct ProjectCardView: View {
     var onCTA: (ProjectCardPage) -> Void
     var onOpenBody: (ProjectCardPage) -> Void
     var onShowInGraph: (ProjectCardPage) -> Void
+    var onGiveFeedback: (ProjectFeedbackTarget) -> Void = { _ in }
     var onSecondaryAction: (TaskAction, ClaudioTask) -> Void
 
     @Environment(\.colorScheme) private var colorScheme
@@ -418,6 +419,14 @@ struct ProjectCardView: View {
 
     @ViewBuilder
     private func cardContextMenu(for page: ProjectCardPage) -> some View {
+        if let target = card.feedbackTarget {
+            Button {
+                onGiveFeedback(target)
+            } label: {
+                Label("Give feedback", systemImage: "text.bubble")
+            }
+        }
+
         if !card.app.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             Button {
                 onShowInGraph(page)

@@ -13,6 +13,7 @@ public enum OrchestrateJobStatus: String, Codable, CaseIterable, Hashable, Senda
 public struct OrchestrateJob: Codable, Identifiable, Hashable, Sendable {
     public var id: Int64
     public var app: String
+    public var projectId: Int64?
     public var documentPath: String?
     public var summary: String?
     public var status: String
@@ -26,6 +27,7 @@ public struct OrchestrateJob: Codable, Identifiable, Hashable, Sendable {
     public init(
         id: Int64,
         app: String,
+        projectId: Int64? = nil,
         documentPath: String? = nil,
         summary: String? = nil,
         status: String = "queued",
@@ -38,6 +40,7 @@ public struct OrchestrateJob: Codable, Identifiable, Hashable, Sendable {
     ) {
         self.id = id
         self.app = app
+        self.projectId = projectId
         self.documentPath = documentPath
         self.summary = summary
         self.status = status

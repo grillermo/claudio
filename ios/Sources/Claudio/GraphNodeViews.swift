@@ -88,12 +88,13 @@ struct TaskKindBadge: View {
     }
 }
 
-/// The title band of a project cluster on the graph: its title and status, and an Approve
-/// button that queues all of the project's draft tasks while it has any.
+/// The title band of a project cluster on the graph: its title and status, an Approve button
+/// while it has draft tasks, and a Give feedback button to send whole-project feedback.
 struct ProjectClusterHeader: View {
     var project: Project
     var draftCount: Int = 0
     var onApprove: (@MainActor () -> Void)? = nil
+    var onGiveFeedback: (@MainActor () -> Void)? = nil
 
     private var displayTitle: String {
         let trimmed = project.title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -107,6 +108,13 @@ struct ProjectClusterHeader: View {
                 .padding(.vertical, 3)
                 // Edges cross the title band; the backing keeps the text readable.
                 .background(nodeCardBackground.opacity(0.92), in: Capsule())
+                .contextMenu {
+                    if let onGiveFeedback {
+                        Button("Give feedback", systemImage: "text.bubble") {
+                            onGiveFeedback()
+                        }
+                    }
+                }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 6)
@@ -135,7 +143,21 @@ struct ProjectClusterHeader: View {
                 .font(.caption2.weight(.semibold))
                 .buttonStyle(.borderedProminent)
                 .controlSize(.mini)
+                .fixedSize()
                 .accessibilityLabel("Approve all \(draftCount) draft tasks of this project")
+            }
+            if let onGiveFeedback {
+                Button {
+                    onGiveFeedback()
+                } label: {
+                    Image(systemName: "text.bubble")
+                }
+                .font(.caption2.weight(.semibold))
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .fixedSize()
+                .help("Give feedback")
+                .accessibilityLabel("Give feedback on \(displayTitle)")
             }
         }
     }

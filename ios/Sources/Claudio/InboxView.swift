@@ -620,6 +620,8 @@ struct OpenInboxList: View {
     @Environment(InboxStore.self) private var store
     /// Projects whose approval is running: a second approval is ignored until the first finishes.
     @State private var approvingProjects: Set<Int64> = []
+    /// Project opened in `VoiceTaskSheet(origin: .projectFeedback(_))` from an inbox row.
+    @State private var feedbackTarget: ProjectFeedbackTarget?
 
     var body: some View {
         SelectableList(selection: listSelection) {
@@ -683,6 +685,9 @@ struct OpenInboxList: View {
         ), initial: true) { _, input in
             store.inboxExpansion.reveal(input.location, request: input.request)
         }
+        .sheet(item: $feedbackTarget) { target in
+            VoiceTaskSheet(origin: .projectFeedback(target))
+        }
     }
 
     private struct RevealInput: Equatable {
@@ -718,6 +723,7 @@ struct OpenInboxList: View {
     ) -> some View {
         let draftInfo = draftApprovalInfo(for: item)
         let sessionTask = sessionTask(for: item)
+        let feedback = item.projectFeedbackTarget { store.projectFeedbackTarget(forTaskID: $0) }
 
         NavigationLink(value: item.route) {
             VStack(alignment: .leading, spacing: 0) {
@@ -750,16 +756,31 @@ struct OpenInboxList: View {
             } else if let sessionTask {
                 CopySessionMenuItem(task: sessionTask)
             }
+            if let feedback {
+                Button("Give feedback", systemImage: "text.bubble") {
+                    feedbackTarget = feedback
+                }
+            }
         }
         #else
         .contextMenu {
             if let sessionTask {
                 CopySessionMenuItem(task: sessionTask)
             }
+            if let feedback {
+                Button("Give feedback", systemImage: "text.bubble") {
+                    feedbackTarget = feedback
+                }
+            }
         }
         .accessibilityActions {
             if let draftInfo, draftInfo.canApprove {
                 approvalButtons(draftInfo.task, projectTitle: draftInfo.projectTitle)
+            }
+            if let feedback {
+                Button("Give feedback") {
+                    feedbackTarget = feedback
+                }
             }
         }
         #endif

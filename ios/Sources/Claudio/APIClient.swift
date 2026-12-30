@@ -218,6 +218,21 @@ struct APIClient: Sendable {
         try check(response, data)
     }
 
+    /// Queues an orchestrator pass with the user's feedback on the whole project.
+    func submitProjectFeedback(projectID: Int64, _ body: ProjectFeedbackRequest) async throws -> OrchestrateJob {
+        var req = URLRequest(url: APIRoutes.projectFeedback(baseURL, id: projectID))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSON.encoder.encode(body)
+        let (data, response) = try await send(req)
+        if let http = response as? HTTPURLResponse,
+           ProjectFeedbackError.isMissingEndpoint(statusCode: http.statusCode, body: data) {
+            throw APIError(message: ProjectFeedbackError.unsupportedMessage, statusCode: http.statusCode)
+        }
+        try check(response, data)
+        return try JSON.decoder.decode(OrchestrateJob.self, from: data)
+    }
+
     func orchestrateJobs() async throws -> OrchestrateQueue {
         let (data, response) = try await URLSession.shared.data(from: APIRoutes.orchestrateJobs(baseURL))
         try check(response, data)

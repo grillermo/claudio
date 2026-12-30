@@ -45,6 +45,7 @@ struct GraphView: View {
     @State private var createdFollowUp: ClaudioTask?
     @State private var selectedQuestion: Question?
     @State private var selectedEdge: PositionedEdge?
+    @State private var feedbackTarget: ProjectFeedbackTarget?
     @State private var connectingForTaskID: Int64?
     @State private var loading = false
     @State private var errorAlert: String?
@@ -334,6 +335,9 @@ struct GraphView: View {
         .sheet(item: $selectedEdge) { edge in
             EdgeDetailSheet(app: app, positionedEdge: edge, graph: graph)
         }
+        .sheet(item: $feedbackTarget) { target in
+            VoiceTaskSheet(origin: .projectFeedback(target))
+        }
         .alert(
             "Error",
             isPresented: Binding(
@@ -373,7 +377,13 @@ struct GraphView: View {
                 ForEach(currentLayout.clusters) { cluster in
                     let draftCount = graph.draftTaskIDs(inProject: cluster.project.id).count
                     let approve = projectApproveHandler(for: cluster.project.id)
-                    ProjectClusterHeader(project: cluster.project, draftCount: draftCount, onApprove: approve)
+                    let giveFeedback = projectFeedbackHandler(for: cluster.project)
+                    ProjectClusterHeader(
+                        project: cluster.project,
+                        draftCount: draftCount,
+                        onApprove: approve,
+                        onGiveFeedback: giveFeedback
+                    )
                         .frame(
                             width: CGFloat(cluster.titleFrame.width),
                             height: CGFloat(cluster.titleFrame.height)
@@ -382,8 +392,8 @@ struct GraphView: View {
                             x: CGFloat(cluster.titleFrame.midX),
                             y: CGFloat(cluster.titleFrame.midY)
                         )
-                        // Only the Approve button takes taps; the rest of the band is see-through.
-                        .allowsHitTesting(draftCount > 0 && approve != nil)
+                        // Only the header's buttons take taps; the rest of the band is see-through.
+                        .allowsHitTesting((draftCount > 0 && approve != nil) || giveFeedback != nil)
                 }
 
                 ForEach(currentLayout.nodes) { positionedNode in
@@ -565,6 +575,13 @@ struct GraphView: View {
         let shown = graph.draftTaskIDs(inProject: projectID)
         return {
             Task { await approveProject(projectID, taskIDs: shown) }
+        }
+    }
+
+    private func projectFeedbackHandler(for project: Project) -> (@MainActor () -> Void)? {
+        guard connectingForTaskID == nil else { return nil }
+        return {
+            feedbackTarget = ProjectFeedbackTarget(project: project)
         }
     }
 

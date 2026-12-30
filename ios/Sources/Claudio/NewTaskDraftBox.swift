@@ -9,18 +9,42 @@ import Foundation
 /// instance, never the view's own state, and so it draws no extra render.
 @MainActor
 final class NewTaskDraftBox {
+    enum Target: Equatable {
+        case newTask
+        case projectFeedback(Int64)
+    }
+
+    private let target: Target?
     private var throttle = NewTaskDraft.Throttle()
     private var flushTask: Task<Void, Never>?
 
-    /// The saved draft, or "" when there is none.
+    init(origin: NewTaskOrigin? = nil) {
+        switch origin {
+        case nil:
+            target = .newTask
+        case .projectFeedback(let project):
+            target = .projectFeedback(project.id)
+        case .followUp:
+            target = nil
+        }
+    }
+
+    /// The saved draft, or "" when there is none (or drafts don't apply to this origin).
     func restore() -> String {
-        NewTaskDraft.restore(from: UserDefaults.standard)
+        switch target {
+        case .newTask:
+            NewTaskDraft.restore(from: UserDefaults.standard)
+        case .projectFeedback(let projectID):
+            ProjectFeedbackDraft.restore(for: projectID, from: UserDefaults.standard)
+        case nil:
+            ""
+        }
     }
 
     /// Notes `text` as the latest to save; schedules a flush after `NewTaskDraft.throttle` only
     /// when none is already pending (a burst of updates shares one timer).
     func note(_ text: String) {
-        guard throttle.note(text) else { return }
+        guard target != nil, throttle.note(text) else { return }
         flushTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: NewTaskDraft.throttle)
             guard !Task.isCancelled else { return }
@@ -32,16 +56,27 @@ final class NewTaskDraftBox {
     func flush() {
         flushTask?.cancel()
         flushTask = nil
-        guard let text = throttle.takePending() else { return }
-        NewTaskDraft.write(text, to: UserDefaults.standard)
+        guard let target, let text = throttle.takePending() else { return }
+        switch target {
+        case .newTask:
+            NewTaskDraft.write(text, to: UserDefaults.standard)
+        case .projectFeedback(let projectID):
+            ProjectFeedbackDraft.write(text, for: projectID, to: UserDefaults.standard)
+        }
     }
 
-    /// The task was created, or the user cancelled: forgets the draft and any pending write, so
+    /// The send was queued, or the user cancelled: forgets the draft and any pending write, so
     /// a flush already scheduled can't bring it back.
     func clear() {
         flushTask?.cancel()
         flushTask = nil
         throttle.cancelPending()
-        NewTaskDraft.clear(in: UserDefaults.standard)
+        guard let target else { return }
+        switch target {
+        case .newTask:
+            NewTaskDraft.clear(in: UserDefaults.standard)
+        case .projectFeedback(let projectID):
+            ProjectFeedbackDraft.clear(for: projectID, in: UserDefaults.standard)
+        }
     }
 }
