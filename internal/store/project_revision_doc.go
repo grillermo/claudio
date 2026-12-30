@@ -13,20 +13,29 @@ import (
 const cancelledTextCap = 400
 
 // revisionDocument is the Markdown the user judges a revision by. It must run on the state that
-// run left: the new tasks and the dependency changes are read from it.
-func (s *Store) revisionDocument(proj model.Project, info model.Task, rev model.ProjectRevision, texts map[int64]taskText, run *revisionRun) (string, error) {
+// run left: the new tasks and the dependency changes are read from it. info is nil for a revision
+// proposed from feedback on the whole project.
+func (s *Store) revisionDocument(proj model.Project, info *model.Task, rev model.ProjectRevision, texts map[int64]taskText, run *revisionRun) (string, error) {
 	var b strings.Builder
 	created := map[int64]bool{}
 	for _, t := range run.tasks {
 		created[t.ID] = true
 	}
-	deps, err := s.dependencyLines(proj.ID, info.ID, rev, created, run)
+	var infoID int64
+	if info != nil {
+		infoID = info.ID
+	}
+	deps, err := s.dependencyLines(proj.ID, infoID, rev, created, run)
 	if err != nil {
 		return "", err
 	}
 
 	fmt.Fprintf(&b, "# Changes to %s\n\n%s\n\n", mdLine(proj.Title), strings.TrimSpace(rev.Summary))
-	fmt.Fprintf(&b, "**Where the news comes from:** #%d %s\n\n", info.ID, mdLine(info.Title))
+	if info != nil {
+		fmt.Fprintf(&b, "**Where the news comes from:** #%d %s\n\n", info.ID, mdLine(info.Title))
+	} else {
+		b.WriteString("**Where this comes from:** Your feedback on the project.\n\n")
+	}
 	var counts []string
 	for _, c := range []struct {
 		n    int
@@ -94,20 +103,33 @@ func (s *Store) revisionDocument(proj model.Project, info model.Task, rev model.
 		}
 		fmt.Fprintf(&b, "\nThe deploy task %s waits for every task left in the project.\n", name)
 	}
-	fmt.Fprintf(&b, `
+	if info != nil {
+		fmt.Fprintf(&b, `
 ## What each decision does
 
 - **Approve:** makes all these changes at once and cancels #%[1]d, because its information is then in the project. A task that has started or that you edited in the meantime is left alone, and you are told which.
 - **Send feedback:** changes nothing. The orchestrator reads your comments and proposes again.
 - **Reject:** changes nothing. #%[1]d stays a draft that you can approve or delete.
 `, info.ID)
+	} else {
+		b.WriteString(`
+## What each decision does
+
+- **Approve:** makes all these changes at once. A task that has started or that you edited in the meantime is left alone, and you are told which.
+- **Send feedback:** changes nothing. The orchestrator reads your comments and proposes again.
+- **Reject:** changes nothing.
+`)
+	}
 	return b.String(), nil
 }
 
 // dependencyLines lists the edges that run added and removed. The ones between the project's
 // deploy task and its tasks follow from the rest and are left out.
 func (s *Store) dependencyLines(projectID, infoID int64, rev model.ProjectRevision, created map[int64]bool, run *revisionRun) ([]string, error) {
-	cancelled := map[int64]bool{infoID: true}
+	cancelled := map[int64]bool{}
+	if infoID != 0 {
+		cancelled[infoID] = true
+	}
 	for _, c := range rev.Cancels {
 		cancelled[c.TaskID] = true
 	}

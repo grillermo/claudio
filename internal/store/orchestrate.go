@@ -23,13 +23,15 @@ const placeTasksSummary = model.PlaceTasksSummary
 
 // hasWork is true for an orchestrate_jobs row j that still has something to do. It takes
 // placeTasksSummary as its one argument.
-const hasWork = `NOT (j.document_path='' AND j.summary=? AND NOT EXISTS (
+const hasWork = `NOT (j.document_path='' AND j.project_id IS NULL AND j.summary=? AND NOT EXISTS (
 	SELECT 1 FROM tasks t WHERE t.app=j.app AND t.status='draft' AND t.orchestrator_needed=1))`
 
 const jobColumns = `j.id, j.app, j.document_path, j.summary, j.status, j.claimed_by, j.claimed_at,
 	j.lease_until, j.error, j.finished_at, j.skipped_edges, j.review_id, j.document_kind, j.created_at,
 	COALESCE(j.place_task_id, 0),
-	COALESCE((SELECT pr.info_task_id FROM project_revisions pr WHERE pr.job_id=j.id), 0)`
+	COALESCE((SELECT pr.info_task_id FROM project_revisions pr WHERE pr.job_id=j.id), 0),
+	COALESCE(j.project_id, 0),
+	COALESCE((SELECT pr.review_id FROM project_revisions pr WHERE pr.job_id=j.id), 0)`
 
 // addOrchestrateColumns gives orchestrate_jobs its status and lease. It runs at every Open and
 // changes nothing the second time.
@@ -50,6 +52,7 @@ func (s *Store) addOrchestrateColumns() error {
 		{"document_kind", "TEXT NOT NULL DEFAULT ''"}, // model.DocumentKind*
 		{"turn", "INTEGER"},                           // place in the queue; NULL is the id (jobTurn)
 		{"place_task_id", "INTEGER"},                  // model.OrchestrateJob.PlaceTaskID, set by claimJob
+		{"project_id", "INTEGER"},                     // model.OrchestrateJob.ProjectID: feedback on a whole project
 	} {
 		if cols[c.name] {
 			continue
@@ -124,7 +127,7 @@ func (s *Store) findOrAddJob(app string, req model.OrchestrateRequest) (model.Or
 	}
 	if req.DocumentPath == "" {
 		// A summary joins only a queued job with the same words: a double tap, or a retry.
-		jobs, err := s.queryJobs(`WHERE j.app=? AND j.status='queued' AND (?='' OR (j.summary=? AND j.document_path=''))
+		jobs, err := s.queryJobs(`WHERE j.app=? AND j.status='queued' AND j.project_id IS NULL AND (?='' OR (j.summary=? AND j.document_path=''))
 			ORDER BY j.id ASC LIMIT 1`, app, req.Summary, req.Summary)
 		if err != nil {
 			return model.OrchestrateJob{}, err
@@ -140,6 +143,65 @@ func (s *Store) findOrAddJob(app string, req model.OrchestrateRequest) (model.Or
 	}
 	id, _ := res.LastInsertId()
 	return s.GetOrchestrateJob(id)
+}
+
+// QueueProjectFeedback queues an orchestrator pass carrying the user's feedback on a whole
+// project. With ClientKey, a repeat with the same project and text returns the job the first
+// request queued and created=false; reusing the key for another project or text returns
+// ErrKeyReused and that job.
+func (s *Store) QueueProjectFeedback(projectID int64, req model.ProjectFeedbackRequest) (job model.OrchestrateJob, created bool, err error) {
+	req.Text = strings.TrimSpace(req.Text)
+	req.ClientKey = strings.TrimSpace(req.ClientKey)
+	if req.Text == "" {
+		return model.OrchestrateJob{}, false, fmt.Errorf("%w: feedback text required", ErrInvalidProject)
+	}
+	key, hash := "", ""
+	if req.ClientKey != "" {
+		key = "project_feedback:" + req.ClientKey
+		hash = requestHash(struct {
+			ProjectID int64
+			Text      string
+		}{projectID, req.Text})
+	}
+	err = s.inTx(func(tx *Store) error {
+		if key != "" {
+			id, err := tx.createdBy(key, hash)
+			if id != 0 {
+				var gerr error
+				if job, gerr = tx.GetOrchestrateJob(id); errors.Is(gerr, ErrNotFound) {
+					return ErrCreatedThenDeleted
+				} else if gerr != nil {
+					return gerr
+				}
+				return err
+			}
+			if err != nil {
+				return err
+			}
+		}
+		proj, err := tx.GetProject(projectID)
+		if err != nil {
+			return err
+		}
+		res, err := tx.db.Exec(`INSERT INTO orchestrate_jobs(app, summary, status, created_at, project_id) VALUES(?,?,'queued',?,?)`,
+			proj.App, req.Text, tx.Now().UnixMilli(), proj.ID)
+		if err != nil {
+			return err
+		}
+		id, err := res.LastInsertId()
+		if err != nil {
+			return err
+		}
+		if job, err = tx.GetOrchestrateJob(id); err != nil {
+			return err
+		}
+		created = true
+		if key != "" {
+			return tx.rememberKey(key, hash, job.ID)
+		}
+		return nil
+	})
+	return job, created && err == nil, err
 }
 
 // queueForApp makes sure app has a queued job that only places tasks, so that a task just added gets
@@ -208,7 +270,7 @@ func (s *Store) OrchestrateJobForReview(reviewID int64) (model.OrchestrateJob, e
 // NextOrchestrateJob returns the queued job that ClaimOrchestrateJob would hand out next, or
 // nil. It changes nothing.
 func (s *Store) NextOrchestrateJob() (*model.OrchestrateJob, error) {
-	queue, err := queueOrder(s.db, true)
+	queue, err := queueOrder(s.db, true, true)
 	if err != nil {
 		return nil, err
 	}
@@ -227,16 +289,22 @@ func (s *Store) NextOrchestrateJob() (*model.OrchestrateJob, error) {
 // every app) or when nothing is queued. A running job whose lease has run out goes back to
 // queued first, so a runner that died mid-pass does not block the queue.
 func (s *Store) ClaimOrchestrateJob(runner string, lease time.Duration) (*model.OrchestrateJob, error) {
-	return s.claimJob(runner, lease, true)
+	return s.claimJob(runner, lease, true, true)
+}
+
+// ClaimOrchestrateJobFor is ClaimOrchestrateJob filtered by what the polling runner supports:
+// otherDocuments for DocumentKindOther jobs, projectFeedback for jobs with ProjectID.
+func (s *Store) ClaimOrchestrateJobFor(runner string, lease time.Duration, otherDocuments, projectFeedback bool) (*model.OrchestrateJob, error) {
+	return s.claimJob(runner, lease, otherDocuments, projectFeedback)
 }
 
 // ClaimSpecOrPlanJob is ClaimOrchestrateJob for a runner from before DocumentKindOther, which
 // would implement such a document as if it were a plan. Those jobs stay queued.
 func (s *Store) ClaimSpecOrPlanJob(runner string, lease time.Duration) (*model.OrchestrateJob, error) {
-	return s.claimJob(runner, lease, false)
+	return s.claimJob(runner, lease, false, false)
 }
 
-func (s *Store) claimJob(runner string, lease time.Duration, otherDocuments bool) (*model.OrchestrateJob, error) {
+func (s *Store) claimJob(runner string, lease time.Duration, otherDocuments, projectFeedback bool) (*model.OrchestrateJob, error) {
 	now := s.Now().UnixMilli()
 	tx, err := s.begin()
 	if err != nil {
@@ -257,7 +325,7 @@ func (s *Store) claimJob(runner string, lease time.Duration, otherDocuments bool
 		SELECT j.id FROM orchestrate_jobs j WHERE j.status='queued' AND NOT `+hasWork+`)`, placeTasksSummary); err != nil {
 		return nil, err
 	}
-	queue, err := queueOrder(tx, otherDocuments)
+	queue, err := queueOrder(tx, otherDocuments, projectFeedback)
 	if err != nil {
 		return nil, err
 	}
@@ -268,9 +336,10 @@ func (s *Store) claimJob(runner string, lease time.Duration, otherDocuments bool
 	if err := takeTurn(tx, queue); err != nil {
 		return nil, err
 	}
-	// The pass that carries feedback on a revision leaves every draft alone.
+	// The pass that carries feedback on a revision or a whole project leaves every draft alone.
 	if _, err := tx.Exec(`UPDATE orchestrate_jobs SET status='running', claimed_by=?, claimed_at=?, lease_until=?,
-		place_task_id=CASE WHEN EXISTS(SELECT 1 FROM project_revisions pr WHERE pr.job_id=orchestrate_jobs.id) THEN NULL
+		place_task_id=CASE WHEN orchestrate_jobs.project_id IS NOT NULL
+			OR EXISTS(SELECT 1 FROM project_revisions pr WHERE pr.job_id=orchestrate_jobs.id) THEN NULL
 			ELSE (SELECT t.id FROM tasks t WHERE t.app=orchestrate_jobs.app AND `+awaitsPlacement+`
 				ORDER BY `+placementOrder+` LIMIT 1) END
 		WHERE id=?`, runner, now, now+lease.Milliseconds(), id); err != nil {
@@ -426,7 +495,7 @@ func (s *Store) ListOrchestrateJobs() ([]model.OrchestrateJob, error) {
 	if err != nil {
 		return nil, err
 	}
-	queue, err := queueOrder(s.db, true)
+	queue, err := queueOrder(s.db, true, true)
 	if err != nil {
 		return nil, err
 	}
@@ -467,7 +536,8 @@ func (s *Store) queryJobs(where string, args ...any) ([]model.OrchestrateJob, er
 		var skipped string
 		var created int64
 		if err := rows.Scan(&j.ID, &j.App, &j.DocumentPath, &j.Summary, &j.Status, &j.ClaimedBy, &claimed,
-			&lease, &j.Error, &finished, &skipped, &review, &j.DocumentKind, &created, &j.PlaceTaskID, &j.InfoTaskID); err != nil {
+			&lease, &j.Error, &finished, &skipped, &review, &j.DocumentKind, &created, &j.PlaceTaskID, &j.InfoTaskID,
+			&j.ProjectID, &j.RevisionReviewID); err != nil {
 			return nil, err
 		}
 		if skipped != "" {
