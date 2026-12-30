@@ -76,6 +76,11 @@ struct APIClient: Sendable {
         return try JSON.decoder.decode([Project].self, from: data)
     }
 
+    /// Every project across all apps, newest first; nil when an older server answers 404.
+    func allProjects() async throws -> [Project]? {
+        try await getOptional([Project].self, APIRoutes.allProjects(baseURL))
+    }
+
     /// Reviews of one status (open, revising or decided), newest first; nil lists them all.
     /// A server from before async reviews answers 404: that is just "no reviews".
     func reviews(status: String? = nil) async throws -> [Review] {

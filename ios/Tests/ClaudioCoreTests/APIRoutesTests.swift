@@ -59,3 +59,10 @@ import ClaudioCore
     let base = try #require(URL(string: "http://192.168.1.1:4610"))
     #expect(APIRoutes.skills(base).absoluteString == "http://192.168.1.1:4610/api/skills")
 }
+
+@Test func allProjectsRoute() throws {
+    let base = try #require(URL(string: "http://192.168.1.1:4610"))
+    #expect(APIRoutes.allProjects(base).absoluteString == "http://192.168.1.1:4610/api/projects")
+    let trailing = try #require(URL(string: "http://192.168.1.1:4610/"))
+    #expect(APIRoutes.allProjects(trailing).absoluteString == "http://192.168.1.1:4610/api/projects")
+}

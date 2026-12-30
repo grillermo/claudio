@@ -210,3 +210,62 @@ func TestApproveProjectRoute(t *testing.T) {
 		t.Fatalf("unknown project: %d", resp.StatusCode)
 	}
 }
+
+func TestListAllProjectsRoute(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "api.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.NewTaskHold = 0
+	t.Cleanup(func() { st.Close() })
+	srv := httptest.NewServer((&Server{Store: st, Hub: hub.New(), MaxWait: 5 * time.Second}).Handler())
+	t.Cleanup(srv.Close)
+
+	// Empty DB returns 200 [].
+	var empty []model.Project
+	getJSON(t, srv.URL+"/api/projects", &empty)
+	if empty == nil || len(empty) != 0 {
+		t.Fatalf("want [], got %#v", empty)
+	}
+
+	p1, err := st.CreateProject(model.CreateProjectRequest{App: "claudio", Title: "Cards", SpecPath: "docs/cards.md"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "go", ProjectID: &p1.ID}); err != nil {
+		t.Fatal(err)
+	}
+
+	p2, err := st.CreateProject(model.CreateProjectRequest{App: "mema", Title: "Dictation"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateTask(model.CreateTaskRequest{App: "mema", Prompt: "go", ProjectID: &p2.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ApproveProject(p2.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	var list []model.Project
+	getJSON(t, srv.URL+"/api/projects", &list)
+	if len(list) != 2 {
+		t.Fatalf("want 2 projects, got %+v", list)
+	}
+	// Ordered id DESC.
+	if list[0].ID != p2.ID || list[0].App != "mema" || list[0].Title != "Dictation" ||
+		list[0].Status != model.ProjectStatusActive || !list[0].Approved {
+		t.Fatalf("first project: %+v", list[0])
+	}
+	if list[1].ID != p1.ID || list[1].App != "claudio" || list[1].Title != "Cards" ||
+		list[1].SpecPath != "docs/cards.md" || list[1].Status != model.ProjectStatusDraft || list[1].Approved {
+		t.Fatalf("second project: %+v", list[1])
+	}
+
+	// Single-project route still resolves by id.
+	var one model.Project
+	getJSON(t, fmt.Sprintf("%s/api/projects/%d", srv.URL, p1.ID), &one)
+	if one.ID != p1.ID {
+		t.Fatalf("single project: %+v", one)
+	}
+}

@@ -91,6 +91,7 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("POST "+app+"/suggestions", s.applySuggestions)
 	}
 	mux.HandleFunc("GET /api/apps/{app}/projects", s.listProjects)
+	mux.HandleFunc("GET /api/projects", s.listAllProjects)
 	// A project's id, not an app name. It does not clash with the old routes above, which
 	// all have one more path segment (graph, orchestrate, suggestions).
 	mux.HandleFunc("GET /api/projects/{id}", s.getProject)

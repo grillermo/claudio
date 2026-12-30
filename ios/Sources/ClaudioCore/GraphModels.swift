@@ -91,6 +91,9 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
     /// Counts the changes a stale screen must not act on; sent back with edits, actions and
     /// deletes. nil from a server that has none.
     public var revision: Int64?
+    /// The review of a proposed project revision that this draft waits on; while set, the draft
+    /// cannot be approved and links directly to that review on its project card.
+    public var revisionReviewId: Int64?
 
     public init(
         id: Int64,
@@ -127,7 +130,8 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         forced: Bool = false,
         placementOrder: Int64? = nil,
         beingPlaced: Bool = false,
-        revision: Int64? = nil
+        revision: Int64? = nil,
+        revisionReviewId: Int64? = nil
     ) {
         self.id = id
         self.app = app
@@ -164,6 +168,7 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         self.placementOrder = placementOrder
         self.beingPlaced = beingPlaced
         self.revision = revision
+        self.revisionReviewId = revisionReviewId
     }
 
     /// `displayStatus` plus the "waiting" pill for a running task that asked a question. Pills
@@ -178,6 +183,7 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         case branch, tmuxSession, summary, error, createdAt, startedAt, completedAt
         case prevStatus, holdUntil, needsApproval, displayStatus, holdable, actions
         case agent, modelRequested, modelObserved, priority, forced, placementOrder, beingPlaced, revision
+        case revisionReviewId
     }
 
     public init(from decoder: Decoder) throws {
@@ -217,6 +223,7 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         placementOrder = try c.decodeIfPresent(Int64.self, forKey: .placementOrder)
         beingPlaced = try c.decodeIfPresent(Bool.self, forKey: .beingPlaced) ?? false
         revision = try c.decodeIfPresent(Int64.self, forKey: .revision)
+        revisionReviewId = try c.decodeIfPresent(Int64.self, forKey: .revisionReviewId)
     }
 
     /// The kind, with a missing or unknown value read as a plain task.
