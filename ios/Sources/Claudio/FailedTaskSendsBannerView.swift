@@ -55,7 +55,7 @@ private struct FailedTaskSendRow: View {
                     .foregroundStyle(.red)
                     .padding(.top, 2)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Couldn't queue task in \(send.app)")
+                    Text(send.failureHeadline)
                         .font(.subheadline.weight(.semibold))
                     if let error = send.errorMessage, !error.isEmpty {
                         Text(error)
@@ -78,13 +78,13 @@ private struct FailedTaskSendRow: View {
                         .padding(4)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Dismiss failed task")
+                .accessibilityLabel(send.dismissAccessibilityLabel)
             }
             HStack(spacing: 8) {
                 Button("Retry", action: onRetry)
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
-                CopyButton(text: send.userText, title: "Copy", name: "task prompt")
+                CopyButton(text: send.userText, title: "Copy", name: send.copyItemName)
                 Spacer()
             }
             .padding(.leading, 24)

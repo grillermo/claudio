@@ -23,6 +23,8 @@ struct ProjectCardsView: View {
     @State private var busyCards: Set<String> = []
     /// Task opened in `VoiceTaskSheet(followUpTo:)` from a Done card's Follow up CTA.
     @State private var followUpTask: ClaudioTask?
+    /// Project opened in `VoiceTaskSheet(origin: .projectFeedback(_))` from a card's context menu.
+    @State private var feedbackTarget: ProjectFeedbackTarget?
     /// Context-menu secondary action waiting on user confirmation (e.g. Cancel while running).
     @State private var confirmingAction: PendingCardAction?
 
@@ -55,6 +57,7 @@ struct ProjectCardsView: View {
                                 onCTA: { page in handleCTA(page.cta, card: card, page: page) },
                                 onOpenBody: { page in onNavigate(page.route) },
                                 onShowInGraph: { page in handleShowInGraph(card: card, page: page) },
+                                onGiveFeedback: { target in feedbackTarget = target },
                                 onSecondaryAction: { action, task in
                                     handleSecondaryAction(action, on: task, cardID: card.id)
                                 }
@@ -80,6 +83,9 @@ struct ProjectCardsView: View {
         }
         .sheet(item: $followUpTask) { task in
             VoiceTaskSheet(followUpTo: task)
+        }
+        .sheet(item: $feedbackTarget) { target in
+            VoiceTaskSheet(origin: .projectFeedback(target))
         }
         .confirmationDialog(
             confirmingTitle,

@@ -390,6 +390,20 @@ final class InboxStore {
         TaskDisplay.projectName(for: task, fallback: task.projectId.flatMap { projectTitles[$0] })
     }
 
+    func projectFeedbackTarget(for task: ClaudioTask) -> ProjectFeedbackTarget? {
+        guard let projectId = task.projectId else { return nil }
+        return ProjectFeedbackTarget(
+            id: projectId,
+            app: task.app,
+            title: projectTitle(for: task) ?? ""
+        )
+    }
+
+    func projectFeedbackTarget(forTaskID id: Int64) -> ProjectFeedbackTarget? {
+        guard let task = tasks.first(where: { $0.id == id }) ?? loadedTasks[id] else { return nil }
+        return projectFeedbackTarget(for: task)
+    }
+
     /// Fetches the projects of every app with a listed deploy task whose project title is not
     /// known yet. Failures are silent: the row falls back to the title in the prompt.
     private func loadMissingProjectTitles() {
@@ -952,6 +966,15 @@ final class InboxStore {
         startPendingTaskSend(send, server: serverURL)
     }
 
+    /// Queues a whole-project feedback send in the background so the sheet can close at once.
+    /// Persists the `client_key`-stamped request before returning so closing, killing the app,
+    /// or hitting a server without the route never loses the user's text.
+    func enqueueProjectFeedback(project: ProjectFeedbackTarget, text: String) {
+        let send = pendingTaskSends.enqueueProjectFeedback(project: project, text: text)
+        pendingTaskSends.save(for: serverURL, to: UserDefaults.standard)
+        startPendingTaskSend(send, server: serverURL)
+    }
+
     /// Retries a failed background send using its original `CreateOnce`-stamped request.
     func retryPendingTaskSend(_ id: UUID) {
         guard sendTasks[id] == nil, let send = pendingTaskSends.beginRetry(id: id) else { return }
@@ -979,25 +1002,36 @@ final class InboxStore {
         let sendClient = APIClient(baseURL: server)
         sendTasks[send.id] = Task { [weak self] in
             #if os(iOS)
-            let bgTask = BackgroundTaskAssertion(name: "CreateTask")
+            let bgTask = BackgroundTaskAssertion(name: send.isProjectFeedback ? "ProjectFeedback" : "CreateTask")
             defer { bgTask.end() }
             #endif
             do {
-                let task = try await sendClient.createTask(send.request)
-                guard let self else { return }
-                self.sendTasks.removeValue(forKey: send.id)
-                self.finishPendingTaskSend(send.id, server: server)
-                self.rememberNewTaskApp(send.request.app)
-                if server == self.serverURL {
-                    await self.refreshApp(send.request.app)
-                    if let edge = send.followUpEdge {
-                        await self.linkFollowUp(task, edge: edge)
+                if let feedback = send.projectFeedback {
+                    _ = try await sendClient.submitProjectFeedback(projectID: feedback.projectId, feedback.request)
+                    guard let self else { return }
+                    self.sendTasks.removeValue(forKey: send.id)
+                    self.finishPendingTaskSend(send.id, server: server)
+                    if server == self.serverURL {
+                        self.scheduleAppSync()
+                        if self.queueWatchers > 0 { self.scheduleQueueSync() }
                     }
-                } else if let edge = send.followUpEdge {
-                    _ = try? await sendClient.addDependency(
-                        taskId: task.id,
-                        AddDependencyRequest(depKind: edge.depKind, depId: edge.depId, source: "user", reason: edge.reason)
-                    )
+                } else {
+                    let task = try await sendClient.createTask(send.request)
+                    guard let self else { return }
+                    self.sendTasks.removeValue(forKey: send.id)
+                    self.finishPendingTaskSend(send.id, server: server)
+                    self.rememberNewTaskApp(send.request.app)
+                    if server == self.serverURL {
+                        await self.refreshApp(send.request.app)
+                        if let edge = send.followUpEdge {
+                            await self.linkFollowUp(task, edge: edge)
+                        }
+                    } else if let edge = send.followUpEdge {
+                        _ = try? await sendClient.addDependency(
+                            taskId: task.id,
+                            AddDependencyRequest(depKind: edge.depKind, depId: edge.depId, source: "user", reason: edge.reason)
+                        )
+                    }
                 }
             } catch {
                 guard let self else { return }

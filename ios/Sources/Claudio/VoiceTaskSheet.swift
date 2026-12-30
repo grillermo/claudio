@@ -40,6 +40,7 @@ struct VoiceTaskSheet: View {
         let preselected = origin?.preselectedApp
         _selectedApp = State(initialValue: preselected)
         _autoPick = State(initialValue: VoiceAppAutoPick.State(preselectedApp: preselected))
+        _draft = State(initialValue: NewTaskDraftBox(origin: origin))
     }
 
     private enum Phase: Equatable {
@@ -122,13 +123,18 @@ struct VoiceTaskSheet: View {
         let _ = log("tick.body")
         return NavigationStack {
             VStack(spacing: 16) {
+                if let target = origin?.projectFeedbackTarget {
+                    projectFeedbackHeader(for: target)
+                }
                 // The editor takes all the height the rest leaves; skill suggestions sit directly
                 // below it so they never cover the text being typed.
                 editor
                 skillSuggestions
                 content
                 bottom
-                appMenu
+                if origin?.showsAppPicker ?? true {
+                    appMenu
+                }
             }
             .padding()
             .background {
@@ -259,6 +265,13 @@ struct VoiceTaskSheet: View {
 
     #if os(iOS)
     private var iosPlaceholder: String {
+        if origin?.projectFeedbackTarget != nil {
+            switch phase {
+            case .recording: return "Listening… say your feedback"
+            case .paused: return "Paused: type your feedback…"
+            default: return "Say your feedback…"
+            }
+        }
         switch phase {
         case .recording: return "Listening… say what the task is"
         case .paused: return "Paused: type what the task is…"
@@ -328,6 +341,13 @@ struct VoiceTaskSheet: View {
     /// The first field's placeholder while the whole box is empty; the others have none.
     private func placeholder(for segment: DictationSegments.Segment) -> String {
         guard segment.id == segments.segments.first?.id, text.isEmpty else { return "" }
+        if origin?.projectFeedbackTarget != nil {
+            switch phase {
+            case .recording: return "Listening… say your feedback"
+            case .paused: return "Paused: type your feedback…"
+            default: return "Say your feedback…"
+            }
+        }
         switch phase {
         case .recording: return "Listening… say what the task is"
         case .paused: return "Paused: type what the task is…"
@@ -705,6 +725,28 @@ struct VoiceTaskSheet: View {
         DevLog.event(kind, fields)
     }
 
+    private func projectFeedbackHeader(for target: ProjectFeedbackTarget) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "square.stack.3d.up")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text(target.displayTitle)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(2)
+            Spacer(minLength: 4)
+            let app = target.app.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !app.isEmpty {
+                Text(app)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(.quaternary, in: Capsule())
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     private var appMenu: some View {
         HStack(spacing: 8) {
             Text("App").foregroundStyle(.secondary)
@@ -760,11 +802,11 @@ struct VoiceTaskSheet: View {
 
     private func applyAppFolders(_ folders: [String]) {
         apps = folders
-        if autoPick.canApplyDefault {
+        if origin?.showsAppPicker ?? true, autoPick.canApplyDefault {
             selectedApp = VoiceAppAutoPick.initialApp(
                 remembered: store.lastNewTaskApp,
                 folders: folders,
-                followUpApp: origin?.task.app
+                followUpApp: origin?.followUpTask?.app
             )
         }
     }
@@ -784,7 +826,7 @@ struct VoiceTaskSheet: View {
     /// Asks the picker about the text once it has stayed the same for the debounce interval.
     private func scheduleAutoPick() {
         autoPickWait?.cancel()
-        guard textCanChange, autoPick.shouldAsk(text) else { return }
+        guard origin?.showsAppPicker ?? true, textCanChange, autoPick.shouldAsk(text) else { return }
         autoPickWait = Task {
             try? await Task.sleep(for: VoiceAppAutoPick.debounce)
             guard !Task.isCancelled else { return }
@@ -794,7 +836,7 @@ struct VoiceTaskSheet: View {
 
     private func autoPickNow() async {
         let asked = text
-        guard textCanChange, autoPick.shouldAsk(asked) else { return }
+        guard origin?.showsAppPicker ?? true, textCanChange, autoPick.shouldAsk(asked) else { return }
         let ticket = autoPick.begin(asked)
         let pick = await store.pickApp(text: VoiceAppAutoPick.normalized(asked))
         if autoPick.finish(ticket), let app = pick.app {
@@ -1110,26 +1152,22 @@ struct VoiceTaskSheet: View {
         #endif
     }
 
-    /// A plain New Task picks up its saved draft, if any, before recording starts: `startRecording`
-    /// begins dictation at the end of whatever text is already there, so new speech is added below
-    /// it instead of overwriting it. Never runs for a follow-up or other origin.
+    /// A plain New Task or Project Feedback sheet picks up its saved draft, if any, before
+    /// recording starts: `startRecording` begins dictation at the end of whatever text is already
+    /// there, so new speech is added below it instead of overwriting it.
     private func restoreDraftIfNeeded() {
-        guard NewTaskDraft.appliesTo(origin: origin) else { return }
         let saved = draft.restore()
         guard !saved.isEmpty else { return }
         resetPrompt(to: saved)
     }
 
-    /// The text changed by typing or dictation: notes it for the throttled draft save. A no-op
-    /// for a follow-up or other origin sheet, which never reads or writes the draft.
+    /// The text changed by typing or dictation: notes it for the throttled draft save.
     private func noteDraftText(_ text: String) {
-        guard NewTaskDraft.appliesTo(origin: origin) else { return }
         draft.note(text)
     }
 
-    /// The task was created, or the user cancelled: forgets the draft for good.
+    /// The send was queued, or the user cancelled: forgets the draft for good.
     private func clearDraftIfNeeded() {
-        guard NewTaskDraft.appliesTo(origin: origin) else { return }
         draft.clear()
     }
 
@@ -1158,6 +1196,10 @@ struct VoiceTaskSheet: View {
         if prompt != text { resetPrompt(to: prompt) }
         autoPickWait?.cancel()
         autoPick.invalidate()
+        if case .projectFeedback(let target) = composeOrigin {
+            enqueueProjectFeedbackAndClose(target: target, userText: prompt)
+            return
+        }
         if let app = selectedApp {
             enqueueAndClose(app: app, userText: prompt)
             return
@@ -1171,6 +1213,20 @@ struct VoiceTaskSheet: View {
             if apps.isEmpty { apps = await store.appFolders() }
             phase = .chooseApp(reason: pick.reason ?? "no app matched")
         }
+    }
+
+    /// Hands validated project feedback off to the store's background queue, clears the project's
+    /// draft, and closes the sheet at once.
+    private func enqueueProjectFeedbackAndClose(target: ProjectFeedbackTarget, userText: String) {
+        guard !submitted else { return }
+        submitted = true
+        store.enqueueProjectFeedback(project: target, text: userText)
+        clearDraftIfNeeded()
+        sending?.cancel()
+        dictation.cancel()
+        autoPickWait?.cancel()
+        dismiss()
+        onClose?()
     }
 
     /// Hands the validated task off to the store's background queue, clears the draft so the
