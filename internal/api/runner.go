@@ -84,9 +84,10 @@ func (s *Server) runnerNext(w http.ResponseWriter, r *http.Request) {
 			s.publishPass(job)
 		}
 	}
-	claimJob := s.Store.ClaimSpecOrPlanJob
-	if r.URL.Query().Get("documents") == "1" {
-		claimJob = s.Store.ClaimOrchestrateJob
+	otherDocuments := r.URL.Query().Get("documents") == "1"
+	projectFeedback := r.URL.Query().Get("project_feedback") == "1"
+	claimJob := func(runner string, lease time.Duration) (*model.OrchestrateJob, error) {
+		return s.Store.ClaimOrchestrateJobFor(runner, lease, otherDocuments, projectFeedback)
 	}
 	timeout := s.MaxWait
 	if secs, err := strconv.Atoi(r.URL.Query().Get("timeout")); err == nil && secs > 0 && time.Duration(secs)*time.Second < timeout {
