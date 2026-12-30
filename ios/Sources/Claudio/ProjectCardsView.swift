@@ -2,21 +2,19 @@ import ClaudioCore
 import SwiftUI
 
 /// The Cards screen shared by iPhone (`InboxView`) and Mac (`MacRootView`):
-/// live filter chips (`All`, `Needs me`, `Active`, `Done`), newest-first adaptive grid of
-/// Proposal C cards, CTA execution with `409` notice handling, Follow-up sheet, and confirmation
-/// dialog for destructive context-menu actions.
+/// adaptive grid of Proposal C cards (what needs the user first, then active work, then the
+/// rest), CTA execution with `409` notice handling, Follow-up sheet, and confirmation dialog for
+/// destructive context-menu actions.
 struct ProjectCardsView: View {
     var onNavigate: (InboxRoute) -> Void
     var onShowInGraph: (GraphFocusTarget) -> Void
     var onShowAppGraph: (String) -> Void
 
     @Environment(InboxStore.self) private var store
-    @Environment(\.colorScheme) private var colorScheme
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     #endif
 
-    @State private var filter: ProjectCardFilter = .all
     /// Stable displayed page ID per card ID, preserved across live WebSocket refreshes.
     @State private var selectedPages: [String: String] = [:]
     /// Card IDs with an in-flight transition or project approval (guards double-taps).
@@ -35,21 +33,21 @@ struct ProjectCardsView: View {
     }
 
     var body: some View {
-        let allCards = store.projectCards
-        let counts = ProjectCardFilter.counts(for: allCards)
-        let filteredCards = filter.filter(allCards)
+        let cards = store.projectCards
 
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                filterStrip(counts: counts)
-
-                if filteredCards.isEmpty {
-                    emptyState(hasAnyCards: !allCards.isEmpty)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 48)
+                if cards.isEmpty {
+                    ContentUnavailableView(
+                        "No projects yet",
+                        systemImage: "square.grid.2x2",
+                        description: Text("Project clusters and standalone tasks appear here newest first.")
+                    )
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 48)
                 } else {
                     LazyVGrid(columns: gridColumns, spacing: gridSpacing) {
-                        ForEach(filteredCards) { card in
+                        ForEach(cards) { card in
                             ProjectCardView(
                                 card: card,
                                 selectedPageID: selectedPageBinding(for: card),
@@ -76,7 +74,7 @@ struct ProjectCardsView: View {
         .navigationBarTitleDisplayMode(.large)
         #endif
         .statusToolbar()
-        .onChange(of: allCards) { _, updated in
+        .onChange(of: cards) { _, updated in
             withAnimation(.snappy(duration: 0.25)) {
                 selectedPages = ProjectCard.reconcileSelections(selectedPages, for: updated)
             }
@@ -142,73 +140,6 @@ struct ProjectCardsView: View {
         #else
         12
         #endif
-    }
-
-    // MARK: - Filter Chips
-
-    private func filterStrip(counts: [ProjectCardFilter: Int]) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(ProjectCardFilter.allCases) { chip in
-                    let isSelected = filter == chip
-                    let count = counts[chip, default: 0]
-                    Button {
-                        withAnimation(.snappy(duration: 0.2)) {
-                            filter = chip
-                        }
-                    } label: {
-                        Text("\(chip.title) (\(count))")
-                            .font(.subheadline.weight(.semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(
-                                isSelected
-                                    ? ProjectCardPalette.selectedChipForeground(colorScheme: colorScheme)
-                                    : .primary
-                            )
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(
-                                Capsule()
-                                    .fill(
-                                        isSelected
-                                            ? ProjectCardPalette.selectedChipBackground(colorScheme: colorScheme)
-                                            : ProjectCardPalette.unselectedChipBackground(colorScheme: colorScheme)
-                                    )
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
-                }
-            }
-            .padding(.horizontal, gridHorizontalPadding)
-            .padding(.vertical, 2)
-        }
-    }
-
-    // MARK: - Empty States
-
-    @ViewBuilder
-    private func emptyState(hasAnyCards: Bool) -> some View {
-        if !hasAnyCards {
-            ContentUnavailableView(
-                "No projects yet",
-                systemImage: "square.grid.2x2",
-                description: Text("Project clusters and standalone tasks appear here newest first.")
-            )
-        } else {
-            ContentUnavailableView {
-                Label("Nothing in \(filter.title)", systemImage: "square.grid.2x2")
-            } description: {
-                Text("No cards match the \(filter.title) filter right now.")
-            } actions: {
-                Button("Show all") {
-                    withAnimation(.snappy(duration: 0.2)) {
-                        filter = .all
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-            }
-        }
     }
 
     // MARK: - Selection Binding

@@ -151,45 +151,112 @@ import ClaudioCore
         #expect(reconciled == ["project:1": "task:11"])
     }
 
-    @Test func filterPredicatesAndCountsFollowSpecRules() {
-        func makeCard(_ id: String, pages: [ProjectCardPage]) -> ProjectCard {
-            ProjectCard(
-                id: id, appName: "claudio", app: "claudio",
-                projectId: nil, projectTitle: nil,
-                pages: pages, lastActivityAt: Date(timeIntervalSince1970: 10), sortID: 1
+    // MARK: - Pinned Ordering
+
+    private func makeCard(
+        _ id: String,
+        at seconds: Double = 10,
+        pages: [(stage: ProjectCardStage, cta: ProjectCardCTA)]
+    ) -> ProjectCard {
+        ProjectCard(
+            id: id, appName: "claudio", app: "claudio",
+            projectId: nil, projectTitle: nil,
+            pages: pages.enumerated().map { index, page in
+                ProjectCardPage(
+                    id: "\(id)-page\(index)", stage: page.stage, title: "T",
+                    cta: page.cta, route: .taskDetail(1)
+                )
+            },
+            lastActivityAt: Date(timeIntervalSince1970: seconds), sortID: 1
+        )
+    }
+
+    @Test func needsMeAndActiveFollowSpecRules() {
+        let open = ProjectCardCTA.openTask(taskID: 1)
+
+        // Only the first page decides "needs me"; any page can make a card active.
+        let both = makeCard("both", pages: [(.question, .answerTask(taskID: 1, questionIDs: [1])), (.running, open)])
+        #expect(both.needsMe)
+        #expect(both.isActive)
+
+        for stage in [ProjectCardStage.needsReview, .question, .review] {
+            let card = makeCard("waiting", pages: [(stage, open)])
+            #expect(card.needsMe)
+            #expect(!card.isActive)
+        }
+
+        let approvableDraft = makeCard("draft", pages: [(.draft, .approveProject(projectID: 2, app: "claudio", taskIDs: [3]))])
+        #expect(approvableDraft.needsMe)
+        #expect(!approvableDraft.isActive)
+
+        // A draft without an Approve button (e.g. awaiting revision review) is in neither group.
+        let unapprovableDraft = makeCard("draft", pages: [(.draft, open)])
+        #expect(!unapprovableDraft.needsMe)
+        #expect(!unapprovableDraft.isActive)
+
+        for stage in [ProjectCardStage.placing, .queued, .planning, .running, .merging, .deploying] {
+            let card = makeCard("working", pages: [(stage, open)])
+            #expect(!card.needsMe)
+            #expect(card.isActive)
+        }
+
+        let done = makeCard("done", pages: [(.done, .followUp(taskID: 6))])
+        #expect(!done.needsMe)
+        #expect(!done.isActive)
+
+        let empty = makeCard("empty", pages: [])
+        #expect(!empty.needsMe)
+        #expect(!empty.isActive)
+    }
+
+    @Test func pinnedPutsNeedsMeThenActiveThenOthersKeepingOrderInsideEachGroup() {
+        let open = ProjectCardCTA.openTask(taskID: 1)
+        let newestFirst = [
+            makeCard("done-new", at: 90, pages: [(.done, .followUp(taskID: 1))]),
+            makeCard("running-new", at: 80, pages: [(.running, open)]),
+            makeCard("review", at: 70, pages: [(.review, .openReview(reviewID: 1))]),
+            makeCard("draft-blocked", at: 60, pages: [(.draft, open)]),
+            makeCard("placing", at: 50, pages: [(.placing, open)]),
+            makeCard("question-and-running", at: 40, pages: [(.question, .answerTask(taskID: 1, questionIDs: [1])), (.running, open)]),
+            makeCard("deploying-old", at: 30, pages: [(.deploying, open)]),
+            makeCard("done-old", at: 20, pages: [(.done, .followUp(taskID: 1))]),
+        ]
+
+        // A card that both needs the user and is active appears once, in the first group.
+        #expect(ProjectCard.pinned(newestFirst).map(\.id) == [
+            "review", "question-and-running",
+            "running-new", "placing", "deploying-old",
+            "done-new", "draft-blocked", "done-old",
+        ])
+        #expect(ProjectCard.pinned([]).isEmpty)
+    }
+
+    @Test func buildPinsGroupsAndMovesACardWhenItsStateChangesKeepingItsSelectedPage() {
+        func build(questions: [Question]) -> [ProjectCard] {
+            ProjectCardBuilder.build(
+                projects: [],
+                tasks: [
+                    makeTask(1, projectId: 1, status: "running", created: 10, started: 20),
+                    makeTask(2, projectId: 1, status: "running", created: 10, started: 25),
+                    makeTask(3, projectId: 2, status: "running", created: 10, started: 40),
+                    makeTask(4, projectId: 3, kind: .deploy, status: "running", created: 10, started: 30),
+                    makeTask(5, status: "done", created: 10, completed: 100),
+                    makeTask(6, status: "done", created: 10, completed: 90),
+                ],
+                openQuestions: questions,
+                reviews: []
             )
         }
 
-        // Needs me AND Active (Question page 1 + Running page 2).
-        let multi = makeCard("project:1", pages: [
-            ProjectCardPage(id: "question-task:1", stage: .question, title: "Q", cta: .answerTask(taskID: 1, questionIDs: [1]), route: .task(1)),
-            ProjectCardPage(id: "task:2", stage: .running, title: "R", cta: .openTask(taskID: 2), route: .taskDetail(2)),
-        ])
-        // Needs me only (approvable Draft).
-        let approvableDraft = makeCard("project:2", pages: [
-            ProjectCardPage(id: "project-drafts:2", stage: .draft, title: "D", cta: .approveProject(projectID: 2, app: "claudio", taskIDs: [3]), route: .taskDetail(3)),
-        ])
-        // Draft WITHOUT Approve button (e.g. awaiting revision review): in All only, NOT Needs me.
-        let unapprovableDraft = makeCard("project:3", pages: [
-            ProjectCardPage(id: "project-drafts:3", stage: .draft, title: "D", cta: .openTask(taskID: 4), route: .taskDetail(4)),
-        ])
-        // Active only (Placing).
-        let placing = makeCard("task:5", pages: [
-            ProjectCardPage(id: "task:5", stage: .placing, title: "P", cta: .openTask(taskID: 5), route: .taskDetail(5)),
-        ])
-        // Done only.
-        let done = makeCard("project:4", pages: [
-            ProjectCardPage(id: "task:6", stage: .done, title: "Done", cta: .followUp(taskID: 6), route: .taskDetail(6)),
-        ])
+        let before = build(questions: [])
+        #expect(before.map(\.id) == ["project:2", "project:3", "project:1", "task:5", "task:6"])
 
-        let all = [multi, approvableDraft, unapprovableDraft, placing, done]
-        #expect(ProjectCardFilter.all.filter(all).map(\.id) == ["project:1", "project:2", "project:3", "task:5", "project:4"])
-        #expect(ProjectCardFilter.needsMe.filter(all).map(\.id) == ["project:1", "project:2"])
-        #expect(ProjectCardFilter.active.filter(all).map(\.id) == ["project:1", "task:5"])
-        #expect(ProjectCardFilter.done.filter(all).map(\.id) == ["project:4"])
-
-        let counts = ProjectCardFilter.counts(for: all)
-        #expect(counts == [.all: 5, .needsMe: 2, .active: 2, .done: 1])
+        // A question on project 1 lifts it over newer active and done cards; the page the user
+        // had swiped to stays selected.
+        let after = build(questions: [makeQuestion(7, taskId: 1, created: 35)])
+        #expect(after.map(\.id) == ["project:1", "project:2", "project:3", "task:5", "task:6"])
+        #expect(ProjectCard.reconcileSelections(["project:1": "task:2"], for: after) == ["project:1": "task:2"])
+        #expect(after[0].resolvedPage(selected: "task:2")?.stage == .running)
     }
 
     // MARK: - Helpers
@@ -471,7 +538,8 @@ import ClaudioCore
             reviews: reviews
         )
 
-        #expect(cards.map(\.id) == ["question:21", "review:32", "task:5", "project:10"])
+        // The placing task is newer than project 10, but project 10 waits on the user.
+        #expect(cards.map(\.id) == ["question:21", "review:32", "project:10", "task:5"])
 
         // Standalone placing card checks.
         let placingCard = try #require(cards.first { $0.id == "task:5" })
@@ -625,8 +693,8 @@ import ClaudioCore
         #expect(deployingCards.count == 1)
         #expect(deployingCards[0].pages.map(\.stage) == [.deploying])
         #expect(deployingCards[0].pages[0].title == "Deploy: Review Images")
-        #expect(ProjectCardFilter.done.matches(deployingCards[0]) == false)
-        #expect(ProjectCardFilter.active.matches(deployingCards[0]) == true)
+        #expect(deployingCards[0].isActive)
+        #expect(!deployingCards[0].needsMe)
 
         // Once deploy is done, card becomes a single Done page showing the deploy task with Follow up.
         let doneProject = Project(id: 2, app: "vvterm", title: "Mosh Keepalive", status: "done", createdAt: Date(timeIntervalSince1970: 10))
@@ -640,7 +708,8 @@ import ClaudioCore
         #expect(doneCards[0].pages[0].stage == .done)
         #expect(doneCards[0].pages[0].title == "Deploy: Mosh Keepalive")
         #expect(doneCards[0].pages[0].cta == .followUp(taskID: 4))
-        #expect(ProjectCardFilter.done.matches(doneCards[0]) == true)
+        #expect(!doneCards[0].isActive)
+        #expect(!doneCards[0].needsMe)
 
         // Done project with no deploy task picks the latest completed task.
         let noDeployProject = Project(id: 3, app: "claudio", title: "Small Fix", status: "done", createdAt: Date(timeIntervalSince1970: 10))

@@ -450,7 +450,8 @@ final class InboxStore {
         )
     }
 
-    /// Project and standalone cards across all apps, newest first, for the Cards view.
+    /// Project and standalone cards across all apps for the Cards view: what needs the user first,
+    /// then active work, then the rest, each newest first.
     var projectCards: [ProjectCard] {
         ProjectCardBuilder.build(
             projects: projects,
