@@ -136,6 +136,11 @@ public enum APIRoutes {
         base.appending(path: "api/projects").appending(component: String(id)).appending(path: "approve")
     }
 
+    /// POST: queue an orchestrator pass with the user's feedback on the whole project.
+    public static func projectFeedback(_ base: URL, id: Int64) -> URL {
+        base.appending(path: "api/projects").appending(component: String(id)).appending(path: "feedback")
+    }
+
     /// GET: the orchestrator queue across every app, with the agent load (OrchestrateQueue).
     public static func orchestrateJobs(_ base: URL) -> URL {
         base.appending(path: "api/orchestrate/jobs")

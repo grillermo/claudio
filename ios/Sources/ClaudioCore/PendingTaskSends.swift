@@ -1,9 +1,9 @@
 import Foundation
 
-/// A New Task or Follow-up send that left the sheet and runs in the background.
+/// A New Task, Follow-up, or Project Feedback send that left the sheet and runs in the background.
 /// Kept on disk until the server accepts it or the user dismisses a failure, so closing
 /// or killing the app never loses the prompt. Retries reuse the stamped `request` (and its
-/// `clientKey`), so a retry never creates a duplicate task.
+/// `clientKey`), so a retry never creates a duplicate task or orchestrator pass.
 public struct PendingTaskSend: Codable, Equatable, Identifiable, Sendable {
     public enum State: Codable, Equatable, Sendable {
         case sending
@@ -17,6 +17,9 @@ public struct PendingTaskSend: Codable, Equatable, Identifiable, Sendable {
     public var userText: String
     /// When this is a follow-up, the dependency edge to add once the task is created.
     public var followUpEdge: FollowUpEdge?
+    /// When this is whole-project feedback, the project target and `client_key`-stamped request.
+    /// Nil for New Task and Follow-up sends (backward-compatible with older persisted queues).
+    public var projectFeedback: ProjectFeedbackSend?
     public var state: State
 
     public init(
@@ -24,16 +27,35 @@ public struct PendingTaskSend: Codable, Equatable, Identifiable, Sendable {
         request: CreateTaskRequest,
         userText: String,
         followUpEdge: FollowUpEdge? = nil,
+        projectFeedback: ProjectFeedbackSend? = nil,
         state: State = .sending
     ) {
         self.id = id
         self.request = request
         self.userText = userText
         self.followUpEdge = followUpEdge
+        self.projectFeedback = projectFeedback
         self.state = state
     }
 
     public var app: String { request.app }
+
+    public var isProjectFeedback: Bool { projectFeedback != nil }
+
+    public var failureHeadline: String {
+        if let feedback = projectFeedback {
+            return "Couldn't send feedback for \(feedback.projectTitle)"
+        }
+        return "Couldn't queue task in \(app)"
+    }
+
+    public var copyItemName: String {
+        isProjectFeedback ? "feedback" : "task prompt"
+    }
+
+    public var dismissAccessibilityLabel: String {
+        isProjectFeedback ? "Dismiss failed feedback" : "Dismiss failed task"
+    }
 
     public var errorMessage: String? {
         if case .failed(let message) = state { return message }
@@ -88,6 +110,31 @@ public struct PendingTaskSends: Codable, Equatable, Sendable {
             request: stamped,
             userText: userText,
             followUpEdge: followUpEdge,
+            state: .sending
+        )
+        items.append(send)
+        return send
+    }
+
+    /// Stamps a `ProjectFeedbackRequest` with a one-time `clientKey` and appends a `.sending` entry.
+    @discardableResult
+    public mutating func enqueueProjectFeedback(
+        project: ProjectFeedbackTarget,
+        text: String,
+        id: UUID = UUID(),
+        clientKey: String = UUID().uuidString
+    ) -> PendingTaskSend {
+        let feedback = ProjectFeedbackSend(
+            projectId: project.id,
+            projectTitle: project.displayTitle,
+            request: ProjectFeedbackRequest(text: text, clientKey: clientKey)
+        )
+        let send = PendingTaskSend(
+            id: id,
+            request: CreateTaskRequest(app: project.app, prompt: text),
+            userText: text,
+            followUpEdge: nil,
+            projectFeedback: feedback,
             state: .sending
         )
         items.append(send)
