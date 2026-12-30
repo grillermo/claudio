@@ -285,8 +285,11 @@ func TestTheSchemaCoversTheRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	rev := s.Properties["revision"]
-	if slices.Contains(s.Required, "revision") || !slices.Equal(rev.Required, []string{"project_id", "info_task_id", "summary"}) {
+	if slices.Contains(s.Required, "revision") || !slices.Equal(rev.Required, []string{"project_id", "summary"}) {
 		t.Errorf("required: %v, %v", s.Required, rev.Required)
+	}
+	if _, ok := rev.Properties["info_task_id"]; !ok {
+		t.Errorf("revision has no info_task_id")
 	}
 	for list, fields := range map[string][]string{
 		"edits":        {"task_id", "title", "prompt", "reason"},

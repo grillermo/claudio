@@ -113,7 +113,11 @@ func revisionTargets(rev model.ProjectRevision) []int64 {
 // revisionEdited reports whether the user changed the information task or a task the revision
 // changes after the pass read them.
 func (s *Store) revisionEdited(rev model.ProjectRevision, job model.OrchestrateJob) (bool, error) {
-	for _, id := range append([]int64{rev.InfoTaskID}, revisionTargets(rev)...) {
+	ids := revisionTargets(rev)
+	if rev.InfoTaskID != 0 {
+		ids = append([]int64{rev.InfoTaskID}, ids...)
+	}
+	for _, id := range ids {
 		if edited, err := s.editedDuring(id, job); err != nil || edited {
 			return edited, err
 		}
@@ -139,16 +143,22 @@ func (s *Store) checkNotInRevision(taskID int64, job model.OrchestrateJob) error
 }
 
 // proposeRevision checks the pass's revision, stores it and publishes it as a document review. The
-// project itself does not change; only the information task joins it when it had no project, which
-// also keeps the project's deploy task waiting for the decision.
-func (p *pass) proposeRevision(rev model.ProjectRevision) error {
+// project itself does not change; only the information task (when set) joins it when it had no
+// project, which also keeps the project's deploy task waiting for the decision.
+func (p *pass) proposeRevision(rev model.ProjectRevision, job model.OrchestrateJob) error {
 	bad := func(format string, a ...any) error {
 		return fmt.Errorf("%w: revision: "+format, append([]any{ErrInvalidTask}, a...)...)
 	}
 	if errs := rev.Check(); len(errs) > 0 {
 		return fmt.Errorf("%w: %w", ErrInvalidTask, errors.Join(errs...))
 	}
-	live, err := p.s.liveRevisionReview(rev.InfoTaskID)
+	var live *model.Review
+	var err error
+	if rev.InfoTaskID != 0 {
+		live, err = p.s.liveRevisionReview(rev.InfoTaskID)
+	} else if job.ID != 0 {
+		live, err = p.s.liveRevisionReviewForJob(job.ID)
+	}
 	if err != nil {
 		return err
 	}
@@ -167,37 +177,51 @@ func (p *pass) proposeRevision(rev model.ProjectRevision) error {
 	if proj.App != p.app {
 		return bad("project %d belongs to %s, not %s", proj.ID, proj.App, p.app)
 	}
-	info, err := p.s.GetTask(rev.InfoTaskID)
-	if errors.Is(err, ErrNotFound) {
-		return bad("there is no task %d", rev.InfoTaskID)
+	if rev.InfoTaskID == 0 && job.ID != 0 && job.ProjectID != rev.ProjectID {
+		return bad("revision without info_task_id must belong to project %d, not %d", job.ProjectID, rev.ProjectID)
 	}
-	if err != nil {
-		return err
+
+	var infoPtr *model.Task
+	texts := map[int64]taskText{}
+	if rev.InfoTaskID != 0 {
+		info, err := p.s.GetTask(rev.InfoTaskID)
+		if errors.Is(err, ErrNotFound) {
+			return bad("there is no task %d", rev.InfoTaskID)
+		}
+		if err != nil {
+			return err
+		}
+		switch {
+		case info.App != p.app:
+			return bad("information task %d belongs to %s, not %s", info.ID, info.App, p.app)
+		case info.DisplayStatus != model.TaskStatusDraft:
+			return bad("information task %d is %s, not a draft", info.ID, info.DisplayStatus)
+		case info.Kind == model.TaskKindDeploy:
+			return bad("information task %d is a deploy task", info.ID)
+		case info.ProjectID != nil && *info.ProjectID != proj.ID:
+			return bad("information task %d is in project %d, not %d", info.ID, *info.ProjectID, proj.ID)
+		}
+		infoPtr = &info
+		texts[info.ID] = taskText{info.Title, info.Prompt}
 	}
-	switch {
-	case info.App != p.app:
-		return bad("information task %d belongs to %s, not %s", info.ID, info.App, p.app)
-	case info.DisplayStatus != model.TaskStatusDraft:
-		return bad("information task %d is %s, not a draft", info.ID, info.DisplayStatus)
-	case info.Kind == model.TaskKindDeploy:
-		return bad("information task %d is a deploy task", info.ID)
-	case info.ProjectID != nil && *info.ProjectID != proj.ID:
-		return bad("information task %d is in project %d, not %d", info.ID, *info.ProjectID, proj.ID)
+	if proj.Status == model.ProjectStatusDone {
+		return bad("project %d is done: the project can no longer change", proj.ID)
 	}
 	if final, err := p.s.finalTask(proj.ID); err != nil {
 		return err
 	} else if final != nil && !canStillWait(*final) {
 		return bad("the deploy task of project %d is %s: the project can no longer change", proj.ID, final.Status)
 	}
-	// Seen by the orchestrator: without this every pass would propose it again.
-	if _, err := p.s.db.Exec(`UPDATE tasks SET project_id=?, orchestrator_needed=0, orchestrator_error='' WHERE id=?`, proj.ID, info.ID); err != nil {
-		return err
-	}
-	if _, _, err := p.s.wireFinalTask(proj.ID, nil); err != nil {
-		return err
+	if infoPtr != nil {
+		// Seen by the orchestrator: without this every pass would propose it again.
+		if _, err := p.s.db.Exec(`UPDATE tasks SET project_id=?, orchestrator_needed=0, orchestrator_error='' WHERE id=?`, proj.ID, infoPtr.ID); err != nil {
+			return err
+		}
+		if _, _, err := p.s.wireFinalTask(proj.ID, nil); err != nil {
+			return err
+		}
 	}
 
-	texts := map[int64]taskText{info.ID: {info.Title, info.Prompt}}
 	for _, id := range revisionTargets(rev) {
 		t, err := p.s.GetTask(id)
 		if errors.Is(err, ErrNotFound) {
@@ -208,12 +232,15 @@ func (p *pass) proposeRevision(rev model.ProjectRevision) error {
 		}
 		texts[id] = taskText{t.Title, t.Prompt}
 	}
-	content, err := p.s.previewRevision(proj, info, rev, texts)
+	content, err := p.s.previewRevision(proj, infoPtr, rev, texts)
 	if err != nil {
 		return err
 	}
 
-	req := model.CreateReviewRequest{TaskID: &info.ID, App: p.app, Title: revisionTitle(proj), Summary: strings.TrimSpace(rev.Summary), Content: content}
+	req := model.CreateReviewRequest{App: p.app, Title: revisionTitle(proj), Summary: strings.TrimSpace(rev.Summary), Content: content}
+	if infoPtr != nil {
+		req.TaskID = &infoPtr.ID
+	}
 	if live != nil {
 		old, err := p.s.GetReview(live.ID)
 		if err != nil {
@@ -239,7 +266,7 @@ func (p *pass) proposeRevision(rev model.ProjectRevision) error {
 		return err
 	}
 	if _, err := p.s.db.Exec(`INSERT INTO project_revisions(review_id, info_task_id, proposal, texts) VALUES(?,?,?,?)`,
-		r.ID, info.ID, string(proposal), string(shown)); err != nil {
+		r.ID, rev.InfoTaskID, string(proposal), string(shown)); err != nil {
 		return err
 	}
 	r.Content = ""
@@ -263,10 +290,20 @@ func (s *Store) liveRevisionReview(infoTaskID int64) (*model.Review, error) {
 	return &rs[0], nil
 }
 
+// liveRevisionReviewForJob returns the revising review whose feedback jobID carries, or nil.
+func (s *Store) liveRevisionReviewForJob(jobID int64) (*model.Review, error) {
+	rs, err := s.queryReviews(`WHERE r.id IN (SELECT review_id FROM project_revisions WHERE job_id=?)
+		AND r.status='revising' ORDER BY r.id DESC LIMIT 1`, jobID)
+	if err != nil || len(rs) == 0 {
+		return nil, err
+	}
+	return &rs[0], nil
+}
+
 // previewRevision applies the revision, writes the document that shows what it did, and undoes it.
 // Validating with the code that will apply it means that what the user approves can be applied,
 // cycles and deploy wiring included. It must run inside inTx.
-func (s *Store) previewRevision(proj model.Project, info model.Task, rev model.ProjectRevision, texts map[int64]taskText) (string, error) {
+func (s *Store) previewRevision(proj model.Project, info *model.Task, rev model.ProjectRevision, texts map[int64]taskText) (string, error) {
 	if _, err := s.db.Exec(`SAVEPOINT revision_preview`); err != nil {
 		return "", err
 	}
@@ -530,6 +567,9 @@ func (p *pass) lostEnd(e model.SuggestedEdge) bool {
 
 // absorbInfoTask cancels the information task, whose news is now in the project's tasks.
 func (s *Store) absorbInfoTask(rev model.ProjectRevision, texts map[int64]taskText, because string, run *revisionRun, preview bool) error {
+	if rev.InfoTaskID == 0 {
+		return nil
+	}
 	info, err := s.GetTask(rev.InfoTaskID)
 	if errors.Is(err, ErrNotFound) {
 		return nil
@@ -613,27 +653,45 @@ func (s *Store) decideRevision(r model.Review, rev storedRevision, decision, not
 // unlinkInfoTask clears the "pending" that publishing the review gave the information task: the
 // decision was about the project, not about the task.
 func (s *Store) unlinkInfoTask(id int64) error {
+	if id == 0 {
+		return nil
+	}
 	_, err := s.db.Exec(`UPDATE tasks SET approval_status='' WHERE id=? AND approval_status=?`, id, model.TaskApprovalPending)
 	return err
 }
 
 // queueRevisionFeedback queues the pass that proposes the revision again. The job names no document
 // and no review: a runner takes those for something approved that it must implement. Everything the
-// pass needs is in the summary, which every runner puts in the prompt.
+// pass needs is in the summary, which every runner puts in the prompt. For a whole-project feedback
+// revision (InfoTaskID == 0), project_id is set on the job so the runner sends project context and
+// allows a revision without info_task_id.
 func (s *Store) queueRevisionFeedback(r model.Review, rev model.ProjectRevision, note string) (int64, error) {
 	previous, err := json.Marshal(map[string]any{"revision": rev})
 	if err != nil {
 		return 0, err
 	}
-	summary := fmt.Sprintf(`The user asked for changes to the revision of project %d that you proposed in review #%d (%s). Nothing of it was applied. Propose a new revision that follows the feedback, for the same project_id %d and info_task_id %d; task %d holds the information it came from.
+	var summary string
+	var projectID any
+	if rev.InfoTaskID != 0 {
+		summary = fmt.Sprintf(`The user asked for changes to the revision of project %d that you proposed in review #%d (%s). Nothing of it was applied. Propose a new revision that follows the feedback, for the same project_id %d and info_task_id %d; task %d holds the information it came from.
 
 The user's feedback:
 %s
 
 The proposal it is about:
 %s`, rev.ProjectID, r.ID, r.Title, rev.ProjectID, rev.InfoTaskID, rev.InfoTaskID, strings.TrimSpace(note), previous)
-	res, err := s.db.Exec(`INSERT INTO orchestrate_jobs(app, summary, status, created_at) VALUES(?,?,'queued',?)`,
-		r.App, summary, s.Now().UnixMilli())
+	} else {
+		projectID = rev.ProjectID
+		summary = fmt.Sprintf(`The user asked for changes to the revision of project %d that you proposed in review #%d (%s). Nothing of it was applied. Propose a new revision that follows the feedback, for the same project_id %d (without info_task_id).
+
+The user's feedback:
+%s
+
+The proposal it is about:
+%s`, rev.ProjectID, r.ID, r.Title, rev.ProjectID, strings.TrimSpace(note), previous)
+	}
+	res, err := s.db.Exec(`INSERT INTO orchestrate_jobs(app, summary, status, created_at, project_id) VALUES(?,?,'queued',?,?)`,
+		r.App, summary, s.Now().UnixMilli(), projectID)
 	if err != nil {
 		return 0, err
 	}
