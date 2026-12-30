@@ -26,8 +26,11 @@ struct MacCommands: Commands {
             Button("Completed") { window?.state.sidebar = .completed }
                 .keyboardShortcut("3")
                 .disabled(window == nil)
-            Button("Orchestrator Queue") { window?.state.sidebar = .queue }
+            Button("Cards") { window?.state.sidebar = .cards }
                 .keyboardShortcut("4")
+                .disabled(window == nil)
+            Button("Orchestrator Queue") { window?.state.sidebar = .queue }
+                .keyboardShortcut("5")
                 .disabled(window == nil)
             Button("Command Palette") { window?.showingPalette.toggle() }
                 .keyboardShortcut("k")

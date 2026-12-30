@@ -2,8 +2,8 @@
 import ClaudioCore
 import SwiftUI
 
-/// The window's first column: the Tasks group (Inbox, Queued, Completed), the Orchestrator Queue,
-/// then every app.
+/// The window's first column: the Tasks group (Inbox, Queued, Completed), Cards, the Orchestrator
+/// Queue, then every app.
 struct MacSidebar: View {
     @Environment(InboxStore.self) private var store
     @Binding var selection: SidebarItem
@@ -28,6 +28,8 @@ struct MacSidebar: View {
                 }
             }
             Section {
+                Label("Cards", systemImage: "square.grid.2x2")
+                    .tag(SidebarItem.cards)
                 Label("Orchestrator Queue", systemImage: "list.bullet.rectangle")
                     .tag(SidebarItem.queue)
             }

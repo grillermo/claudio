@@ -223,7 +223,8 @@ Run on immunemac before each Mac release (none of it is covered by automated tes
 
 1. **Tasks › Inbox:** the outline shows status groups (Running split from Completing) and
    collapsible app groups beside a continuous status line, with no trailing arrows; every app
-   group starts open and collapsed groups stay collapsed across relaunches; ⌘1 to ⌘4;
+   group starts open and collapsed groups stay collapsed across relaunches; ⌘1 to ⌘5
+   (⌘4 Cards, ⌘5 Orchestrator Queue);
    arrow keys skip headings and app rows; collapsing an app group keeps the open item on screen;
    with the list column at 300 pt, titles and tags wrap with no clipping or horizontal scroll;
    opening an item from a notification, the menu bar or ⌘K expands its app group and highlights it;
