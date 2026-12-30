@@ -39,3 +39,15 @@ private let base = """
     let held = ClaudioTask(id: 2, app: "a", prompt: "p", status: "on_hold", prevStatus: "queued", displayStatus: "queued")
     #expect(held.badgeStatus == "queued")
 }
+
+@Test func taskDecodesRevisionReviewIdWhenPresentAndNilWhenAbsent() throws {
+    let withReview = """
+    {\(base),"status":"draft","display_status":"draft","revision_review_id":42}
+    """
+    let decoded = try JSON.decoder.decode(ClaudioTask.self, from: Data(withReview.utf8))
+    #expect(decoded.revisionReviewId == 42)
+
+    let withoutReview = "{\(base),\"status\":\"draft\"}"
+    let plain = try JSON.decoder.decode(ClaudioTask.self, from: Data(withoutReview.utf8))
+    #expect(plain.revisionReviewId == nil)
+}

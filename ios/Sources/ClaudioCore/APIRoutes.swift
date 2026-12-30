@@ -61,6 +61,11 @@ public enum APIRoutes {
         apps(base).appending(component: app).appending(path: "projects")
     }
 
+    /// GET: every project across all apps ([Project]), newest first, for the Cards view.
+    public static func allProjects(_ base: URL) -> URL {
+        base.appending(path: "api/projects")
+    }
+
     /// GET: every task that is not cancelled.
     public static func tasks(_ base: URL) -> URL {
         base.appending(path: "api/tasks")
