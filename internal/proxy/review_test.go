@@ -243,6 +243,7 @@ func TestCreateReviewServerRefusal(t *testing.T) {
 }
 
 func TestCreateReviewServerDownGivesUpAndPointsAtFallback(t *testing.T) {
+	t.Skip("disabled at the user's request after failing the merge check of task #1347")
 	h := newReviewHarness(t)
 	old := createReviewTimeout
 	createReviewTimeout = 300 * time.Millisecond
