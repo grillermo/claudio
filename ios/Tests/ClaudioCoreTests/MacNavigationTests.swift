@@ -4,22 +4,24 @@ import ClaudioCore
 
 @Test func sidebarFixedRowsComeFirstThenAppsInServerOrder() {
     let apps = ["claudio", "lumen-notes"]
-    #expect(SidebarItem.rows(apps: apps) == [.inbox, .queued, .completed, .queue, .app("claudio"), .app("lumen-notes")])
+    #expect(SidebarItem.rows(apps: apps) == [.inbox, .queued, .completed, .cards, .queue, .app("claudio"), .app("lumen-notes")])
 }
 
 @Test func commandDigitsPickTheFixedRows() {
     #expect(SidebarItem.forShortcut(1) == .inbox)
     #expect(SidebarItem.forShortcut(2) == .queued)
     #expect(SidebarItem.forShortcut(3) == .completed)
-    #expect(SidebarItem.forShortcut(4) == .queue)
-    #expect(SidebarItem.forShortcut(5) == nil)
+    #expect(SidebarItem.forShortcut(4) == .cards)
+    #expect(SidebarItem.forShortcut(5) == .queue)
+    #expect(SidebarItem.forShortcut(6) == nil)
     #expect(SidebarItem.forShortcut(0) == nil)
 }
 
-@Test func appRowsAreTheOnlyOnesWithoutAListColumn() {
+@Test func tasksListsHaveAListColumnWhileCardsQueueAndAppsUseWideColumn() {
     #expect(SidebarItem.inbox.hasListColumn)
     #expect(SidebarItem.queued.hasListColumn)
     #expect(SidebarItem.completed.hasListColumn)
+    #expect(SidebarItem.cards.hasListColumn == false)
     #expect(SidebarItem.queue.hasListColumn == false)
     #expect(SidebarItem.app("claudio").hasListColumn == false)
 }
@@ -27,6 +29,7 @@ import ClaudioCore
 @Test func sidebarItemsHaveStableIDs() {
     #expect(SidebarItem.app("x").id == "app:x")
     #expect(SidebarItem.inbox.id == "inbox")
+    #expect(SidebarItem.cards.id == "cards")
     // The queued tasks and the Orchestrator Queue are different rows.
     #expect(SidebarItem.queued.id != SidebarItem.queue.id)
 }
