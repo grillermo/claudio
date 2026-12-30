@@ -15,13 +15,38 @@ import (
 	"claudio/internal/model"
 )
 
-// followUp is the one draft a pass decides on: whether its information changes the unstarted tasks
-// of the project it follows up (model.ProjectRevision), or it is a task like any other.
+// followUp is the one draft (or whole-project feedback) a pass decides on: whether its information
+// changes the unstarted tasks of the project (model.ProjectRevision), or it is a task like any other.
 type followUp struct {
-	info      model.Task
-	originIDs []int64 // the unstarted project tasks it follows up; empty with feedback
-	projects  []int64 // the projects of those tasks: one, unless the info task could join none
-	feedback  bool    // the user asked for changes to the revision that an earlier pass proposed
+	info            model.Task
+	originIDs       []int64 // the unstarted project tasks it follows up; empty with feedback
+	projects        []int64 // the projects of those tasks: one, unless the info task could join none
+	feedback        bool    // the user asked for changes to the revision that an earlier pass proposed
+	projectFeedback bool    // the user gave feedback on a whole project (job.ProjectID != 0, no info task)
+	projectClosed   bool    // projectFeedback on a project that can no longer change (done or deploy started)
+}
+
+func graphProject(graph model.AppGraph, id int64) (model.Project, bool) {
+	for _, p := range graph.Projects {
+		if p.ID == id {
+			return p, true
+		}
+	}
+	return model.Project{}, false
+}
+
+// projectClosed reports whether a project can no longer change: it is done, or its live deploy task
+// has started.
+func projectClosed(p model.Project, tasks map[int64]model.Task) bool {
+	if p.Status == model.ProjectStatusDone {
+		return true
+	}
+	for _, t := range tasks {
+		if t.ProjectID != nil && *t.ProjectID == p.ID && t.Kind == model.TaskKindDeploy && t.Status != model.TaskStatusCancelled && !unstarted(t) {
+			return true
+		}
+	}
+	return false
 }
 
 // followUpOf returns the follow-up the pass decides on, or nil, and the waiting drafts it leaves
@@ -66,6 +91,17 @@ func followUpOf(graph model.AppGraph, job model.OrchestrateJob) (*followUp, []in
 			f = nil // cancelled or approved meanwhile: there is nothing left to propose
 		}
 		return f, waiting
+	case job.ProjectID != 0:
+		proj, ok := graphProject(graph, job.ProjectID)
+		if !ok {
+			return nil, waiting
+		}
+		return &followUp{
+			projects:        []int64{job.ProjectID},
+			feedback:        job.RevisionReviewID != 0,
+			projectFeedback: true,
+			projectClosed:   projectClosed(proj, tasks),
+		}, waiting
 	case job.AttachesDocument() || (job.Summary != "" && job.Summary != model.PlaceTasksSummary):
 		return nil, followUps
 	}
@@ -212,11 +248,16 @@ func taskNumbers(text string) []int64 {
 
 // named returns the task numbers in the follow-up's text and, with feedback, in the user's.
 func (f *followUp) named(job model.OrchestrateJob) []int64 {
-	text := f.info.Title + "\n" + f.info.Prompt
-	if f.feedback {
-		text += "\n" + job.Summary
+	var text string
+	if f.projectFeedback {
+		text = job.Summary
+	} else {
+		text = f.info.Title + "\n" + f.info.Prompt
+		if f.feedback {
+			text += "\n" + job.Summary
+		}
 	}
-	return slices.DeleteFunc(taskNumbers(text), func(id int64) bool { return id == f.info.ID })
+	return slices.DeleteFunc(taskNumbers(text), func(id int64) bool { return f.info.ID != 0 && id == f.info.ID })
 }
 
 // maxNamedLookups bounds the requests a text full of numbers can cause.
@@ -248,8 +289,24 @@ func (o *Orchestrator) finishedElsewhere(ctx context.Context, f *followUp, graph
 
 // instruction is the Job section's line that tells the pass what to do.
 func (f *followUp) instruction(job model.OrchestrateJob) string {
-	if f == nil { // feedback on a revision whose information task is gone
+	if f == nil {
+		if job.ProjectID != 0 {
+			return fmt.Sprintf("The user gave feedback on project %d, which is no longer in this app's graph: change nothing, return no revision and empty new_tasks and edges, and say so in summary.", job.ProjectID)
+		}
+		// feedback on a revision whose information task is gone
 		return fmt.Sprintf("The Trigger summary is the user's feedback on a project revision, but its information task %d is no longer a draft: change nothing, return no revision and empty new_tasks and edges, and say so in summary.", job.InfoTaskID)
+	}
+	if f.projectFeedback {
+		if f.projectClosed {
+			return fmt.Sprintf("The user gave feedback on project %d (see Project Context below and User Request at the end), which can no longer change (the project is done or its deploy task has started). Do not return a revision. Create the new work as follow-up tasks under the placement rules (mode \"follow_up\" with linked_project_id %d and a new_project_title, and edges from the relevant tasks of project %d), or create nothing if no work is needed. Leave every unrelated draft for a later pass.",
+				f.projects[0], f.projects[0], f.projects[0])
+		}
+		if f.feedback {
+			return fmt.Sprintf("The User Request at the end is the user's feedback on the project revision you proposed for project %d, and that proposal. Propose it again as the feedback asks (see \"When the user gives feedback on a whole project\"), with project_id %d and without info_task_id. Leave every other draft for a later pass.",
+				f.projects[0], f.projects[0])
+		}
+		return fmt.Sprintf("The user gave feedback on project %d (see Project Context below and User Request at the end). Act on the whole project (see \"When the user gives feedback on a whole project\"): propose changes to its unstarted tasks as a revision with project_id %d and without info_task_id, or return no revision and empty new_tasks and edges if nothing needs to change. Leave every unrelated draft for a later pass.",
+			f.projects[0], f.projects[0])
 	}
 	if f.feedback {
 		return fmt.Sprintf("The Trigger summary is the user's feedback on the project revision you proposed from draft task %d, and that proposal. Propose it again as the feedback asks (see \"When a follow-up may change its project\"), with info_task_id %d and project_id %d. Leave every other draft for a later pass.",
@@ -257,6 +314,74 @@ func (f *followUp) instruction(job model.OrchestrateJob) string {
 	}
 	return fmt.Sprintf("Draft task %d follows up %s %s of %s %s, not started yet. Decide what it does to that project (see \"When a follow-up may change its project\"). Leave every other draft without a place for a later pass.",
 		f.info.ID, plural(len(f.originIDs), "task"), joinIDs(f.originIDs), plural(len(f.projects), "project"), joinIDs(f.projects))
+}
+
+// projectContextSection formats the target project's metadata, tasks (with full prompt and summary)
+// and internal edges as JSON for a whole-project feedback pass.
+func projectContextSection(graph model.AppGraph, projectID int64) (string, error) {
+	if projectID == 0 {
+		return "", nil
+	}
+	proj, ok := graphProject(graph, projectID)
+	if !ok {
+		return "", nil
+	}
+	type taskCtx struct {
+		ID      int64  `json:"id"`
+		Title   string `json:"title"`
+		Kind    string `json:"kind"`
+		Status  string `json:"status"`
+		Prompt  string `json:"prompt"`
+		Summary string `json:"summary,omitempty"`
+	}
+	type edgeCtx struct {
+		FromKind string `json:"from_kind"`
+		FromID   int64  `json:"from_id"`
+		ToKind   string `json:"to_kind"`
+		ToID     int64  `json:"to_id"`
+		Source   string `json:"source"`
+		Reason   string `json:"reason,omitempty"`
+	}
+	type projCtx struct {
+		ID              int64     `json:"id"`
+		Title           string    `json:"title"`
+		Status          string    `json:"status"`
+		Approved        bool      `json:"approved"`
+		SpecPath        string    `json:"spec_path,omitempty"`
+		LinkedProjectID *int64    `json:"linked_project_id,omitempty"`
+		Tasks           []taskCtx `json:"tasks"`
+		Edges           []edgeCtx `json:"edges"`
+	}
+	inProj := map[int64]bool{}
+	tasks := []taskCtx{}
+	for _, n := range graph.Nodes {
+		if n.Task == nil || n.Task.ProjectID == nil || *n.Task.ProjectID != projectID {
+			continue
+		}
+		t := n.Task
+		inProj[t.ID] = true
+		tasks = append(tasks, taskCtx{
+			ID: t.ID, Title: t.Title, Kind: t.Kind, Status: t.Status, Prompt: t.Prompt, Summary: t.Summary,
+		})
+	}
+	slices.SortFunc(tasks, func(a, b taskCtx) int { return cmp.Compare(a.ID, b.ID) })
+	edges := []edgeCtx{}
+	for _, e := range graph.Edges {
+		if e.FromKind == model.DepKindTask && inProj[e.FromID] && e.ToKind == model.DepKindTask && inProj[e.ToID] {
+			edges = append(edges, edgeCtx{
+				FromKind: e.FromKind, FromID: e.FromID, ToKind: e.ToKind, ToID: e.ToID, Source: e.Source, Reason: e.Reason,
+			})
+		}
+	}
+	b, err := json.MarshalIndent(projCtx{
+		ID: proj.ID, Title: proj.Title, Status: proj.Status, Approved: proj.Approved,
+		SpecPath: proj.SpecPath, LinkedProjectID: proj.LinkedProjectID,
+		Tasks: tasks, Edges: edges,
+	}, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	return "\n\n## Project Context (JSON)\n```json\n" + string(b) + "\n```", nil
 }
 
 func plural(n int, word string) string {
@@ -297,14 +422,38 @@ func finishedSection(tasks []model.Task) (string, error) {
 	return "\n## Finished Tasks of Other Apps That the Follow-up Names (JSON)\nFor information only: they are not in the graph, so never use their ids in an edge.\n```json\n" + string(b) + "\n```\n", nil
 }
 
-// checkRevisionPass checks a pass's revision against what the pass was asked: only a pass that
-// decides on a follow-up may propose one, from that follow-up, and it proposes nothing else.
+// checkRevisionPass checks a pass's output against what the pass was asked: only a pass that
+// decides on a follow-up or whole-project feedback may propose a revision, for that project, and a
+// project feedback pass places no unrelated drafts.
 func checkRevisionPass(req model.SuggestionsRequest, f *followUp) error {
+	if f != nil && f.projectFeedback {
+		if req.ReplaceTaskID != nil {
+			return errors.New("project feedback pass must not replace an unrelated draft task")
+		}
+		if len(req.MoveTasks) > 0 {
+			return errors.New("project feedback pass must not move drafts")
+		}
+		if req.Project != nil {
+			return errors.New("project feedback pass must not set top-level project")
+		}
+	}
 	if req.Revision == nil {
 		return nil
 	}
 	if f == nil {
 		return errors.New("revision: the Job section names no follow-up to decide on, so the output must have no revision")
+	}
+	if f.projectFeedback {
+		if f.projectClosed {
+			return fmt.Errorf("revision: project %d can no longer change: create follow-up tasks instead of a revision", f.projects[0])
+		}
+		if req.Revision.InfoTaskID != 0 {
+			return fmt.Errorf("revision: info_task_id must be omitted for project feedback, got %d", req.Revision.InfoTaskID)
+		}
+		if req.Revision.ProjectID != f.projects[0] {
+			return fmt.Errorf("revision: project_id is %d, but the feedback is for project %d", req.Revision.ProjectID, f.projects[0])
+		}
+		return nil
 	}
 	if req.Revision.InfoTaskID != f.info.ID {
 		return fmt.Errorf("revision: info_task_id is %d, but the follow-up to decide on is task %d", req.Revision.InfoTaskID, f.info.ID)
@@ -326,24 +475,28 @@ func checkRevision(req model.SuggestionsRequest, graph model.AppGraph, tasks map
 	if len(req.NewTasks)+len(req.Edges)+len(req.MoveTasks) > 0 || req.ReplaceTaskID != nil || req.Project != nil {
 		fail("it must be the only change of the pass: leave out project, replace_task_id and move_tasks, and leave the top-level new_tasks and edges empty")
 	}
-	if !slices.ContainsFunc(graph.Projects, func(p model.Project) bool { return p.ID == rev.ProjectID }) {
+	if proj, ok := graphProject(graph, rev.ProjectID); !ok {
 		fail("project %d is not one of this app's projects", rev.ProjectID)
+	} else if proj.Status == model.ProjectStatusDone {
+		fail("project %d is done: the project can no longer change", rev.ProjectID)
 	}
 	inProject := func(t model.Task) bool { return t.ProjectID != nil && *t.ProjectID == rev.ProjectID }
 
-	switch info, ok := tasks[rev.InfoTaskID]; {
-	case !ok:
-		fail("information task %d is not a task in this app's graph", rev.InfoTaskID)
-	case shownStatus(info) != model.TaskStatusDraft:
-		fail("information task %d is %s, not a draft", info.ID, info.Status)
-	case info.Kind == model.TaskKindDeploy:
-		fail("information task %d is a deploy task", info.ID)
-	case info.ProjectID != nil && !inProject(info):
-		fail("information task %d is in project %d, not %d", info.ID, *info.ProjectID, rev.ProjectID)
+	if rev.InfoTaskID != 0 {
+		switch info, ok := tasks[rev.InfoTaskID]; {
+		case !ok:
+			fail("information task %d is not a task in this app's graph", rev.InfoTaskID)
+		case shownStatus(info) != model.TaskStatusDraft:
+			fail("information task %d is %s, not a draft", info.ID, info.Status)
+		case info.Kind == model.TaskKindDeploy:
+			fail("information task %d is a deploy task", info.ID)
+		case info.ProjectID != nil && !inProject(info):
+			fail("information task %d is in project %d, not %d", info.ID, *info.ProjectID, rev.ProjectID)
+		}
 	}
 
 	target := func(what string, id int64) {
-		if id == 0 || id == rev.InfoTaskID { // Check says so
+		if id == 0 || (rev.InfoTaskID != 0 && id == rev.InfoTaskID) { // Check says so
 			return
 		}
 		switch t, ok := tasks[id]; {
@@ -378,7 +531,7 @@ func checkRevision(req model.SuggestionsRequest, graph model.AppGraph, tasks map
 		switch t := n.Task; {
 		case t.Kind == model.TaskKindDeploy:
 			deploy = t
-		case t.Status != model.TaskStatusDone && !cancelled[t.ID] && t.ID != rev.InfoTaskID:
+		case t.Status != model.TaskStatusDone && !cancelled[t.ID] && (rev.InfoTaskID == 0 || t.ID != rev.InfoTaskID):
 			left = append(left, t.ID)
 		}
 	}

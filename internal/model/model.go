@@ -737,6 +737,14 @@ type OrchestrateRequest struct {
 	Summary      string `json:"summary,omitempty"`
 }
 
+// ProjectFeedbackRequest is the body of POST /api/projects/{id}/feedback.
+type ProjectFeedbackRequest struct {
+	Text string `json:"text"`
+	// ClientKey is an id the client makes for this request and sends again when it retries, so a
+	// lost reply does not queue a second pass. Optional.
+	ClientKey string `json:"client_key,omitempty"`
+}
+
 // Orchestrate job statuses: queued, then running once a runner claims it (with a lease),
 // then done or failed.
 const (
@@ -780,6 +788,12 @@ type OrchestrateJob struct {
 	// InfoTaskID is set on the job that carries the user's feedback on a project revision: the
 	// information task of that revision. The feedback and the proposal are in Summary.
 	InfoTaskID int64 `json:"info_task_id,omitempty"`
+	// ProjectID is set on a job that carries the user's feedback on a whole project (from
+	// POST /api/projects/{id}/feedback, or from "Send feedback" on the resulting revision review).
+	ProjectID int64 `json:"project_id,omitempty"`
+	// RevisionReviewID is set on a job that carries the user's "Send feedback" on an open
+	// project-revision review (both follow-up and whole-project revisions).
+	RevisionReviewID int64 `json:"revision_review_id,omitempty"`
 	// PlaceTaskID is the draft the pass places: the first in the user's order (PlacementOrder) when
 	// the job was claimed. 0 before that, and when none waited.
 	PlaceTaskID int64     `json:"place_task_id,omitempty"`

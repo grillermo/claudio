@@ -24,7 +24,7 @@ const beingPlaced = `EXISTS(SELECT 1 FROM orchestrate_jobs pj WHERE pj.status='r
 
 // onlyPlaces is true for an orchestrate_jobs row j whose pass has nothing to do but place drafts. It
 // takes placeTasksSummary as its one argument. An empty summary is a plain request for a pass.
-const onlyPlaces = `(j.document_path='' AND j.review_id IS NULL AND j.summary IN ('', ?))`
+const onlyPlaces = `(j.document_path='' AND j.review_id IS NULL AND j.project_id IS NULL AND j.summary IN ('', ?))`
 
 // jobTurn is the SQL for the place of a job j in the queue.
 const jobTurn = `COALESCE(j.turn, j.id)`
@@ -83,14 +83,15 @@ type queuedJob struct {
 // queueOrder returns the queued jobs in the order they are claimed. Each job has a turn. The jobs that
 // only place drafts share theirs: the one for the app of the user's top draft takes the first of
 // those turns, and so on. Every other job (an approved document, feedback, somebody's
-// instructions) keeps its own. Without otherDocuments the jobs of model.DocumentKindOther are left out.
+// instructions) keeps its own. Without otherDocuments the jobs of model.DocumentKindOther are left out,
+// and without projectFeedback the jobs with project_id are left out.
 func queueOrder(db interface {
 	Query(string, ...any) (*sql.Rows, error)
-}, otherDocuments bool) ([]queuedJob, error) {
+}, otherDocuments, projectFeedback bool) ([]queuedJob, error) {
 	rows, err := db.Query(`SELECT j.id, `+jobTurn+`, `+hasWork+`,
 		CASE WHEN `+onlyPlaces+` THEN (SELECT MIN(`+placementOrder+`) FROM tasks t WHERE t.app=j.app AND `+awaitsPlacement+`) END
-		FROM orchestrate_jobs j WHERE j.status='queued' AND (? OR j.document_kind!=?) ORDER BY `+jobTurn+` ASC`,
-		placeTasksSummary, placeTasksSummary, otherDocuments, model.DocumentKindOther)
+		FROM orchestrate_jobs j WHERE j.status='queued' AND (? OR j.document_kind!=?) AND (? OR j.project_id IS NULL) ORDER BY `+jobTurn+` ASC`,
+		placeTasksSummary, placeTasksSummary, otherDocuments, model.DocumentKindOther, projectFeedback)
 	if err != nil {
 		return nil, err
 	}

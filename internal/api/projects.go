@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -75,5 +76,40 @@ func (s *Server) getProject(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 	default:
 		writeJSON(w, 200, p)
+	}
+}
+
+// projectFeedback serves POST /api/projects/{id}/feedback: queues an orchestrator pass with the
+// user's feedback on the whole project. With client_key, a resent request returns the same job
+// without queueing a second pass (or 409 key_reused if the key was used for other content).
+func (s *Server) projectFeedback(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, 400, "bad id")
+		return
+	}
+	var req model.ProjectFeedbackRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	job, created, err := s.Store.QueueProjectFeedback(id, req)
+	switch {
+	case errors.Is(err, store.ErrKeyReused):
+		writeJSON(w, 409, map[string]any{
+			"error":           fmt.Sprintf("this was already queued as orchestrate job #%d in %s", job.ID, job.App),
+			"code":            model.ConflictKeyReused,
+			"orchestrate_job": job,
+		})
+	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrCreatedThenDeleted):
+		writeErr(w, 404, err.Error())
+	case errors.Is(err, store.ErrInvalidProject), errors.Is(err, store.ErrInvalidTask):
+		writeErr(w, 422, err.Error())
+	case err != nil:
+		writeErr(w, 500, err.Error())
+	default:
+		if created {
+			s.Hub.Publish(model.Event{Type: "orchestrate.queued", OrchestrateJob: &job})
+		}
+		writeJSON(w, 200, job)
 	}
 }
