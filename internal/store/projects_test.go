@@ -351,3 +351,69 @@ func TestNeedsApprovalFollowsDraftsAndProjectApproval(t *testing.T) {
 		t.Fatal("a draft whose pass failed waits for the user")
 	}
 }
+
+func TestListAllProjects(t *testing.T) {
+	s, _ := newStore(t)
+
+	// Empty database returns an empty, non-nil slice so JSON encodes as [].
+	empty, err := s.ListAllProjects()
+	if err != nil || empty == nil || len(empty) != 0 {
+		t.Fatalf("empty db: want non-nil empty slice, got %#v, %v", empty, err)
+	}
+
+	pDraft := newProject(t, s, "claudio", "Draft Feature")
+	pActive := newProject(t, s, "mema", "Active Feature")
+	pDone := newProject(t, s, "claudio", "Done Feature")
+
+	addTask := func(app string, projectID int64, kind, status string) {
+		t.Helper()
+		tk, err := s.CreateTask(model.CreateTaskRequest{
+			App: app, Prompt: "go", Kind: kind, ProjectID: &projectID,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.db.Exec(`UPDATE tasks SET status=? WHERE id=?`, status, tk.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// pDraft: draft task + cancelled task (cancelled must be ignored).
+	addTask("claudio", pDraft.ID, model.TaskKindTask, model.TaskStatusDraft)
+	addTask("claudio", pDraft.ID, model.TaskKindTask, model.TaskStatusCancelled)
+
+	// pActive: approved project with running work + queued deploy.
+	addTask("mema", pActive.ID, model.TaskKindTask, model.TaskStatusDraft)
+	if _, err := s.ApproveProject(pActive.ID); err != nil {
+		t.Fatal(err)
+	}
+	addTask("mema", pActive.ID, model.TaskKindTask, model.TaskStatusRunning)
+	addTask("mema", pActive.ID, model.TaskKindDeploy, model.TaskStatusQueued)
+
+	// pDone: all work done + deploy done + cancelled task ignored.
+	addTask("claudio", pDone.ID, model.TaskKindTask, model.TaskStatusDone)
+	addTask("claudio", pDone.ID, model.TaskKindDeploy, model.TaskStatusDone)
+	addTask("claudio", pDone.ID, model.TaskKindTask, model.TaskStatusCancelled)
+
+	got, err := s.ListAllProjects()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("want 3 projects, got %d: %+v", len(got), got)
+	}
+	// Ordered newest first (id DESC).
+	if got[0].ID != pDone.ID || got[1].ID != pActive.ID || got[2].ID != pDraft.ID {
+		t.Fatalf("order: got ids [%d, %d, %d], want [%d, %d, %d]",
+			got[0].ID, got[1].ID, got[2].ID, pDone.ID, pActive.ID, pDraft.ID)
+	}
+	if got[0].App != "claudio" || got[0].Status != model.ProjectStatusDone || got[0].Approved {
+		t.Errorf("pDone: %+v", got[0])
+	}
+	if got[1].App != "mema" || got[1].Status != model.ProjectStatusActive || !got[1].Approved {
+		t.Errorf("pActive: %+v", got[1])
+	}
+	if got[2].App != "claudio" || got[2].Status != model.ProjectStatusDraft || got[2].Approved {
+		t.Errorf("pDraft: %+v", got[2])
+	}
+}

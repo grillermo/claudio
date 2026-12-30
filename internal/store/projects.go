@@ -72,6 +72,12 @@ func (s *Store) ListProjects(app string) ([]model.Project, error) {
 	return s.queryProjects(`WHERE p.app=?`, app)
 }
 
+// ListAllProjects returns every project across all apps, newest first (id DESC), with each
+// project's derived status and approved flag.
+func (s *Store) ListAllProjects() ([]model.Project, error) {
+	return s.queryProjectsOrdered("", "p.id DESC")
+}
+
 // UpdateProject changes the fields set in req.
 func (s *Store) UpdateProject(id int64, req model.UpdateProjectRequest) (model.Project, error) {
 	if _, err := s.GetProject(id); err != nil {
@@ -244,6 +250,10 @@ func projectStatus(n projectTaskCounts) (status string, ok bool) {
 }
 
 func (s *Store) queryProjects(where string, args ...any) ([]model.Project, error) {
+	return s.queryProjectsOrdered(where, "p.id ASC", args...)
+}
+
+func (s *Store) queryProjectsOrdered(where, order string, args ...any) ([]model.Project, error) {
 	rows, err := s.db.Query(`SELECT p.id, p.app, p.title, p.spec_path, p.status, p.linked_project_id, p.approved, p.created_at,
 		COUNT(t.id),
 		COUNT(CASE WHEN t.status='draft' OR (t.status='on_hold' AND t.prev_status='draft') THEN 1 END),
@@ -251,7 +261,7 @@ func (s *Store) queryProjects(where string, args ...any) ([]model.Project, error
 		COUNT(CASE WHEN t.kind!='deploy' AND t.status='done' THEN 1 END),
 		COUNT(CASE WHEN t.kind='deploy' AND t.status='done' THEN 1 END)
 		FROM projects p LEFT JOIN tasks t ON t.project_id=p.id AND t.status!='cancelled'
-		`+where+` GROUP BY p.id ORDER BY p.id ASC`, args...)
+		`+where+` GROUP BY p.id ORDER BY `+order, args...)
 	if err != nil {
 		return nil, err
 	}
