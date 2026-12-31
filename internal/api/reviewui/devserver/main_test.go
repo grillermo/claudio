@@ -1,11 +1,18 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+
+	"claudio/internal/model"
+	"claudio/internal/review"
 )
 
 func TestDevServerRoundTrip(t *testing.T) {
@@ -77,5 +84,129 @@ func TestDevServerServesImagesOfTheDocument(t *testing.T) {
 		if res.StatusCode != 200 || res.Header.Get("Content-Type") != "image/png" {
 			t.Errorf("%s: %d %s", m[1], res.StatusCode, res.Header.Get("Content-Type"))
 		}
+	}
+}
+
+type editReply struct {
+	Code       string      `json:"code"`
+	Annotation *annotation `json:"annotation"`
+	Block      struct {
+		HTML string `json:"html"`
+	} `json:"block"`
+}
+
+// call sends one JSON request, decodes the answer into out when given, and returns the status.
+func call(t *testing.T, ts *httptest.Server, method, path, body string, out any) int {
+	t.Helper()
+	req, _ := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if out != nil {
+		if err := json.NewDecoder(res.Body).Decode(out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return res.StatusCode
+}
+
+func TestDevServerEditsABlock(t *testing.T) {
+	ts := httptest.NewServer(newServer().handler())
+	defer ts.Close()
+	const path = "/api/reviews/2/edits/b1"
+	var one, again, stale editReply
+	if code := call(t, ts, "PUT", path, `{"cell":null,"html":"<p>Two words.</p>","expected_updated_at":null,"source":"web"}`, &one); code != 200 {
+		t.Fatalf("PUT edit: %d", code)
+	}
+	if one.Annotation == nil || one.Annotation.Kind != "edit" || one.Annotation.Body != "Two words." || one.Block.HTML != "<p>Two words.</p>" {
+		t.Fatalf("PUT edit answered %+v", one)
+	}
+	if code := call(t, ts, "PUT", path, `{"cell":null,"html":"<p>Two words.</p>","expected_updated_at":null,"source":"web"}`, &again); code != 200 || again.Annotation.ID != one.Annotation.ID {
+		t.Fatalf("the same save again: %d %+v", code, again)
+	}
+	if code := call(t, ts, "PUT", path, `{"cell":null,"html":"<p>Other words.</p>","expected_updated_at":null,"source":"web"}`, &stale); code != 409 || stale.Code != "stale" || stale.Block.HTML != "<p>Two words.</p>" {
+		t.Fatalf("stale save: %d %+v", code, stale)
+	}
+	var got struct {
+		Editable bool
+		Blocks   []struct{ HTML string }
+	}
+	if call(t, ts, "GET", "/api/reviews/2", "", &got); !got.Editable || got.Blocks[1].HTML != "<p>Two words.</p>" {
+		t.Fatalf("GET after an edit: editable %v, %q", got.Editable, got.Blocks[1].HTML)
+	}
+	if code := call(t, ts, "PATCH", fmt.Sprintf("/api/reviews/2/annotations/%d", one.Annotation.ID), `{"body":"x"}`, nil); code != 422 {
+		t.Fatalf("PATCH of an edit: %d, want 422", code)
+	}
+	if code := call(t, ts, "DELETE", fmt.Sprintf("/api/reviews/2/annotations/%d", one.Annotation.ID), "", nil); code != 204 {
+		t.Fatalf("revert: %d", code)
+	}
+	if call(t, ts, "GET", "/api/reviews/2", "", &got); !strings.Contains(got.Blocks[1].HTML, "A small spec") {
+		t.Fatalf("the original is not back: %q", got.Blocks[1].HTML)
+	}
+}
+
+// editServer serves review 3, a document with the given text.
+func editServer(t *testing.T, text string) *httptest.Server {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "doc.md")
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := newServer()
+	if err := s.addDoc(path); err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(s.handler())
+	t.Cleanup(ts.Close)
+	return ts
+}
+
+func TestDevServerRetypingTheOriginalRemovesTheEdit(t *testing.T) {
+	ts := editServer(t, "Some __bold__ words.\n")
+	var one, back editReply
+	call(t, ts, "PUT", "/api/reviews/3/edits/b0", `{"html":"<p>Other words.</p>"}`, &one)
+	if one.Annotation == nil {
+		t.Fatalf("no edit: %+v", one)
+	}
+	stamp, _ := json.Marshal(one.Annotation.UpdatedAt)
+	code := call(t, ts, "PUT", "/api/reviews/3/edits/b0",
+		`{"html":"<p>Some <strong>bold</strong> words.</p>","expected_updated_at":`+string(stamp)+`}`, &back)
+	if code != 200 || back.Annotation != nil {
+		t.Fatalf("retyping the original: %d %+v", code, back)
+	}
+}
+
+func TestDevServerRefusesEdits(t *testing.T) {
+	ts := editServer(t, "| a | b |\n|---|---|\n| c | d |\n\nWords.\n")
+	for _, c := range []struct {
+		name, block, body string
+		want              int
+	}{
+		{"a cell the table has not", "b0", `{"cell":9,"html":"<td>x</td>"}`, 422},
+		{"a table without a cell", "b0", `{"html":"<td>x</td>"}`, 422},
+		{"no such block", "b9", `{"html":"<p>x</p>"}`, 404},
+		{"a text over the limit", "b1", `{"html":"<p>` + strings.Repeat("x", model.MaxEditBody+1) + `</p>"}`, 422},
+		{"a request over the limit", "b1", `{"html":"` + strings.Repeat("x", 1<<20) + `"}`, 413},
+	} {
+		if code := call(t, ts, "PUT", "/api/reviews/3/edits/"+c.block, c.body, nil); code != c.want {
+			t.Errorf("%s: %d, want %d", c.name, code, c.want)
+		}
+	}
+}
+
+func TestDevServerDiffsAgainstTheEditedPreviousVersion(t *testing.T) {
+	s := newServer()
+	prev := s.revs[1]
+	b := prev.Blocks[1]
+	s.anns[1] = []annotation{{ID: 1, Kind: "edit", StartBlock: b.ID, Quote: review.BlockSource(prev.Content, b),
+		Body: "Only the reviewer wrote this.", LineStart: b.LineStart, LineEnd: b.LineEnd}}
+	ts := httptest.NewServer(s.handler())
+	defer ts.Close()
+	var got json.RawMessage
+	if code := call(t, ts, "GET", "/api/reviews/2/diff", "", &got); code != 200 || !strings.Contains(string(got), "Only the reviewer wrote this.") {
+		t.Fatalf("diff: %d %s", code, got)
 	}
 }
