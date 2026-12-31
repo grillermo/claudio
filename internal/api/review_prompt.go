@@ -31,6 +31,50 @@ func feedbackFor(r model.Review, decision, note string) string {
 	})
 }
 
+// reviewedFile names the file of a review for an agent. With edits it is the path from the root of
+// the repo, where review-apply writes, also when the review was published from a subfolder.
+func reviewedFile(r model.Review) string {
+	if r.Path == "" || len(reviewfile.Edits(r)) == 0 {
+		return r.Path
+	}
+	return reviewfile.DocumentPath(r)
+}
+
+// decisionFeedback is feedbackFor with the line numbers of the edited document, which is what the
+// file holds by the time an agent reads the feedback.
+func decisionFeedback(r model.Review, decision, note string) string {
+	answers, _ := review.Answers(r.Content, r.AnswerPicks())
+	annotations := toFeedbackAnnotations(r.Annotations)
+	// The decision is refused when the edits do not apply, so there is no error to report here.
+	if lines, err := reviewfile.EditedLines(r); err == nil {
+		for i := range annotations {
+			a := &annotations[i]
+			a.LineStart, a.LineEnd = lines(a.LineStart, a.LineEnd)
+		}
+		for i := range answers {
+			a := &answers[i]
+			a.LineStart, a.LineEnd = lines(a.LineStart, a.LineEnd)
+		}
+	}
+	return review.Feedback(review.FeedbackInput{
+		Path: reviewedFile(r), Version: r.Version, Decision: decision, Note: note, Answers: answers, Annotations: annotations,
+	})
+}
+
+// approvalNote is what the linked task and the orchestrator pass get when the user approves with a
+// note, comments, answers or edits. The edits are listed with their text before and after, so it
+// says who writes them: nobody may apply them a second time.
+func approvalNote(r model.Review, decision, note string) string {
+	out := decisionFeedback(r, decision, note)
+	switch {
+	case len(reviewfile.Edits(r)) == 0:
+		return out
+	case r.Path == "":
+		return out + "\nThe user made the edits above in the document's text. This review has no file: `get_review` returns the text with the edits in it. Use that text and keep the user's wording.\n"
+	}
+	return out + "\nThe user made the edits above in the document's text. Claudio writes them to the file and commits it before any planning, so do not apply them again. Keep the user's wording.\n"
+}
+
 // fenceFor returns a backtick fence longer than any run of backticks in s, so s can be wrapped
 // in it without ending the block early.
 func fenceFor(s string) string {
@@ -50,39 +94,59 @@ func fenceFor(s string) string {
 
 // revisionPrompt is the self-contained prompt of the revision task queued by "Send feedback"
 // (spec section 6). r is the frozen review: status revising, annotations included. The agent
-// revises the file, commits, publishes the next version with create_review and finishes.
+// puts the user's edits in the file, revises it, commits, publishes the next version with
+// create_review and finishes. The edits must apply (reviewfile.EditedText).
 func revisionPrompt(r model.Review) string {
 	var b strings.Builder
+	step := 0
+	next := func(format string, args ...any) {
+		step++
+		fmt.Fprintf(&b, "%d. "+format+"\n", append([]any{step}, args...)...)
+	}
+	edited := len(reviewfile.Edits(r)) > 0
+	content := r.Content
+	if text, err := reviewfile.EditedText(r); err == nil {
+		content = text
+	}
 	fmt.Fprintf(&b, "You are revising a document after the reviewer's feedback on review #%d (version %d), \"%s\", in the app %s.\n\n",
 		r.ID, r.Version, r.Title, r.App)
-	if r.Path != "" {
-		fmt.Fprintf(&b, "The document is the file `%s` in this checkout.\n\n", r.Path)
-	} else {
+	switch {
+	case r.Path != "":
+		fmt.Fprintf(&b, "The document is the file `%s` in this checkout.\n\n", reviewedFile(r))
+	case edited:
+		b.WriteString("This review has no file: the markdown, with the reviewer's own edits already in it, is embedded at the end of this prompt.\n\n")
+	default:
 		b.WriteString("This review has no file: the original markdown is embedded at the end of this prompt.\n\n")
 	}
 	b.WriteString("What to do:\n\n")
-	b.WriteString("1. Revise the document so that it addresses every item of feedback below and the general note.\n")
+	if edited && r.Path != "" {
+		next("Before anything else, run `~/.local/bin/claudio review-apply %d` in this checkout. It writes the reviewer's own edits into the file; running it again changes nothing. If it reports a conflict it has written nothing: make every edit listed in the feedback by hand, and resolve the conflict in the reviewer's favor.", r.ID)
+	}
+	next("Revise the document so that it addresses every item of feedback below and the general note.")
+	if edited {
+		b.WriteString("   The items that show the reviewer's edits are already done by then. Keep the reviewer's wording exactly, except where another comment of theirs asks for a change. Line numbers refer to the edited document.\n")
+	}
 	if len(r.Answers) > 0 {
 		b.WriteString("   Treat a checked option as the reviewer's decision: write it into the document and remove that question's `radio` or `checkbox` block. Leave a question marked \"Not answered\" in place unless other feedback settles it.\n")
 	}
-	hasImages := len(review.Images(r.Content)) > 0
+	hasImages := len(review.Images(content)) > 0
 	if hasImages {
 		b.WriteString("   Where the reviewer picked an option that has an image, keep that image in the document as the decision, and remove the rejected options' images from the text.\n")
 	}
 	if r.Path != "" {
-		fmt.Fprintf(&b, "2. Commit the revised file on this worktree branch; do not merge and do not push.\n")
-		fmt.Fprintf(&b, "3. Call the `create_review` tool with review_id: %d, path: %q, a summary of the document and a concise change_summary of what you changed.\n", r.ID, r.Path)
+		next("Commit the revised file on this worktree branch; do not merge and do not push.")
+		next("Call the `create_review` tool with review_id: %d, path: %q, a summary of the document and a concise change_summary of what you changed.", r.ID, reviewedFile(r))
 	} else {
 		if hasImages {
-			b.WriteString("2. Do not commit anything. Only for a new or redrawn image, write the file in this checkout under a new name, reference it, and delete it after `create_review` has uploaded it.\n")
+			next("Do not commit anything. Only for a new or redrawn image, write the file in this checkout under a new name, reference it, and delete it after `create_review` has uploaded it.")
 		} else {
-			b.WriteString("2. Do not touch any file.\n")
+			next("Do not touch any file.")
 		}
-		fmt.Fprintf(&b, "3. Call the `create_review` tool with review_id: %d, content: <the full revised markdown>, a summary of the document and a concise change_summary of what you changed.\n", r.ID)
+		next("Call the `create_review` tool with review_id: %d, content: <the full revised markdown>, a summary of the document and a concise change_summary of what you changed.", r.ID)
 	}
-	b.WriteString("4. Call `complete_task`. Do not wait for the reviewer to approve: the next version arrives as a new push notification.\n\n")
-	b.WriteString("## Reviewer feedback\n\n")
-	b.WriteString(feedbackFor(r, model.ReviewDecisionChangesRequested, r.Note))
+	next("Call `complete_task`. Do not wait for the reviewer to approve: the next version arrives as a new push notification.")
+	b.WriteString("\n## Reviewer feedback\n\n")
+	b.WriteString(decisionFeedback(r, model.ReviewDecisionChangesRequested, r.Note))
 	b.WriteString("\n")
 	if r.Path == "" {
 		if len(r.Images) > 0 {
@@ -93,8 +157,12 @@ func revisionPrompt(r model.Review) string {
 			b.WriteString(". To keep an image, repeat its reference exactly as written: `create_review` reuses it while no file is at that path.\n\n")
 			b.WriteString(reviewfile.ImageList(r.Images))
 		}
-		fence := fenceFor(r.Content)
-		fmt.Fprintf(&b, "\n## Original document\n\n%smarkdown\n%s\n%s\n", fence, strings.TrimRight(r.Content, "\n"), fence)
+		heading := "Original document"
+		if edited {
+			heading = "Edited document"
+		}
+		fence := fenceFor(content)
+		fmt.Fprintf(&b, "\n## %s\n\n%smarkdown\n%s\n%s\n", heading, fence, strings.TrimRight(content, "\n"), fence)
 	}
 	return b.String()
 }

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"claudio/internal/model"
+	"claudio/internal/reviewfile"
 	"claudio/internal/store"
 )
 
@@ -47,6 +48,7 @@ func (s *Server) revisionProject(r model.Review) *int64 {
 //	                                  a spec (docs/superpowers/specs/*-design.md) also queues one
 //	                                  orchestrator job with document_path set to it, and so does
 //	                                  any other document, unless it is a plan that has its tasks
+//	                                  and no edits
 //	rejected                      -> review decided, linked task approval_status=rejected
 //	changes_requested             -> review revising, a queued revision task is created atomically
 //
@@ -75,7 +77,7 @@ func (s *Server) decideReview(w http.ResponseWriter, r *http.Request) {
 		if d.Decision == model.ReviewDecisionRejected || (d.Note == "" && len(r.Annotations) == 0 && len(r.Answers) == 0) {
 			return d.Note
 		}
-		return feedbackFor(r, d.Decision, d.Note)
+		return approvalNote(r, d.Decision, d.Note)
 	}
 	if is, err := s.Store.IsRevisionReview(id); err != nil {
 		reviewErr(w, err)
@@ -86,6 +88,9 @@ func (s *Server) decideReview(w http.ResponseWriter, r *http.Request) {
 	}
 	project := s.revisionProject(before)
 	revision := func(frozen model.Review) (model.CreateTaskRequest, error) {
+		if _, err := reviewfile.EditedText(frozen); err != nil { // the prompt is built from it
+			return model.CreateTaskRequest{}, err
+		}
 		for i := range frozen.Images { // the store leaves the address to the API
 			frozen.Images[i].URL = s.ReviewBaseURL + reviewImagesPath + frozen.Images[i].SHA256
 		}
