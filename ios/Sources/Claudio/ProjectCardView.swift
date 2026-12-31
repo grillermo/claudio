@@ -62,10 +62,12 @@ struct ProjectCardView: View {
                 outerBorder(for: page)
             }
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .opacity(page.cardOpacity)
             // Padding and gaps open the page too; buttons and the slides take precedence.
             .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .onTapGesture { onOpenBody(page) }
             .animation(.snappy(duration: 0.22), value: page.id)
+            .animation(.snappy(duration: 0.22), value: page.cardOpacity)
             #if os(macOS)
             .onHover { hovering in
                 withAnimation(.easeInOut(duration: 0.15)) {
