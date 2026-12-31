@@ -26,7 +26,7 @@ type writer struct {
 	cell     bool   // the text is one table cell
 
 	index  map[*leaf]int     // of old
-	closes map[string]string // the ends of the links in old, by address
+	closes map[string]string // by address, the end of the links in old; "" if they differ
 	hashes *leaf             // the title hashesFrom is for
 	// hashesFrom is where the run of "#" at the end of that title starts.
 	hashesFrom int
@@ -343,7 +343,8 @@ func (w *writer) code(l *leaf) string {
 }
 
 // linkClose is what follows the text of the link that starts at unit i of l: the end of the
-// current link to the same address, which may hold a title or a reference.
+// current link it continues, which may hold a title or a reference. When all of its text is new,
+// that is the end all current links to the address share, so that no title is borrowed.
 func (w *writer) linkClose(l *leaf, i int) string {
 	href := l.units[i].fmt.link
 	link := func(u unit) *span {
@@ -366,14 +367,19 @@ func (w *writer) linkClose(l *leaf, i int) string {
 		for _, o := range w.old {
 			for _, u := range o.units {
 				for _, s := range u.spans {
-					if _, ok := w.closes[s.href]; !ok && s.kind == 'a' {
-						w.closes[s.href] = shift(s.close, contPrefix(o.path), "")
+					if s.kind != 'a' {
+						continue
 					}
+					end := shift(s.close, contPrefix(o.path), "")
+					if was, ok := w.closes[s.href]; ok && was != end {
+						end = ""
+					}
+					w.closes[s.href] = end
 				}
 			}
 		}
 	}
-	if s, ok := w.closes[href]; ok {
+	if s := w.closes[href]; s != "" {
 		return shift(s, "", contPrefix(l.path))
 	}
 	return "](" + destination(href) + ")"
@@ -628,6 +634,9 @@ func (w *writer) openOf(l *leaf, spans [][]*span, i int, s *span) string {
 
 // closeOf closes s, whose last unit is i-1.
 func (w *writer) closeOf(l *leaf, spans [][]*span, i int, s *span) string {
+	if s.kind == 'a' && (w.cell || l.kind == leafHead) {
+		return oneLineEnd(s.close, s.href)
+	}
 	if s.kind != 'c' {
 		return s.close
 	}
@@ -635,6 +644,21 @@ func (w *writer) closeOf(l *leaf, spans [][]*span, i int, s *span) string {
 	}
 	_, end := codeMarks(l, spans, i, s)
 	return end
+}
+
+var (
+	titleRe = regexp.MustCompile(`[ \t\n>]["'(]`) // where the title of a link starts
+	breakRe = regexp.MustCompile(`\n[ \t>]*`)     // with what a quote or list puts after it
+)
+
+// oneLineEnd is the end of a link without line breaks. A title that has one is given up.
+func oneLineEnd(end, href string) string {
+	if at := titleRe.FindStringIndex(end); at != nil {
+		if title := strings.TrimRight(strings.TrimSuffix(end[at[1]-1:], ")"), " \t\n>"); strings.Contains(title, "\n") {
+			return "](" + destination(href) + ")"
+		}
+	}
+	return breakRe.ReplaceAllString(end, " ")
 }
 
 // codeMarks are the backticks around the code that starts at unit i: those of s, or longer ones

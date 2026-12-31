@@ -78,3 +78,39 @@ func TestConvertBlockRefusalTime(t *testing.T) {
 		}
 	}
 }
+
+// A link whose text is all new gets the title of the links to its address only if they agree.
+func TestConvertBlockBorrowsNoTitle(t *testing.T) {
+	for _, c := range []struct{ src, want string }{
+		{`[a](u "A") and [b](u "B") x`, `[a](u "A") and [c](u) x`},
+		{`[a](u "A") and [b](u) x`, `[a](u "A") and [c](u) x`},
+		{`[a](u) and [b](u "B") x`, `[a](u) and [c](u) x`},
+		{`[a](u "A") and [b](u "A") x`, `[a](u "A") and [c](u "A") x`},
+	} {
+		got, err := convertBlock(t, c.src, ">b<", ">c<")
+		if err != nil || got != c.want {
+			t.Errorf("%q: got %q, %v, want %q", c.src, got, err, c.want)
+		}
+	}
+}
+
+// A title has one line, so a link's end that was on two is written on one.
+func TestConvertBlockLinkInATitle(t *testing.T) {
+	for src, want := range map[string]string{
+		"see [t](u\n\"Title\") x":     `## see [t](u "Title") x`,
+		"see [t](u \"Title\"\n) x":    `## see [t](u "Title" ) x`,
+		"> see [t](u\n> \"Title\") x": `> ## see [t](u "Title") x`,
+		"see [t](u \"Ti\ntle\") x":    `## see [t](u) x`,
+		"see [t][a\nb] x\n\n[a b]: u": "## see [t][a b] x\n\n[a b]: u",
+	} {
+		conv := newConverter(src, nil)
+		page, err := conv.render(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := conv.convertBlock(src, strings.NewReplacer("<p>", "<h2>", "</p>", "</h2>").Replace(page))
+		if err != nil || got != want {
+			t.Errorf("%q: got %q, %v, want %q", src, got, err, want)
+		}
+	}
+}
