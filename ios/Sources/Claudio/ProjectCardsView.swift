@@ -25,6 +25,10 @@ struct ProjectCardsView: View {
     @State private var feedbackTarget: ProjectFeedbackTarget?
     /// Context-menu secondary action waiting on user confirmation (e.g. Cancel while running).
     @State private var confirmingAction: PendingCardAction?
+    /// Pull-down (iOS) or toolbar (Mac) search query over cards.
+    @State private var searchText = ""
+    /// Selected display app name from the toolbar app filter dropdown; nil means "All apps".
+    @State private var selectedApp: String?
 
     private struct PendingCardAction {
         var cardID: String
@@ -33,11 +37,15 @@ struct ProjectCardsView: View {
     }
 
     var body: some View {
-        let cards = store.projectCards
+        let allCards = store.projectCards
+        let availableApps = ProjectCard.availableApps(in: allCards)
+        let effectiveApp = ProjectCard.resolvedAppFilter(selectedApp, in: allCards)
+        let cards = ProjectCard.filter(allCards, query: searchText, app: effectiveApp)
+        let hasSearch = !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                if cards.isEmpty {
+                if allCards.isEmpty {
                     ContentUnavailableView(
                         "No projects yet",
                         systemImage: "square.grid.2x2",
@@ -45,6 +53,10 @@ struct ProjectCardsView: View {
                     )
                     .frame(maxWidth: .infinity)
                     .padding(.top, 48)
+                } else if cards.isEmpty {
+                    filteredEmptyState(hasSearch: hasSearch, effectiveApp: effectiveApp)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 48)
                 } else {
                     LazyVGrid(columns: gridColumns, spacing: gridSpacing) {
                         ForEach(cards) { card in
@@ -69,12 +81,37 @@ struct ProjectCardsView: View {
             .padding(.top, 4)
         }
         .refreshable { try? await store.refresh() }
+        #if os(iOS)
+        .searchable(
+            text: $searchText,
+            placement: .navigationBarDrawer(displayMode: .automatic),
+            prompt: "Search cards"
+        )
+        // Searching keeps the navigation bar, so the app filter, plug, and three-dot menu stay visible.
+        .searchPresentationToolbarBehavior(.avoidHidingContent)
+        #else
+        .searchable(text: $searchText, placement: .toolbar, prompt: "Search cards")
+        #endif
+        .toolbar {
+            #if os(iOS)
+            ToolbarItem(placement: .topBarLeading) {
+                appFilterMenu(availableApps: availableApps, effectiveApp: effectiveApp)
+            }
+            #else
+            ToolbarItem(placement: .navigation) {
+                appFilterMenu(availableApps: availableApps, effectiveApp: effectiveApp)
+            }
+            #endif
+        }
         .navigationTitle("Cards")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.large)
         #endif
         .statusToolbar()
-        .onChange(of: cards) { _, updated in
+        .onChange(of: allCards) { _, updated in
+            if selectedApp != nil, ProjectCard.resolvedAppFilter(selectedApp, in: updated) == nil {
+                selectedApp = nil
+            }
             withAnimation(.snappy(duration: 0.25)) {
                 selectedPages = ProjectCard.reconcileSelections(selectedPages, for: updated)
             }
@@ -106,6 +143,73 @@ struct ProjectCardsView: View {
             }
         } message: { pending in
             Text(pending.action.confirm ?? "")
+        }
+    }
+
+    // MARK: - Search & App Filter Views
+
+    private func appFilterMenu(availableApps: [String], effectiveApp: String?) -> some View {
+        let selection = Binding<String?>(
+            get: { effectiveApp },
+            set: { selectedApp = $0 }
+        )
+        return Menu {
+            Picker("App", selection: selection) {
+                Text("All apps").tag(String?.none)
+                ForEach(availableApps, id: \.self) { app in
+                    Text(app).tag(Optional(app))
+                }
+            }
+        } label: {
+            if let effectiveApp {
+                HStack(spacing: 4) {
+                    Image(systemName: "line.3.horizontal.decrease.circle.fill")
+                    Text(effectiveApp)
+                        .font(.subheadline.weight(.medium))
+                        .lineLimit(1)
+                }
+            } else {
+                Image(systemName: "line.3.horizontal.decrease.circle")
+            }
+        }
+        .accessibilityLabel("Filter by app")
+        .accessibilityValue(effectiveApp ?? "All apps")
+        .disabled(availableApps.isEmpty)
+    }
+
+    @ViewBuilder
+    private func filteredEmptyState(hasSearch: Bool, effectiveApp: String?) -> some View {
+        ContentUnavailableView {
+            Label(
+                "No matching cards",
+                systemImage: hasSearch ? "magnifyingglass" : "line.3.horizontal.decrease.circle"
+            )
+        } description: {
+            if let effectiveApp, hasSearch {
+                Text("No cards in \(effectiveApp) match your search.")
+            } else if let effectiveApp {
+                Text("No cards in \(effectiveApp).")
+            } else {
+                Text("Try a different search term.")
+            }
+        } actions: {
+            if hasSearch && effectiveApp != nil {
+                Button("Clear filters") {
+                    searchText = ""
+                    selectedApp = nil
+                }
+                .buttonStyle(.bordered)
+            } else if hasSearch {
+                Button("Clear search") {
+                    searchText = ""
+                }
+                .buttonStyle(.bordered)
+            } else if effectiveApp != nil {
+                Button("Show all apps") {
+                    selectedApp = nil
+                }
+                .buttonStyle(.bordered)
+            }
         }
     }
 

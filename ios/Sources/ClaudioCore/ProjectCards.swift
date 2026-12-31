@@ -427,6 +427,105 @@ public struct ProjectCard: Identifiable, Hashable, Sendable {
         }
         return next
     }
+
+    /// Distinct display app names present in `cards`, sorted alphabetically (case-insensitive).
+    public static func availableApps(in cards: [ProjectCard]) -> [String] {
+        var seen: Set<String> = []
+        var apps: [String] = []
+        for card in cards where seen.insert(card.appName).inserted {
+            apps.append(card.appName)
+        }
+        return apps.sorted { lhs, rhs in
+            let cmp = lhs.localizedStandardCompare(rhs)
+            if cmp != .orderedSame { return cmp == .orderedAscending }
+            return lhs < rhs
+        }
+    }
+
+    /// Returns `selectedApp` when at least one card still has that `appName`; otherwise `nil`
+    /// ("All apps").
+    public static func resolvedAppFilter(_ selectedApp: String?, in cards: [ProjectCard]) -> String? {
+        guard let selectedApp, cards.contains(where: { $0.appName == selectedApp }) else {
+            return nil
+        }
+        return selectedApp
+    }
+
+    /// Filters `cards` by an optional `app` (`appName`) and free-text `query`, keeping the input
+    /// order (pinned groups, newest-first). If `app` no longer matches any card in `cards`, it
+    /// falls back to "All apps".
+    public static func filter(
+        _ cards: [ProjectCard],
+        query: String = "",
+        app: String? = nil
+    ) -> [ProjectCard] {
+        let effectiveApp = resolvedAppFilter(app, in: cards)
+        let tokens = searchTokens(query)
+
+        guard effectiveApp != nil || !tokens.isEmpty else {
+            return cards
+        }
+
+        return cards.filter { card in
+            if let effectiveApp, card.appName != effectiveApp {
+                return false
+            }
+            if !tokens.isEmpty, !card.matches(searchTokens: tokens) {
+                return false
+            }
+            return true
+        }
+    }
+
+    private func matches(searchTokens tokens: [String]) -> Bool {
+        let fields = searchableFields.map(Self.foldSearchText)
+        return tokens.allSatisfy { token in
+            fields.contains { $0.contains(token) }
+        }
+    }
+
+    private var searchableFields: [String] {
+        var fields: [String] = [appName]
+        if app != appName, !app.isEmpty {
+            fields.append(app)
+        }
+        if let projectTitle, !projectTitle.isEmpty {
+            fields.append(projectTitle)
+        }
+        for page in pages {
+            if !page.title.isEmpty {
+                fields.append(page.title)
+            }
+            if let task = page.task {
+                if !task.title.isEmpty { fields.append(task.title) }
+                if !task.prompt.isEmpty { fields.append(task.prompt) }
+                if let summary = task.summary, !summary.isEmpty { fields.append(summary) }
+                if let branch = task.branch, !branch.isEmpty { fields.append(branch) }
+                if let session = task.tmuxSession, !session.isEmpty { fields.append(session) }
+            }
+            for question in page.questions {
+                if !question.question.isEmpty { fields.append(question.question) }
+                if !question.header.isEmpty { fields.append(question.header) }
+                if !question.summary.isEmpty { fields.append(question.summary) }
+            }
+            if let review = page.review {
+                if !review.title.isEmpty { fields.append(review.title) }
+                if !review.summary.isEmpty { fields.append(review.summary) }
+                if let changeSummary = review.changeSummary, !changeSummary.isEmpty { fields.append(changeSummary) }
+                if let diffSummary = review.diffSummary, !diffSummary.isEmpty { fields.append(diffSummary) }
+                if let path = review.path, !path.isEmpty { fields.append(path) }
+            }
+        }
+        return fields
+    }
+
+    private static func searchTokens(_ query: String) -> [String] {
+        query.split(whereSeparator: \.isWhitespace).map { foldSearchText(String($0)) }
+    }
+
+    private static func foldSearchText(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+    }
 }
 
 /// Pure builder transforming projects, tasks, open questions, and reviews into sorted `ProjectCard`s.
