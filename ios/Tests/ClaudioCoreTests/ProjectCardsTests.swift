@@ -107,6 +107,16 @@ import ClaudioCore
         #expect(openTask.title == "Open task")
         #expect(openTask.emphasis == .secondary)
 
+        let openInTerminal = ProjectCardCTA.openInTerminal(taskID: 8)
+        #if os(macOS)
+        #expect(openInTerminal.title == "Open in Herdr")
+        #else
+        #expect(openInTerminal.title == "Open in VVTerm")
+        #endif
+        #expect(openInTerminal.emphasis == .secondary)
+        #expect(!openInTerminal.isApprove)
+        #expect(openInTerminal.transitionTrigger == nil)
+
         let followUp = ProjectCardCTA.followUp(taskID: 7)
         #expect(followUp.title == "Follow up")
         #expect(followUp.emphasis == .secondary)
@@ -274,6 +284,7 @@ import ClaudioCore
         waitingForAnswer: Bool = false,
         orchestratorNeeded: Bool = false,
         orchestratorError: String? = nil,
+        runnerMachine: String? = nil,
         tmuxSession: String? = nil,
         created: Double = 100,
         started: Double? = nil,
@@ -297,6 +308,7 @@ import ClaudioCore
             waitingForAnswer: waitingForAnswer,
             orchestratorNeeded: orchestratorNeeded,
             orchestratorError: orchestratorError,
+            runnerMachine: runnerMachine,
             tmuxSession: tmuxSession,
             createdAt: Date(timeIntervalSince1970: created),
             startedAt: started.map { Date(timeIntervalSince1970: $0) },
@@ -382,25 +394,42 @@ import ClaudioCore
         let queuedAlreadyForced = makeTask(8, status: "queued", actions: [], forced: true)
         #expect(ProjectCardBuilder.cta(for: queuedAlreadyForced, stage: .queued) == .openTask(taskID: 8))
 
-        // Planning / Running / Deploying: Complete only while displayStatus == "running" and server permits complete.
-        let running = makeTask(9, status: "running", actions: [TaskAction(trigger: "complete")])
-        #expect(ProjectCardBuilder.cta(for: running, stage: .running)
-            == .transition(taskID: 9, trigger: "complete", title: "Complete", emphasis: .secondary))
+        // Planning / Running / Deploying: Open in VVTerm/Herdr while displayStatus == "running"
+        // and the task has a runner machine and tmux session; fall back to Open task otherwise.
+        let running = makeTask(9, status: "running", runnerMachine: "macmini", tmuxSession: "claudio-9", actions: [TaskAction(trigger: "complete")])
+        #expect(ProjectCardBuilder.cta(for: running, stage: .running) == .openInTerminal(taskID: 9))
 
-        let runningNoAction = makeTask(10, status: "running", actions: [])
-        #expect(ProjectCardBuilder.cta(for: runningNoAction, stage: .running) == .openTask(taskID: 10))
+        let runningNoActions = makeTask(10, status: "running", runnerMachine: "macmini", tmuxSession: "claudio-10", actions: [])
+        #expect(ProjectCardBuilder.cta(for: runningNoActions, stage: .running) == .openInTerminal(taskID: 10))
 
-        let planCompleting = makeTask(11, kind: .plan, status: "completing", actions: [TaskAction(trigger: "complete")])
+        let runningMissingSession = makeTask(16, status: "running", runnerMachine: "macmini", tmuxSession: nil, actions: [TaskAction(trigger: "complete")])
+        #expect(ProjectCardBuilder.cta(for: runningMissingSession, stage: .running) == .openTask(taskID: 16))
+
+        let runningMissingMachine = makeTask(17, status: "running", runnerMachine: nil, tmuxSession: "claudio-17", actions: [TaskAction(trigger: "complete")])
+        #expect(ProjectCardBuilder.cta(for: runningMissingMachine, stage: .running) == .openTask(taskID: 17))
+
+        let runningBlankSession = makeTask(18, status: "running", runnerMachine: "macmini", tmuxSession: "   ", actions: [TaskAction(trigger: "complete")])
+        #expect(ProjectCardBuilder.cta(for: runningBlankSession, stage: .running) == .openTask(taskID: 18))
+
+        let planRunning = makeTask(19, kind: .plan, status: "running", runnerMachine: "macmini", tmuxSession: "claudio-19")
+        #expect(ProjectCardBuilder.cta(for: planRunning, stage: .planning) == .openInTerminal(taskID: 19))
+
+        let planRunningNoSession = makeTask(20, kind: .plan, status: "running")
+        #expect(ProjectCardBuilder.cta(for: planRunningNoSession, stage: .planning) == .openTask(taskID: 20))
+
+        let planCompleting = makeTask(11, kind: .plan, status: "completing", runnerMachine: "macmini", tmuxSession: "claudio-11", actions: [TaskAction(trigger: "complete")])
         #expect(ProjectCardBuilder.cta(for: planCompleting, stage: .planning) == .openTask(taskID: 11))
 
-        let deployRunning = makeTask(12, kind: .deploy, status: "running", actions: [TaskAction(trigger: "complete")])
-        #expect(ProjectCardBuilder.cta(for: deployRunning, stage: .deploying)
-            == .transition(taskID: 12, trigger: "complete", title: "Complete", emphasis: .secondary))
+        let deployRunning = makeTask(12, kind: .deploy, status: "running", runnerMachine: "macmini", tmuxSession: "claudio-12", actions: [TaskAction(trigger: "complete")])
+        #expect(ProjectCardBuilder.cta(for: deployRunning, stage: .deploying) == .openInTerminal(taskID: 12))
 
-        let deployCompleting = makeTask(13, kind: .deploy, status: "completing", actions: [TaskAction(trigger: "complete")])
+        let deployRunningNoSession = makeTask(21, kind: .deploy, status: "running", actions: [TaskAction(trigger: "complete")])
+        #expect(ProjectCardBuilder.cta(for: deployRunningNoSession, stage: .deploying) == .openTask(taskID: 21))
+
+        let deployCompleting = makeTask(13, kind: .deploy, status: "completing", runnerMachine: "macmini", tmuxSession: "claudio-13", actions: [TaskAction(trigger: "complete")])
         #expect(ProjectCardBuilder.cta(for: deployCompleting, stage: .deploying) == .openTask(taskID: 13))
 
-        let merging = makeTask(14, status: "completing", actions: [TaskAction(trigger: "complete")])
+        let merging = makeTask(14, status: "completing", runnerMachine: "macmini", tmuxSession: "claudio-14", actions: [TaskAction(trigger: "complete")])
         #expect(ProjectCardBuilder.cta(for: merging, stage: .merging) == .openTask(taskID: 14))
 
         // Done: Follow up.
@@ -409,18 +438,51 @@ import ClaudioCore
     }
 
     @Test func secondaryActionsFilterToContextMenuTriggersAndKeepConfirmation() {
+        let completeRunning = TaskAction(trigger: "complete", style: "default", confirm: "Mark this running task complete?")
         let cancelRunning = TaskAction(trigger: "cancel", style: "destructive", confirm: "This stops the running agent.")
-        let task = makeTask(1, status: "running", actions: [
-            TaskAction(trigger: "complete"),
-            TaskAction(trigger: "move_to_draft"),
-            TaskAction(trigger: "resolve"),
-            cancelRunning,
-        ])
+        let task = makeTask(
+            1,
+            status: "running",
+            runnerMachine: "macmini",
+            tmuxSession: "claudio-1",
+            actions: [
+                completeRunning,
+                TaskAction(trigger: "move_to_draft"),
+                TaskAction(trigger: "resolve"),
+                cancelRunning,
+            ]
+        )
         let primary = ProjectCardBuilder.cta(for: task, stage: .running)
+        #expect(primary == .openInTerminal(taskID: 1))
         let secondary = ProjectCardBuilder.secondaryActions(for: task, primaryCTA: primary)
-        #expect(secondary.map(\.trigger) == ["move_to_draft", "resolve", "cancel"])
+        #expect(secondary.map(\.trigger) == ["complete", "move_to_draft", "resolve", "cancel"])
+        #expect(secondary.first?.confirm == "Mark this running task complete?")
+        #expect(secondary.first?.isDestructive == false)
         #expect(secondary.last?.confirm == "This stops the running agent.")
         #expect(secondary.last?.isDestructive == true)
+
+        // When the server omits `complete`, the context menu does not offer it.
+        let withoutComplete = makeTask(
+            2,
+            status: "running",
+            runnerMachine: "macmini",
+            tmuxSession: "claudio-2",
+            actions: [cancelRunning]
+        )
+        let secondaryWithoutComplete = ProjectCardBuilder.secondaryActions(
+            for: withoutComplete,
+            primaryCTA: ProjectCardBuilder.cta(for: withoutComplete, stage: .running)
+        )
+        #expect(secondaryWithoutComplete.map(\.trigger) == ["cancel"])
+
+        // End-to-end card build exposes Open in VVTerm/Herdr as CTA and Complete in secondaryActions.
+        let cards = ProjectCardBuilder.build(projects: [], tasks: [task], openQuestions: [], reviews: [])
+        #expect(cards.count == 1)
+        #expect(cards[0].pages.count == 1)
+        #expect(cards[0].pages[0].cta == .openInTerminal(taskID: 1))
+        #expect(cards[0].pages[0].secondaryActions.map(\.trigger) == ["complete", "move_to_draft", "resolve", "cancel"])
+        #expect(cards[0].pages[0].secondaryActions.first?.confirm == "Mark this running task complete?")
+        #expect(cards[0].pages[0].secondaryActions.first?.isDestructive == false)
     }
 
     @Test func fallbackProjectsSynthesizeMetadataFromTasksOn404() {

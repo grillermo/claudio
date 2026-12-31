@@ -180,7 +180,7 @@ public enum ProjectCardCTA: Hashable, Sendable {
     public enum Emphasis: Hashable, Sendable {
         /// Solid stage/action-colored button (Needs review, Question, Review, Approve, Force run).
         case prominent(ProjectCardColor)
-        /// Neutral bordered button (Open task, Complete, Follow up).
+        /// Neutral bordered button (Open task, Open in VVTerm/Herdr, Follow up).
         case secondary
     }
 
@@ -196,6 +196,8 @@ public enum ProjectCardCTA: Hashable, Sendable {
     case openReview(reviewID: Int64)
     /// Opens `TaskDetailsView` for the task.
     case openTask(taskID: Int64)
+    /// Opens the running task's tmux session in VVTerm (iOS) or Herdr (macOS).
+    case openInTerminal(taskID: Int64)
     /// Opens the existing Follow-up sheet for a completed project's deploy/latest task or standalone task.
     case followUp(taskID: Int64)
 
@@ -206,6 +208,12 @@ public enum ProjectCardCTA: Hashable, Sendable {
         case .answerTask, .answerQuestion: "Answer"
         case .openReview: "Open review"
         case .openTask: "Open task"
+        case .openInTerminal:
+            #if os(macOS)
+            "Open in Herdr"
+            #else
+            "Open in VVTerm"
+            #endif
         case .followUp: "Follow up"
         }
     }
@@ -216,7 +224,7 @@ public enum ProjectCardCTA: Hashable, Sendable {
         case .approveProject: .prominent(.blue)
         case .answerTask, .answerQuestion: .prominent(.orange)
         case .openReview: .prominent(.purple)
-        case .openTask, .followUp: .secondary
+        case .openTask, .openInTerminal, .followUp: .secondary
         }
     }
 
@@ -258,8 +266,8 @@ public struct ProjectCardPage: Identifiable, Hashable, Sendable {
     public var isBeingPlaced: Bool
     public var orchestratorError: String?
     public var isForced: Bool
-    /// Server-permitted context-menu actions (`resolve`, `move_to_draft`, `cancel`), preserving
-    /// server order and confirmation prompts.
+    /// Server-permitted context-menu actions (`complete`, `resolve`, `move_to_draft`, `cancel`),
+    /// preserving server order and confirmation prompts.
     public var secondaryActions: [TaskAction]
     /// Non-empty tmux session name for "Copy session" in the context menu when running/needs review.
     public var tmuxSession: String?
@@ -532,7 +540,7 @@ public struct ProjectCard: Identifiable, Hashable, Sendable {
 public enum ProjectCardBuilder {
     static let retryMergeTrigger = "retry_merge"
     static let completeTrigger = "complete"
-    static let contextMenuTriggers: Set<String> = ["resolve", "move_to_draft", "cancel"]
+    static let contextMenuTriggers: Set<String> = [completeTrigger, "resolve", "move_to_draft", "cancel"]
 
     /// Derives the card stage for a single task (ignoring open questions/reviews, which produce
     /// their own `.question` / `.review` pages during card assembly).
@@ -589,8 +597,8 @@ public enum ProjectCardBuilder {
             }
             return .openTask(taskID: task.id)
         case .planning, .running, .deploying:
-            if task.displayStatus == "running" && hasAction(task, trigger: completeTrigger) {
-                return .transition(taskID: task.id, trigger: completeTrigger, title: "Complete", emphasis: .secondary)
+            if task.displayStatus == "running" && canOpenInTerminal(task) {
+                return .openInTerminal(taskID: task.id)
             }
             return .openTask(taskID: task.id)
         case .merging:
@@ -602,8 +610,17 @@ public enum ProjectCardBuilder {
         }
     }
 
-    /// Server-permitted context-menu actions (`resolve`, `move_to_draft`, `cancel`) for a task page,
-    /// preserving server display order and confirmation prompts and excluding the primary CTA trigger.
+    static func canOpenInTerminal(_ task: ClaudioTask) -> Bool {
+        #if os(macOS)
+        HerdrLink.canOpen(for: task)
+        #else
+        VVTermLink.url(for: task) != nil
+        #endif
+    }
+
+    /// Server-permitted context-menu actions (`complete`, `resolve`, `move_to_draft`, `cancel`) for
+    /// a task page, preserving server display order and confirmation prompts and excluding the
+    /// primary CTA trigger.
     public static func secondaryActions(for task: ClaudioTask, primaryCTA: ProjectCardCTA) -> [TaskAction] {
         let primaryTrigger = primaryCTA.transitionTrigger
         return task.actions.filter { action in
