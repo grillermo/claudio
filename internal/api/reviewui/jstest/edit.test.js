@@ -2,7 +2,7 @@
 // web/edit.js without a page: the save queue, and what becomes of kept text after a reload.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createSaves, keptFate, mergeKept, sameKept } = require('../web/edit.js');
+const { createSaves, keptFate, mergeKept, sameKept, rebase } = require('../web/edit.js');
 
 const flush = () => new Promise((r) => setImmediate(r));
 const OK = { ok: true, status: 200, data: { annotation: { id: 1 }, block: {} } };
@@ -295,4 +295,55 @@ test('a kept text is the same one by its place and its HTML', () => {
   assert.equal(sameKept(item('b1', 'a'), { ...item('b1', 'a'), tried: true }), true);
   assert.equal(sameKept(item('b1', 'a'), item('b1', 'b')), false);
   assert.equal(sameKept(item('b1', 'a', 0), item('b1', 'a', 1)), false);
+});
+
+// A server with one edit annotation per block: a save must name the version it started from.
+function stamped() {
+  const s = { stamp: 't0', n: 0, saved: [], stale: [], held: [] };
+  s.saves = createSaves({
+    send: async (it) => {
+      if ((it.base ?? null) !== s.stamp) return STALE;
+      s.stamp = 'own' + (++s.n);
+      return { ok: true, status: 200, data: { annotation: { updated_at: s.stamp }, block: {} } };
+    },
+    saved: (it, data) => { s.saved.push(it.html); rebase([...s.saves.list(), ...s.held], it, data.annotation); },
+    stale: (it) => s.stale.push(it.html),
+    failed: () => {},
+  });
+  s.put = (html, cell, base) => s.saves.put({ ...item('b1', html, cell), base });
+  return s;
+}
+
+test('a second cell does not overwrite what another device changed, once the first went stale', async () => {
+  const s = stamped();
+  s.put('one', 1, 't0');
+  s.put('two', 2, 't0');
+  s.stamp = 'theirs'; // the other device
+  await s.saves.flush();
+  assert.deepEqual(s.stale, ['one', 'two']);
+  assert.deepEqual(s.saved, []);
+});
+
+test('our own saves move the version the others started from', async () => {
+  const s = stamped();
+  const open = { block: 'b1', base: 't0' };
+  const elsewhere = { block: 'b2', base: 't0' };
+  const older = { block: 'b1', base: 'before' };
+  s.held.push(open, elsewhere, older, null);
+  s.put('one', 1, 't0');
+  s.put('two', 2, 't0');
+  await s.saves.flush();
+  assert.deepEqual(s.saved, ['one', 'two']);
+  assert.deepEqual([open.base, elsewhere.base, older.base], ['own2', 't0', 'before']);
+});
+
+test('text edited again while its save is on the way follows that save', async () => {
+  const s = stamped();
+  s.put('one', null, 't0');
+  const done = s.saves.flush();
+  s.put('two', null, 't0');
+  await done;
+  await s.saves.flush();
+  assert.deepEqual(s.saved, ['one', 'two']);
+  assert.deepEqual(s.stale, []);
 });

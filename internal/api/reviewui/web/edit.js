@@ -17,6 +17,13 @@
 
   const sameKept = (a, b) => keyOf(a.block, a.cell) === keyOf(b.block, b.cell) && a.html === b.html;
 
+  // The server saved `sent`: what of its block started from the same version (the edit
+  // annotation's updated_at, or null) now starts from ours. Anything older stays and goes stale.
+  function rebase(held, sent, annotation) {
+    const next = annotation ? annotation.updated_at : null;
+    for (const x of held) if (x && x.block === sent.block && x.base === sent.base) x.base = next;
+  }
+
   // What to store: the items this tab holds, and those another tab stored. written is what this
   // tab stored before: gone from items, it was saved or dropped here.
   const mergeKept = (stored, written, items) => [
@@ -36,9 +43,9 @@
   }
 
   // The texts not on the server yet, sent one at a time. An item is
-  //   { block, cell, html, was, text }
+  //   { block, cell, html, was, text, base }
   // cell: the cell's number, or null; html: what to send; was: the server's HTML when the edit
-  // began, or the last one of ours it saved; text: the plain words, for the "not saved" box.
+  // began, or the last one of ours it saved; base: the version it started from (see rebase); text: the plain words, for the "not saved" box.
   // The queue adds tried (it left), sent (an earlier html that left) and refused.
   //   send(item)          resolves to RV.api's answer
   //   saved(item, data)   the server has it
@@ -137,7 +144,7 @@
     return now === norm(item.html) ? 'saved' : 'lost';
   }
 
-  if (typeof module !== 'undefined' && module.exports) module.exports = { createSaves, keptFate, keyOf, mergeKept, sameKept };
+  if (typeof module !== 'undefined' && module.exports) module.exports = { createSaves, keptFate, keyOf, mergeKept, sameKept, rebase };
   if (typeof window === 'undefined' || !window.RV) return;
   const RV = window.RV;
   const { $ } = RV;
@@ -147,10 +154,15 @@
   const later = new Set();  // blocks to draw again once no edit is open in them
   let active = null;        // the open edit
   let refreshLater = false; // RV.refresh was asked for while an edit was open
+  let press = null;         // the finger or mouse button that is down
 
   const indexOf = (block) => RV.state.blocks.findIndex((b) => b.id === block);
   const bodyOf = (block) => { const b = $(`#doc .blk[data-block="${block}"]`); return b && b.firstElementChild; };
   const cellsOf = (body) => Array.from(body.querySelectorAll('th, td'));
+
+  // The edit annotation of a block, as the page knows it, and its version.
+  const editOf = (block) => RV.state.annotations.find((a) => a.kind === 'edit' && a.start_block === block) || null;
+  const stamp = (block) => { const a = editOf(block); return a ? a.updated_at : null; };
 
   RV.editing = () => !!active;
   // The page may not redraw or poll: an edit is open or not saved yet (web/main.js).
@@ -280,9 +292,9 @@
   function start(spot, range) {
     const prev = active;
     const { host, kind } = spot;
-    const edit = active = { ...spot, done: false, before: htmlOf(spot.kind, spot.body, spot.cell) };
+    const edit = active = { ...spot, done: false, before: htmlOf(spot.kind, spot.body, spot.cell), base: stamp(spot.block) };
     for (const e of host.querySelectorAll(FIXED)) e.contentEditable = 'false';
-    host.contentEditable = kind === 'code' ? 'plaintext-only' : 'true';
+    try { host.contentEditable = kind === 'code' ? 'plaintext-only' : 'true'; } catch (e) { /* Firefox < 136 throws */ }
     if (!host.isContentEditable) host.contentEditable = 'true';
     host.spellcheck = false; // no red underlines: only the caret shows
     if (kind === 'code') { host.setAttribute('autocorrect', 'off'); host.setAttribute('autocapitalize', 'off'); }
@@ -304,10 +316,14 @@
     if (!edit.before.includes('&nbsp;')) html = html.replaceAll('&nbsp;', ' ');
     const earlier = saves.get(edit.block, edit.cell);
     const sent = sentOf(earlier); // persist() stores the open edit without going through put
-    return { block: edit.block, cell: edit.cell, html, was: earlier ? earlier.was : edit.before, text: plain(html), ...(sent != null && { sent }) };
+    return {
+      block: edit.block, cell: edit.cell, html, was: earlier ? earlier.was : edit.before, text: plain(html),
+      base: earlier ? earlier.base : edit.base, ...(sent != null && { sent }),
+    };
   }
 
-  function finish(edit, save) {
+  // byBlur: a tap may be under way, so nothing is drawn again before its click.
+  function finish(edit, save, byBlur = false) {
     if (edit.done) return;
     edit.done = true;
     if (active === edit) active = null;
@@ -326,9 +342,18 @@
       persist();
       if (!save) later.add(block); // Escape: draw the text as it was
     }
+    if (byBlur) repaintAfterTap(); else repaint();
+    flush();
+  }
+
+  function repaint() {
     if (refreshLater && !active) { refreshLater = false; later.clear(); RV.refresh(); }
     else for (const b of [...later]) redraw(b);
-    flush();
+  }
+
+  // A mouse blurs while its button is down; a finger after it lifted, with the click right behind.
+  function repaintAfterTap() {
+    setTimeout(() => { if (press) repaintAfterTap(); else repaint(); }, press ? 30 : 0);
   }
 
   // Draws a block again, or later when an edit is open in it.
@@ -343,7 +368,7 @@
   // Another app or tab: keep editing. The keyboard's own Done button lands here too: save.
   function onBlur(edit) {
     if (document.hidden || !document.hasFocus()) return;
-    finish(edit, true);
+    finish(edit, true, true);
   }
 
   const emptyItem = (li) => !!li && !li.textContent.trim() && !li.querySelector('img, input, ul, ol, table, pre');
@@ -397,9 +422,6 @@
 
   // --- saving ---
 
-  // The edit annotation of a block, as the page knows it.
-  const editOf = (block) => RV.state.annotations.find((a) => a.kind === 'edit' && a.start_block === block) || null;
-
   function adoptBlock(data, block) {
     RV.state.annotations = RV.state.annotations.filter((a) => a.kind !== 'edit' || a.start_block !== block);
     if (data.annotation) RV.state.annotations.push(data.annotation);
@@ -421,12 +443,13 @@
 
   const saves = createSaves({
     send(it) {
-      const known = editOf(it.block);
       return RV.api('PUT', `/api/reviews/${RV.state.review.id}/edits/${it.block}`, {
-        cell: it.cell, html: it.html, expected_updated_at: known ? known.updated_at : null, source: RV.state.source,
+        cell: it.cell, html: it.html, expected_updated_at: it.base ?? null, source: RV.state.source,
       });
     },
     saved(it, data) {
+      rebase([...saves.list(), active], it, data.annotation);
+      persist();
       adoptBlock(data, it.block);
       RV.renderUnsent(); // a text the server refused before is no longer to be listed
     },
@@ -489,7 +512,7 @@
       const html = there ? htmlOf(b.kind, body, it.cell) : null;
       const fate = keptFate(it, html);
       if (fate === 'lost') setAside(it);
-      if (fate === 'restore') drawn.add(it);
+      if (fate === 'restore') { it.base = stamp(it.block); drawn.add(it); } // the element is as it was
     }
     for (const it of drawn) saves.put(it);
     persist();
@@ -526,7 +549,6 @@
   const TAP_PX = 10;
   const TAP_MS = 500;
   const OWN = 'a, button, input, textarea, select, summary, label, img'; // taps that do something else
-  let press = null;
   let hadSelection = false; // the tap that clears a selection does not start an edit
 
   document.addEventListener('pointerdown', (e) => {
@@ -559,6 +581,8 @@
     const sel = window.getSelection();
     const selected = hadSelection || (!active && !!sel && !sel.isCollapsed);
     const spot = !selected && canStart() && !t.closest(OWN) ? spotAt(t) : null;
+    // Outside the text but on its element (a pre's padding): the edit goes on.
+    if (active && spot && spot.host === active.host) return;
     if (spot) start(spot, caretAt(e.clientX, e.clientY));
     else if (active) finish(active, true);
   });
