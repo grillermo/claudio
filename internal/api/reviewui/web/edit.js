@@ -363,6 +363,7 @@
     if (active && active.block === block) { later.add(block); return; }
     later.delete(block);
     RV.redrawBlock(indexOf(block)); // web/doc.js
+    RV.renderDrawer(); // which comments lost their text is only known now
   }
 
   RV.refreshAfterEdit = () => { refreshLater = true; };
