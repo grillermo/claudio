@@ -194,14 +194,15 @@ func (s *Store) Ask(req model.AskRequest) (all []model.Question, created []model
 			req.Session.Machine, req.Session.Cwd, q.Question, now.Add(-model.ReattachWindow).UnixMilli()).Scan(&id)
 		switch {
 		case err == nil:
-			if _, err := tx.Exec(`UPDATE questions SET session_id=? WHERE id=?`, req.Session.ID, id); err != nil {
+			if _, err := tx.Exec(`UPDATE questions SET session_id=?, task_id=COALESCE(task_id, ?), project_id=COALESCE(project_id, ?) WHERE id=?`,
+				req.Session.ID, req.TaskID, req.ProjectID, id); err != nil {
 				return nil, nil, err
 			}
 		case errors.Is(err, sql.ErrNoRows):
 			opts, _ := json.Marshal(nonNil(q.Options))
-			res, err := tx.Exec(`INSERT INTO questions(session_id, task_id, machine, cwd, question, header, options_json,
-				multi_select, summary, attention, status, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-				req.Session.ID, req.TaskID, req.Session.Machine, req.Session.Cwd, q.Question, q.Header, string(opts),
+			res, err := tx.Exec(`INSERT INTO questions(session_id, task_id, project_id, machine, cwd, question, header, options_json,
+				multi_select, summary, attention, status, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+				req.Session.ID, req.TaskID, req.ProjectID, req.Session.Machine, req.Session.Cwd, q.Question, q.Header, string(opts),
 				q.MultiSelect, req.Summary, attentionOrSilent(req.Attention), model.StatusOpen, now.UnixMilli())
 			if err != nil {
 				return nil, nil, err
@@ -386,10 +387,12 @@ func (s *Store) OpenCount() (int, error) {
 }
 
 func (s *Store) query(where string, args ...any) ([]model.Question, error) {
-	rows, err := s.db.Query(`SELECT q.id, q.session_id, q.task_id, q.machine, q.cwd, q.question, q.header, q.options_json,
+	rows, err := s.db.Query(`SELECT q.id, q.session_id, q.task_id, COALESCE(q.project_id, t.project_id), q.machine, q.cwd, q.question, q.header, q.options_json,
 		q.multi_select, q.summary, q.attention, q.status, q.answer_json, q.created_at, q.answered_at, q.deleted_at,
 		COALESCE(se.last_heartbeat, 0)
-		FROM questions q LEFT JOIN sessions se ON se.id = q.session_id `+where, args...)
+		FROM questions q
+		LEFT JOIN sessions se ON se.id = q.session_id
+		LEFT JOIN tasks t ON t.id = q.task_id `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -399,13 +402,14 @@ func (s *Store) query(where string, args ...any) ([]model.Question, error) {
 	for rows.Next() {
 		var q model.Question
 		var taskID sql.NullInt64
+		var projectID sql.NullInt64
 		var opts string
 		var answer sql.NullString
 		var created int64
 		var answered sql.NullInt64
 		var deletedAt sql.NullInt64
 		var heartbeat int64
-		if err := rows.Scan(&q.ID, &q.SessionID, &taskID, &q.Machine, &q.Cwd, &q.Question, &q.Header, &opts,
+		if err := rows.Scan(&q.ID, &q.SessionID, &taskID, &projectID, &q.Machine, &q.Cwd, &q.Question, &q.Header, &opts,
 			&q.MultiSelect, &q.Summary, &q.Attention, &q.Status, &answer, &created, &answered, &deletedAt, &heartbeat); err != nil {
 			return nil, err
 		}
@@ -413,6 +417,10 @@ func (s *Store) query(where string, args ...any) ([]model.Question, error) {
 		if taskID.Valid {
 			id := taskID.Int64
 			q.TaskID = &id
+		}
+		if projectID.Valid {
+			id := projectID.Int64
+			q.ProjectID = &id
 		}
 		if err := json.Unmarshal([]byte(opts), &q.Options); err != nil {
 			return nil, err

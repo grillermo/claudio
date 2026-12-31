@@ -1067,3 +1067,52 @@ func TestOrchestratorPromptNotifiesThroughClaudio(t *testing.T) {
 		t.Error("system prompt still asks for an ntfy notification")
 	}
 }
+
+func TestOrchestratorQuestionContextAndMCPConfigEnv(t *testing.T) {
+	pid := int64(42)
+	draft := model.Task{ID: 10, App: "claudio", Status: model.TaskStatusDraft, OrchestratorNeeded: true}
+	projectTask := model.Task{ID: 11, App: "claudio", ProjectID: &pid, Status: model.TaskStatusDraft, OrchestratorNeeded: true}
+	graph := model.AppGraph{
+		App:      "claudio",
+		Projects: []model.Project{{ID: pid, App: "claudio", Title: "Cards", Status: model.ProjectStatusActive}},
+		Nodes: []model.GraphNode{
+			{Kind: "task", ID: draft.ID, Task: &draft},
+			{Kind: "task", ID: projectTask.ID, Task: &projectTask},
+		},
+	}
+
+	// Project feedback job carries ProjectID.
+	tid, gotPID := orchestratorQuestionContext(graph, model.OrchestrateJob{App: "claudio", ProjectID: pid}, nil)
+	if tid != 0 || gotPID != pid {
+		t.Fatalf("project feedback: want (0, %d), got (%d, %d)", pid, tid, gotPID)
+	}
+
+	// InfoTaskID carries both task and its project.
+	tid, gotPID = orchestratorQuestionContext(graph, model.OrchestrateJob{App: "claudio", InfoTaskID: projectTask.ID}, nil)
+	if tid != projectTask.ID || gotPID != pid {
+		t.Fatalf("info task: want (%d, %d), got (%d, %d)", projectTask.ID, pid, tid, gotPID)
+	}
+
+	// Placement pass picks PlaceTaskID (or first unplaced draft).
+	tid, gotPID = orchestratorQuestionContext(graph, model.OrchestrateJob{App: "claudio", Summary: model.PlaceTasksSummary, PlaceTaskID: draft.ID}, nil)
+	if tid != draft.ID || gotPID != 0 {
+		t.Fatalf("placement pass: want (%d, 0), got (%d, %d)", draft.ID, tid, gotPID)
+	}
+
+	// mcpConfigJSON embeds CLAUDIO_TASK_ID and CLAUDIO_PROJECT_ID when set, and omits env when empty.
+	o := &Orchestrator{ProxyBin: "/bin/claudio-proxy"}
+	cfg, err := o.mcpConfigJSON(orchestratorQuestionEnv(draft.ID, pid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(cfg, `"CLAUDIO_TASK_ID":"10"`) || !strings.Contains(cfg, `"CLAUDIO_PROJECT_ID":"42"`) {
+		t.Fatalf("mcpConfigJSON missing env vars: %s", cfg)
+	}
+	plainCfg, err := o.mcpConfigJSON(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(plainCfg, `"env"`) {
+		t.Fatalf("mcpConfigJSON should omit env when empty: %s", plainCfg)
+	}
+}

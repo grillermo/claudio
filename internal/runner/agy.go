@@ -314,7 +314,7 @@ func (r *Runner) launchAgyWithSettings(ctx context.Context, worktreePath, branch
 // result, which carries structured_output like Claude's envelope. The prompt goes on stdin
 // as one stream-json event, because the whole graph and spec may be longer than one argv
 // string may be.
-func (o *Orchestrator) runAgyOrchestrator(ctx context.Context, repoDir, prompt string) (string, error) {
+func (o *Orchestrator) runAgyOrchestrator(ctx context.Context, repoDir, prompt string, extraEnv map[string]string) (string, error) {
 	bin := o.AgyBin
 	if bin == "" {
 		bin = "agy"
@@ -342,6 +342,9 @@ func (o *Orchestrator) runAgyOrchestrator(ctx context.Context, repoDir, prompt s
 		"-p", "",
 	)
 	cmd.Dir = repoDir
+	if len(extraEnv) > 0 {
+		cmd.Env = withExtraEnv(extraEnv)
+	}
 	cmd.Stdin = bytes.NewReader(append(event, '\n'))
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

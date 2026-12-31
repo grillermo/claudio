@@ -22,10 +22,11 @@ import (
 // Client talks to claudio-server. Every call retries network errors and 5xx answers
 // with backoff until ctx ends, so a server restart only delays the session.
 type Client struct {
-	BaseURL string
-	HTTP    *http.Client
-	Session model.Session
-	TaskID  *int64
+	BaseURL   string
+	HTTP      *http.Client
+	Session   model.Session
+	TaskID    *int64
+	ProjectID *int64
 	// MaxBackoff caps the delay between retries.
 	MaxBackoff time.Duration
 	// Home overrides the user's home directory, whose "c" folder is an allowed review root.
@@ -110,7 +111,7 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 // Ask creates (or reattaches) one card per question.
 func (c *Client) Ask(ctx context.Context, summary, attention string, qs []model.QuestionInput) ([]model.Question, error) {
 	var out []model.Question
-	_, err := c.do(ctx, "POST", "/api/questions", model.AskRequest{Session: c.Session, TaskID: c.TaskID, Summary: summary, Attention: attention, Questions: qs}, &out)
+	_, err := c.do(ctx, "POST", "/api/questions", model.AskRequest{Session: c.Session, TaskID: c.TaskID, ProjectID: c.ProjectID, Summary: summary, Attention: attention, Questions: qs}, &out)
 	return out, err
 }
 

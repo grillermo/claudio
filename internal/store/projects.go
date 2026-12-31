@@ -189,6 +189,7 @@ func (s *Store) DeleteProject(id int64) (model.Project, error) {
 	defer tx.Rollback()
 	for _, q := range []string{
 		`UPDATE tasks SET project_id=NULL WHERE project_id=?`,
+		`UPDATE questions SET project_id=NULL WHERE project_id=?`,
 		`UPDATE projects SET linked_project_id=NULL WHERE linked_project_id=?`,
 		`DELETE FROM projects WHERE id=?`,
 	} {
