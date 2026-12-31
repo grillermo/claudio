@@ -175,7 +175,8 @@ import ClaudioCore
 
         let reconciled = ProjectCard.reconcileSelections(
             ["project:1": "question-task:10", "project:999": "task:999"],
-            for: [cardAfter]
+            from: [cardBefore],
+            to: [cardAfter]
         )
         #expect(reconciled == ["project:1": "task:11"])
     }
@@ -284,8 +285,101 @@ import ClaudioCore
         // had swiped to stays selected.
         let after = build(questions: [makeQuestion(7, taskId: 1, created: 35)])
         #expect(after.map(\.id) == ["project:1", "project:2", "project:3", "task:5", "task:6"])
-        #expect(ProjectCard.reconcileSelections(["project:1": "task:2"], for: after) == ["project:1": "task:2"])
+        #expect(ProjectCard.reconcileSelections(["project:1": "task:2"], from: before, to: after) == ["project:1": "task:2"])
         #expect(after[0].resolvedPage(selected: "task:2")?.stage == .running)
+    }
+
+    // MARK: - Stuck Task Takeover
+
+    private func buildCards(_ tasks: [ClaudioTask], questions: [Question] = [], reviews: [Review] = []) -> [ProjectCard] {
+        ProjectCardBuilder.build(projects: [], tasks: tasks, openQuestions: questions, reviews: reviews)
+    }
+
+    @Test func newlyStuckTaskTakesOverTheCardFromTheSelectedPage() throws {
+        let running = makeTask(1, projectId: 1, status: "running", created: 10)
+        let queued = makeTask(3, projectId: 1, status: "queued", created: 10)
+        let before = buildCards([running, makeTask(2, projectId: 1, status: "running", created: 20), queued])
+        let retry = [TaskAction(trigger: "retry_merge")]
+        let after = buildCards([running, makeTask(2, projectId: 1, status: "needs_review", created: 20, actions: retry), queued])
+
+        // Another page, the page of the very task that got stuck, and no selection at all.
+        for selections in [["project:1": "task:1"], ["project:1": "task:3"], ["project:1": "task:2"], [:]] {
+            let next = ProjectCard.reconcileSelections(selections, from: before, to: after)
+            #expect(next == ["project:1": "task:2"])
+        }
+        let cover = try #require(after[0].resolvedPage(selected: "task:2"))
+        #expect(after[0].pages.first == cover)
+        #expect(cover.stage == .needsReview)
+        #expect(cover.cta.title == "Retry merge")
+        #expect(after[0].pages.map(\.id) == ["task:2", "task:1", "task:3"])
+
+        // Without retry_merge the cover's button opens the task.
+        let lost = buildCards([running, makeTask(2, projectId: 1, status: "needs_review", created: 20), queued])
+        #expect(lost[0].pages[0].cta == .openTask(taskID: 2))
+    }
+
+    @Test func swipingAwayFromAStuckTaskHoldsUntilAnotherTaskGetsStuck() {
+        let running = makeTask(1, projectId: 1, status: "running", created: 10)
+        let stuck = makeTask(3, projectId: 1, status: "needs_review", created: 30)
+        let oneStuck = buildCards([running, makeTask(2, projectId: 1, status: "running", created: 40), stuck])
+        let swiped = ["project:1": "task:1"]
+
+        // A later refresh changes the card, but no task newly became stuck.
+        let refreshed = buildCards(
+            [running, makeTask(2, projectId: 1, status: "running", created: 40), stuck],
+            questions: [makeQuestion(7, taskId: 2, created: 50)]
+        )
+        #expect(refreshed != oneStuck)
+        #expect(ProjectCard.reconcileSelections(swiped, from: oneStuck, to: refreshed) == swiped)
+
+        // A second stuck task takes over, even though the older stuck one is still page 1.
+        let twoStuck = buildCards([running, makeTask(2, projectId: 1, status: "needs_review", created: 40), stuck])
+        #expect(twoStuck[0].pages.map(\.id) == ["task:3", "task:2", "task:1"])
+        #expect(ProjectCard.reconcileSelections(swiped, from: refreshed, to: twoStuck) == ["project:1": "task:2"])
+    }
+
+    @Test func clearedStuckTaskFallsBackAndCanTakeOverAgain() {
+        let running = makeTask(1, projectId: 1, status: "running", created: 10)
+        let stuck = buildCards([running, makeTask(2, projectId: 1, status: "needs_review", created: 20)])
+        let selected = ["project:1": "task:2"]
+
+        // Its page is gone: the card falls back to its first page.
+        let done = buildCards([running, makeTask(2, projectId: 1, status: "done", created: 20)])
+        #expect(ProjectCard.reconcileSelections(selected, from: stuck, to: done) == ["project:1": "task:1"])
+
+        // Its page still exists (retrying the merge): the card stays on it.
+        let merging = buildCards([running, makeTask(2, projectId: 1, status: "completing", created: 20)])
+        #expect(ProjectCard.reconcileSelections(selected, from: stuck, to: merging) == selected)
+
+        // Stuck again after the user moved on.
+        #expect(ProjectCard.reconcileSelections(["project:1": "task:1"], from: merging, to: stuck) == selected)
+    }
+
+    @Test func stuckTaskWithAnOpenQuestionOrReviewCoversProjectAndStandaloneCards() {
+        for projectId in [Int64?.some(1), nil] {
+            let questions = [makeQuestion(7, taskId: 2, created: 30)]
+            let reviews = [makeReview(9, taskId: 2, created: 40)]
+            let before = buildCards([makeTask(2, projectId: projectId, status: "running")], questions: questions, reviews: reviews)
+            let after = buildCards([makeTask(2, projectId: projectId, status: "needs_review")], questions: questions, reviews: reviews)
+            let cardID = projectId == nil ? "task:2" : "project:1"
+
+            #expect(before[0].pages.map(\.id) == ["question-task:2", "review:9"])
+            #expect(after[0].pages.map(\.id) == ["task:2", "question-task:2", "review:9"])
+            for selected in ["question-task:2", "review:9"] {
+                #expect(ProjectCard.reconcileSelections([cardID: selected], from: before, to: after) == [cardID: "task:2"])
+            }
+        }
+    }
+
+    @Test func heldStuckTaskStillTakesOverByItsDisplayStatus() {
+        let running = makeTask(1, projectId: 1, status: "running", created: 10)
+        let before = buildCards([running, makeTask(2, projectId: 1, status: "queued", created: 20)])
+        let held = buildCards([running, makeTask(2, projectId: 1, status: "on_hold", displayStatus: "needs_review", created: 20)])
+        #expect(ProjectCard.reconcileSelections(["project:1": "task:1"], from: before, to: held) == ["project:1": "task:2"])
+
+        // Holding or releasing an already stuck task is not a new takeover.
+        let released = buildCards([running, makeTask(2, projectId: 1, status: "needs_review", created: 20)])
+        #expect(ProjectCard.reconcileSelections(["project:1": "task:1"], from: held, to: released) == ["project:1": "task:1"])
     }
 
     // MARK: - Helpers
