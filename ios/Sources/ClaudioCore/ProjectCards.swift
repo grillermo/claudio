@@ -192,6 +192,8 @@ public enum ProjectCardCTA: Hashable, Sendable {
     case answerTask(taskID: Int64, questionIDs: [Int64])
     /// Opens `QuestionDetailView` for a taskless open question.
     case answerQuestion(Question)
+    /// Opens `QuestionGroupView` for a group of open questions (project-level or same session).
+    case answerQuestionGroup(QuestionGroupRoute)
     /// Opens `ReviewScreen` for an open document review.
     case openReview(reviewID: Int64)
     /// Opens `TaskDetailsView` for the task.
@@ -205,7 +207,7 @@ public enum ProjectCardCTA: Hashable, Sendable {
         switch self {
         case .transition(_, _, let title, _): title
         case .approveProject: "Approve project"
-        case .answerTask, .answerQuestion: "Answer"
+        case .answerTask, .answerQuestion, .answerQuestionGroup: "Answer"
         case .openReview: "Open review"
         case .openTask: "Open task"
         case .openInTerminal:
@@ -222,7 +224,7 @@ public enum ProjectCardCTA: Hashable, Sendable {
         switch self {
         case .transition(_, _, _, let emphasis): emphasis
         case .approveProject: .prominent(.blue)
-        case .answerTask, .answerQuestion: .prominent(.orange)
+        case .answerTask, .answerQuestion, .answerQuestionGroup: .prominent(.orange)
         case .openReview: .prominent(.purple)
         case .openTask, .openInTerminal, .followUp: .secondary
         }
@@ -728,18 +730,39 @@ extension ProjectCardBuilder {
             projectsByID[pid] = synthesizeProject(id: pid, tasks: group, titles: projectTitles)
         }
 
-        // Group open questions by taskId (or taskless).
+        // Group open questions:
+        // 1. Bound to a live task -> questionsByTaskID (attaches to its project or standalone task card).
+        // 2. Otherwise with projectId -> projectQuestions (attaches to that project's single card).
+        // 3. Otherwise with taskId (not in liveTasks) -> orphanedTaskQuestions (one card per task).
+        // 4. Otherwise (no task, no project) -> grouped by sessionId so questions asked together share one card.
         var questionsByTaskID: [Int64: [Question]] = [:]
+        var projectQuestions: [Int64: [Question]] = [:]
+        var orphanedTaskQuestions: [Int64: [Question]] = [:]
         var tasklessQuestions: [Question] = []
         for q in openQuestions where q.isOpen {
-            if let tid = q.taskId {
+            if let tid = q.taskId, tasksByID[tid] != nil {
                 questionsByTaskID[tid, default: []].append(q)
+            } else if let pid = q.projectId {
+                projectQuestions[pid, default: []].append(q)
+            } else if let tid = q.taskId {
+                orphanedTaskQuestions[tid, default: []].append(q)
             } else {
                 tasklessQuestions.append(q)
             }
         }
         for tid in questionsByTaskID.keys {
             questionsByTaskID[tid]?.sort { $0.id < $1.id }
+        }
+        for pid in projectQuestions.keys {
+            projectQuestions[pid]?.sort { $0.id < $1.id }
+        }
+        for tid in orphanedTaskQuestions.keys {
+            orphanedTaskQuestions[tid]?.sort { $0.id < $1.id }
+        }
+        for (pid, qs) in projectQuestions where projectsByID[pid] == nil && !qs.isEmpty {
+            let title = nonEmptyTrimmed(projectTitles[pid]) ?? "Project #\(pid)"
+            let createdAt = qs.map(\.createdAt).min() ?? .distantPast
+            projectsByID[pid] = Project(id: pid, app: qs[0].app, title: title, status: "draft", createdAt: createdAt)
         }
 
         // Map open reviews to project clusters, standalone tasks, or taskless cards.
@@ -777,9 +800,12 @@ extension ProjectCardBuilder {
 
         var cards: [ProjectCard] = []
 
-        // 1. Project cluster cards (only projects with >= 1 non-cancelled task).
-        for (pid, clusterTasks) in tasksByProject {
-            guard !clusterTasks.isEmpty, let project = projectsByID[pid] else { continue }
+        // 1. Project cluster cards (projects with >= 1 non-cancelled task or >= 1 open project question).
+        let activeProjectIDs = Set(tasksByProject.keys).union(projectQuestions.keys)
+        for pid in activeProjectIDs {
+            let clusterTasks = tasksByProject[pid] ?? []
+            let clusterProjectQuestions = projectQuestions[pid] ?? []
+            guard (!clusterTasks.isEmpty || !clusterProjectQuestions.isEmpty), let project = projectsByID[pid] else { continue }
             var clusterQuestions: [Int64: [Question]] = [:]
             for task in clusterTasks {
                 if let qs = questionsByTaskID.removeValue(forKey: task.id) {
@@ -791,6 +817,7 @@ extension ProjectCardBuilder {
                 project: project,
                 tasks: clusterTasks,
                 questionsByTask: clusterQuestions,
+                projectQuestions: clusterProjectQuestions,
                 reviews: clusterReviews,
                 projectTitles: projectTitles
             ) {
@@ -807,13 +834,14 @@ extension ProjectCardBuilder {
             }
         }
 
-        // 3. Orphaned open questions whose taskId is not in liveTasks.
-        for (tid, qs) in questionsByTaskID where !qs.isEmpty {
+        // 3. Orphaned open questions whose taskId is not in liveTasks (and no projectId).
+        for (tid, qs) in orphanedTaskQuestions where !qs.isEmpty {
             let app = qs[0].app
             let lastActivity = qs.map(\.createdAt).max() ?? .distantPast
             let page = ProjectCardPage(
                 id: "question-task:\(tid)",
                 stage: .question,
+                stageLabel: questionStageLabel(count: qs.count),
                 title: "Task #\(tid)",
                 cta: .answerTask(taskID: tid, questionIDs: qs.map(\.id)),
                 route: .task(tid),
@@ -831,27 +859,67 @@ extension ProjectCardBuilder {
             ))
         }
 
-        // 4. Taskless open question cards.
-        for q in tasklessQuestions {
-            let title = nonEmptyTrimmed(q.question) ?? nonEmptyTrimmed(q.header) ?? "Question #\(q.id)"
-            let page = ProjectCardPage(
-                id: "question:\(q.id)",
-                stage: .question,
-                title: title,
-                cta: .answerQuestion(q),
-                route: .question(q),
-                questions: [q]
-            )
-            cards.append(ProjectCard(
-                id: "question:\(q.id)",
-                appName: displayAppName(q.app),
-                app: q.app,
-                projectId: nil,
-                projectTitle: nil,
-                pages: [page],
-                lastActivityAt: q.createdAt,
-                sortID: q.id
-            ))
+        // 4. Taskless, projectless open question cards (grouped by sessionId when asked together).
+        var questionsBySession: [String: [Question]] = [:]
+        var sessionOrder: [String] = []
+        for q in tasklessQuestions.sorted(by: { $0.id < $1.id }) {
+            let sessionKey = nonEmptyTrimmed(q.sessionId) ?? "question:\(q.id)"
+            if questionsBySession[sessionKey] == nil {
+                sessionOrder.append(sessionKey)
+            }
+            questionsBySession[sessionKey, default: []].append(q)
+        }
+        for sessionKey in sessionOrder {
+            guard let qs = questionsBySession[sessionKey], !qs.isEmpty else { continue }
+            if qs.count == 1, let q = qs.first {
+                let title = questionTitle(for: q)
+                let page = ProjectCardPage(
+                    id: "question:\(q.id)",
+                    stage: .question,
+                    title: title,
+                    cta: .answerQuestion(q),
+                    route: .question(q),
+                    questions: [q]
+                )
+                cards.append(ProjectCard(
+                    id: "question:\(q.id)",
+                    appName: displayAppName(q.app),
+                    app: q.app,
+                    projectId: nil,
+                    projectTitle: nil,
+                    pages: [page],
+                    lastActivityAt: q.createdAt,
+                    sortID: q.id
+                ))
+            } else {
+                let app = qs[0].app
+                let appName = displayAppName(app)
+                let cardID = "question-session:\(sessionKey)"
+                let group = QuestionGroupRoute(
+                    scope: .session(qs[0].sessionId),
+                    title: appName,
+                    questionIDs: qs.map(\.id)
+                )
+                let page = ProjectCardPage(
+                    id: cardID,
+                    stage: .question,
+                    stageLabel: questionStageLabel(count: qs.count),
+                    title: questionTitle(for: qs[0]),
+                    cta: .answerQuestionGroup(group),
+                    route: .questionGroup(group),
+                    questions: qs
+                )
+                cards.append(ProjectCard(
+                    id: cardID,
+                    appName: appName,
+                    app: app,
+                    projectId: nil,
+                    projectTitle: nil,
+                    pages: [page],
+                    lastActivityAt: qs.map(\.createdAt).max() ?? .distantPast,
+                    sortID: qs.map(\.id).max() ?? qs[0].id
+                ))
+            }
         }
 
         // 5. Taskless open review cards.
@@ -895,6 +963,7 @@ extension ProjectCardBuilder {
         project: Project,
         tasks: [ClaudioTask],
         questionsByTask: [Int64: [Question]],
+        projectQuestions: [Question] = [],
         reviews: [Review],
         projectTitles: [Int64: String]
     ) -> ProjectCard? {
@@ -903,7 +972,7 @@ extension ProjectCardBuilder {
             ?? "Project #\(project.id)"
         let tasksByID = Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0) })
         let questionTaskIDs = Set(questionsByTask.keys)
-        let allTasksDone = tasks.allSatisfy { $0.displayStatus == "done" }
+        let allTasksDone = !tasks.isEmpty && tasks.allSatisfy { $0.displayStatus == "done" }
 
         var pages: [ProjectCardPage] = []
 
@@ -915,22 +984,16 @@ extension ProjectCardBuilder {
             pages.append(makeTaskPage(task, stage: .needsReview, projectTitle: resolvedTitle))
         }
 
-        // 2. Question (oldest open question.id asc).
-        let sortedQuestionGroups = questionsByTask
-            .filter { !$0.value.isEmpty }
-            .sorted { lhs, rhs in
-                let lid = lhs.value[0].id
-                let rid = rhs.value[0].id
-                if lid != rid { return lid < rid }
-                return lhs.key < rhs.key
-            }
-        for (tid, qs) in sortedQuestionGroups {
+        // 2. Question (oldest open question.id asc across task-bound and project-level questions).
+        var questionPages: [(oldestQuestionID: Int64, tieBreaker: Int64, page: ProjectCardPage)] = []
+        for (tid, qs) in questionsByTask where !qs.isEmpty {
             let task = tasksByID[tid]
             let title = task.map { TaskDisplay.title(for: $0, projectTitle: resolvedTitle) } ?? "Task #\(tid)"
             let cta = ProjectCardCTA.answerTask(taskID: tid, questionIDs: qs.map(\.id))
-            pages.append(ProjectCardPage(
+            let page = ProjectCardPage(
                 id: "question-task:\(tid)",
                 stage: .question,
+                stageLabel: questionStageLabel(count: qs.count),
                 title: title,
                 cta: cta,
                 route: .task(tid),
@@ -938,8 +1001,43 @@ extension ProjectCardBuilder {
                 questions: qs,
                 secondaryActions: task.map { secondaryActions(for: $0, primaryCTA: cta) } ?? [],
                 tmuxSession: task.flatMap { sessionIfActive($0, stage: .question) }
-            ))
+            )
+            questionPages.append((qs[0].id, tid, page))
         }
+        if !projectQuestions.isEmpty {
+            let page: ProjectCardPage
+            if projectQuestions.count == 1, let only = projectQuestions.first {
+                page = ProjectCardPage(
+                    id: "question-project:\(project.id)",
+                    stage: .question,
+                    title: questionTitle(for: only),
+                    cta: .answerQuestion(only),
+                    route: .question(only),
+                    questions: [only]
+                )
+            } else {
+                let group = QuestionGroupRoute(
+                    scope: .project(project.id),
+                    title: resolvedTitle,
+                    questionIDs: projectQuestions.map(\.id)
+                )
+                page = ProjectCardPage(
+                    id: "question-project:\(project.id)",
+                    stage: .question,
+                    stageLabel: questionStageLabel(count: projectQuestions.count),
+                    title: questionTitle(for: projectQuestions[0]),
+                    cta: .answerQuestionGroup(group),
+                    route: .questionGroup(group),
+                    questions: projectQuestions
+                )
+            }
+            questionPages.append((projectQuestions[0].id, 0, page))
+        }
+        questionPages.sort { lhs, rhs in
+            if lhs.oldestQuestionID != rhs.oldestQuestionID { return lhs.oldestQuestionID < rhs.oldestQuestionID }
+            return lhs.tieBreaker < rhs.tieBreaker
+        }
+        pages.append(contentsOf: questionPages.map(\.page))
 
         // 3. Review (newest review.createdAt desc, then id desc).
         let sortedReviews = reviews.sorted { lhs, rhs in
@@ -1046,7 +1144,7 @@ extension ProjectCardBuilder {
         let lastActivity = latestActivity(
             projectCreatedAt: project.createdAt,
             tasks: tasks,
-            questions: questionsByTask.values.flatMap { $0 },
+            questions: Array(questionsByTask.values.joined()) + projectQuestions,
             reviews: reviews
         )
 
@@ -1081,6 +1179,7 @@ extension ProjectCardBuilder {
             pages.append(ProjectCardPage(
                 id: "question-task:\(task.id)",
                 stage: .question,
+                stageLabel: questionStageLabel(count: questions.count),
                 title: TaskDisplay.title(for: task, projectTitle: nil),
                 cta: cta,
                 route: .task(task.id),
@@ -1213,6 +1312,14 @@ extension ProjectCardBuilder {
         let rDate = rhs.startedAt ?? rhs.createdAt
         if lDate != rDate { return lDate < rDate }
         return lhs.id < rhs.id
+    }
+
+    private static func questionStageLabel(count: Int) -> String? {
+        count > 1 ? "\(count) questions" : nil
+    }
+
+    private static func questionTitle(for q: Question) -> String {
+        nonEmptyTrimmed(q.question) ?? nonEmptyTrimmed(q.header) ?? "Question #\(q.id)"
     }
 
     private static func displayAppName(_ raw: String) -> String {

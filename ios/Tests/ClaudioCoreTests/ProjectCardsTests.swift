@@ -520,7 +520,9 @@ import ClaudioCore
 
     private func makeQuestion(
         _ id: Int64,
+        sessionId: String? = nil,
         taskId: Int64? = nil,
+        projectId: Int64? = nil,
         app: String = "claudio",
         text: String = "",
         status: String = "open",
@@ -528,8 +530,9 @@ import ClaudioCore
     ) -> Question {
         Question(
             id: id,
-            sessionId: "s\(id)",
+            sessionId: sessionId ?? "s\(id)",
             taskId: taskId,
+            projectId: projectId,
             machine: "pc",
             cwd: "/c/\(app)",
             app: app,
@@ -923,5 +926,151 @@ import ClaudioCore
         // Filtering with a vanished app returns all cards (or applies only the search query).
         #expect(ProjectCard.filter(cards, app: "deleted-app").map(\.id) == cards.map(\.id))
         #expect(ProjectCard.filter(cards, query: "keepalive", app: "deleted-app").map(\.id) == ["project:3"])
+    }
+
+    // MARK: - Project & Session Question Grouping
+
+    @Test func projectQuestionsGroupIntoTheSingleProjectCard() throws {
+        let project = Project(id: 70, app: "daisolar-crm", title: "Merged Thread", status: "active", createdAt: Date(timeIntervalSince1970: 10))
+        let task = makeTask(1, app: "daisolar-crm", projectId: 70, title: "Merge threads", status: "running", created: 20, started: 30)
+        let q1 = makeQuestion(101, sessionId: "orch-1", taskId: nil, projectId: 70, app: "daisolar-crm", text: "Show boundary between threads?", created: 40)
+        let q2 = makeQuestion(102, sessionId: "orch-1", taskId: nil, projectId: 70, app: "daisolar-crm", text: "Move handed-off prospects?", created: 45)
+
+        let cards = ProjectCardBuilder.build(
+            projects: [project],
+            tasks: [task],
+            openQuestions: [q2, q1],
+            reviews: []
+        )
+
+        #expect(cards.count == 1)
+        let card = try #require(cards.first)
+        #expect(card.id == "project:70")
+        #expect(card.projectTitle == "Merged Thread")
+        #expect(card.lastActivityAt == Date(timeIntervalSince1970: 45))
+        #expect(card.pages.map(\.id) == ["question-project:70", "task:1"])
+
+        let qPage = card.pages[0]
+        #expect(qPage.stage == .question)
+        #expect(qPage.stageLabel == "2 questions")
+        #expect(qPage.title == "Show boundary between threads?")
+        #expect(qPage.questions.map(\.id) == [101, 102])
+        let expectedGroup = QuestionGroupRoute(scope: .project(70), title: "Merged Thread", questionIDs: [101, 102])
+        #expect(qPage.cta == .answerQuestionGroup(expectedGroup))
+        #expect(qPage.route == .questionGroup(expectedGroup))
+        #expect(qPage.cta.title == "Answer")
+        #expect(qPage.cta.emphasis == .prominent(.orange))
+
+        // When only one project-level question remains, tapping goes straight to QuestionDetailView.
+        let oneLeft = ProjectCardBuilder.build(
+            projects: [project],
+            tasks: [task],
+            openQuestions: [q1],
+            reviews: []
+        )
+        #expect(oneLeft.count == 1)
+        let singlePage = oneLeft[0].pages[0]
+        #expect(singlePage.id == "question-project:70")
+        #expect(singlePage.stageLabel == "Question")
+        #expect(singlePage.cta == .answerQuestion(q1))
+        #expect(singlePage.route == .question(q1))
+    }
+
+    @Test func projectWithOnlyOpenQuestionsOrOrphanedTaskQuestionStillMakesOneProjectCard() throws {
+        let project = Project(id: 71, app: "daisolar-crm", title: "Kapso Sync", status: "draft", createdAt: Date(timeIntervalSince1970: 10))
+        // q1 has no task_id; q2 points to a task_id not in liveTasks, but carries project_id 71.
+        let q1 = makeQuestion(201, sessionId: "orch-2", taskId: nil, projectId: 71, app: "daisolar-crm", text: "First question?", created: 50)
+        let q2 = makeQuestion(202, sessionId: "orch-2", taskId: 999, projectId: 71, app: "daisolar-crm", text: "Second question?", created: 60)
+
+        let cards = ProjectCardBuilder.build(
+            projects: [project],
+            tasks: [],
+            openQuestions: [q1, q2],
+            reviews: []
+        )
+
+        #expect(cards.count == 1)
+        let card = try #require(cards.first)
+        #expect(card.id == "project:71")
+        #expect(card.projectTitle == "Kapso Sync")
+        #expect(card.pages.count == 1)
+        #expect(card.pages[0].id == "question-project:71")
+        #expect(card.pages[0].questions.map(\.id) == [201, 202])
+        #expect(card.pages[0].stageLabel == "2 questions")
+    }
+
+    @Test func tasklessProjectlessQuestionsShareOneCardPerSessionAndStaySeparateAcrossSessions() throws {
+        let same1 = makeQuestion(301, sessionId: "sess-a", taskId: nil, projectId: nil, app: "daisolar-crm", text: "In the merged thread...", created: 100)
+        let same2 = makeQuestion(302, sessionId: "sess-a", taskId: nil, projectId: nil, app: "daisolar-crm", text: "Handed-off prospects...", created: 110)
+        let otherSession = makeQuestion(303, sessionId: "sess-b", taskId: nil, projectId: nil, app: "daisolar-crm", text: "Unrelated session?", created: 90)
+        let empty1 = makeQuestion(304, sessionId: "", taskId: nil, projectId: nil, app: "daisolar-crm", text: "Empty session 1?", created: 80)
+        let empty2 = makeQuestion(305, sessionId: "   ", taskId: nil, projectId: nil, app: "daisolar-crm", text: "Empty session 2?", created: 70)
+
+        let cards = ProjectCardBuilder.build(
+            projects: [],
+            tasks: [],
+            openQuestions: [same2, same1, otherSession, empty1, empty2],
+            reviews: []
+        )
+
+        #expect(cards.map(\.id) == [
+            "question-session:sess-a",
+            "question:303",
+            "question:304",
+            "question:305",
+        ])
+
+        let grouped = try #require(cards.first { $0.id == "question-session:sess-a" })
+        #expect(grouped.isStandalone)
+        #expect(grouped.pages.count == 1)
+        let page = grouped.pages[0]
+        #expect(page.stage == .question)
+        #expect(page.stageLabel == "2 questions")
+        #expect(page.title == "In the merged thread...")
+        #expect(page.questions.map(\.id) == [301, 302])
+        let expectedGroup = QuestionGroupRoute(scope: .session("sess-a"), title: "daisolar-crm", questionIDs: [301, 302])
+        #expect(page.cta == .answerQuestionGroup(expectedGroup))
+        #expect(page.route == .questionGroup(expectedGroup))
+        #expect(grouped.lastActivityAt == Date(timeIntervalSince1970: 110))
+    }
+
+    @Test func questionGroupRouteResolvesLiveOpenQuestionsForProjectAndSession() {
+        let taskInProject = makeTask(10, projectId: 5, status: "running")
+        let taskOtherProject = makeTask(11, projectId: 6, status: "running")
+
+        let qDirect = makeQuestion(1, sessionId: "s1", taskId: nil, projectId: 5)
+        let qViaTask = makeQuestion(2, sessionId: "s2", taskId: 10, projectId: nil)
+        let qAnswered = makeQuestion(3, sessionId: "s1", taskId: nil, projectId: 5, status: "answered")
+        let qOtherProject = makeQuestion(4, sessionId: "s3", taskId: 11, projectId: 6)
+        let qSessA1 = makeQuestion(5, sessionId: "sess-x", taskId: nil, projectId: nil)
+        let qSessA2 = makeQuestion(6, sessionId: "sess-x", taskId: nil, projectId: nil)
+        let qSessB = makeQuestion(7, sessionId: "sess-y", taskId: nil, projectId: nil)
+
+        let open = [qSessB, qSessA2, qViaTask, qDirect, qAnswered, qOtherProject, qSessA1]
+        let tasks = [taskInProject, taskOtherProject]
+
+        let projectRoute = QuestionGroupRoute(scope: .project(5), title: "P5")
+        #expect(projectRoute.openQuestions(in: open, tasks: tasks).map(\.id) == [1, 2])
+
+        let sessionRoute = QuestionGroupRoute(scope: .session("sess-x"), title: "App")
+        #expect(sessionRoute.openQuestions(in: open, tasks: tasks).map(\.id) == [5, 6])
+    }
+
+    @Test func questionDecodesOptionalProjectIdForNewAndOlderServers() throws {
+        let withProject = """
+        {"id":1,"session_id":"s1","project_id":42,"machine":"pc","cwd":"/c/claudio","app":"claudio",
+         "question":"Q?","header":"H","options":[],"multi_select":false,"summary":"","attention":"silent",
+         "status":"open","stale":false,"created_at":"2026-12-30T10:00:00Z"}
+        """
+        let decodedNew = try JSON.decoder.decode(Question.self, from: Data(withProject.utf8))
+        #expect(decodedNew.projectId == 42)
+
+        let withoutProject = """
+        {"id":2,"session_id":"s2","machine":"pc","cwd":"/c/claudio","app":"claudio",
+         "question":"Q?","header":"H","options":[],"multi_select":false,"summary":"","attention":"silent",
+         "status":"open","stale":false,"created_at":"2026-12-30T10:00:00Z"}
+        """
+        let decodedOld = try JSON.decoder.decode(Question.self, from: Data(withoutProject.utf8))
+        #expect(decodedOld.projectId == nil)
     }
 }

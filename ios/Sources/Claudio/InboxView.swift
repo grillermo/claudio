@@ -72,6 +72,8 @@ struct InboxView: View {
                                 )
                             case .question(let q):
                                 QuestionDetailView(question: q)
+                            case .questionGroup(let group):
+                                QuestionGroupView(route: group)
                             case .review(let id):
                                 ReviewScreen(reviewID: id) {
                                     cardsPath = InboxRoute.path(cardsPath, closingReview: id)
@@ -474,6 +476,7 @@ struct TasksRootView: View {
                         onFollowUpCreated: onCreated
                     )
                 case .question(let q): QuestionDetailView(question: q)
+                case .questionGroup(let group): QuestionGroupView(route: group)
                 case .review(let id):
                     ReviewScreen(reviewID: id) { onReviewClosed(id) }
                 }

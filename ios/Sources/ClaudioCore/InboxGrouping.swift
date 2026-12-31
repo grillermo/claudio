@@ -302,11 +302,53 @@ public enum RecentlyCompletedTasks {
     }
 }
 
+/// Identifies which open questions belong to a multi-question card screen.
+public enum QuestionGroupScope: Hashable, Sendable {
+    case project(Int64)
+    case session(String)
+}
+
+/// Destination for a card with multiple open questions that are not owned by a single task
+/// (e.g. orchestrator questions for a project, or standalone questions asked in one session).
+public struct QuestionGroupRoute: Hashable, Sendable {
+    public var scope: QuestionGroupScope
+    public var title: String
+    public var questionIDs: [Int64]
+
+    public init(scope: QuestionGroupScope, title: String, questionIDs: [Int64] = []) {
+        self.scope = scope
+        self.title = title
+        self.questionIDs = questionIDs
+    }
+
+    /// Open questions currently matching this group's scope, oldest first.
+    public func openQuestions(in open: [Question], tasks: [ClaudioTask]) -> [Question] {
+        let result: [Question]
+        switch scope {
+        case .project(let projectID):
+            let projectTaskIDs = Set(tasks.lazy.filter { $0.projectId == projectID }.map(\.id))
+            result = open.filter { q in
+                guard q.isOpen else { return false }
+                if q.projectId == projectID { return true }
+                if let tid = q.taskId, projectTaskIDs.contains(tid) { return true }
+                return false
+            }
+        case .session(let sessionID):
+            result = open.filter { q in
+                q.isOpen && q.sessionId == sessionID && q.taskId == nil && q.projectId == nil
+            }
+        }
+        return result.sorted { $0.id < $1.id }
+    }
+}
+
 /// A screen on the Tasks tab's navigation stack, which its three subtabs share: where a row's tap
 /// or a push notification lands.
 public enum InboxRoute: Hashable, Sendable {
     case task(Int64)
     case question(Question)
+    /// A list of open questions that share a card (a project's or session's questions).
+    case questionGroup(QuestionGroupRoute)
     /// A task's details screen, opened from a row that lists the task itself.
     case taskDetail(Int64)
     /// A review, opened in the web view from a row or a push.
