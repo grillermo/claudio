@@ -1,7 +1,7 @@
 package review
 
 // maxMatchCells bounds the table of lcs. A bigger change counts as replaced whole, which only
-// costs the source style of the replaced text.
+// costs the source style of the replaced text. Unchanged leaves inside it can lose their source.
 const maxMatchCells = 4_000_000
 
 // lcs pairs equal elements of two sequences of n and m, in order, as many as it can.
@@ -141,19 +141,23 @@ func match(old, new []*leaf) origins {
 		i, j = p[0]+1, p[1]+1
 	}
 
+	// A leaf continues the one its text comes from. Only what that leaves over goes by where a leaf
+	// starts (spot -1): a leaf deleted or added beside an edited one shares no text with it.
 	taken := map[*leaf]bool{}
-	for _, l := range new {
-		for i := -1; i < len(l.units) && l.src == nil; i++ {
-			o, ok := from[spot{l, i}]
-			if !ok {
-				continue
-			}
-			if l.like == nil {
-				l.like = o.leaf
-			}
-			if !taken[o.leaf] && o.leaf.kind == l.kind && o.leaf.level == l.level {
-				l.src = o.leaf
-				taken[o.leaf] = true
+	for _, first := range []int{0, -1} {
+		for _, l := range new {
+			for i := first; i < len(l.units) && l.src == nil; i++ {
+				o, ok := from[spot{l, i}]
+				if !ok || i >= 0 && l.units[i].space() {
+					continue
+				}
+				if l.like == nil {
+					l.like = o.leaf
+				}
+				if !taken[o.leaf] && o.leaf.kind == l.kind && o.leaf.level == l.level {
+					l.src = o.leaf
+					taken[o.leaf] = true
+				}
 			}
 		}
 	}

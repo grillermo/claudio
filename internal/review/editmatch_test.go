@@ -43,3 +43,40 @@ func TestMatchKeepsWordsAndBullets(t *testing.T) {
 		t.Error("the new bullet must be a copy of the first, not the first itself")
 	}
 }
+
+// The text of a leaf says which one it was, not where it starts: a deleted or new leaf beside an
+// edited one must not take its place, or give it its own.
+func TestMatchFollowsTheText(t *testing.T) {
+	for _, c := range []struct {
+		src, page string
+		from      []int // for each edited leaf, the current one it continues, or -1
+	}{
+		{"alpha\n\nbeta", "<p>beta!</p>", []int{1}},
+		{"- alpha\n- beta", "<ul><li>beta!</li></ul>", []int{1}},
+		{"- alpha\n\n> beta", "<blockquote><p>beta!</p></blockquote>", []int{1}},
+		{"- one two", "<ul><li>zzz</li><li>one two!</li></ul>", []int{-1, 0}},
+		{"first\n\nsecond one", "<p>new</p><p>first!</p><p>second one</p>", []int{-1, 0, 1}},
+		{"alpha", "<p>zzz</p>", []int{0}}, // no text left: the place decides
+	} {
+		old := converter{md: newMarkdown(nil)}.readSource(c.src)
+		edited, err := readPage(c.page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		match(old, edited)
+		if len(edited) != len(c.from) {
+			t.Fatalf("%s: %d leaves", c.page, len(edited))
+		}
+		for i, want := range c.from {
+			got := -1
+			for k, o := range old {
+				if edited[i].src == o {
+					got = k
+				}
+			}
+			if got != want {
+				t.Errorf("%q to %s: leaf %d continues %d, want %d", c.src, c.page, i, got, want)
+			}
+		}
+	}
+}
