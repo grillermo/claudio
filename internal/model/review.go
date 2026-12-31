@@ -24,6 +24,10 @@ const (
 
 	AnnotationKindComment  = "comment"
 	AnnotationKindDeletion = "deletion"
+	// AnnotationKindEdit is the new text of one block, written by the user: Quote is the block's
+	// markdown and Body what replaces it ("" deletes the block). A block has at most one, saved
+	// only with PUT /api/reviews/{id}/edits/{block}.
+	AnnotationKindEdit = "edit"
 )
 
 // tasks.approval_status values ("" means no review is attached).
@@ -38,6 +42,7 @@ const (
 	MaxReviewContent     = 1 << 20  // bytes of markdown
 	MaxReviewAnnotations = 500      // per review
 	MaxAnnotationBody    = 16 << 10 // bytes
+	MaxEditBody          = 64 << 10 // bytes of one block's new markdown
 	MaxReviewNote        = 32 << 10 // bytes
 	MaxReviewTitle       = 200      // runes
 	// ReviewRetention is how long decided and superseded reviews are kept.
@@ -80,8 +85,23 @@ type Review struct {
 	// UndeliveredFeedback is set only in the answer to publishing a new version over one that was
 	// still open: the comments and answers the user had given on it, which no revision task ever got.
 	UndeliveredFeedback string `json:"undelivered_feedback,omitempty"`
+	// EditedContent is Content with the user's edits in it, filled by GetReview only when there are
+	// edits. Read it through TextWithEdits: it is also "" when the edits delete everything.
+	EditedContent string `json:"edited_content,omitempty"`
+	// Editable is filled by the API: PUT .../edits/{block} takes edits of this review now.
+	Editable bool `json:"editable,omitempty"`
 	// Revision is set only by Store.DecideReview, on the review of a project revision.
 	Revision *RevisionOutcome `json:"-"`
+}
+
+// TextWithEdits is the document as the user left it: Content with their edits in it.
+func (r Review) TextWithEdits() string {
+	for _, a := range r.Annotations {
+		if a.Kind == AnnotationKindEdit {
+			return r.EditedContent
+		}
+	}
+	return r.Content
 }
 
 // ReviewBlock is one top-level markdown block of a rendered review (filled by internal/review).
@@ -113,7 +133,7 @@ func ImageHashes(images []ReviewImage) map[string]string {
 	return out
 }
 
-// ReviewAnnotation is a comment or a deletion anchored to a text range of one review version.
+// ReviewAnnotation is a comment, a deletion or an edit anchored to a text range of one review version.
 type ReviewAnnotation struct {
 	ID          int64     `json:"id"`
 	ReviewID    int64     `json:"review_id"`
@@ -210,6 +230,32 @@ type AnnotationConflict struct {
 	Error      string           `json:"error"`
 	Code       string           `json:"code"` // ConflictStale
 	Annotation ReviewAnnotation `json:"annotation"`
+}
+
+// EditInput is the body of PUT /api/reviews/{id}/edits/{block}.
+type EditInput struct {
+	// Cell is the number of the edited cell of a table, and nil for any other block.
+	Cell *int `json:"cell"`
+	// HTML is the edited element as the browser has it. It is only read, never stored or shown.
+	HTML string `json:"html"`
+	// ExpectedUpdatedAt is the updated_at of the block's edit as the page knew it; nil for none.
+	ExpectedUpdatedAt *time.Time `json:"expected_updated_at"`
+	Source            string     `json:"source"` // ReviewSource*
+}
+
+// EditResult answers a saved EditInput. Annotation is null when the block has its original text.
+type EditResult struct {
+	Annotation *ReviewAnnotation `json:"annotation"`
+	Block      ReviewBlock       `json:"block"`
+}
+
+// EditConflict is the 409 body of a stale EditInput: the block's edit as it is now (null when it
+// was reverted) and the block drawn with it.
+type EditConflict struct {
+	Error      string            `json:"error"`
+	Code       string            `json:"code"` // ConflictStale
+	Annotation *ReviewAnnotation `json:"annotation"`
+	Block      ReviewBlock       `json:"block"`
 }
 
 // ReviewDecision is the body of POST /api/reviews/{id}/decision.

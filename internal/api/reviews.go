@@ -29,6 +29,7 @@ func (s *Server) mountReviews(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /api/reviews/{id}/annotations/{aid}", jsonOnly(s.patchAnnotation))
 	mux.HandleFunc("DELETE /api/reviews/{id}/annotations/{aid}", s.deleteAnnotation)
 	mux.HandleFunc("PUT /api/reviews/{id}/answers/{block}", jsonOnly(s.putAnswer))
+	mux.HandleFunc("PUT /api/reviews/{id}/edits/{block}", jsonOnly(s.putEdit))
 	mux.HandleFunc("POST /api/reviews/{id}/decision", jsonOnly(s.decideReview))
 	mux.HandleFunc("DELETE /api/reviews/{id}", s.deleteReview)
 	mux.HandleFunc("PUT /api/review-images/{sha256}", s.putReviewImage)
@@ -92,13 +93,40 @@ func (s *Server) withURL(r model.Review) model.Review {
 	return r
 }
 
-// fullReview is GET /api/reviews/{id}'s answer: the stored review, its rendered blocks, its
+// fullReview is GET /api/reviews/{id}'s answer: the stored review, its blocks drawn with the edits, its
 // images and its URL. An image whose file is gone is left out, so the page says it is missing.
 func (s *Server) fullReview(id int64) (model.Review, error) {
 	r, err := s.Store.GetReview(id)
 	if err != nil {
 		return model.Review{}, err
 	}
+	if r.Editable, err = s.editable(r); err != nil {
+		return model.Review{}, err
+	}
+	stored := s.linkImages(&r)
+	blocks, err := review.RenderImages(r.Content, stored)
+	if err != nil {
+		return model.Review{}, err
+	}
+	r.Blocks = make([]model.ReviewBlock, 0, len(blocks))
+	var render func(string) (string, error) // made for the first edit: it reads the whole document
+	for _, b := range blocks {
+		edit := store.EditOf(r.Annotations, b.ID)
+		if edit != nil && render == nil {
+			render = review.EditRenderer(r.Content, stored)
+		}
+		drawn, err := drawBlock(b, edit, render)
+		if err != nil {
+			return model.Review{}, err
+		}
+		r.Blocks = append(r.Blocks, drawn)
+	}
+	return s.withURL(r), nil
+}
+
+// linkImages gives r's images their addresses, drops those whose file is gone, and returns the
+// rest as the renderer takes them.
+func (s *Server) linkImages(r *model.Review) map[string]review.ImageSource {
 	stored := map[string]review.ImageSource{}
 	images := r.Images[:0]
 	for _, i := range r.Images {
@@ -110,16 +138,7 @@ func (s *Server) fullReview(id int64) (model.Review, error) {
 		images = append(images, i)
 	}
 	r.Images = images
-	blocks, err := review.RenderImages(r.Content, stored)
-	if err != nil {
-		return model.Review{}, err
-	}
-	r.Blocks = make([]model.ReviewBlock, 0, len(blocks))
-	for _, b := range blocks {
-		r.Blocks = append(r.Blocks, model.ReviewBlock{ID: b.ID, Kind: b.Kind, Level: b.Level,
-			LineStart: b.LineStart, LineEnd: b.LineEnd, HTML: b.HTML})
-	}
-	return s.withURL(r), nil
+	return stored
 }
 
 func (s *Server) getReview(w http.ResponseWriter, r *http.Request) {
@@ -174,7 +193,8 @@ func (s *Server) listReviews(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, out)
 }
 
-// reviewDiff answers the line diff between a review and its previous version.
+// reviewDiff answers the line diff between a review and its previous version, as the user edited
+// it: what is left is what the agent changed.
 func (s *Server) reviewDiff(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
@@ -194,7 +214,7 @@ func (s *Server) reviewDiff(w http.ResponseWriter, r *http.Request) {
 		reviewErr(w, err)
 		return
 	}
-	hunks := review.Diff(prev.Content, cur.Content)
+	hunks := review.Diff(prev.TextWithEdits(), cur.Content)
 	if hunks == nil {
 		hunks = []review.Hunk{}
 	}
@@ -274,8 +294,8 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 		req.Title = defaultTitle(body.Content, body.Path)
 	}
 	if prev != nil {
-		summary := review.Summarize(prev.Content, body.Content)
-		summary.ImagesChanged = review.ChangedImages(model.ImageHashes(prev.Images), model.ImageHashes(images))
+		summary := review.Summarize(prev.TextWithEdits(), body.Content)
+		summary.ImagesChanged = review.ChangedImages(imagesLeft(*prev), model.ImageHashes(images))
 		req.DiffSummary = summary.String()
 	}
 	// The linked task before the review is stored: a new version inherits the previous one's.
@@ -317,13 +337,20 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 201, answer)
 }
 
-// undeliveredFeedback is the comments and answers on a replaced version that was still open: they never
+// unwrittenEdits follows feedback with edits that goes to the agent that replaced the version.
+const unwrittenEdits = `The reviewer edited or deleted text directly in the previous version, and no file has those changes. Put each text under "After" into the document word for word, and leave deleted text out, except where another comment asks for something else.`
+
+// undeliveredFeedback is the comments, edits and answers on a replaced version that was still open: they never
 // went to a revision task, so the agent that replaced it gets them.
 func undeliveredFeedback(old model.Review) string {
 	if old.Status != model.ReviewStatusSuperseded || old.Decision != "" || len(old.Annotations)+len(old.Answers) == 0 {
 		return ""
 	}
-	return feedbackFor(old, model.ReviewDecisionChangesRequested, "")
+	feedback := feedbackFor(old, model.ReviewDecisionChangesRequested, "")
+	if slices.ContainsFunc(old.Annotations, func(a model.ReviewAnnotation) bool { return a.Kind == model.AnnotationKindEdit }) {
+		feedback += "\n" + unwrittenEdits
+	}
+	return feedback
 }
 
 // writeRepeatedPublish answers a publish that made nothing new. It may be the retry of one whose

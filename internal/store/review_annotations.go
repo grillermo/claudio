@@ -12,25 +12,34 @@ import (
 
 var blockID = regexp.MustCompile(`^b\d+$`)
 
+func badReview(format string, args ...any) error {
+	return fmt.Errorf("%w: "+format, append([]any{ErrInvalidReview}, args...)...)
+}
+
+// validateAnnotation checks a comment or a deletion. An edit is stored by SetEdit instead.
 func validateAnnotation(a model.AnnotationInput) error {
-	bad := func(format string, args ...any) error {
-		return fmt.Errorf("%w: "+format, append([]any{ErrInvalidReview}, args...)...)
-	}
 	switch {
 	case a.Kind != model.AnnotationKindComment && a.Kind != model.AnnotationKindDeletion:
-		return bad("kind must be comment or deletion, got %q", a.Kind)
-	case !blockID.MatchString(a.StartBlock) || !blockID.MatchString(a.EndBlock):
-		return bad("start_block and end_block must look like b12")
-	case a.Quote == "":
-		return bad("quote required")
-	case a.StartOffset < -1 || a.EndOffset < -1:
-		return bad("offsets are -1 (whole block) or >= 0")
-	case a.LineStart < 1 || a.LineEnd < a.LineStart:
-		return bad("line_start must be >= 1 and line_end >= line_start")
-	case a.Source != model.ReviewSourceWeb && a.Source != model.ReviewSourceIOS:
-		return bad("source must be web or ios, got %q", a.Source)
+		return badReview("kind must be comment or deletion, got %q", a.Kind)
 	case len(a.Body) > model.MaxAnnotationBody:
-		return bad("body is over %d bytes", model.MaxAnnotationBody)
+		return badReview("body is over %d bytes", model.MaxAnnotationBody)
+	}
+	return validateAnchor(a)
+}
+
+// validateAnchor checks what every kind of annotation has: its place in the document and its source.
+func validateAnchor(a model.AnnotationInput) error {
+	switch {
+	case !blockID.MatchString(a.StartBlock) || !blockID.MatchString(a.EndBlock):
+		return badReview("start_block and end_block must look like b12")
+	case a.Quote == "":
+		return badReview("quote required")
+	case a.StartOffset < -1 || a.EndOffset < -1:
+		return badReview("offsets are -1 (whole block) or >= 0")
+	case a.LineStart < 1 || a.LineEnd < a.LineStart:
+		return badReview("line_start must be >= 1 and line_end >= line_start")
+	case a.Source != model.ReviewSourceWeb && a.Source != model.ReviewSourceIOS:
+		return badReview("source must be web or ios, got %q", a.Source)
 	}
 	return nil
 }
@@ -117,33 +126,42 @@ func (s *Store) AddAnnotationOnce(reviewID int64, in model.AnnotationInput) (out
 		if err := validateAnnotation(in); err != nil {
 			return err
 		}
-		var n int
-		if err := tx.db.QueryRow(`SELECT COUNT(*) FROM review_annotations WHERE review_id=?`, reviewID).Scan(&n); err != nil {
-			return err
-		}
-		if n >= model.MaxReviewAnnotations {
-			return fmt.Errorf("%w: a review takes at most %d annotations", ErrInvalidReview, model.MaxReviewAnnotations)
-		}
-		now := tx.Now().UnixMilli()
-		res, err := tx.db.Exec(`INSERT INTO review_annotations(review_id, kind, start_block, end_block, start_offset, end_offset,
-			quote, prefix, suffix, line_start, line_end, body, source, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			reviewID, in.Kind, in.StartBlock, in.EndBlock, in.StartOffset, in.EndOffset, in.Quote, in.Prefix, in.Suffix,
-			in.LineStart, in.LineEnd, in.Body, in.Source, now, now)
+		a, err := tx.insertAnnotation(reviewID, in)
 		if err != nil {
 			return err
 		}
-		id, _ := res.LastInsertId()
-		as, err := tx.queryAnnotations(`WHERE id=?`, id)
-		if err != nil {
-			return err
-		}
-		out, created = as[0], true
+		out, created = a, true
 		if key != "" {
-			return tx.rememberKey(key, hash, id)
+			return tx.rememberKey(key, hash, a.ID)
 		}
 		return nil
 	})
 	return out, created && err == nil, err
+}
+
+// insertAnnotation stores a checked annotation, unless the review is full.
+func (s *Store) insertAnnotation(reviewID int64, in model.AnnotationInput) (model.ReviewAnnotation, error) {
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM review_annotations WHERE review_id=?`, reviewID).Scan(&n); err != nil {
+		return model.ReviewAnnotation{}, err
+	}
+	if n >= model.MaxReviewAnnotations {
+		return model.ReviewAnnotation{}, fmt.Errorf("%w: a review takes at most %d annotations", ErrInvalidReview, model.MaxReviewAnnotations)
+	}
+	now := s.Now().UnixMilli()
+	res, err := s.db.Exec(`INSERT INTO review_annotations(review_id, kind, start_block, end_block, start_offset, end_offset,
+		quote, prefix, suffix, line_start, line_end, body, source, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		reviewID, in.Kind, in.StartBlock, in.EndBlock, in.StartOffset, in.EndOffset, in.Quote, in.Prefix, in.Suffix,
+		in.LineStart, in.LineEnd, in.Body, in.Source, now, now)
+	if err != nil {
+		return model.ReviewAnnotation{}, err
+	}
+	id, _ := res.LastInsertId()
+	as, err := s.queryAnnotations(`WHERE id=?`, id)
+	if err != nil {
+		return model.ReviewAnnotation{}, err
+	}
+	return as[0], nil
 }
 
 // annotationReview returns the review an annotation belongs to, or ErrNotFound.
@@ -177,11 +195,14 @@ func (s *Store) UpdateAnnotationFrom(id int64, u model.AnnotationUpdate) (model.
 		if err := tx.requireOpen(reviewID); err != nil {
 			return err
 		}
+		as, err := tx.queryAnnotations(`WHERE id=?`, id)
+		if err != nil {
+			return err
+		}
+		if as[0].Kind == model.AnnotationKindEdit {
+			return fmt.Errorf("%w: an edit is changed by saving its block again", ErrInvalidReview)
+		}
 		if u.ExpectedUpdatedAt != nil {
-			as, err := tx.queryAnnotations(`WHERE id=?`, id)
-			if err != nil {
-				return err
-			}
 			if as[0].Body != body && as[0].UpdatedAt.UnixMilli() != u.ExpectedUpdatedAt.UnixMilli() {
 				out = as[0]
 				return ErrStale
@@ -190,7 +211,7 @@ func (s *Store) UpdateAnnotationFrom(id int64, u model.AnnotationUpdate) (model.
 		if _, err := tx.db.Exec(`UPDATE review_annotations SET body=?, updated_at=? WHERE id=?`, body, tx.Now().UnixMilli(), id); err != nil {
 			return err
 		}
-		as, err := tx.queryAnnotations(`WHERE id=?`, id)
+		as, err = tx.queryAnnotations(`WHERE id=?`, id)
 		if err != nil {
 			return err
 		}
