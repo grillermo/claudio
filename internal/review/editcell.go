@@ -68,7 +68,8 @@ func (c converter) convertCell(raw, page string, cell int) (string, error) {
 			}
 		}
 		all[cell%cols] = s
-		tries = append(tries, src[:line]+"| "+strings.Join(all, " | ")+" |"+src[end:])
+		indent, rest := splitRow(src[line:end], cols)
+		tries = append(tries, src[:line]+indent+"| "+strings.Join(all, " | ")+" |"+rest+src[end:])
 		for _, t := range tries {
 			t = c.endings(t)
 			if got, err := c.cells(t); err == nil && slices.Equal(got, want) {
@@ -77,6 +78,22 @@ func (c converter) convertCell(raw, page string, cell int) (string, error) {
 		}
 		return "", false
 	})
+}
+
+// splitRow is the indentation of a table row, and what follows the pipe closing its cell number
+// cols. goldmark ignores that rest, so the page does not show it, and it stays as it is. Cells
+// are split as goldmark does: at every pipe without a backslash before it, code or not.
+func splitRow(row string, cols int) (indent, rest string) {
+	text := strings.TrimLeft(row, " \t")
+	indent = row[:len(row)-len(text)]
+	for i := 1; i < len(text); i++ { // a pipe at 0 opens the first cell
+		if text[i] == '|' && text[i-1] != '\\' {
+			if cols--; cols == 0 {
+				return indent, text[i+1:]
+			}
+		}
+	}
+	return indent, ""
 }
 
 // cells is the content of every cell of the only block of src, a table.

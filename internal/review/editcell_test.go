@@ -110,3 +110,36 @@ func TestConvertEditCellBlockContent(t *testing.T) {
 		}
 	}
 }
+
+// A row written again keeps its indentation and what the page leaves out: the cells beyond the
+// last column.
+func TestConvertEditCellRewriteKeepsRest(t *testing.T) {
+	const head = "| a | b |\n|---|---|\n"
+	for _, c := range []struct {
+		row  string
+		cell int
+		html string
+		want string
+	}{
+		{"|  | 2 | EXTRA |", 2, "x", "| x | 2 | EXTRA |"},
+		{"| 1 |  | EXTRA |", 3, "new", "| 1 | new | EXTRA |"},
+		{"| 1 | 2 | keep me |", 2, "", "|  | 2 | keep me |"},
+		{"1 |  | c\\|d | `e|f`", 3, "new", "| 1 | new | c\\|d | `e|f`"},
+		{"| `x\\|y` |  || z", 3, "new", "| `x\\|y` | new || z"},
+		{"  | 1 |  |", 3, "new", "  | 1 | new |"},
+		{"   |  | 2 | EXTRA |  ", 2, "x", "   | x | 2 | EXTRA |  "},
+	} {
+		got, err := ConvertEdit(head+c.row, head+c.row, c.html, &c.cell)
+		if err != nil || got != head+c.want {
+			t.Errorf("cell %d of %q = %q: got %q, %v; want %q", c.cell, c.row, c.html, got, err, head+c.want)
+		}
+	}
+}
+
+func TestConvertEditCellRewriteKeepsHeaderIndent(t *testing.T) {
+	second := 1
+	got, err := ConvertEdit("", "  | a |  |\n  |---|---|", "new", &second)
+	if want := "  | a | new |\n  |---|---|"; err != nil || got != want {
+		t.Errorf("got %q, %v; want %q", got, err, want)
+	}
+}
