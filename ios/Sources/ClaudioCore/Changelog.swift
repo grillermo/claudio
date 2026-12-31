@@ -53,6 +53,13 @@ private let embeddedJSON = #"""
 [
   {
     "platform": "macos",
+    "version": "0.13.6",
+    "build": "46",
+    "date": "2026-12-31",
+    "notes": "One card per project\n\n• Each project now shows a single card in Cards; tap it to view and answer its open questions"
+  },
+  {
+    "platform": "macos",
     "version": "0.13.5",
     "build": "45",
     "date": "2026-12-31",
@@ -232,6 +239,13 @@ private let embeddedJSON = #"""
     "build": "20",
     "date": "2026-12-26",
     "notes": "Current release."
+  },
+  {
+    "platform": "ios",
+    "version": "0.68.7",
+    "build": "125",
+    "date": "2026-12-31",
+    "notes": "See which Claude account a task runs on\n\n• Task details show an Account row with the email of the Claude account the task uses\n• The row follows account switches within about 30 seconds and copies on tap"
   },
   {
     "platform": "ios",
