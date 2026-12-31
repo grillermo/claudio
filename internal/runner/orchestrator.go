@@ -559,8 +559,8 @@ func documentKind(job model.OrchestrateJob) string {
 
 // readDocument returns the text of the job's document, or "" when it attaches none. A spec or a
 // plan is read from the repo, where its tasks will read it. Any other document comes from its
-// review: that is the text the user approved, and it may have no file here (published as content,
-// or committed only on a branch or in a worktree that is gone).
+// review: that is the text the user approved, with their edits, and it may have no file here
+// (published as content, or committed only on a branch or in a worktree that is gone).
 func (o *Orchestrator) readDocument(ctx context.Context, repoDir string, job model.OrchestrateJob) (string, error) {
 	switch documentKind(job) {
 	case "":
@@ -573,11 +573,15 @@ func (o *Orchestrator) readDocument(ctx context.Context, repoDir string, job mod
 		if err != nil {
 			return "", fmt.Errorf("read the approved document from review #%d: %w", *job.ReviewID, err)
 		}
+		text, err := reviewfile.EditedText(r)
+		if err != nil {
+			return "", err
+		}
 		if r.Path == "" && len(r.Images) > 0 { // published as content: its images have no files
-			return r.Content + "\n\n## Images of the Approved Document\nThe document's references are served at these addresses; a task that needs one downloads it from there.\n" +
+			return text + "\n\n## Images of the Approved Document\nThe document's references are served at these addresses; a task that needs one downloads it from there.\n" +
 				reviewfile.ImageList(r.Images), nil
 		}
-		return r.Content, nil
+		return text, nil
 	}
 	docPath := job.DocumentPath
 	if !filepath.IsAbs(docPath) && repoDir != "" {

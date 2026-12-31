@@ -56,6 +56,7 @@ func (c *Client) NextWork(ctx context.Context, runner string, canRun, started bo
 		q.Set("kills", "1")            // this runner handles "kill" work
 		q.Set("documents", "1")        // and jobs with a model.DocumentKindOther document
 		q.Set("project_feedback", "1") // and jobs with model.OrchestrateJob.ProjectID
+		q.Set("review_edits", "1")     // and jobs with model.OrchestrateJob.HasEdits
 		if started {
 			q.Set("started", "1") // a job it still holds died with its last process
 		}

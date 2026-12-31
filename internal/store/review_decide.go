@@ -7,6 +7,7 @@ import (
 
 	"claudio/internal/lifecycle"
 	"claudio/internal/model"
+	"claudio/internal/reviewfile"
 )
 
 // DecideReview records the user's decision on an open review. First decision wins: on a review
@@ -18,7 +19,8 @@ import (
 //     When the review's path is a spec (docs/superpowers/specs/*-design.md), an orchestrator job
 //     with that document_path is queued for the review's app, once per review. So is one for an
 //     approved plan or plan index (PlanDocuments), unless live tasks implement its plans, and for
-//     any other approved document, whose pass decides what comes next.
+//     any other approved document, whose pass decides what comes next. When the user edited the
+//     text a job is always queued: the runner writes the edits to the file before the pass.
 //     A project revision (see project_revision.go) is instead applied, and neither its
 //     information task nor an orchestrator job is queued. Rejecting one leaves that task an
 //     ordinary draft, and changes_requested queues an orchestrator pass, not a revision task.
@@ -104,12 +106,18 @@ func (s *Store) DecideReview(id int64, d model.ReviewDecision, revision func(mod
 			return err
 		}
 		if d.Decision == model.ReviewDecisionApproved || d.Decision == model.ReviewDecisionApprovedWithNote {
+			// What was approved is the text with the user's edits. An index whose links the user
+			// edited names the plans that are left.
+			approved, err := reviewfile.EditedText(r)
+			if err != nil {
+				return err
+			}
 			// An approved document goes straight to the orchestrator: nobody has to hand it on.
 			if doc, ok := SpecDocumentPath(r.Path); ok {
 				if err := tx.queueSpecReview(r, doc, taskNote); err != nil {
 					return err
 				}
-			} else if doc, plans := PlanDocuments(r.Path, r.Content); doc != "" {
+			} else if doc, plans := PlanDocuments(r.Path, approved); doc != "" {
 				if err := tx.queuePlanReview(r, doc, plans, taskNote); err != nil {
 					return err
 				}
