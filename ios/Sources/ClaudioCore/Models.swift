@@ -29,6 +29,7 @@ public struct Question: Codable, Identifiable, Hashable, Sendable {
     public var id: Int64
     public var sessionId: String
     public var taskId: Int64?
+    public var projectId: Int64?
     public var machine: String
     public var cwd: String
     public var app: String
@@ -44,10 +45,10 @@ public struct Question: Codable, Identifiable, Hashable, Sendable {
     public var createdAt: Date
     public var answeredAt: Date?
 
-    public init(id: Int64, sessionId: String, taskId: Int64? = nil, machine: String, cwd: String, app: String, question: String,
+    public init(id: Int64, sessionId: String, taskId: Int64? = nil, projectId: Int64? = nil, machine: String, cwd: String, app: String, question: String,
                 header: String, options: [Option], multiSelect: Bool, summary: String, attention: String,
                 status: String, stale: Bool, answer: Answer?, createdAt: Date, answeredAt: Date?) {
-        self.id = id; self.sessionId = sessionId; self.taskId = taskId; self.machine = machine; self.cwd = cwd; self.app = app
+        self.id = id; self.sessionId = sessionId; self.taskId = taskId; self.projectId = projectId; self.machine = machine; self.cwd = cwd; self.app = app
         self.question = question; self.header = header; self.options = options; self.multiSelect = multiSelect
         self.summary = summary; self.attention = attention; self.status = status; self.stale = stale
         self.answer = answer; self.createdAt = createdAt; self.answeredAt = answeredAt

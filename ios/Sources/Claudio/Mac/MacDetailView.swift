@@ -46,6 +46,7 @@ struct MacDetailView: View {
         switch route {
         case .task(let id), .taskDetail(let id): taskScreen(id)
         case .question(let q): QuestionDetailView(question: q)
+        case .questionGroup(let group): QuestionGroupView(route: group)
         case .review(let id): ReviewScreen(reviewID: id) { window.state.reviewClosed(id) }
         }
     }

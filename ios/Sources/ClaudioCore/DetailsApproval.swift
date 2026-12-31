@@ -40,7 +40,7 @@ extension InboxRoute {
     public var taskID: Int64? {
         switch self {
         case .task(let id), .taskDetail(let id): id
-        case .question, .review: nil
+        case .question, .questionGroup, .review: nil
         }
     }
 }
@@ -53,7 +53,7 @@ extension InboxSections {
         case .task(let id): taskGroups.contains { $0.taskId == id }
         case .taskDetail(let id): [needsReview, running, completing, drafts].contains { $0.contains { $0.id == id } }
         case .question(let question): taskless.contains { $0.id == question.id }
-        case .review: false
+        case .questionGroup, .review: false
         }
     }
 }

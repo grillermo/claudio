@@ -302,6 +302,15 @@ struct ProjectCardsView: View {
             let live = store.open.first(where: { $0.id == question.id }) ?? question
             onNavigate(.question(live))
 
+        case .answerQuestionGroup(let group):
+            let live = group.openQuestions(in: store.open, tasks: store.tasks)
+            let questions = live.isEmpty ? page.questions : live
+            if questions.count == 1, let only = questions.first {
+                onNavigate(.question(only))
+            } else {
+                onNavigate(.questionGroup(group))
+            }
+
         case .openReview(let reviewID):
             onNavigate(.review(reviewID))
 
