@@ -1313,7 +1313,7 @@ func (s *Store) failPass(app string, jobID int64, errText string) error {
 		if err != nil {
 			return err
 		}
-		if job.ProjectID == 0 {
+		if job.ProjectID == 0 && job.DocumentKind != model.DocumentKindEdits {
 			if err := tx.settleDrafts(app, job, errText, false, nil); err != nil {
 				return err
 			}
@@ -1557,8 +1557,9 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 	if err := p.loadProjects(); err != nil {
 		return p.res, err
 	}
-	// A project feedback pass places no unrelated drafts, so it never settles them.
-	if job.ProjectID == 0 {
+	// A project feedback pass places no unrelated drafts, so it never settles them. Nor does one
+	// that only writes edits.
+	if job.ProjectID == 0 && job.DocumentKind != model.DocumentKindEdits {
 		// The orchestrator places one draft per pass, and a spec's pass may place none. The app's
 		// other drafts without a project then wait for the next pass. Only a pass that placed a
 		// draft that had no project (placedOne) keeps the others waiting: replacing a draft that

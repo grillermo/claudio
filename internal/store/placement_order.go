@@ -83,15 +83,15 @@ type queuedJob struct {
 // queueOrder returns the queued jobs in the order they are claimed. Each job has a turn. The jobs that
 // only place drafts share theirs: the one for the app of the user's top draft takes the first of
 // those turns, and so on. Every other job (an approved document, feedback, somebody's
-// instructions) keeps its own. Without otherDocuments the jobs of model.DocumentKindOther are left out,
-// and without projectFeedback the jobs with project_id are left out.
+// instructions) keeps its own. The jobs that need something supports does not have are left out.
 func queueOrder(db interface {
 	Query(string, ...any) (*sql.Rows, error)
-}, otherDocuments, projectFeedback bool) ([]queuedJob, error) {
+}, supports JobSupport) ([]queuedJob, error) {
 	rows, err := db.Query(`SELECT j.id, `+jobTurn+`, `+hasWork+`,
 		CASE WHEN `+onlyPlaces+` THEN (SELECT MIN(`+placementOrder+`) FROM tasks t WHERE t.app=j.app AND `+awaitsPlacement+`) END
-		FROM orchestrate_jobs j WHERE j.status='queued' AND (? OR j.document_kind!=?) AND (? OR j.project_id IS NULL) ORDER BY `+jobTurn+` ASC`,
-		placeTasksSummary, placeTasksSummary, otherDocuments, model.DocumentKindOther, projectFeedback)
+		FROM orchestrate_jobs j WHERE j.status='queued' AND (? OR j.document_kind!=?) AND (? OR j.project_id IS NULL)
+		AND (? OR NOT `+hasEdits+`) ORDER BY `+jobTurn+` ASC`,
+		placeTasksSummary, placeTasksSummary, supports.Documents, model.DocumentKindOther, supports.ProjectFeedback, supports.ReviewEdits)
 	if err != nil {
 		return nil, err
 	}

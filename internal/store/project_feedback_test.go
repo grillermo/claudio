@@ -100,12 +100,12 @@ func TestProjectFeedbackClaimCompatibilityAndNoPlaceTask(t *testing.T) {
 	}
 
 	// An older runner (projectFeedback=false) must not claim the project feedback job.
-	if old, err := s.ClaimOrchestrateJobFor("old-runner", time.Hour, true, false); err != nil || old != nil {
+	if old, err := s.ClaimOrchestrateJobFor("old-runner", time.Hour, JobSupport{Documents: true}); err != nil || old != nil {
 		t.Fatalf("old runner claimed project feedback: %+v err=%v", old, err)
 	}
 
 	// A new runner claims it with PlaceTaskID == 0 (leaving the unrelated draft alone).
-	got, err := s.ClaimOrchestrateJobFor("new-runner", time.Hour, true, true)
+	got, err := s.ClaimOrchestrateJobFor("new-runner", time.Hour, supportsAll)
 	if err != nil || got == nil || got.ID != fb.ID {
 		t.Fatalf("new runner claim: %+v err=%v", got, err)
 	}
