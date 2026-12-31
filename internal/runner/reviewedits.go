@@ -9,14 +9,23 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"claudio/internal/model"
 	"claudio/internal/reviewfile"
 )
 
-// editsTimeout bounds writing and committing the edits of one review.
+// editsTimeout bounds reading, merging and writing the edits of one review.
 const editsTimeout = time.Minute
+
+var (
+	// commitTimeout bounds the commit, hooks included, and the check after a failed one.
+	commitTimeout = 5 * time.Minute
+	// gitWaitDelay is how long git has to stop once asked, and how long a process it left behind
+	// may hold its output open.
+	gitWaitDelay = 5 * time.Second
+)
 
 // writeReviewEdits puts the user's edits of the job's review into the document's file in the app's
 // main checkout, so that the pass and the work after it start from the text the user approved. It
@@ -46,7 +55,8 @@ func (r *Runner) writeReviewEdits(ctx context.Context, job model.OrchestrateJob)
 // CommitReviewEdits merges the user's edits of rv into docPath (relative to repoDir) and commits
 // only that file. It needs the checkout on main, the file committed there, and no uncommitted
 // changes in it. Anything else uncommitted is left alone. When the edits are already there it does
-// nothing, and when it fails the file is as it was. A document in a nested repo is committed there.
+// nothing, and when it fails the file is as it was. It refuses a checkout with a merge, rebase,
+// revert or cherry-pick in progress. A document in a nested repo is committed there.
 func CommitReviewEdits(ctx context.Context, repoDir, docPath string, rv model.Review) error {
 	edited, err := reviewfile.EditedText(rv)
 	if err != nil {
@@ -77,16 +87,30 @@ func CommitReviewEdits(ctx context.Context, repoDir, docPath string, rv model.Re
 	}
 	rel = filepath.ToSlash(rel)
 
+	if err := checkNothingInProgress(ctx, root); err != nil {
+		return err
+	}
 	branch, err := gitOutput(ctx, root, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
 		return err
 	}
-	if branch = strings.TrimSpace(branch); branch != "main" {
+	switch branch = strings.TrimSpace(branch); branch {
+	case "main":
+	case "HEAD":
+		return fmt.Errorf("the checkout %s has a detached HEAD, not main: switch it to main, then retry", root)
+	default:
 		return fmt.Errorf("the checkout %s is on %s, not on main: switch it to main, then retry", root, branch)
 	}
-	committed, err := gitOutput(ctx, root, "cat-file", "--filters", "HEAD:"+rel)
+	listed, err := gitOutput(ctx, root, "--literal-pathspecs", "ls-tree", "HEAD", "--", rel)
 	if err != nil {
+		return err
+	}
+	if listed == "" {
 		return errors.New(notMerged)
+	}
+	committed, err := committedText(ctx, root, rel)
+	if err != nil {
+		return err
 	}
 	staged, err := gitOutput(ctx, root, "--literal-pathspecs", "diff", "--cached", "--name-only", "--", rel)
 	if err != nil {
@@ -111,18 +135,81 @@ func CommitReviewEdits(ctx context.Context, repoDir, docPath string, rv model.Re
 		return err
 	}
 	msg := fmt.Sprintf("Apply the user's edits from review #%d\n\nDocument: %s", rv.ID, rel)
-	if _, err := gitOutput(ctx, root, "--literal-pathspecs", "commit", "--quiet", "--only", "-m", msg, "--", rel); err != nil {
-		return errors.Join(err, reviewfile.ReplaceFile(file, string(onDisk)))
+	return commitEdit(ctx, root, rel, file, msg, want, string(onDisk))
+}
+
+// commitEdit commits file, which now holds want. It does not stop with ctx: a git killed in the
+// middle of a commit leaves .git/index.lock, which blocks the user's repo. When the commit fails
+// the file gets before back.
+func commitEdit(ctx context.Context, root, rel, file, msg, want, before string) error {
+	ctx = context.WithoutCancel(ctx)
+	commitCtx, cancel := context.WithTimeout(ctx, commitTimeout)
+	defer cancel()
+	_, err := gitOutput(commitCtx, root, "--literal-pathspecs", "commit", "--quiet", "--only", "-m", msg, "--", rel)
+	if err == nil {
+		return nil
+	}
+	// git may report a failure after the commit landed, as when a post-commit hook is stopped.
+	checkCtx, cancelCheck := context.WithTimeout(ctx, commitTimeout)
+	defer cancelCheck()
+	head, headErr := committedText(checkCtx, root, rel)
+	switch {
+	case headErr != nil: // unknown whether it landed: the file stays as written
+		return errors.Join(err, headErr)
+	case head == want:
+		return nil
+	}
+	if now, readErr := os.ReadFile(file); readErr != nil || string(now) != want {
+		return errors.Join(err, readErr) // somebody else's text by now
+	}
+	return errors.Join(err, reviewfile.ReplaceFile(file, before))
+}
+
+// committedText is rel as HEAD has it, the way a checkout would write it.
+func committedText(ctx context.Context, root, rel string) (string, error) {
+	return gitOutput(ctx, root, "cat-file", "--filters", "HEAD:"+rel)
+}
+
+// checkNothingInProgress refuses a checkout where a commit would end, or join, somebody's merge,
+// rebase, revert or cherry-pick.
+func checkNothingInProgress(ctx context.Context, root string) error {
+	names := []string{"MERGE_HEAD", "REVERT_HEAD", "CHERRY_PICK_HEAD", "rebase-merge", "rebase-apply"}
+	args := []string{"rev-parse"}
+	for _, name := range names {
+		args = append(args, "--git-path", name)
+	}
+	out, err := gitOutput(ctx, root, args...)
+	if err != nil {
+		return err
+	}
+	paths := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	if len(paths) != len(names) {
+		return fmt.Errorf("git rev-parse --git-path: unexpected output %q", out)
+	}
+	for i, p := range paths {
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(root, p)
+		}
+		if _, err := os.Stat(p); err == nil {
+			return fmt.Errorf("the checkout %s has an unfinished merge, rebase, revert or cherry-pick (%s): finish or abort it, then retry", root, names[i])
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
 	return nil
 }
 
 // gitOutput runs git in dir and returns its standard output alone; the error carries the rest.
+// When ctx ends, git and its hooks are asked to stop, so that git removes its lock files.
 func gitOutput(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
+	cmd.WaitDelay = gitWaitDelay
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
+	// ErrWaitDelay: git succeeded, but a process a hook left behind still held its output.
+	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		detail := strings.TrimSpace(stderr.String() + stdout.String())
 		return "", fmt.Errorf("git %s: %w (%s)", strings.Join(args, " "), err, detail)
 	}

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"claudio/internal/model"
 	"claudio/internal/reviewfile"
@@ -118,6 +119,7 @@ func TestCommitReviewEditsRefuses(t *testing.T) {
 		set  func(t *testing.T, repo, file string)
 		want string
 	}{
+		"detached HEAD":  {planPath, func(t *testing.T, repo, _ string) { runGit(t, repo, "checkout", "-q", "--detach") }, "detached HEAD"},
 		"another branch": {planPath, func(t *testing.T, repo, _ string) { runGit(t, repo, "checkout", "-q", "-b", "topic") }, "is on topic, not on main"},
 		"missing file":   {"docs/other.md", func(*testing.T, string, string) {}, "not on main yet"},
 		"untracked file": {"docs/new.md", func(t *testing.T, repo, _ string) { writeFile(t, filepath.Join(repo, "docs/new.md"), planText) }, "not on main yet"},
@@ -134,13 +136,33 @@ func TestCommitReviewEditsRefuses(t *testing.T) {
 			runGit(t, repo, "commit", "-am", "newer")
 		}, `"It retries three times."`},
 		"failing commit": {planPath, func(t *testing.T, repo, _ string) {
-			runGit(t, repo, "config", "core.hooksPath", filepath.Join(repo, ".git", "hooks")) // over a global setting
-			hook := filepath.Join(repo, ".git", "hooks", "pre-commit")
-			writeFile(t, hook, "#!/bin/sh\necho no commits today >&2\nexit 1\n")
-			if err := os.Chmod(hook, 0o755); err != nil {
+			setHook(t, repo, "pre-commit", "echo no commits today >&2\nexit 1")
+		}, "no commits today"},
+		// git commit would end the revert, and the user could no longer abort it.
+		"revert in progress": {planPath, func(t *testing.T, repo, _ string) {
+			writeFile(t, filepath.Join(repo, "README.md"), "changed\n")
+			runGit(t, repo, "commit", "-am", "readme")
+			runGit(t, repo, "revert", "--no-commit", "HEAD")
+		}, "REVERT_HEAD"},
+		"merge in progress": {planPath, func(t *testing.T, repo, _ string) {
+			runGit(t, repo, "checkout", "-q", "-b", "topic")
+			writeFile(t, filepath.Join(repo, "topic.txt"), "t\n")
+			runGit(t, repo, "add", ".")
+			runGit(t, repo, "commit", "-m", "topic")
+			runGit(t, repo, "checkout", "-q", "main")
+			runGit(t, repo, "merge", "--no-ff", "--no-commit", "topic")
+		}, "MERGE_HEAD"},
+		"rebase in progress": {planPath, func(t *testing.T, repo, _ string) {
+			if err := os.Mkdir(filepath.Join(repo, ".git", "rebase-merge"), 0o755); err != nil {
 				t.Fatal(err)
 			}
-		}, "no commits today"},
+		}, "rebase-merge"},
+		"unreadable committed file": {planPath, func(t *testing.T, repo, _ string) {
+			writeFile(t, filepath.Join(repo, ".git", "info", "attributes"), "*.md filter=broken\n")
+			runGit(t, repo, "config", "filter.broken.smudge", "false")
+			runGit(t, repo, "config", "filter.broken.clean", "cat")
+			runGit(t, repo, "config", "filter.broken.required", "true")
+		}, "cat-file"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			repo, file := planRepo(t)
@@ -449,5 +471,84 @@ func TestStepWritesAndReadsTheDocumentOfASubfolder(t *testing.T) {
 	}
 	if got := readFile(t, prompt); !strings.Contains(got, "## Approved Plan (bot/"+planPath+")\n"+planEdited) {
 		t.Errorf("the pass did not read the written file:\n%s", got[strings.Index(got, "## Job"):])
+	}
+}
+
+func setHook(t *testing.T, repo, name, script string) {
+	t.Helper()
+	runGit(t, repo, "config", "core.hooksPath", filepath.Join(repo, ".git", "hooks")) // over a global setting
+	hook := filepath.Join(repo, ".git", "hooks", name)
+	writeFile(t, hook, "#!/bin/sh\n"+script+"\n")
+	if err := os.Chmod(hook, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func shortGitLimits(t *testing.T, commit, wait time.Duration) {
+	t.Helper()
+	c, w := commitTimeout, gitWaitDelay
+	commitTimeout, gitWaitDelay = commit, wait
+	t.Cleanup(func() { commitTimeout, gitWaitDelay = c, w })
+}
+
+func TestCommitReviewEditsWithSlowOrLeakyHooks(t *testing.T) {
+	for name, c := range map[string]struct {
+		hook, script string
+		timeout      time.Duration
+		landed       bool
+	}{
+		"pre-commit over the time limit":  {"pre-commit", "sleep 20", time.Second, false},
+		"post-commit over the time limit": {"post-commit", "sleep 20", time.Second, true},
+		"hook leaves a process behind":    {"post-commit", "sleep 20 &", time.Minute, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo, file := planRepo(t)
+			setHook(t, repo, c.hook, c.script)
+			shortGitLimits(t, c.timeout, 500*time.Millisecond)
+			start := time.Now()
+			err := CommitReviewEdits(context.Background(), repo, planPath, planReview())
+			if d := time.Since(start); d > 10*time.Second {
+				t.Errorf("took %s", d)
+			}
+			if fileExists(filepath.Join(repo, ".git", "index.lock")) {
+				t.Error("index.lock left behind")
+			}
+			want, n := planText, "2"
+			if c.landed {
+				want, n = planEdited, "3"
+			}
+			if (err == nil) != c.landed {
+				t.Errorf("err = %v", err)
+			}
+			if readFile(t, file) != want || commits(t, repo) != n || runGit(t, repo, "status", "--porcelain") != "" {
+				t.Errorf("file %q, %s commits, status %q", readFile(t, file), commits(t, repo), runGit(t, repo, "status", "--porcelain"))
+			}
+		})
+	}
+}
+
+// Once the file is written, the commit is not cut off with the caller.
+func TestCommitReviewEditsCommitOutlivesTheCaller(t *testing.T) {
+	repo, _ := planRepo(t)
+	setHook(t, repo, "pre-commit", "sleep 3")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := CommitReviewEdits(ctx, repo, planPath, planReview()); err != nil {
+		t.Fatal(err)
+	}
+	if commits(t, repo) != "3" {
+		t.Fatal("not committed")
+	}
+}
+
+// A failed commit must not undo what somebody wrote to the file meanwhile.
+func TestCommitReviewEditsKeepsAChangeMadeDuringAFailedCommit(t *testing.T) {
+	repo, file := planRepo(t)
+	setHook(t, repo, "pre-commit", "echo mine > "+planPath+"\nexit 1")
+	if err := CommitReviewEdits(context.Background(), repo, planPath, planReview()); err == nil {
+		t.Fatal("no error")
+	}
+	if got := readFile(t, file); got != "mine\n" {
+		t.Fatalf("file = %q", got)
 	}
 }
