@@ -763,4 +763,103 @@ import ClaudioCore
         #expect(cards[0].pages.map(\.id) == ["review:88", "task:42"])
         #expect(cards[0].pages.map(\.stage) == [.review, .running])
     }
+
+    // MARK: - Search & App Filtering
+
+    private func makeFilterFixture() -> [ProjectCard] {
+        let projects = [
+            Project(id: 1, app: "claudio", title: "Cards Search", status: "active", createdAt: Date(timeIntervalSince1970: 10)),
+            Project(id: 2, app: "mema", title: "Audio Pipeline", status: "active", createdAt: Date(timeIntervalSince1970: 20)),
+            Project(id: 3, app: "vvterm", title: "Mosh Keepalive", status: "done", createdAt: Date(timeIntervalSince1970: 30)),
+        ]
+        let tasks = [
+            makeTask(10, app: "claudio", projectId: 1, title: "Add filter dropdown", prompt: "Implement app menu", status: "running", created: 100, started: 120),
+            makeTask(11, app: "mema", projectId: 2, title: "Transcribe stream", prompt: "Use Whisper turbo model", status: "running", created: 110, started: 130),
+            makeTask(12, app: "vvterm", projectId: 3, title: "Ship keepalive", prompt: "Deploy to TestFlight", status: "done", created: 120, completed: 140),
+            makeTask(13, app: "claudio", projectId: nil, title: "Fix crash on launch", prompt: "Guard nil token", status: "done", created: 150, completed: 160),
+        ]
+        let questions = [
+            makeQuestion(20, taskId: 10, app: "claudio", text: "Should the menu remember its selection?", created: 200),
+            makeQuestion(21, taskId: nil, app: "patatatube", text: "Which bitrate for 4K exports?", created: 210),
+        ]
+        let reviews = [
+            makeReview(30, app: "mema", taskId: 11, title: "Streaming RFC", status: .open, created: 220),
+            makeReview(31, app: "vvterm", taskId: nil, title: "Terminal Resize Notes", status: .open, created: 230),
+        ]
+        return ProjectCardBuilder.build(
+            projects: projects,
+            tasks: tasks,
+            openQuestions: questions,
+            reviews: reviews
+        )
+    }
+
+    @Test func filterSearchMatchesAppProjectTaskQuestionAndReviewCaseInsensitively() {
+        let cards = makeFilterFixture()
+        // Baseline order: needsMe (review:31, review:30 on project:2, question:21, question-task:10 on project:1),
+        // then done (task:13, project:3).
+        #expect(cards.map(\.id) == ["review:31", "project:2", "question:21", "project:1", "task:13", "project:3"])
+
+        // Blank or whitespace-only query returns all cards in original order.
+        #expect(ProjectCard.filter(cards, query: "   \n ").map(\.id) == cards.map(\.id))
+
+        // Match by app name (case-insensitive).
+        #expect(ProjectCard.filter(cards, query: "CLAUDIO").map(\.id) == ["project:1", "task:13"])
+
+        // Match by project title.
+        #expect(ProjectCard.filter(cards, query: "keepalive").map(\.id) == ["project:3"])
+
+        // Match by task title and task prompt text.
+        #expect(ProjectCard.filter(cards, query: "crash on launch").map(\.id) == ["task:13"])
+        #expect(ProjectCard.filter(cards, query: "whisper turbo").map(\.id) == ["project:2"])
+
+        // Match by question text (both task-attached and taskless).
+        #expect(ProjectCard.filter(cards, query: "remember its selection").map(\.id) == ["project:1"])
+        #expect(ProjectCard.filter(cards, query: "bitrate").map(\.id) == ["question:21"])
+
+        // Match by review title (both task-attached and taskless).
+        #expect(ProjectCard.filter(cards, query: "streaming rfc").map(\.id) == ["project:2"])
+        #expect(ProjectCard.filter(cards, query: "TERMINAL RESIZE").map(\.id) == ["review:31"])
+
+        // Multi-word query spanning app name and page title.
+        #expect(ProjectCard.filter(cards, query: "claudio dropdown").map(\.id) == ["project:1"])
+    }
+
+    @Test func filterByAppAloneKeepsPinnedAndNewestFirstOrder() {
+        let cards = makeFilterFixture()
+
+        #expect(ProjectCard.availableApps(in: cards) == ["claudio", "mema", "patatatube", "vvterm"])
+        #expect(ProjectCard.filter(cards, app: nil).map(\.id) == cards.map(\.id))
+        #expect(ProjectCard.filter(cards, app: "claudio").map(\.id) == ["project:1", "task:13"])
+        #expect(ProjectCard.filter(cards, app: "vvterm").map(\.id) == ["review:31", "project:3"])
+        #expect(ProjectCard.filter(cards, app: "patatatube").map(\.id) == ["question:21"])
+    }
+
+    @Test func filterCombinesSearchAndAppFilter() {
+        let cards = makeFilterFixture()
+
+        // "task" / "claudio" + query targeting only one claudio card.
+        #expect(ProjectCard.filter(cards, query: "dropdown", app: "claudio").map(\.id) == ["project:1"])
+        // Query matches a card in another app (vvterm), so combining with claudio yields nothing.
+        #expect(ProjectCard.filter(cards, query: "keepalive", app: "claudio").isEmpty)
+    }
+
+    @Test func filterReturnsEmptyWhenNothingMatches() {
+        let cards = makeFilterFixture()
+
+        #expect(ProjectCard.filter(cards, query: "nonexistent-needle-xyz").isEmpty)
+        #expect(ProjectCard.filter(cards, query: "nonexistent-needle-xyz", app: "claudio").isEmpty)
+    }
+
+    @Test func filterFallsBackToAllAppsWhenSelectedAppVanishes() {
+        let cards = makeFilterFixture()
+
+        // Selected app no longer has any card -> resolves to nil ("All apps").
+        #expect(ProjectCard.resolvedAppFilter("deleted-app", in: cards) == nil)
+        #expect(ProjectCard.resolvedAppFilter("claudio", in: cards) == "claudio")
+
+        // Filtering with a vanished app returns all cards (or applies only the search query).
+        #expect(ProjectCard.filter(cards, app: "deleted-app").map(\.id) == cards.map(\.id))
+        #expect(ProjectCard.filter(cards, query: "keepalive", app: "deleted-app").map(\.id) == ["project:3"])
+    }
 }
