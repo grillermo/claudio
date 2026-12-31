@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"claudio/internal/model"
 	"claudio/internal/review"
@@ -167,13 +168,13 @@ func editServer(t *testing.T, text string) *httptest.Server {
 func TestDevServerRetypingTheOriginalRemovesTheEdit(t *testing.T) {
 	ts := editServer(t, "Some __bold__ words.\n")
 	var one, back editReply
-	call(t, ts, "PUT", "/api/reviews/3/edits/b0", `{"html":"<p>Other words.</p>"}`, &one)
+	call(t, ts, "PUT", "/api/reviews/3/edits/b0", `{"html":"<p>Other words.</p>","source":"web"}`, &one)
 	if one.Annotation == nil {
 		t.Fatalf("no edit: %+v", one)
 	}
 	stamp, _ := json.Marshal(one.Annotation.UpdatedAt)
 	code := call(t, ts, "PUT", "/api/reviews/3/edits/b0",
-		`{"html":"<p>Some <strong>bold</strong> words.</p>","expected_updated_at":`+string(stamp)+`}`, &back)
+		`{"html":"<p>Some <strong>bold</strong> words.</p>","source":"ios","expected_updated_at":`+string(stamp)+`}`, &back)
 	if code != 200 || back.Annotation != nil {
 		t.Fatalf("retyping the original: %d %+v", code, back)
 	}
@@ -185,11 +186,13 @@ func TestDevServerRefusesEdits(t *testing.T) {
 		name, block, body string
 		want              int
 	}{
-		{"a cell the table has not", "b0", `{"cell":9,"html":"<td>x</td>"}`, 422},
-		{"a table without a cell", "b0", `{"html":"<td>x</td>"}`, 422},
-		{"no such block", "b9", `{"html":"<p>x</p>"}`, 404},
-		{"a text over the limit", "b1", `{"html":"<p>` + strings.Repeat("x", model.MaxEditBody+1) + `</p>"}`, 422},
-		{"a request over the limit", "b1", `{"html":"` + strings.Repeat("x", 1<<20) + `"}`, 413},
+		{"a cell the table has not", "b0", `{"cell":9,"html":"<td>x</td>","source":"web"}`, 422},
+		{"no source", "b1", `{"html":"<p>x</p>"}`, 422},
+		{"an unknown source, with nothing changed", "b1", `{"html":"<p>Words.</p>","source":"cli"}`, 422},
+		{"a table without a cell", "b0", `{"html":"<td>x</td>","source":"web"}`, 422},
+		{"no such block", "b9", `{"html":"<p>x</p>","source":"web"}`, 404},
+		{"a text over the limit", "b1", `{"html":"<p>` + strings.Repeat("x", model.MaxEditBody+1) + `</p>","source":"web"}`, 422},
+		{"a request over the limit", "b1", `{"html":"` + strings.Repeat("x", 1<<20) + `","source":"web"}`, 413},
 	} {
 		if code := call(t, ts, "PUT", "/api/reviews/3/edits/"+c.block, c.body, nil); code != c.want {
 			t.Errorf("%s: %d, want %d", c.name, code, c.want)
@@ -208,5 +211,49 @@ func TestDevServerDiffsAgainstTheEditedPreviousVersion(t *testing.T) {
 	var got json.RawMessage
 	if code := call(t, ts, "GET", "/api/reviews/2/diff", "", &got); code != 200 || !strings.Contains(string(got), "Only the reviewer wrote this.") {
 		t.Fatalf("diff: %d %s", code, got)
+	}
+}
+
+func TestDevServerRefusesADecisionThatHasNotSeenEveryAnnotation(t *testing.T) {
+	ts := httptest.NewServer(newServer().handler())
+	defer ts.Close()
+	var one editReply
+	call(t, ts, "PUT", "/api/reviews/2/edits/b1", `{"html":"<p>Two words.</p>","source":"web"}`, &one)
+	if one.Annotation == nil {
+		t.Fatalf("no edit: %+v", one)
+	}
+	decide := func(seen string, out any) int {
+		return call(t, ts, "POST", "/api/reviews/2/decision", `{"decision":"approved","source":"web","seen":`+seen+`}`, out)
+	}
+	var stale struct {
+		Code   string
+		Review struct {
+			Annotations []annotation
+			Blocks      []struct{ HTML string }
+		}
+	}
+	if code := decide(`[]`, &stale); code != 409 || stale.Code != "stale" || len(stale.Review.Annotations) != 1 || stale.Review.Blocks[1].HTML != "<p>Two words.</p>" {
+		t.Fatalf("an annotation not seen: %d %+v", code, stale)
+	}
+	seen := func(at time.Time) string {
+		b, _ := json.Marshal([]model.SeenAnnotation{{ID: one.Annotation.ID, UpdatedAt: at}})
+		return string(b)
+	}
+	if code := decide(seen(one.Annotation.UpdatedAt.Add(-time.Second)), nil); code != 409 {
+		t.Fatalf("an older version seen: %d, want 409", code)
+	}
+	if code := decide(seen(one.Annotation.UpdatedAt), nil); code != 200 {
+		t.Fatalf("everything seen: %d, want 200", code)
+	}
+}
+
+func TestDevServerSendsAnEmptyDiffAsAnEmptyList(t *testing.T) {
+	s := newServer()
+	s.revs[1].Content, s.revs[2].Content = "", ""
+	ts := httptest.NewServer(s.handler())
+	defer ts.Close()
+	var got map[string]json.RawMessage
+	if code := call(t, ts, "GET", "/api/reviews/2/diff", "", &got); code != 200 || string(got["hunks"]) != "[]" {
+		t.Fatalf("empty diff: %d %s", code, got["hunks"])
 	}
 }

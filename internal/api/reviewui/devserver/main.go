@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"claudio/internal/api/reviewui"
+	"claudio/internal/model"
 	"claudio/internal/review"
 )
 
@@ -188,16 +189,19 @@ func (s *server) loadImages(dir, src string) map[string]review.ImageSource {
 }
 
 // get returns a copy of review id, or false. Callers hold s.mu.
-func (s *server) get(id int64, full bool) (rev, bool) {
+func (s *server) get(id int64, full bool) (rev, bool, error) {
 	r, ok := s.revs[id]
 	if !ok {
-		return rev{}, false
+		return rev{}, false, nil
 	}
 	c := *r
 	c.AnnotationCount = len(s.anns[id])
 	c.Editable = c.Status == "open"
 	if full {
-		c.Blocks = s.drawBlocks(r)
+		var err error
+		if c.Blocks, err = s.drawBlocks(r); err != nil {
+			return rev{}, true, err
+		}
 		c.Annotations = append([]annotation{}, s.anns[id]...)
 		for b, sel := range s.picks[id] {
 			c.Answers = append(c.Answers, answer{b, sel})
@@ -205,7 +209,7 @@ func (s *server) get(id int64, full bool) (rev, bool) {
 	} else {
 		c.Content, c.Blocks = "", nil
 	}
-	return c, true
+	return c, true, nil
 }
 
 func pathID(r *http.Request, name string) (int64, bool) {
@@ -220,7 +224,7 @@ func (s *server) handler() http.Handler {
 		defer s.mu.Unlock()
 		out := []rev{}
 		for id := int64(2); id >= 1; id-- {
-			c, _ := s.get(id, false)
+			c, _, _ := s.get(id, false) // a brief review draws nothing
 			out = append(out, c)
 		}
 		writeJSON(w, 200, out)
@@ -229,9 +233,13 @@ func (s *server) handler() http.Handler {
 		id, _ := pathID(r, "id")
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		c, ok := s.get(id, true)
+		c, ok, err := s.get(id, true)
 		if !ok {
 			writeErr(w, 404, "no such review")
+			return
+		}
+		if err != nil {
+			writeErr(w, 500, err.Error())
 			return
 		}
 		writeJSON(w, 200, c)
@@ -251,7 +259,11 @@ func (s *server) handler() http.Handler {
 			writeErr(w, 500, err.Error())
 			return
 		}
-		writeJSON(w, 200, map[string]any{"from": prev.ID, "to": cur.ID, "hunks": review.Diff(before, cur.Content)})
+		hunks := review.Diff(before, cur.Content)
+		if hunks == nil {
+			hunks = []review.Hunk{}
+		}
+		writeJSON(w, 200, map[string]any{"from": prev.ID, "to": cur.ID, "hunks": hunks})
 	})
 	mux.HandleFunc("GET /api/review-images/{sha256}", func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
@@ -404,6 +416,7 @@ func (s *server) decide(w http.ResponseWriter, r *http.Request) {
 	id, _ := pathID(r, "id")
 	var in struct {
 		Decision, Note, Source string
+		Seen                   *[]model.SeenAnnotation
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeErr(w, 422, "bad json")
@@ -417,8 +430,18 @@ func (s *server) decide(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if rv.Status != "open" {
-		c, _ := s.get(id, false)
+		c, _, _ := s.get(id, false)
 		writeJSON(w, 409, c)
+		return
+	}
+	if in.Seen != nil && !sawAll(*in.Seen, s.anns[id]) {
+		// The page redraws from this answer, so it needs the rendered blocks.
+		full, _, err := s.get(id, true)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		writeJSON(w, 409, map[string]any{"error": "the comments changed on another device", "code": model.ConflictStale, "review": full})
 		return
 	}
 	note := strings.TrimSpace(in.Note)
@@ -456,8 +479,25 @@ func (s *server) decide(w http.ResponseWriter, r *http.Request) {
 	fmt.Printf("---- feedback for review %d ----\n%s\n", id, review.Feedback(review.FeedbackInput{
 		Path: rv.Path, Version: rv.Version, Decision: in.Decision, Note: note, Answers: answers, Annotations: anns,
 	}))
-	c, _ := s.get(id, false)
+	c, _, _ := s.get(id, false)
 	writeJSON(w, 200, c)
+}
+
+// sawAll is internal/store's: seen is exactly the annotations in now, each in its latest version.
+func sawAll(seen []model.SeenAnnotation, now []annotation) bool {
+	if len(seen) != len(now) {
+		return false
+	}
+	at := map[int64]int64{}
+	for _, a := range seen {
+		at[a.ID] = a.UpdatedAt.UnixMilli()
+	}
+	for _, a := range now {
+		if ms, ok := at[a.ID]; !ok || ms != a.UpdatedAt.UnixMilli() {
+			return false
+		}
+	}
+	return true
 }
 
 func main() {

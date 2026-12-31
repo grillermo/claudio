@@ -21,7 +21,7 @@ func editOf(list []annotation, block string) int {
 }
 
 // drawBlocks is r's blocks with the edits in them. r.Blocks stays the original.
-func (s *server) drawBlocks(r *rev) []review.Block {
+func (s *server) drawBlocks(r *rev) ([]review.Block, error) {
 	out := slices.Clone(r.Blocks)
 	var render func(string) (string, error) // made for the first edit: it reads the whole document
 	for i, b := range out {
@@ -32,19 +32,19 @@ func (s *server) drawBlocks(r *rev) []review.Block {
 		if render == nil {
 			render = review.EditRenderer(r.Content, r.stored)
 		}
-		out[i] = draw(b, &s.anns[r.ID][k], render)
+		var err error
+		if out[i], err = draw(b, &s.anns[r.ID][k], render); err != nil {
+			return nil, err
+		}
 	}
-	return out
+	return out, nil
 }
 
 // draw is block b as edited; only its HTML changes.
-func draw(b review.Block, edit *annotation, render func(string) (string, error)) review.Block {
+func draw(b review.Block, edit *annotation, render func(string) (string, error)) (review.Block, error) {
 	html, err := render(edit.Body)
-	if err != nil {
-		log.Printf("draw %s: %v", b.ID, err)
-	}
 	b.HTML = html
-	return b
+	return b, err
 }
 
 // textWithEdits is r's document as the user left it, like model.Review.TextWithEdits.
@@ -103,7 +103,11 @@ func (s *server) putEdit(w http.ResponseWriter, r *http.Request) {
 	answer := func(edit *annotation, stale bool) {
 		block := b
 		if edit != nil {
-			block = draw(b, edit, review.EditRenderer(rv.Content, rv.stored))
+			var err error
+			if block, err = draw(b, edit, review.EditRenderer(rv.Content, rv.stored)); err != nil {
+				writeErr(w, 500, err.Error())
+				return
+			}
 		}
 		if stale {
 			writeJSON(w, 409, map[string]any{"error": "this text was changed on another device", "code": model.ConflictStale,
@@ -144,6 +148,9 @@ func (s *server) putEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case in.Source != model.ReviewSourceWeb && in.Source != model.ReviewSourceIOS:
+		writeErr(w, 422, "source must be web or ios")
+		return
 	case body == text: // the same save again
 		answer(current, false)
 		return
