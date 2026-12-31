@@ -140,3 +140,130 @@ test('kept text after a reload', () => {
   assert.equal(keptFate(kept, '<p>theirs</p>', 'theirs'), 'lost');
   assert.equal(keptFate(kept, null, ''), 'lost', 'the block is gone');
 });
+
+test('a callback or a send that throws does not jam the queue', async () => {
+  for (const broken of ['send', 'saved']) {
+    let fail = true;
+    const sent = [];
+    const boom = (where) => { if (fail && where === broken) { fail = false; throw new Error(where); } };
+    const saves = createSaves({
+      send: (it) => { boom('send'); sent.push(it.html); return Promise.resolve(OK); },
+      saved: () => boom('saved'),
+      stale: () => {},
+      failed: () => {},
+    });
+    saves.put(item('b1', 'one'));
+    await assert.rejects(saves.flush(), new RegExp(broken));
+    saves.put(item('b2', 'two'));
+    assert.equal(await saves.flush({ all: true }), true, broken);
+    assert.equal(sent.at(-1), 'two', broken);
+  }
+});
+
+test('a decision waiting on a run with a stale text does not go out, even if a retry then works', async () => {
+  const q = queue();
+  q.saves.put(item('b1', 'one'));
+  q.saves.put(item('b2', 'two'));
+  q.saves.flush();
+  const decision = q.saves.flush({ all: true });
+  await q.reply(STALE);
+  await q.reply(OFFLINE);
+  await q.reply(OK);
+  assert.equal(await decision, false);
+  assert.equal(q.saves.pending(), false);
+});
+
+test('a text that went stale before the decision was asked does not block it', async () => {
+  const q = queue();
+  q.saves.put(item('b1', 'one'));
+  q.saves.put(item('b2', 'two'));
+  q.saves.flush();
+  await q.reply(STALE);
+  const decision = q.saves.flush({ all: true }); // b2 is still on its way
+  await q.reply(OK);
+  assert.equal(await decision, true);
+});
+
+test('edited again after its save left, then reloaded: the newer text is restored', async () => {
+  for (const first of [null, OK, OFFLINE]) {
+    const q = queue();
+    q.saves.put(item('b1', '<p>one</p>'));
+    q.saves.flush();
+    q.saves.put(item('b1', '<p>two</p>'));
+    q.saves.put(item('b1', '<p>three</p>')); // what was sent is carried on
+    if (first) await q.reply(first);
+    const kept = JSON.parse(JSON.stringify(q.saves.get('b1', null)));
+    assert.equal(keptFate(kept, '<p>one</p>'), 'restore', 'the server has the first one');
+    assert.equal(keptFate(kept, '<p>theirs</p>'), 'lost');
+  }
+});
+
+test('after a save, what is queued starts from the text the server now has', async () => {
+  const q = queue();
+  q.saves.put(item('b1', '<p>one</p>'));
+  q.saves.flush();
+  q.saves.put(item('b1', '<p>two</p>'));
+  await q.reply(OK);
+  assert.equal(q.saves.get('b1', null).was, '<p>one</p>');
+  await q.reply(OFFLINE); // "two" left and did not arrive
+  q.saves.put(item('b1', '<p>three</p>'));
+  const kept = { ...q.saves.get('b1', null), was: '<p>one</p>' }; // Task 5 takes was from the queued one
+  assert.equal(keptFate(kept, '<p>one</p>'), 'restore');
+});
+
+test('kept text is compared with its formatting', () => {
+  const bold = { html: '<p><strong>old</strong> words</p>', was: '<p>old words</p>' };
+  assert.equal(keptFate(bold, '<p>old <em>words</em></p>'), 'lost', 'changed elsewhere, same words');
+  assert.equal(keptFate(bold, '<p><b>old</b>&nbsp;words</p>\n'), 'saved', 'the same, written another way');
+  assert.equal(keptFate(bold, '<p>old\u00a0words</p>'), 'restore');
+  const list = { html: '<ul><li><i>a</i></li></ul>', was: '<ul><li>a</li></ul>' };
+  assert.equal(keptFate(list, '<ul>\n<li><em>a</em></li>\n</ul>\n'), 'saved');
+  const spaced = { html: '<p><em>a</em> <em>b</em></p>', was: '<p>ab</p>' };
+  assert.equal(keptFate(spaced, '<p><em>a</em><em>b</em></p>'), 'lost', 'a space between words counts');
+  const code = { html: '<pre><code>a\n    b\n</code></pre>', was: '<pre><code>a\nb\n</code></pre>' };
+  assert.equal(keptFate(code, '<pre><code>a\n  b\n</code></pre>'), 'lost', 'indentation counts in code');
+  assert.equal(keptFate(code, '<pre><code>a\n    b</code></pre>\n'), 'saved');
+});
+
+test('one text the server fails on does not hold back the others', async () => {
+  for (const status of [404, 500]) {
+    const q = queue();
+    q.saves.put(item('b1', 'one'));
+    q.saves.put(item('b2', 'two'));
+    const done = q.saves.flush();
+    await q.reply({ ok: false, status, data: null });
+    await q.reply(OK);
+    assert.equal(await done, false);
+    assert.deepEqual(q.sent, ['one', 'two'], String(status));
+    assert.deepEqual(q.saves.list().map((x) => x.html), ['one']);
+  }
+});
+
+test('a closed review stops the run', async () => {
+  const q = queue();
+  q.saves.put(item('b1', 'one'));
+  q.saves.put(item('b2', 'two'));
+  const done = q.saves.flush();
+  await q.reply({ ok: false, status: 409, data: { error: 'closed' } });
+  assert.equal(await done, false);
+  assert.deepEqual(q.sent, ['one']);
+});
+
+test('a stale reply for a text dropped meanwhile says so', async () => {
+  for (const dropped of [true, false]) {
+    let reply;
+    const seen = [];
+    const saves = createSaves({
+      send: () => new Promise((r) => { reply = r; }),
+      saved: () => {},
+      stale: (it, data, gone) => seen.push(gone),
+      failed: () => {},
+    });
+    saves.put(item('b1', 'one'));
+    const done = saves.flush();
+    if (dropped) saves.drop('b1', null);
+    reply(STALE);
+    await done;
+    assert.deepEqual(seen, [dropped]);
+  }
+});
