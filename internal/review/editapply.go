@@ -2,6 +2,7 @@ package review
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -38,6 +39,9 @@ func ApplyEdits(content string, edits []Edit) (string, error) {
 	return out, nil
 }
 
+// endBlankRe is the end of the last line with text, and the blank lines after it.
+var endBlankRe = regexp.MustCompile(`(?:\r?\n[ \t]*)+$`)
+
 // splice makes the edits. With apart set, every edited block gets blank lines around it.
 func splice(content string, es []Edit, apart bool) string {
 	ix := newLineIndex([]byte(content))
@@ -63,7 +67,10 @@ func splice(content string, es []Edit, apart bool) string {
 					next++
 				}
 				if next > ix.count { // the last block: no blank lines at the end either
-					rest := strings.TrimRight(b.String(), " \t\r\n")
+					rest := endBlankRe.ReplaceAllString(b.String(), "")
+					if strings.TrimSpace(rest) == "" {
+						rest = ""
+					}
 					b.Reset()
 					if b.WriteString(rest); rest != "" && strings.HasSuffix(content, "\n") {
 						b.WriteString(nl)
