@@ -55,7 +55,7 @@ public enum SidebarItem: Hashable, Sendable, Identifiable {
 /// whose screen fills the detail column. Every way of opening something (a row click, a
 /// notification, the palette, Show in app graph, a created task) goes through here.
 public struct MacWindowState: Hashable, Sendable {
-    public var sidebar: SidebarItem = .inbox
+    public var sidebar: SidebarItem = .cards
     public var inboxSelection: InboxRoute?
     public var queuedSelection: InboxRoute?
     public var completedSelection: InboxRoute?
