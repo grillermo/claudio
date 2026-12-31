@@ -108,6 +108,17 @@ func TestRevisionPromptWithEditsAndAFile(t *testing.T) {
 	}
 }
 
+// A retried revision task must not apply the edits again, and a failing command must not stop it.
+func TestRevisionPromptSaysWhenToSkipOrReplaceReviewApply(t *testing.T) {
+	p := revisionPrompt(frozenEdits("docs/spec.md"))
+	step, _, _ := strings.Cut(p[strings.Index(p, "\n1. "):], "\n2. ")
+	for _, want := range []string{"already has a commit", "skip this step", "any other reason", "by hand"} {
+		if !strings.Contains(step, want) {
+			t.Errorf("step 1 lacks %q: %s", want, step)
+		}
+	}
+}
+
 func TestRevisionPromptWithEditsAndNoFile(t *testing.T) {
 	p := revisionPrompt(frozenEdits(""))
 	for _, want := range []string{

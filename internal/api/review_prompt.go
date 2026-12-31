@@ -120,7 +120,7 @@ func revisionPrompt(r model.Review) string {
 	}
 	b.WriteString("What to do:\n\n")
 	if edited && r.Path != "" {
-		next("Before anything else, run `~/.local/bin/claudio review-apply %d` in this checkout. It writes the reviewer's own edits into the file; running it again changes nothing. If it reports a conflict it has written nothing: make every edit listed in the feedback by hand, and resolve the conflict in the reviewer's favor.", r.ID)
+		next("Before anything else, run `~/.local/bin/claudio review-apply %d` in this checkout. It writes the reviewer's own edits into the file; running it again changes nothing. If it reports a conflict it has written nothing: make every edit listed in the feedback by hand, and resolve the conflict in the reviewer's favor. If it fails for any other reason, apply those edits by hand. If this branch already has a commit that applies this revision (`git log main..HEAD`, a retried task), skip this step.", r.ID)
 	}
 	next("Revise the document so that it addresses every item of feedback below and the general note.")
 	if edited {
