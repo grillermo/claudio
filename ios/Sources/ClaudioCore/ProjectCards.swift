@@ -145,6 +145,17 @@ public enum ProjectCardStage: String, CaseIterable, Hashable, Sendable {
         }
     }
 
+    /// Opacity applied to a card displaying a page in this stage.
+    /// Done cards are slightly translucent so the green recedes and feels archived.
+    public var cardOpacity: Double {
+        switch self {
+        case .done: 0.65
+        case .needsReview, .question, .review, .draft, .placing,
+             .deploying, .planning, .running, .merging, .queued:
+            1.0
+        }
+    }
+
     /// Which of the 5 Proposal C lifecycle track segments (`Draft`, `Plan`, `Run`, `Deploy`, `Done`)
     /// this stage highlights. Every earlier segment fills green; every later segment stays pending.
     public var trackStep: ProjectTrackStep {
@@ -314,6 +325,9 @@ public struct ProjectCardPage: Identifiable, Hashable, Sendable {
 
     /// The five Proposal C track segments for this page's stage.
     public var trackSegments: [ProjectTrackSegment] { stage.trackSegments }
+
+    /// Opacity applied to the card when this page is displayed.
+    public var cardOpacity: Double { stage.cardOpacity }
 
     /// True when this page, as page 1 of a card, makes the card need the user (see `ProjectCard.needsMe`).
     public var needsUserAttention: Bool {

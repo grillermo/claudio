@@ -78,6 +78,25 @@ import ClaudioCore
         }
     }
 
+    @Test func doneStageUsesArchivedCardOpacityAndOtherStagesStayOpaque() {
+        for stage in ProjectCardStage.allCases {
+            let page = ProjectCardPage(
+                id: "stage:\(stage.rawValue)",
+                stage: stage,
+                title: "Task",
+                cta: .openTask(taskID: 1),
+                route: .taskDetail(1)
+            )
+            if stage == .done {
+                #expect(stage.cardOpacity == 0.65)
+                #expect(page.cardOpacity == 0.65)
+            } else {
+                #expect(stage.cardOpacity == 1.0)
+                #expect(page.cardOpacity == 1.0)
+            }
+        }
+    }
+
     @Test func ctaPropertiesMatchProposalCButtons() {
         let retry = ProjectCardCTA.transition(taskID: 1, trigger: "retry_merge", title: "Retry merge", emphasis: .prominent(.red))
         #expect(retry.title == "Retry merge")
