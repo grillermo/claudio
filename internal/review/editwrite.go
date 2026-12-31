@@ -634,7 +634,10 @@ func (w *writer) openOf(l *leaf, spans [][]*span, i int, s *span) string {
 
 // closeOf closes s, whose last unit is i-1.
 func (w *writer) closeOf(l *leaf, spans [][]*span, i int, s *span) string {
-	if s.kind == 'a' && (w.cell || l.kind == leafHead) {
+	// A title underlined with "=" or "-" whose source is reused may go on over several lines.
+	wrapped := l.kind == leafHead && l.src != nil && w.reuse < reuseNone &&
+		strings.Contains(cut(w.src, l.src.textFrom, l.src.textTo), "\n")
+	if s.kind == 'a' && (w.cell || l.kind == leafHead && !wrapped) {
 		return oneLineEnd(s.close, s.href)
 	}
 	if s.kind != 'c' {

@@ -114,3 +114,13 @@ func TestConvertBlockLinkInATitle(t *testing.T) {
 		}
 	}
 }
+
+// A title underlined with "=" may span lines, and keeps them when something else in it changes.
+func TestConvertBlockLinkInALongTitle(t *testing.T) {
+	for _, title := range []string{"__a__ [t](u\n\"T\") x\n===", "__a__ [t](u \"T\nU\") x\n==="} {
+		got, err := convertBlock(t, title, " x<", " y<")
+		if want := strings.Replace(title, " x\n", " y\n", 1); err != nil || got != want {
+			t.Errorf("%q: got %q, %v, want %q", title, got, err, want)
+		}
+	}
+}
