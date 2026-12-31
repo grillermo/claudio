@@ -3,6 +3,7 @@ package reviewfile
 import (
 	"context"
 	"errors"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -63,6 +64,31 @@ func TestEditedLines(t *testing.T) {
 	}
 }
 
+// ApplyEdits adds blank lines around the new text here: they are not part of the block.
+func TestEditedLinesLeavesOutAddedBlankLines(t *testing.T) {
+	r := model.Review{Content: "intro\n# H\ntail\n", Annotations: []model.ReviewAnnotation{editOf(2, 2, "# H", "plain")}}
+	if got, err := EditedText(r); err != nil || got != "intro\n\nplain\n\ntail\n" {
+		t.Fatalf("EditedText = %q, %v", got, err)
+	}
+	at, err := EditedLines(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range [][4]int{{2, 2, 3, 3}, {1, 2, 1, 3}, {2, 3, 3, 5}} {
+		if s, e := at(c[0], c[1]); s != c[2] || e != c[3] {
+			t.Errorf("lines %d-%d became %d-%d, want %d-%d", c[0], c[1], s, e, c[2], c[3])
+		}
+	}
+	r.Annotations[0].Body = ""
+	at, err = EditedLines(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, e := at(2, 2); s < 1 || e < s {
+		t.Errorf("deleted block: %d-%d", s, e)
+	}
+}
+
 func TestMergeEdits(t *testing.T) {
 	ctx := context.Background()
 	elsewhere := strings.Replace(reviewed, "- two\n", "- two\n- three\n", 1)
@@ -102,13 +128,61 @@ func TestMergeEditsNamesConflicts(t *testing.T) {
 }
 
 func TestMergeEditsIgnoresTheUsersConflictStyle(t *testing.T) {
-	t.Setenv("GIT_CONFIG_COUNT", "1")
-	t.Setenv("GIT_CONFIG_KEY_0", "merge.conflictStyle")
-	t.Setenv("GIT_CONFIG_VALUE_0", "zdiff3")
-	_, err := MergeEdits(context.Background(), "a\nfile\nb\n", "a\nbase\nb\n", "a\nmine\nb\n")
+	// merge-file runs in a temporary directory: inside this repo it reads the repo's config.
+	repo := t.TempDir()
+	for _, args := range [][]string{{"init", "-q"}, {"config", "merge.conflictStyle", "diff3"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v (%s)", args, err, out)
+		}
+	}
+	t.Setenv("TMPDIR", repo)
+	_, err := MergeEdits(context.Background(), "a\nsame\nfile\nb\n", "a\nbase\nb\n", "a\nsame\nmine\nb\n")
 	var conflict *EditConflict
 	if !errors.As(err, &conflict) || !slices.Equal(conflict.Passages, []string{"mine"}) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// A clean merge that a second run would change again is refused: it would add the text twice.
+func TestMergeEditsRefusesAMergeThatIsNotStable(t *testing.T) {
+	got, err := MergeEdits(context.Background(), "167\n\n170\n\n169\n", "167\n\n168\n\n169\n", "167\n\n168\n\n171\n\n169\n")
+	var conflict *EditConflict
+	if !errors.As(err, &conflict) || !slices.Equal(conflict.Passages, []string{"171"}) {
+		t.Fatalf("MergeEdits = %q, %v", got, err)
+	}
+}
+
+func TestMergeEditsBlankConflict(t *testing.T) {
+	// The file added a blank line where the user removed one: the line before names the place.
+	_, err := MergeEdits(context.Background(), "a\n\n\nb\n", "a\n\nb\n", "a\nb\n")
+	var conflict *EditConflict
+	if !errors.As(err, &conflict) || !slices.Equal(conflict.Passages, []string{"a"}) {
+		t.Fatalf("err = %v", err)
+	}
+	// With no text before it there is nothing to name.
+	_, err = MergeEdits(context.Background(), "\n\nb\n", "\nb\n", "b\n")
+	if !errors.As(err, &conflict) || len(conflict.Passages) != 0 || strings.Contains(err.Error(), " at") {
+		t.Fatalf("at the start: err = %v", err)
+	}
+}
+
+func TestMergeEditsSaysWhenLineEndingsDiffer(t *testing.T) {
+	crlf := func(s string) string { return strings.ReplaceAll(s, "\n", "\r\n") }
+	for name, c := range map[string]struct {
+		file, reviewed, edited string
+		differ                 bool
+	}{
+		"CRLF file": {crlf(reviewed), reviewed, edited, true},
+		"LF file":   {reviewed, crlf(reviewed), crlf(edited), true},
+		"both CRLF": {crlf("x\n"), crlf("a\n"), crlf("b\n"), false},
+	} {
+		_, err := MergeEdits(context.Background(), c.file, c.reviewed, c.edited)
+		var conflict *EditConflict
+		if !errors.As(err, &conflict) || strings.Contains(err.Error(), "line endings differ") != c.differ {
+			t.Errorf("%s: err = %v", name, err)
+		}
 	}
 }
 
@@ -120,10 +194,15 @@ func TestRepoPath(t *testing.T) {
 		"/Users/u/c/claudio/.worktrees/task-9/docs/a.md":    "docs/a.md",
 		".worktrees/task-9/docs/a.md":                       "docs/a.md",
 		"/home/u/c/other/docs/a.md":                         "/home/u/c/other/docs/a.md",
+		"/home/u/c/other/.worktrees/task-1/docs/a.md":       "/home/u/c/other/.worktrees/task-1/docs/a.md",
 		"/home/u/c/claudio-old/docs/superpowers/plans/a.md": "/home/u/c/claudio-old/docs/superpowers/plans/a.md",
 	} {
 		if got := RepoPath("claudio", p); got != want {
 			t.Errorf("RepoPath(%q) = %q, want %q", p, got, want)
 		}
+	}
+	const worktree = "/home/u/c/claudio/.worktrees/task-9/docs/a.md"
+	if got := RepoPath("", worktree); got != worktree {
+		t.Errorf("without an app: %q", got)
 	}
 }
