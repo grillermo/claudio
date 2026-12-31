@@ -276,6 +276,8 @@ public struct InboxOutline: Hashable, Sendable {
                 return listed.id == question.id
             }
             return false
+        case .questionGroup:
+            return false
         case .review(let id):
             if case .review(let review) = item.payload {
                 return review.id == id

@@ -44,6 +44,7 @@ type Question struct {
 	ID            int64      `json:"id"`
 	SessionID     string     `json:"session_id"`
 	TaskID        *int64     `json:"task_id,omitempty"`
+	ProjectID     *int64     `json:"project_id,omitempty"`
 	Machine       string     `json:"machine"`
 	Cwd           string     `json:"cwd"`
 	App           string     `json:"app"`
@@ -66,6 +67,7 @@ type Question struct {
 type AskRequest struct {
 	Session   Session         `json:"session"`
 	TaskID    *int64          `json:"task_id,omitempty"`
+	ProjectID *int64          `json:"project_id,omitempty"`
 	Summary   string          `json:"summary"`
 	Attention string          `json:"attention"`
 	Questions []QuestionInput `json:"questions"`

@@ -239,3 +239,83 @@ func TestDeleteQuestionRefusesOpenAndRemovesAnsweredWithItsEdges(t *testing.T) {
 		t.Fatalf("second delete: want ErrNotFound, got %v", err)
 	}
 }
+
+func TestQuestionProjectIDPersistedDerivedFromTaskAndClearedOnDelete(t *testing.T) {
+	s, _ := newStore(t)
+	proj, err := s.CreateProject(model.CreateProjectRequest{App: "claudio", Title: "Cards"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := s.CreateTask(model.CreateTaskRequest{App: "claudio", Title: "Work", Prompt: "p", ProjectID: &proj.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Direct project_id on a taskless question (e.g. orchestrator pass on a project).
+	reqDirect := ask("s-orch", "Which approach?")
+	reqDirect.Questions = append(reqDirect.Questions, model.QuestionInput{
+		Question: "And which fallback?",
+		Header:   "Fallback",
+		Options:  []model.Option{{Label: "A"}, {Label: "B"}},
+	})
+	reqDirect.ProjectID = &proj.ID
+	direct, _, err := s.Ask(reqDirect)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(direct) != 2 {
+		t.Fatalf("want 2 questions, got %d", len(direct))
+	}
+	for _, q := range direct {
+		if q.ProjectID == nil || *q.ProjectID != proj.ID {
+			t.Fatalf("question %d: want project_id=%d, got %v", q.ID, proj.ID, q.ProjectID)
+		}
+		if q.TaskID != nil {
+			t.Fatalf("question %d: want nil task_id, got %v", q.ID, *q.TaskID)
+		}
+	}
+
+	// 2. Question with task_id only inherits its task's project_id on read.
+	reqTask := ask("s-task", "Task question?")
+	reqTask.TaskID = &task.ID
+	fromTask, _, err := s.Ask(reqTask)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fromTask[0].ProjectID == nil || *fromTask[0].ProjectID != proj.ID {
+		t.Fatalf("task question: want derived project_id=%d, got %v", proj.ID, fromTask[0].ProjectID)
+	}
+
+	// 3. Reattaching an older question without project_id fills it in via COALESCE.
+	reqOld := ask("s-old", "Reattached?")
+	old, _, err := s.Ask(reqOld)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old[0].ProjectID != nil {
+		t.Fatalf("want nil project_id before reattach, got %v", *old[0].ProjectID)
+	}
+	reqOld.Session.ID = "s-new"
+	reqOld.ProjectID = &proj.ID
+	reattached, _, err := s.Ask(reqOld)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reattached[0].ID != old[0].ID || reattached[0].ProjectID == nil || *reattached[0].ProjectID != proj.ID {
+		t.Fatalf("reattach: want id=%d project_id=%d, got %+v", old[0].ID, proj.ID, reattached[0])
+	}
+
+	// 4. Deleting the project clears questions.project_id.
+	if _, err := s.DeleteProject(proj.ID); err != nil {
+		t.Fatal(err)
+	}
+	afterDelete, err := s.Get([]int64{direct[0].ID, fromTask[0].ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range afterDelete {
+		if q.ProjectID != nil {
+			t.Fatalf("after DeleteProject, question %d still has project_id=%d", q.ID, *q.ProjectID)
+		}
+	}
+}

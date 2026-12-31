@@ -42,6 +42,11 @@ func main() {
 			c.TaskID = &tid
 		}
 	}
+	if raw := strings.TrimSpace(os.Getenv("CLAUDIO_PROJECT_ID")); raw != "" {
+		if pid, err := strconv.ParseInt(raw, 10, 64); err == nil && pid > 0 {
+			c.ProjectID = &pid
+		}
+	}
 	ctx := context.Background()
 	go func() {
 		for {
