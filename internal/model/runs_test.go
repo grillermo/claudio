@@ -69,7 +69,7 @@ func TestTaskRunJSONNames(t *testing.T) {
 
 // Decision D9: run numbers never ride on the Task that lists and events carry. Task #673 lets
 // only the agent and the requested and observed model through (agent, model_requested,
-// model_observed), for the running task's details.
+// model_observed), for the running task's details, and task #1421 the account.
 func TestTaskHasNoRunFields(t *testing.T) {
 	typ := reflect.TypeOf(Task{})
 	for i := 0; i < typ.NumField(); i++ {

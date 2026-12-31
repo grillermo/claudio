@@ -59,6 +59,8 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
     public var modelRequested: String?
     /// The model the session's latest call really used. Read both through TaskDetails.runningModel.
     public var modelObserved: String?
+    /// The email of the Claude account it runs or ran on; nil when not known and for agy.
+    public var account: String?
     public var summary: String?
     public var error: String?
     public var createdAt: Date
@@ -115,6 +117,7 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         agent: String? = nil,
         modelRequested: String? = nil,
         modelObserved: String? = nil,
+        account: String? = nil,
         summary: String? = nil,
         error: String? = nil,
         createdAt: Date = .now,
@@ -152,6 +155,7 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         self.agent = agent
         self.modelRequested = modelRequested
         self.modelObserved = modelObserved
+        self.account = account
         self.summary = summary
         self.error = error
         self.createdAt = createdAt
@@ -182,7 +186,7 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         case waitingForAnswer, orchestratorNeeded, orchestratorError, runnerMachine, worktreePath
         case branch, tmuxSession, summary, error, createdAt, startedAt, completedAt
         case prevStatus, holdUntil, needsApproval, displayStatus, holdable, actions
-        case agent, modelRequested, modelObserved, priority, forced, placementOrder, beingPlaced, revision
+        case agent, modelRequested, modelObserved, account, priority, forced, placementOrder, beingPlaced, revision
         case revisionReviewId
     }
 
@@ -207,6 +211,7 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         agent = try c.decodeIfPresent(String.self, forKey: .agent)
         modelRequested = try c.decodeIfPresent(String.self, forKey: .modelRequested)
         modelObserved = try c.decodeIfPresent(String.self, forKey: .modelObserved)
+        account = try c.decodeIfPresent(String.self, forKey: .account)
         summary = try c.decodeIfPresent(String.self, forKey: .summary)
         error = try c.decodeIfPresent(String.self, forKey: .error)
         createdAt = try c.decode(Date.self, forKey: .createdAt)

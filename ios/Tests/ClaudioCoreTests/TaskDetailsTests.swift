@@ -114,16 +114,30 @@ private func question(id: Int64, taskId: Int64?, status: String = "open") -> Que
     }
 }
 
+@Test func accountRowShowsWheneverTheAccountIsKnown() {
+    for status in ["running", "completing", "needs_review", "done", "cancelled"] {
+        var t = task(status: status, runner: "pc")
+        func account() -> TaskDetailsRow? { TaskDetails.runtimeRows(for: t).first { $0.field == .account } }
+        #expect(account() == nil, "status \(status)")
+        t.account = "  "
+        #expect(account() == nil, "status \(status)")
+        t.account = "ana@example.com"
+        #expect(account() == TaskDetailsRow(field: .account, label: "Account", value: "ana@example.com"), "status \(status)")
+    }
+}
+
 @Test func taskDecodesTheModelFieldsAndWorksWithoutThem() throws {
     let decoder = JSON.decoder
     let base = #""id":1,"app":"a","prompt":"p","status":"running","created_at":"2026-12-24T10:00:00Z""#
-    let new = try decoder.decode(ClaudioTask.self, from: Data("{\(base),\"agent\":\"claude\",\"model_requested\":\"opus\",\"model_observed\":\"claude-opus-5-5\"}".utf8))
+    let new = try decoder.decode(ClaudioTask.self, from: Data("{\(base),\"agent\":\"claude\",\"model_requested\":\"opus\",\"model_observed\":\"claude-opus-5-5\",\"account\":\"ana@example.com\"}".utf8))
     #expect(new.agent == "claude")
     #expect(new.modelRequested == "opus")
     #expect(new.modelObserved == "claude-opus-5-5")
+    #expect(new.account == "ana@example.com")
     let old = try decoder.decode(ClaudioTask.self, from: Data("{\(base)}".utf8))
     #expect(old.agent == nil)
     #expect(old.modelObserved == nil)
+    #expect(old.account == nil)
 }
 
 @Test func openInVVTermNeedsARunnerAndASession() {

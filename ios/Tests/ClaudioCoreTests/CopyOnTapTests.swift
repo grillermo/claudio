@@ -50,6 +50,7 @@ struct CopyOnTapTests {
         #expect(CopyOnTap.field(for: .worktree) == .worktree)
         #expect(CopyOnTap.field(for: .plan) == .plan)
         #expect(CopyOnTap.field(for: .model) == .model)
+        #expect(CopyOnTap.field(for: .account) == .account)
     }
 
     @Test func modelCopiesUnlessItIsNotKnown() {

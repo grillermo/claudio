@@ -6,7 +6,7 @@ public enum CopyOnTap {
     /// A value shown on the task details screen.
     public enum Field: Hashable, Sendable, CaseIterable {
         case title, prompt, summary, status, app, kind, time, orchestratorError, error
-        case runner, model, worktree, plan, tmux
+        case runner, model, account, worktree, plan, tmux
     }
 
     /// Values that stand for "nothing here" and are not worth copying.
@@ -46,6 +46,7 @@ public enum CopyOnTap {
         switch row {
         case .runner: .runner
         case .model: .model
+        case .account: .account
         case .worktree: .worktree
         case .plan: .plan
         case .tmux: .tmux

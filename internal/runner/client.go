@@ -217,12 +217,12 @@ func (c *Client) PutTaskChecks(ctx context.Context, taskID int64, checks []model
 }
 
 // ReportTaskModel tells the server which model a running task's session is using now
-// (PUT /api/tasks/{id}/model). ErrConflict means the task is no longer running that session.
-func (c *Client) ReportTaskModel(ctx context.Context, taskID int64, tmuxSession, mdl string) error {
+// and on which account, "" when that is not known (PUT /api/tasks/{id}/model). ErrConflict means the task is no longer running that session.
+func (c *Client) ReportTaskModel(ctx context.Context, taskID int64, tmuxSession, mdl, account string) error {
 	sctx, cancel := context.WithTimeout(ctx, settingsFetchTimeout)
 	defer cancel()
 	return c.doJSON(sctx, http.MethodPut, fmt.Sprintf("/api/tasks/%d/model", taskID),
-		model.ReportModelRequest{Model: mdl, TmuxSession: tmuxSession}, nil)
+		model.ReportModelRequest{Model: mdl, Account: account, TmuxSession: tmuxSession}, nil)
 }
 
 // StatsPending lists up to limit finished tasks run on machine whose statistics have not been
