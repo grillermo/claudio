@@ -356,8 +356,10 @@
     setTimeout(() => { if (press) repaintAfterTap(); else repaint(); }, press ? 30 : 0);
   }
 
-  // Draws a block again, or later when an edit is open in it.
+  // Draws a block again, or later when an edit is open in it. Not while the finger or button is
+  // down either: a save can answer by then, and replacing what is under it loses the click.
   function redraw(block) {
+    if (press) { later.add(block); repaintAfterTap(); return; }
     if (active && active.block === block) { later.add(block); return; }
     later.delete(block);
     RV.redrawBlock(indexOf(block)); // web/doc.js
