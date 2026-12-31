@@ -64,3 +64,19 @@ func TestPostReviewRequestJSON(t *testing.T) {
 		t.Errorf("empty request = %s, want only content", b)
 	}
 }
+
+func TestTextWithEditsFollowsTheEditAnnotations(t *testing.T) {
+	r := Review{Content: "as written\n", Annotations: []ReviewAnnotation{{Kind: AnnotationKindComment}}}
+	if got := r.TextWithEdits(); got != r.Content {
+		t.Errorf("without edits: %q", got)
+	}
+	// Edits that delete everything leave EditedContent empty.
+	r.Annotations = append(r.Annotations, ReviewAnnotation{Kind: AnnotationKindEdit})
+	if got := r.TextWithEdits(); got != "" {
+		t.Errorf("everything deleted: %q", got)
+	}
+	r.EditedContent = "rewritten\n"
+	if got := r.TextWithEdits(); got != r.EditedContent {
+		t.Errorf("with an edit: %q", got)
+	}
+}
