@@ -13,6 +13,7 @@ struct ProjectCardsView: View {
     @Environment(InboxStore.self) private var store
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.openURL) private var openURL
     #endif
 
     /// Stable displayed page ID per card ID, preserved across live WebSocket refreshes.
@@ -25,6 +26,8 @@ struct ProjectCardsView: View {
     @State private var feedbackTarget: ProjectFeedbackTarget?
     /// Context-menu secondary action waiting on user confirmation (e.g. Cancel while running).
     @State private var confirmingAction: PendingCardAction?
+    /// Error message when opening a running task in VVTerm (iOS) or Herdr (macOS) fails.
+    @State private var terminalProblem: String?
     /// Pull-down (iOS) or toolbar (Mac) search query over cards.
     @State private var searchText = ""
     /// Selected display app name from the toolbar app filter dropdown; nil means "All apps".
@@ -143,6 +146,17 @@ struct ProjectCardsView: View {
             }
         } message: { pending in
             Text(pending.action.confirm ?? "")
+        }
+        .alert(
+            terminalAlertTitle,
+            isPresented: Binding(
+                get: { terminalProblem != nil },
+                set: { if !$0 { terminalProblem = nil } }
+            )
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(terminalProblem ?? "")
         }
     }
 
@@ -294,6 +308,13 @@ struct ProjectCardsView: View {
         case .openTask(let taskID):
             onNavigate(.taskDetail(taskID))
 
+        case .openInTerminal(let taskID):
+            guard let task = liveTask(id: taskID, fallback: page.task) else {
+                onNavigate(.taskDetail(taskID))
+                return
+            }
+            openInTerminal(task)
+
         case .followUp(let taskID):
             guard let task = liveTask(id: taskID, fallback: page.task) else {
                 onNavigate(.taskDetail(taskID))
@@ -360,5 +381,27 @@ struct ProjectCardsView: View {
     private var confirmingTitle: String {
         guard let pending = confirmingAction else { return "" }
         return "\(TaskStatusText.label(pending.action.trigger)) task #\(pending.task.id)?"
+    }
+
+    private func openInTerminal(_ task: ClaudioTask) {
+        #if os(macOS)
+        guard HerdrLink.canOpen(for: task) else {
+            onNavigate(.taskDetail(task.id))
+            return
+        }
+        terminalProblem = HerdrOpener.open(task)
+        #else
+        if !VVTermOpener.open(task, using: openURL, onProblem: { terminalProblem = $0 }) {
+            onNavigate(.taskDetail(task.id))
+        }
+        #endif
+    }
+
+    private var terminalAlertTitle: String {
+        #if os(macOS)
+        HerdrOpener.alertTitle
+        #else
+        VVTermOpener.alertTitle
+        #endif
     }
 }
