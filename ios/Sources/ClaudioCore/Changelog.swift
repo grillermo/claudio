@@ -53,6 +53,13 @@ private let embeddedJSON = #"""
 [
   {
     "platform": "ios",
+    "version": "0.68.5",
+    "build": "123",
+    "date": "2026-12-31",
+    "notes": "What's new in 0.68.5:\n\n• Give Done project cards slight transparency so they look archived"
+  },
+  {
+    "platform": "ios",
     "version": "0.68.4",
     "build": "122",
     "date": "2026-12-31",
@@ -246,6 +253,13 @@ private let embeddedJSON = #"""
     "build": "95",
     "date": "2026-12-26",
     "notes": "Current release."
+  },
+  {
+    "platform": "macos",
+    "version": "0.13.5",
+    "build": "45",
+    "date": "2026-12-31",
+    "notes": "What's new in 0.13.5:\n\n• Give Done project cards slight transparency so they look archived"
   },
   {
     "platform": "macos",

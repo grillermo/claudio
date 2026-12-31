@@ -52,8 +52,8 @@ targets:
         CODE_SIGN_STYLE: Automatic
         PRODUCT_NAME: Claudio
         PRODUCT_MODULE_NAME: ClaudioiOS
-        MARKETING_VERSION: "0.68.4"
-        CURRENT_PROJECT_VERSION: "122"
+        MARKETING_VERSION: "0.68.5"
+        CURRENT_PROJECT_VERSION: "123"
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "6.0"
       configs:
@@ -98,8 +98,8 @@ targets:
         PRODUCT_NAME: Claudio
         PRODUCT_MODULE_NAME: ClaudioMac
         PRODUCT_BUNDLE_IDENTIFIER: $(CLAUDIO_BUNDLE_ID).mac
-        MARKETING_VERSION: "0.13.4"
-        CURRENT_PROJECT_VERSION: "44"
+        MARKETING_VERSION: "0.13.5"
+        CURRENT_PROJECT_VERSION: "45"
         SWIFT_VERSION: "6.0"
 schemes:
   Claudio:
