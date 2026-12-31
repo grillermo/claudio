@@ -552,3 +552,63 @@ func TestCommitReviewEditsKeepsAChangeMadeDuringAFailedCommit(t *testing.T) {
 		t.Fatalf("file = %q", got)
 	}
 }
+
+// A document that is neither a spec nor a plan needs no file: when none can ever reach main, the
+// pass runs with the edited text from the review.
+func TestPassOfADocumentThatCanNeverReachMain(t *testing.T) {
+	for name, set := range map[string]func(t *testing.T, file string) string{
+		"no such file": func(*testing.T, string) string { return "docs/scratch.md" },
+		"never committed": func(t *testing.T, file string) string {
+			writeFile(t, filepath.Join(filepath.Dir(file), "scratch.md"), planText)
+			return "docs/superpowers/plans/../scratch.md"
+		},
+		"outside the app": func(t *testing.T, _ string) string {
+			p := filepath.Join(t.TempDir(), "scratch.md")
+			writeFile(t, p, planText)
+			return p
+		},
+		"relative, outside the app": func(*testing.T, string) string { return "../scratch.md" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			st, ts, r, file, prompt := editsRunner(t)
+			path := set(t, file)
+			rv := approveEdited(t, st, ts.URL, path)
+			job, err := st.OrchestrateJobForReview(rv.ID)
+			if err != nil || job.DocumentKind != model.DocumentKindOther {
+				t.Fatalf("job: %+v, %v", job, err)
+			}
+			if err := r.Step(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			r.WaitOrchestrator()
+			if job, err = st.OrchestrateJobForReview(rv.ID); err != nil || job.Status != model.OrchestrateDone {
+				t.Fatalf("job: %+v, %v", job, err)
+			}
+			if got := readFile(t, prompt); !strings.Contains(got, "\n"+planEdited) {
+				t.Error("the pass did not read the edited text")
+			}
+		})
+	}
+}
+
+func TestPassOfADocumentOnAnotherBranchFails(t *testing.T) {
+	st, ts, r, file, prompt := editsRunner(t)
+	repo := strings.TrimSuffix(file, "/"+planPath)
+	runGit(t, repo, "checkout", "-q", "-b", "topic")
+	writeFile(t, filepath.Join(repo, "notes/new.md"), planText)
+	runGit(t, repo, "add", ".")
+	runGit(t, repo, "commit", "-qm", "notes")
+	runGit(t, repo, "checkout", "-q", "main")
+	rv := approveEdited(t, st, ts.URL, "notes/new.md")
+	if err := r.Step(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	r.WaitOrchestrator()
+	job, err := st.OrchestrateJobForReview(rv.ID)
+	if err != nil || job.Status != model.OrchestrateFailed || !strings.Contains(job.Error, "not on main yet") {
+		t.Fatalf("job: %+v, %v", job, err)
+	}
+	if fileExists(prompt) {
+		t.Fatal("the pass ran")
+	}
+}

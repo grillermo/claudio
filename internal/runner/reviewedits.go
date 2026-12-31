@@ -31,7 +31,8 @@ var (
 // main checkout, so that the pass and the work after it start from the text the user approved. It
 // returns that file's path in the checkout, which the pass must read: the job's own path may start
 // at the subfolder the document was published from. A job without edits, or whose review has no
-// file, needs nothing and keeps its path.
+// file, needs nothing and keeps its path. So does a document that is neither a spec nor a plan
+// whose file can never reach main (neverOnMain): its pass reads the edited text from the review.
 func (r *Runner) writeReviewEdits(ctx context.Context, job model.OrchestrateJob) (string, error) {
 	if !job.HasEdits || job.ReviewID == nil || job.DocumentPath == "" {
 		return job.DocumentPath, nil
@@ -46,10 +47,68 @@ func (r *Runner) writeReviewEdits(ctx context.Context, job model.OrchestrateJob)
 		return job.DocumentPath, nil
 	}
 	docPath := reviewfile.DocumentPath(rv)
-	if err := CommitReviewEdits(ctx, filepath.Join(r.AppsDir, job.App), docPath, rv); err != nil {
+	appDir := filepath.Join(r.AppsDir, job.App)
+	if job.DocumentKind == model.DocumentKindOther {
+		never, err := neverOnMain(ctx, appDir, docPath)
+		if err != nil {
+			return "", fmt.Errorf("look for %s of review #%d: %w", docPath, rv.ID, err)
+		}
+		if never {
+			return job.DocumentPath, nil
+		}
+	}
+	if err := CommitReviewEdits(ctx, appDir, docPath, rv); err != nil {
 		return "", fmt.Errorf("the edits of review #%d are not in %s: %w", rv.ID, docPath, err)
 	}
 	return docPath, nil
+}
+
+// neverOnMain reports whether docPath is outside the app's checkout, or in it but in no commit on
+// any ref, so that no merge can bring it to main.
+func neverOnMain(ctx context.Context, repoDir, docPath string) (bool, error) {
+	repoDir, err := filepath.EvalSymlinks(repoDir)
+	if err != nil {
+		return false, err
+	}
+	file := filepath.FromSlash(docPath)
+	if !filepath.IsAbs(file) {
+		file = filepath.Join(repoDir, file)
+	}
+	// Resolve the links of the part that exists: the file or its folders may not.
+	dir, missing := file, ""
+	for {
+		real, err := filepath.EvalSymlinks(dir)
+		if err == nil {
+			dir = real
+			break
+		}
+		if !errors.Is(err, os.ErrNotExist) || dir == filepath.Dir(dir) {
+			return false, err
+		}
+		dir, missing = filepath.Dir(dir), filepath.Join(filepath.Base(dir), missing)
+	}
+	file = filepath.Join(dir, missing)
+	if in, err := filepath.Rel(repoDir, file); err != nil || !filepath.IsLocal(in) {
+		return true, nil
+	}
+	if missing == "" {
+		dir = filepath.Dir(file)
+	}
+	root, err := gitOutput(ctx, dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return false, err
+	}
+	root = strings.TrimSpace(root)
+	if in, err := filepath.Rel(repoDir, root); err != nil || !filepath.IsLocal(in) {
+		return false, nil // the app's folder is not a git checkout: CommitReviewEdits says so
+	}
+	rel, err := filepath.Rel(root, file)
+	if err != nil {
+		return false, err
+	}
+	commit, err := gitOutput(ctx, root, "--literal-pathspecs", "log", "--all", "--full-history", "-1", "--format=%H",
+		"--", filepath.ToSlash(rel))
+	return err == nil && commit == "", err
 }
 
 // CommitReviewEdits merges the user's edits of rv into docPath (relative to repoDir) and commits
