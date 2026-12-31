@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"claudio/internal/model"
+	"claudio/internal/reviewfile"
 )
 
 // ErrJobNotFailed is returned by RetryOrchestrateJob for a job that has not failed.
@@ -95,7 +96,8 @@ func (s *Store) addOrchestrateColumns() error {
 // so a session that calls orchestrate_app after approving does not get the plans twice. A done
 // job of a DocumentKindOther document does not count: its pass may have created nothing, and
 // asking for the document by name then asks for more. Nor does any DocumentKindEdits job, which
-// creates nothing.
+// creates nothing. A job with edits for the path that is not done is returned instead, queued again
+// if it failed (unfinishedEditsJob): a new job could plan from the file without them.
 func (s *Store) QueueOrchestrate(app string, req model.OrchestrateRequest) (model.OrchestrateJob, error) {
 	app = strings.TrimSpace(app)
 	if app == "" {
@@ -120,6 +122,15 @@ func (s *Store) QueueOrchestrate(app string, req model.OrchestrateRequest) (mode
 // findOrAddJob is QueueOrchestrate's lookups and insert. It must run inside inTx.
 func (s *Store) findOrAddJob(app string, req model.OrchestrateRequest) (model.OrchestrateJob, error) {
 	if req.DocumentPath != "" {
+		edits, err := s.unfinishedEditsJob(app, req.DocumentPath)
+		switch {
+		case err != nil:
+			return model.OrchestrateJob{}, err
+		case edits != nil && edits.Status == model.OrchestrateFailed:
+			return s.RetryOrchestrateJob(edits.ID)
+		case edits != nil:
+			return *edits, nil
+		}
 		jobs, err := s.queryJobs(`WHERE j.app=? AND j.document_path=? AND j.document_kind != ? AND (j.status IN ('queued','running')
 			OR (j.review_id IS NOT NULL AND j.status != 'failed' AND j.document_kind != ?)) ORDER BY j.id ASC LIMIT 1`,
 			app, req.DocumentPath, model.DocumentKindEdits, model.DocumentKindOther)
@@ -149,6 +160,35 @@ func (s *Store) findOrAddJob(app string, req model.OrchestrateRequest) (model.Or
 	}
 	id, _ := res.LastInsertId()
 	return s.GetOrchestrateJob(id)
+}
+
+// unfinishedEditsJob returns the job of the latest approval of docPath when the user's edits are
+// still to be written by it, or nil. docPath may name the file as the job does or from the repo
+// root, as the approval note does.
+func (s *Store) unfinishedEditsJob(app, docPath string) (*model.OrchestrateJob, error) {
+	jobs, err := s.queryJobs(`WHERE j.app=? AND j.review_id IS NOT NULL ORDER BY j.id DESC`, app)
+	if err != nil {
+		return nil, err
+	}
+	want := outsideWorktree(path.Clean(docPath))
+	for _, j := range jobs {
+		unfinished := j.HasEdits && j.Status != model.OrchestrateDone
+		match := j.DocumentPath == docPath || j.DocumentPath == want
+		if !match && unfinished {
+			r, err := s.GetReview(*j.ReviewID)
+			if err != nil {
+				return nil, err
+			}
+			match = reviewfile.DocumentPath(r) == want
+		}
+		if match {
+			if unfinished {
+				return &j, nil
+			}
+			return nil, nil
+		}
+	}
+	return nil, nil
 }
 
 // QueueProjectFeedback queues an orchestrator pass carrying the user's feedback on a whole
@@ -431,20 +471,29 @@ func (s *Store) FinishOrchestrateJob(id int64, errText string) (model.Orchestrat
 // so retrying it leaves them as they are. A job that lost its edits (editsLostError) is not
 // retried, and ErrJobNotFailed returns it: it would go on with the text before them.
 func (s *Store) RetryOrchestrateJob(id int64) (model.OrchestrateJob, error) {
+	var out model.OrchestrateJob
+	err := s.inTx(func(tx *Store) error {
+		var err error
+		out, err = tx.retryJob(id)
+		return err
+	})
+	if err != nil && !errors.Is(err, ErrJobNotFailed) {
+		return model.OrchestrateJob{}, err
+	}
+	return out, err
+}
+
+// retryJob is RetryOrchestrateJob inside inTx.
+func (s *Store) retryJob(id int64) (model.OrchestrateJob, error) {
 	job, err := s.GetOrchestrateJob(id)
 	if err != nil {
 		return model.OrchestrateJob{}, err
 	}
-	tx, err := s.begin()
-	if err != nil {
-		return model.OrchestrateJob{}, err
-	}
-	defer tx.Rollback()
 	var lost string // matches no failed job when no review queued this one
 	if job.ReviewID != nil {
 		lost = editsLostError(*job.ReviewID)
 	}
-	res, err := tx.Exec(`UPDATE orchestrate_jobs SET status='queued', claimed_by='', claimed_at=NULL, lease_until=NULL,
+	res, err := s.db.Exec(`UPDATE orchestrate_jobs SET status='queued', claimed_by='', claimed_at=NULL, lease_until=NULL,
 		error='', finished_at=NULL WHERE id=? AND status='failed' AND error != ?`, id, lost)
 	if err != nil {
 		return model.OrchestrateJob{}, err
@@ -452,7 +501,6 @@ func (s *Store) RetryOrchestrateJob(id int64) (model.OrchestrateJob, error) {
 	if n, err := res.RowsAffected(); err != nil {
 		return model.OrchestrateJob{}, err
 	} else if n == 0 {
-		tx.Rollback()
 		current, gerr := s.GetOrchestrateJob(id)
 		if gerr != nil {
 			return model.OrchestrateJob{}, gerr
@@ -460,13 +508,10 @@ func (s *Store) RetryOrchestrateJob(id int64) (model.OrchestrateJob, error) {
 		return current, ErrJobNotFailed
 	}
 	if job.DocumentKind != model.DocumentKindEdits {
-		if _, err := tx.Exec(`UPDATE tasks SET orchestrator_needed=1, orchestrator_error=''
+		if _, err := s.db.Exec(`UPDATE tasks SET orchestrator_needed=1, orchestrator_error=''
 			WHERE app=? AND (status='draft' OR (status='on_hold' AND prev_status='draft')) AND orchestrator_error != ''`, job.App); err != nil {
 			return model.OrchestrateJob{}, err
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return model.OrchestrateJob{}, err
 	}
 	// The drafts that wait again need a job that only places tasks; the retried one may not be.
 	var waits bool

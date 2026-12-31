@@ -78,7 +78,8 @@ func TestJobsSayWhetherTheReviewHasEdits(t *testing.T) {
 }
 
 // A plan that has its tasks gets a pass that only writes the file. It takes no draft, settles
-// none when it ends either way, and does not stand in for a later request for the plan.
+// none when it ends either way, and once done does not stand in for a later request for the plan.
+// Until then such a request gets it, queued again if it failed: the file lacks the edits.
 func TestEditedPlanWithTasksQueuesAPassThatOnlyWrites(t *testing.T) {
 	for _, failure := range []string{"", "conflict"} {
 		s, now := newStore(t)
@@ -126,13 +127,17 @@ func TestEditedPlanWithTasksQueuesAPassThatOnlyWrites(t *testing.T) {
 		if want := map[string]string{"": model.OrchestrateDone, "conflict": model.OrchestrateFailed}[failure]; done.Status != want {
 			t.Errorf("failure %q: job is %s", failure, done.Status)
 		}
-		if asked, err := s.QueueOrchestrate("claudio", model.OrchestrateRequest{DocumentPath: planA}); err != nil || asked.ID == job.ID {
-			t.Errorf("failure %q: asking for the plan returned %+v, %v", failure, asked, err)
-		}
-		if failure != "" {
-			if again, err := s.RetryOrchestrateJob(job.ID); err != nil || again.Status != model.OrchestrateQueued || !again.HasEdits {
-				t.Errorf("retry: %+v, %v", again, err)
+		for range 2 { // the second finds it queued
+			asked, err := s.QueueOrchestrate("claudio", model.OrchestrateRequest{DocumentPath: planA})
+			if err != nil || (asked.ID == job.ID) != (failure != "") {
+				t.Fatalf("failure %q: asking for the plan returned %+v, %v", failure, asked, err)
 			}
+			if failure != "" && (asked.Status != model.OrchestrateQueued || !asked.HasEdits) {
+				t.Errorf("not queued again: %+v", asked)
+			}
+		}
+		if got, _ := s.GetTask(draft.ID); !got.OrchestratorNeeded || got.OrchestratorError != "" {
+			t.Errorf("failure %q: the draft was settled: %+v", failure, got)
 		}
 	}
 }
