@@ -1,6 +1,7 @@
 package review
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -42,21 +43,61 @@ func TestReadPageIgnoresWhatBrowsersAdd(t *testing.T) {
 
 func TestReadPageKeepsDifferences(t *testing.T) {
 	for name, c := range map[string][2]string{
-		"text":         {`<p>a</p>`, `<p>b</p>`},
-		"bold":         {`<p><b>a</b></p>`, `<p>a</p>`},
-		"link":         {`<p><a href="u">a</a></p>`, `<p><a href="v">a</a></p>`},
-		"line break":   {`<p>a<br>b</p>`, `<p>a b</p>`},
-		"paragraphs":   {`<p>a</p><p>b</p>`, `<p>a b</p>`},
-		"empty bullet": {`<ul><li>a</li><li><br></li></ul>`, `<ul><li>a</li></ul>`},
-		"nesting":      {`<ul><li>a<ul><li>b</li></ul></li></ul>`, `<ul><li>a</li><li>b</li></ul>`},
-		"list kind":    {`<ol><li>a</li></ol>`, `<ul><li>a</li></ul>`},
-		"list start":   {`<ol start="3"><li>a</li></ol>`, `<ol><li>a</li></ol>`},
-		"title level":  {`<h1>a</h1>`, `<h2>a</h2>`},
-		"checkbox":     {`<ul><li><input type="checkbox" checked> a</li></ul>`, `<ul><li><input type="checkbox"> a</li></ul>`},
-		"picture":      {`<p><img data-ref="a.png" alt=""></p>`, `<p><img data-ref="b.png" alt=""></p>`},
+		"text":               {`<p>a</p>`, `<p>b</p>`},
+		"bold":               {`<p><b>a</b></p>`, `<p>a</p>`},
+		"link":               {`<p><a href="u">a</a></p>`, `<p><a href="v">a</a></p>`},
+		"line break":         {`<p>a<br>b</p>`, `<p>a b</p>`},
+		"paragraphs":         {`<p>a</p><p>b</p>`, `<p>a b</p>`},
+		"empty bullet":       {`<ul><li>a</li><li><br></li></ul>`, `<ul><li>a</li></ul>`},
+		"nesting":            {`<ul><li>a<ul><li>b</li></ul></li></ul>`, `<ul><li>a</li><li>b</li></ul>`},
+		"list kind":          {`<ol><li>a</li></ol>`, `<ul><li>a</li></ul>`},
+		"list start":         {`<ol start="3"><li>a</li></ol>`, `<ol><li>a</li></ol>`},
+		"title level":        {`<h1>a</h1>`, `<h2>a</h2>`},
+		"checkbox":           {`<ul><li><input type="checkbox" checked> a</li></ul>`, `<ul><li><input type="checkbox"> a</li></ul>`},
+		"picture":            {`<p><img data-ref="a.png" alt=""></p>`, `<p><img data-ref="b.png" alt=""></p>`},
+		"break, not the end": {"<p>a<br>0 p0 b</p>", `<p>a</p><p>b</p>`},
+		"typed format mark":  {"<p>\x01true,false,false,false,false,\"\"\x01a</p>", `<p><b>a</b></p>`},
+		"typed object mark":  {"<p>\x02\"raw\"\x02</p>", `<p><!-- raw HTML omitted --></p>`},
+		"typed cell mark": {
+			"<table><tr><td>a\x03p0 b</td></tr></table>",
+			`<table><tr><td>a</td><td>b</td></tr></table>`,
+		},
+		"rule in a cell":  {`<table><tr><td>a<hr></td></tr></table>`, `<table><tr><td>a</td></tr></table>`},
+		"table in a cell": {`<table><tr><td>a<table><tr><td>b</td></tr></table></td></tr></table>`, `<table><tr><td>a</td></tr></table>`},
 	} {
 		if a, b := pageOf(t, c[0]), pageOf(t, c[1]); a == b {
 			t.Errorf("%s: %s and %s read the same: %q", name, c[0], c[1], a)
+		}
+	}
+}
+
+// A cell is one line, so code blocks in it become code and other elements break no words apart.
+func TestReadPageCodeInACell(t *testing.T) {
+	cell := func(s string) string { return "<table><tr><td>" + s + "</td></tr></table>" }
+	for name, c := range map[string][2]string{
+		"block":     {"a<pre><code>b\nc</code></pre>", `a <code>b c</code>`},
+		"in a list": {`<ul><li><pre><code class="language-go">b</code></pre></li></ul>`, `<code>b</code>`},
+		"empty":     {`a<pre><code></code></pre>`, `a`},
+	} {
+		if a, b := pageOf(t, cell(c[0])), pageOf(t, cell(c[1])); a != b {
+			t.Errorf("%s:\n%s\nreads as\n%q, want\n%q", name, c[0], a, b)
+		}
+	}
+	leaves, err := readPage(`<pre><code>b</code></pre>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := describe([]*leaf{oneLeaf(leaves)}), pageOf(t, `<p><code>b</code></p>`); got != want {
+		t.Errorf("oneLeaf of a code block = %q, want %q", got, want)
+	}
+}
+
+func TestReadPageBlockElements(t *testing.T) {
+	want := pageOf(t, `<p>a</p><p>b</p>`)
+	for _, tag := range strings.Fields("section article header footer nav aside main figure figcaption center dl dt dd address details summary") {
+		html := fmt.Sprintf("<%[1]s>a</%[1]s><%[1]s>b</%[1]s>", tag)
+		if got := pageOf(t, html); got != want {
+			t.Errorf("%s reads as %q, want %q", html, got, want)
 		}
 	}
 }
@@ -83,6 +124,6 @@ func TestHasContent(t *testing.T) {
 
 func TestReadPageDeepNesting(t *testing.T) {
 	if _, err := readPage(strings.Repeat("<blockquote>", 5000) + "a"); err == nil {
-		t.Log("the parser accepted 5000 levels") // either way it must return
+		t.Fatal("5000 levels were accepted")
 	}
 }

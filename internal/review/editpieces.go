@@ -86,6 +86,7 @@ type leaf struct {
 	units []unit // leafText, leafHead
 	text  string // leafCode: the code. leafFixed: what identifies it
 	lang  string // leafCode
+	code  string // code block read from HTML, leafCode or leafFixed: its text, for oneLeaf
 	path  []*box // outermost first
 
 	// Set on leaves read from markdown (editsource.go).
@@ -112,6 +113,8 @@ func (l *leaf) content() string {
 		}
 		if u.obj != "" {
 			fmt.Fprintf(&b, "\x02%q\x02", u.obj)
+		} else if u.text == "\n" {
+			b.WriteByte('\x04') // "\n" separates the leaves in describe
 		} else {
 			b.WriteString(u.text)
 		}
@@ -271,12 +274,14 @@ func textUnits(s string, f format) []unit {
 }
 
 // foldSpace turns every kind of white space into " ". Browsers type U+00A0 for a space at the
-// end of a line or beside another one.
+// end of a line or beside another one. Other control characters become U+FFFD: content and
+// describe mark formatting with them.
 func foldSpace(r rune) string {
 	switch r {
 	case ' ', '\t', '\n', '\r', '\f', '\u00a0':
 		return " "
-	case 0:
+	}
+	if r < ' ' {
 		return string(utf8.RuneError)
 	}
 	return string(r)
@@ -409,7 +414,9 @@ func (r *pageReader) node(n *html.Node, f format) {
 		r.kids(n, f)
 		r.flush()
 		r.head = 0
-	case atom.P, atom.Div:
+	case atom.P, atom.Div, atom.Section, atom.Article, atom.Header, atom.Footer, atom.Nav, atom.Aside,
+		atom.Main, atom.Figure, atom.Figcaption, atom.Center, atom.Dl, atom.Dt, atom.Dd, atom.Address,
+		atom.Details, atom.Summary:
 		if r.head > 0 { // Enter in a title: one line all the same
 			r.put(unit{text: " "})
 			r.kids(n, f)
@@ -434,6 +441,7 @@ func (r *pageReader) node(n *html.Node, f format) {
 	case atom.Pre:
 		r.flush()
 		l := &leaf{kind: leafCode, text: strings.TrimRight(codeText(n), "\n"), lang: codeLang(n)}
+		l.code = l.text
 		if len(r.path) > 0 {
 			l.kind, l.text, l.lang = leafFixed, "code "+l.lang+" "+l.text, ""
 		}
@@ -580,7 +588,14 @@ func cellLeaf(n *html.Node) *leaf {
 func oneLeaf(leaves []*leaf) *leaf {
 	out := &leaf{kind: leafText}
 	for _, l := range leaves {
-		out.units = append(append(out.units, unit{text: " "}), l.units...)
+		units := l.units
+		switch {
+		case l.kind == leafCode || strings.HasPrefix(l.text, "code "): // a code block
+			units = textUnits(l.code, format{code: true})
+		case l.kind == leafFixed: // a rule or a table: one line cannot hold it, so it is not dropped
+			units = []unit{{obj: l.text}}
+		}
+		out.units = append(append(out.units, unit{text: " "}), units...)
 	}
 	out.units = tidy(out.units, true)
 	return out
