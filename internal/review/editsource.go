@@ -29,6 +29,9 @@ type sourceReader struct {
 	leaves []*leaf
 	path   []*box
 	recent map[*box]*box
+	// The leaf the page is still adding to: text of a tight list and raw HTML are in no element
+	// of their own, so what follows them in the same box is the same leaf.
+	open *leaf
 }
 
 func (c converter) readSource(src string) []*leaf {
@@ -40,6 +43,11 @@ func (c converter) readSource(src string) []*leaf {
 // blocks reads the children of n. start is where the content of n begins.
 func (r *sourceReader) blocks(n ast.Node, start int) {
 	for c := n.FirstChild(); c != nil; c = c.NextSibling() {
+		switch c.(type) {
+		case *ast.LinkReferenceDefinition, *ast.TextBlock, *ast.HTMLBlock:
+		default:
+			r.open = nil // it has an element of its own, which ends the open leaf
+		}
 		switch t := c.(type) {
 		case *ast.LinkReferenceDefinition:
 		case *ast.Paragraph, *ast.TextBlock:
@@ -47,17 +55,17 @@ func (r *sourceReader) blocks(n ast.Node, start int) {
 			r.lines(l, c)
 			l.textFrom, l.textTo = l.from, l.to
 			r.text(l, c)
-			if len(l.units) > 0 {
+			switch {
+			case len(l.units) == 0:
+			case t.Kind() == ast.KindTextBlock:
+				r.bare(l)
+			default:
 				r.add(l)
 			}
 		case *ast.Heading:
 			r.heading(t)
 		case *ast.HTMLBlock:
-			l := &leaf{kind: leafText, from: r.pos(c), units: []unit{{obj: objRaw}}}
-			l.to = r.lineEnd(r.lastPos(c))
-			l.units[0].from, l.units[0].to = l.from, l.to
-			l.textFrom, l.textTo = l.from, l.to
-			r.add(l)
+			r.htmlBlock(t)
 		case *ast.List:
 			r.list(t, start)
 		case *ast.Blockquote:
@@ -71,10 +79,41 @@ func (r *sourceReader) blocks(n ast.Node, start int) {
 			r.blocks(c, r.pos(c)+len(strings.TrimLeft(b.open, " ")))
 			r.path = r.path[:len(r.path)-1]
 			delete(r.recent, r.parent())
+			r.open = nil
 		default:
 			r.fixed(c, start)
 		}
 	}
+}
+
+// htmlBlock adds what the page shows for raw HTML: a comment, and another when it closes on a
+// later line. The first stands for all the source and the second for none of it, so the source
+// cannot be written in halves.
+func (r *sourceReader) htmlBlock(n *ast.HTMLBlock) {
+	l := &leaf{kind: leafText, from: r.pos(n)}
+	l.to = r.lineEnd(r.lastPos(n))
+	l.textFrom, l.textTo = l.from, l.to
+	l.units = []unit{{obj: objRaw, from: l.from, to: l.to}}
+	if n.HasClosure() {
+		l.units = append(l.units, unit{text: " ", from: l.to, to: l.to}, unit{obj: objRaw, from: l.to, to: l.to})
+	}
+	r.bare(l)
+}
+
+// bare adds a leaf that the page does not put in an element of its own.
+func (r *sourceReader) bare(l *leaf) {
+	p := r.open
+	if p == nil {
+		r.add(l)
+		r.open = l
+		return
+	}
+	first := l.units[0]
+	if !strings.HasPrefix(p.units[len(p.units)-1].obj, objTask) { // as tidy does
+		p.units = append(p.units, unit{text: " ", from: p.to, to: max(p.to, first.from-len(openers(first.spans)))})
+	}
+	p.units = append(p.units, l.units...)
+	p.to, p.textTo = l.to, l.textTo
 }
 
 // pos is where n starts. goldmark can be off by a little after tabs, even past the end; what
@@ -164,7 +203,7 @@ func (r *sourceReader) heading(n *ast.Heading) {
 	l := &leaf{kind: leafHead, level: n.Level}
 	r.lines(l, n)
 	l.textFrom, l.textTo = l.from, l.to
-	if r.pos(n) <= l.from && atxRe.Match(r.src[r.pos(n):]) && r.lineStart(r.pos(n)) == r.lineStart(l.from) {
+	if r.pos(n) < l.from && atxRe.Match(r.src[r.pos(n):]) && r.lineStart(r.pos(n)) == r.lineStart(l.from) {
 		l.from, l.to = r.pos(n), r.lineEnd(r.pos(n))
 	} else if under, ok := r.nextLine(l.to); ok {
 		l.to = r.lineEnd(under)
@@ -220,7 +259,7 @@ func (r *sourceReader) fixed(n ast.Node, start int) {
 	if err != nil || len(page) != 1 {
 		return
 	}
-	l.kind, l.text, l.lang = page[0].kind, page[0].text, page[0].lang
+	l.kind, l.text, l.lang, l.code = page[0].kind, page[0].text, page[0].lang, page[0].code
 	if l.kind == leafCode && len(r.path) > 0 {
 		l.kind, l.text, l.lang = leafFixed, "code "+l.lang+" "+l.text, ""
 	}
@@ -240,8 +279,10 @@ func (r *sourceReader) list(n *ast.List, start int) {
 	}
 	r.path = append(r.path, b)
 	for c := n.FirstChild(); c != nil; c = c.NextSibling() {
+		r.open = nil
 		r.item(c, start)
 	}
+	r.open = nil
 	r.path = r.path[:len(r.path)-1]
 	r.recent[parent] = b
 }
@@ -275,6 +316,10 @@ func (r *sourceReader) text(l *leaf, n ast.Node) {
 	var us []unit
 	r.inline(&us, n, format{}, nil)
 	l.units = r.stretch(tidy(us, l.kind == leafHead))
+	// A checkbox keeps the space after it, also at the end of its line.
+	if k := len(l.units); k > 0 && l.units[k-1].to > l.textTo && strings.HasPrefix(l.units[k-1].obj, objTask) {
+		l.to, l.textTo = l.units[k-1].to, l.units[k-1].to
+	}
 	count := map[*span]int{}
 	for _, u := range l.units {
 		for _, s := range u.spans {
