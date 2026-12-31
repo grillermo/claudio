@@ -112,6 +112,37 @@ test('a failed revert sets aside a held text that was typed over', async () => {
   same(p.aside.map((x) => x.text), ['typed']);
 });
 
+test('a held text is not sent over a newer one saved while the revert was on its way', async () => {
+  const p = await withUnsent();
+  const done = p.RV.revertEdit(p.annotation);
+  await flush();
+  const revert = p.calls.at(-1);
+  p.RV.state.drafts.saveEdits('r1', [{ ...unsent(), html: '<p>newer</p>' }]);
+  p.RV.restoreEdits(); // stands in for typing
+  p.calls.at(-1).reply({ ok: true, status: 200, data: { annotation: { ...p.annotation, updated_at: 't1' } } });
+  await flush();
+  const before = p.calls.length;
+  revert.reply(OFFLINE);
+  await done;
+  await p.RV.saveEdits();
+  assert.equal(p.calls.length, before);
+  same(p.aside.map((x) => x.text), ['typed']);
+});
+
+test('a held text typed on top of a save still on its way is put back', async () => {
+  const p = page([unsent()]);
+  p.RV.restoreEdits(); // "typed" leaves
+  p.RV.state.drafts.saveEdits('r1', [{ ...unsent(), html: '<p>more</p>', sent: '<p>typed</p>' }]);
+  p.RV.restoreEdits(); // and is typed on before the reply
+  const done = p.RV.revertEdit(p.annotation);
+  p.calls[0].reply({ ok: true, status: 200, data: { annotation: { ...p.annotation, updated_at: 't1' } } });
+  await flush();
+  p.calls.at(-1).reply(OFFLINE);
+  await done;
+  same(p.aside, []);
+  same(p.stored().map((x) => [x.html, x.base]), [['<p>more</p>', 't1']]);
+});
+
 test('nothing is drawn between a lifted finger and its click', () => {
   const p = page([]);
   const at = { isPrimary: true, clientX: 1, clientY: 1, timeStamp: 0, target: {} }; // no closest(): the tap itself does nothing

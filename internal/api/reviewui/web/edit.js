@@ -453,6 +453,9 @@
     },
     saved(it, data) {
       reverting.delete(it); // on its way when Revert was pressed: the server has it
+      // Saved over a held text, which must not be sent after it. Not when it is the one the held
+      // text was typed on top of.
+      for (const x of reverting) if (keyOf(x.block, x.cell) === keyOf(it.block, it.cell) && x.sent !== it.html) x.typedOver = true;
       rebase([...saves.list(), ...reverting, active], it, data.annotation);
       persist();
       adoptBlock(data, it.block);
@@ -557,7 +560,7 @@
   function putBack(items) {
     if (!items.length) return;
     for (const it of items) {
-      const typedOver = saves.get(it.block, it.cell)
+      const typedOver = it.typedOver || saves.get(it.block, it.cell)
         || (active && keyOf(active.block, active.cell) === keyOf(it.block, it.cell));
       if (typedOver) setAside(it);
       else saves.put(it);
