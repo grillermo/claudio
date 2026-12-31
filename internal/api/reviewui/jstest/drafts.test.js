@@ -97,6 +97,22 @@ test('the composer draft keeps its text, its anchor and what it edits', () => {
   assert.equal(kept.loadEditor(7), null, 'garbage is ignored');
 });
 
+test('edits not saved yet are kept, and garbage is ignored', () => {
+  const s = memory();
+  const kept = D.create(s, clock());
+  const item = { block: 'b5', cell: 2, html: '<td>x</td>', was: '<td>y</td>', text: 'x' };
+  assert.deepEqual(kept.loadEdits(7), []);
+  kept.saveEdits(7, [item]);
+  assert.deepEqual(kept.loadEdits(7), [item]);
+  kept.saveEdits(7, []);
+  assert.equal(s.getItem('rv:7:edits'), null);
+  s.setItem('rv:7:edits', '{"items":[null,{"block":"b1"},{"block":"b1","cell":"x","html":"","was":"","text":""}]}');
+  assert.deepEqual(kept.loadEdits(7), []);
+  kept.saveEdits(7, [item]);
+  kept.clear(7, { keepAside: true });
+  assert.equal(s.getItem('rv:7:edits'), null);
+});
+
 test('clear drops everything kept for one review, and only that review', () => {
   const s = memory({ 'rv-note-7': 'old', 'rv:70:note': '{"text":"x","t":1}', other: 'keep me' });
   const kept = D.create(s, clock());
