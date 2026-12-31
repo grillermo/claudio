@@ -25,9 +25,13 @@ type writer struct {
 	italic   string // the mark for new italics, "*" or "_"
 	cell     bool   // the text is one table cell
 
-	index   map[*leaf]int // of old
-	changed map[*box]bool // items whose marker differs from their source
-	out     strings.Builder
+	index  map[*leaf]int     // of old
+	closes map[string]string // the ends of the links in old, by address
+	hashes *leaf             // the title hashesFrom is for
+	// hashesFrom is where the run of "#" at the end of that title starts.
+	hashesFrom int
+	changed    map[*box]bool // items whose marker differs from their source
+	out        strings.Builder
 }
 
 // write returns the markdown, or false when something in the leaves has no markdown.
@@ -338,8 +342,46 @@ func (w *writer) code(l *leaf) string {
 	return strings.Join(all, "\n")
 }
 
-// formatSpans are the spans that give format f, taking those of near when they fit.
-func (w *writer) formatSpans(f format, near ...[]*span) []*span {
+// linkClose is what follows the text of the link that starts at unit i of l: the end of the
+// current link to the same address, which may hold a title or a reference.
+func (w *writer) linkClose(l *leaf, i int) string {
+	href := l.units[i].fmt.link
+	link := func(u unit) *span {
+		for _, s := range u.spans {
+			if s.kind == 'a' && s.href == href {
+				return s
+			}
+		}
+		return nil
+	}
+	for k := i; k < len(l.units) && l.units[k].fmt.linked && l.units[k].fmt.link == href; k++ {
+		if o, ok := w.from[spot{l, k}]; ok {
+			if s := link(o.unit()); s != nil {
+				return shift(s.close, contPrefix(o.leaf.path), contPrefix(l.path))
+			}
+		}
+	}
+	if w.closes == nil { // all of its text is new
+		w.closes = map[string]string{}
+		for _, o := range w.old {
+			for _, u := range o.units {
+				for _, s := range u.spans {
+					if _, ok := w.closes[s.href]; !ok && s.kind == 'a' {
+						w.closes[s.href] = shift(s.close, contPrefix(o.path), "")
+					}
+				}
+			}
+		}
+	}
+	if s, ok := w.closes[href]; ok {
+		return shift(s, "", contPrefix(l.path))
+	}
+	return "](" + destination(href) + ")"
+}
+
+// formatSpans are the spans that give unit i of l its format, taking those of near when they fit.
+func (w *writer) formatSpans(l *leaf, i int, near ...[]*span) []*span {
+	f := l.units[i].fmt
 	want := map[byte]bool{'a': f.linked, 'b': f.bold, 'i': f.italic, 's': f.strike, 'c': f.code}
 	var out, code []*span
 	add := func(s *span) {
@@ -357,8 +399,10 @@ func (w *writer) formatSpans(f format, near ...[]*span) []*span {
 			}
 		}
 	}
+	if want['a'] {
+		add(&span{kind: 'a', href: f.link, open: "[", close: w.linkClose(l, i)})
+	}
 	for _, s := range []span{
-		{kind: 'a', href: f.link, open: "[", close: "](" + destination(f.link) + ")"},
 		{kind: 'b', open: "**", close: "**"},
 		{kind: 'i', open: w.italic, close: w.italic},
 		{kind: 's', open: "~~", close: "~~"},
@@ -382,7 +426,7 @@ func (w *writer) spans(l *leaf) [][]*span {
 		return o, ok && w.reuse < reuseNone && o.leaf.solid && o.unit().fmt == l.units[i].fmt
 	}
 	joined := map[*span]*span{}
-	for i, u := range l.units {
+	for i := range l.units {
 		var before, after []*span
 		if i > 0 {
 			before = out[i-1]
@@ -392,7 +436,7 @@ func (w *writer) spans(l *leaf) [][]*span {
 			if next, ok := own(i + 1); ok {
 				after = next.unit().spans
 			}
-			out[i] = w.formatSpans(u.fmt, before, after)
+			out[i] = w.formatSpans(l, i, before, after)
 			continue
 		}
 		// Two pieces of one format that now touch become one piece: **a****b** is not bold.
@@ -497,8 +541,8 @@ func (w *writer) inline(l *leaf) (string, bool) {
 			keep := mapped && w.reuse == reuseAll
 			mark := -1
 			// A line that looked like this before the edit was already read as text.
-			if lineStart && len(spans[i]) == 0 && !(keep && w.startsLine(o) && lineMark(o.leaf, o.index) >= 0) {
-				mark = lineMark(l, i)
+			if lineStart && len(spans[i]) == 0 && !(keep && w.startsLine(o) && w.sourceMark(o) >= 0) {
+				mark = w.newMark(l, i)
 			}
 			lineStart = false
 			switch {
@@ -542,8 +586,7 @@ func (w *writer) startsLine(o spot) bool {
 	if o.index == 0 {
 		return true
 	}
-	p := o.leaf.units[o.index-1]
-	return p.space() && strings.Contains(cut(w.src, p.from, p.to), "\n")
+	return w.wraps(o.leaf.units[o.index-1])
 }
 
 // object is the source of an object that was moved or copied.
@@ -656,12 +699,36 @@ var (
 	lineNumberRe = regexp.MustCompile(`^\d{1,9}[.)](?: |$)`)
 )
 
+// wraps reports whether the source of u goes on to another line.
+func (w *writer) wraps(u unit) bool {
+	return u.space() && strings.Contains(cut(w.src, u.from, u.to), "\n")
+}
+
+// sourceMark is lineMark for a line of the current source.
+func (w *writer) sourceMark(o spot) int {
+	return lineMark(o.leaf, o.index, func(k int) bool { return w.wraps(o.leaf.units[k]) })
+}
+
+// newMark is lineMark for a line about to be written, which ends where inline keeps a wrap.
+func (w *writer) newMark(l *leaf, i int) int {
+	return lineMark(l, i, func(k int) bool {
+		o, ok := w.from[spot{l, k}]
+		return ok && w.reuse < reuseNone && o.leaf.solid && o.unit().fmt.code == l.units[k].fmt.code && w.wraps(o.unit())
+	})
+}
+
 // lineMark is the offset from unit i, the first of a line, of the character that would make the
-// line something other than text, or -1.
-func lineMark(l *leaf, i int) int {
+// line something other than text, or -1. ends reports whether the line ends at a unit.
+func lineMark(l *leaf, i int, ends func(k int) bool) int {
+	// Most lines are told apart by their first character. Looking further only then, and only
+	// to the end of the line, keeps a long paragraph from taking quadratic time.
+	if !strings.ContainsAny(l.units[i].text, "#>-+*=~:0123456789") {
+		return -1
+	}
 	var b strings.Builder
-	for _, u := range l.units[i:] {
-		if u.text == "\n" {
+	for k := i; k < len(l.units); k++ {
+		u := l.units[k]
+		if u.text == "\n" || ends(k) {
 			break
 		}
 		if u.obj != "" || u.fmt != (format{}) {
@@ -712,12 +779,13 @@ func (w *writer) special(l *leaf, i int) bool {
 		if l.kind != leafHead {
 			return false
 		}
-		for k := i; k < len(l.units); k++ {
-			if l.units[k].text != "#" {
-				return false
+		if w.hashes != l {
+			w.hashes, w.hashesFrom = l, len(l.units)
+			for w.hashesFrom > 0 && l.units[w.hashesFrom-1].text == "#" {
+				w.hashesFrom--
 			}
 		}
-		return true
+		return i >= w.hashesFrom
 	case "@": // the rest would become links by themselves
 		return !l.units[i].fmt.linked && wordy(after)
 	case ":":

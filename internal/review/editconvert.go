@@ -2,10 +2,13 @@ package review
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/util"
 )
 
 func unconvertible(why string) error { return fmt.Errorf("%w: %s", ErrUnconvertible, why) }
@@ -33,8 +36,12 @@ func (c converter) convertBlock(raw, page string) (string, error) {
 		return raw, nil
 	}
 	src := unixLines(raw)
-	if !hasContent(edited) {
-		return c.endings(strings.TrimPrefix(missingLinks(src, ""), "\n\n")), nil
+	if !hasContent(edited) { // only the definitions stay, and they must not show
+		out := c.endings(strings.TrimPrefix(missingLinks(src, ""), "\n\n"))
+		if shown, err := c.render(out); err != nil || shown != "" || !sameLinks(src, out) {
+			return "", unconvertible("its link definitions cannot be kept on their own")
+		}
+		return out, nil
 	}
 	old := c.readSource(src)
 	for _, l := range old {
@@ -50,7 +57,7 @@ func (c converter) convertBlock(raw, page string) (string, error) {
 	return w.first(w.write, func(out string) (string, bool) {
 		out = c.endings(strings.TrimRight(out, "\n") + missingLinks(src, out))
 		got, err := c.page(out)
-		return out, err == nil && describe(got) == want
+		return out, err == nil && describe(got) == want && sameLinks(src, out)
 	})
 }
 
@@ -88,38 +95,50 @@ func checkSource(src string, l *leaf) {
 	l.solid = ok && out == cut(src, l.textFrom, l.textTo)
 }
 
-// missingLinks is the link definitions of old that new lost. Other blocks may use them.
+// definitions are the link definitions written in src, and what each label stands for.
+func definitions(src string) ([]*ast.LinkReferenceDefinition, map[string]string) {
+	pc := parser.NewContext()
+	var defs []*ast.LinkReferenceDefinition
+	doc := md.Parser().Parse(text.NewReader([]byte(src)), parser.WithContext(pc))
+	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if d, ok := n.(*ast.LinkReferenceDefinition); ok && entering {
+			defs = append(defs, d)
+		}
+		return ast.WalkContinue, nil
+	})
+	refs := map[string]string{}
+	for _, r := range pc.References() {
+		refs[util.ToLinkReference(r.Label())] = fmt.Sprintf("%q %q", r.Destination(), r.Title())
+	}
+	return defs, refs
+}
+
+// sameLinks reports whether markdown defines the links that src does, and no others.
+func sameLinks(src, markdown string) bool {
+	_, want := definitions(src)
+	_, got := definitions(unixLines(markdown))
+	return maps.Equal(got, want)
+}
+
+// missingLinks is the link definitions of old that new lost, each as it was written, without
+// what the quotes and lists around it put before its lines. Other blocks may use them.
 func missingLinks(old, new string) string {
-	defs := func(src string) []*ast.LinkReferenceDefinition {
-		var out []*ast.LinkReferenceDefinition
-		_ = ast.Walk(md.Parser().Parse(text.NewReader([]byte(src))), func(n ast.Node, entering bool) (ast.WalkStatus, error) {
-			if d, ok := n.(*ast.LinkReferenceDefinition); ok && entering {
-				out = append(out, d)
-			}
-			return ast.WalkContinue, nil
-		})
-		return out
-	}
-	have := map[string]bool{}
-	for _, d := range defs(new) {
-		have[string(d.Label)] = true
-	}
+	defs, _ := definitions(old)
+	_, have := definitions(new)
 	var b strings.Builder
-	for _, d := range defs(old) {
-		if have[string(d.Label)] {
+	for _, d := range defs {
+		label := util.ToLinkReference(d.Label)
+		if _, ok := have[label]; ok {
 			continue
 		}
-		have[string(d.Label)] = true
+		have[label] = "" // the first definition of a label is the one that counts
 		if b.Len() == 0 {
 			b.WriteByte('\n')
 		}
-		fmt.Fprintf(&b, "\n[%s]: %s", d.Label, destination(string(d.Destination)))
-		if title := string(d.Title); title != "" {
-			quote := `"`
-			if strings.Contains(title, quote) {
-				quote = "'"
-			}
-			b.WriteString(" " + quote + title + quote)
+		lines := d.Lines()
+		for i := range lines.Len() {
+			line := lines.At(i)
+			b.WriteString("\n" + strings.TrimRight(string(line.Value([]byte(old))), "\r\n"))
 		}
 	}
 	return b.String()
