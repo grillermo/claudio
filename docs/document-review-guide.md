@@ -245,7 +245,7 @@ second one gets "This review was already decided."
 |---|---|---|---|
 | **Approve** | nothing | decided | The originating task gets `approval_status = approved`; a `draft` task moves to `queued`. If you left a note, an annotation or an answer, it is stored as **Approve with note** instead, so nothing is lost. |
 | **Approve with note** | a note, an annotation or an answer | decided | Same as Approve, and the note plus your answers and annotations are saved as the task's `approval_note`. |
-| **Send feedback** | a note, an annotation or an answer | revising | A revision task "Revise <title> (vN+1)" is created already **queued** (no orchestrator step) in the same app and, if the originating task's project is not done, the same project. Its prompt holds your answers, comments, deletions and note. |
+| **Send feedback** | a note, an annotation or an answer | revising | A revision task "Revise <title> (vN+1)" is created already **queued** (no orchestrator step) in the same app and, if the originating task's project is not done, the same project. Its prompt holds your answers, comments, deletions, edits and note. |
 | **Reject** | two taps ("Tap again to reject") | decided | The task gets `approval_status = rejected` with your note. No revision task. |
 
 Without a linked task, the decision is still stored on the review; there is just no task to
@@ -304,7 +304,7 @@ On version 2 and later, the page shows a **Changes in vN** banner with the chang
 
 Agents read a review's state with the `get_review` MCP tool (`review_id`). It returns the review
 (status, decision, note, annotations, answers) and `feedback`, the same markdown a revision task gets.
-With `include_content` it also returns the text of the document as you reviewed it.
+With `include_content` it also returns the text of the document as you left it, with your edits in it.
 It returns at once; use it after a resume or while revising, never in a polling loop.
 
 ## Tips and limits
