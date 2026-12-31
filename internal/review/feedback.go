@@ -9,12 +9,13 @@ import (
 const (
 	KindComment  = "comment"
 	KindDeletion = "deletion"
+	KindEdit     = "edit" // Quote is a block's markdown, Body its new one; "" deletes the block
 )
 
 // Annotation is the part of a stored annotation Feedback needs. P3 copies model.ReviewAnnotation
 // into it; keeping the type here keeps this package free of the model and store packages.
 type Annotation struct {
-	Kind                   string // KindComment | KindDeletion
+	Kind                   string // KindComment | KindDeletion | KindEdit
 	StartBlock, EndBlock   string // "b4"
 	StartOffset, EndOffset int
 	Quote, Body            string
@@ -41,7 +42,7 @@ var decisionLabels = map[string]string{
 // Feedback is the markdown handed to the agent: the general note, the answers to the
 // document's questions (every option, the picked ones checked), then every annotation in
 // document order. Deletions say "Remove this" with the quote in a fence; comments say
-// "Feedback on" with the comment as a block quote.
+// "Feedback on" with the comment as a block quote; edits show the text before and after.
 func Feedback(in FeedbackInput) string {
 	label, ok := decisionLabels[in.Decision]
 	if !ok {
@@ -76,6 +77,10 @@ func Feedback(in FeedbackInput) string {
 	for i, a := range anns {
 		ref := lineRef(a.LineStart, a.LineEnd)
 		body := strings.TrimSpace(a.Body)
+		if a.Kind == KindEdit {
+			writeEdit(&sb, i+1, ref, a)
+			continue
+		}
 		if a.Kind == KindDeletion {
 			fmt.Fprintf(&sb, "\n## %d. Remove this (%s)\n", i+1, ref)
 			fence := fenceFor(a.Quote)
@@ -93,6 +98,24 @@ func Feedback(in FeedbackInput) string {
 		}
 	}
 	return sb.String()
+}
+
+// writeEdit reports a change the reviewer made themselves. The text is exact: it is not trimmed.
+func writeEdit(sb *strings.Builder, n int, ref string, a Annotation) {
+	fenced := func(s string) {
+		s = strings.TrimRight(unixLines(s), "\n")
+		fence := fenceFor(s)
+		fmt.Fprintf(sb, "%s\n%s\n%s\n", fence, s, fence)
+	}
+	if strings.TrimSpace(a.Body) == "" {
+		fmt.Fprintf(sb, "\n## %d. The reviewer deleted this (%s)\n", n, ref)
+		fenced(a.Quote)
+		return
+	}
+	fmt.Fprintf(sb, "\n## %d. The reviewer rewrote this (%s)\nBefore:\n", n, ref)
+	fenced(a.Quote)
+	sb.WriteString("After:\n")
+	fenced(a.Body)
 }
 
 func lineRef(start, end int) string {

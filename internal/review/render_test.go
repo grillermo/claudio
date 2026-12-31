@@ -93,6 +93,8 @@ func TestRenderEdgeCases(t *testing.T) {
 		{"empty fence", "```\n```\n", []string{"code"}, [][2]int{{1, 2}}},
 		{"two rules", "---\n\n***\n", []string{"rule", "rule"}, [][2]int{{1, 1}, {3, 3}}},
 		{"fence right after paragraph", "para\n```\ncode\n```\n", []string{"paragraph", "code"}, [][2]int{{1, 1}, {2, 4}}},
+		{"rule after a list that ends in code", "- a\n  ```\n  x\n  ```\n---\n", []string{"list", "rule"}, [][2]int{{1, 4}, {5, 5}}},
+		{"empty first bullet", "p\n\n-\n- b\n", []string{"paragraph", "list"}, [][2]int{{1, 1}, {3, 4}}},
 		{"rule after fence", "```\nx\n```\n---\n", []string{"code", "rule"}, [][2]int{{1, 3}, {4, 4}}},
 		{"no trailing newline", "a\n\nb", []string{"paragraph", "paragraph"}, [][2]int{{1, 1}, {3, 3}}},
 		{"multi-line paragraph", "a\nb\nc\n\nd\n", []string{"paragraph", "paragraph"}, [][2]int{{1, 3}, {5, 5}}},
