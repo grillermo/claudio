@@ -143,3 +143,19 @@ func missingLinks(old, new string) string {
 	}
 	return b.String()
 }
+
+// ConvertEdit turns edited HTML back into the markdown of one block. blockMarkdown is the block
+// as it stands, earlier edits included, and html all of the block's HTML, or with cell set the
+// HTML of that table cell. Cells count from 0, row by row, the header first. What did not change
+// keeps its exact source. The result is "" when nothing is left of the block.
+//
+// The markdown is returned only if it renders to the text and formatting of html. Otherwise the
+// error wraps ErrUnconvertible.
+func ConvertEdit(doc, blockMarkdown, html string, cell *int) (string, error) {
+	c := newConverter(doc, nil)
+	c.crlf = lineEnding(blockMarkdown+doc) == "\r\n"
+	if cell != nil {
+		return c.convertCell(blockMarkdown, html, *cell)
+	}
+	return c.convertBlock(blockMarkdown, html)
+}
