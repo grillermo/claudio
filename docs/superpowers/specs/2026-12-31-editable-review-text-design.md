@@ -4,15 +4,16 @@ Date: 2026-12-31 · Status: proposed · Task: #1432
 
 ## 1. Summary
 
-In a document review, tap a piece of text and it becomes editable where it is, with the caret where
-you tapped. You type or delete, then tap anywhere else, and the paragraph shows your new text with a
-colored bar beside it.
+In a document review, tap a paragraph, a title, a list or a table cell and a caret appears where you
+tapped. You type in the formatted text itself, then tap anywhere outside that element and the change
+is saved. It works like editing a post in blogllermo.
 
-![Reading, editing and saved states of one paragraph](images/editable-review-text/editing.png)
+![Tap, type, tap outside: only a caret appears](images/editable-review-text/in-place.png)
 
-- **What you type into** is the paragraph's markdown. Plain text looks the same as before; bold
-  shows as `**bold**` while you edit it.
-- **Edits are kept on the review** like comments, on the server, until you decide.
+- **Nothing else appears or moves**: no box, outline, background, buttons, markdown symbols or
+  "Saved" message, and no mark on the text afterwards.
+- **Edits are kept on the review** like comments, on the server, until you decide. The Comments
+  panel lists them, each with a Revert button.
 - **Approve** writes your exact text into the file before any planning or work starts.
 - **Send feedback** puts your exact text into the file first, then the agent handles your comments.
 
@@ -21,118 +22,141 @@ the runner and the `claudio` command do change.
 
 ## 2. Decisions
 
-You decided these on 2026-12-31:
+Your review of version 1 changed the editing experience:
 
-| Question | Your choice | Why |
-|---|---|---|
-| What becomes editable? | "Its markdown, in place" | Nothing is lost or guessed, and bold, bullets and new lines can be added |
-| What starts an edit? | "A single tap on text" | It is what you asked for, and a tap on plain text does nothing today |
-| Approving with edits? | "Save my exact text, then start" | Your words are final; no second review |
-| When is an edit saved? | "Tap outside or Done" | Like a notes app; Cancel drops it, and a saved edit can be reverted |
-| How much opens in a list or table? | "The tapped item; whole tables" | One bullet of a long list opens, not all of it |
-| How does an edited paragraph look? | "New text with a colored bar" | It reads like the finished document; the Comments panel has before and after |
+| Question | Your decision |
+|---|---|
+| What do you edit? | The formatted text, in place, as in blogllermo |
+| What shows while editing? | Only the caret, where you tapped |
+| When is an edit saved? | When you tap outside the element (paragraph, title, cell) |
 
-**Not included:** editing the formatted text without seeing markdown, a whole-document editor, a
-formatting toolbar, Claudio's own mic writing into the editor (the iOS keyboard's dictation key
-works), editing pictures, and two people editing at once.
+This replaces version 1's markdown editor, its Cancel and Done buttons and its colored bar. Two
+earlier choices stay: a single tap starts an edit, and approving saves your exact text and then
+starts the work.
+
+**Not included:** adding links, pictures, headings or tables, a whole-document editor, a formatting
+toolbar, Claudio's own mic writing into the text (the iOS keyboard's dictation key works), and two
+people editing at once.
 
 ## 3. Approaches considered
 
-1. **The block's markdown in place (chosen).** A text box with the paragraph's own font replaces it.
-   The server says which character of the markdown each piece of formatted text came from, so the
-   caret lands right.
-2. **The formatted text itself.** Turning edited HTML back into markdown loses detail, and Enter,
-   lists, links and deletions across bold text each need special handling. iOS autocorrect makes
-   intercepting keystrokes unreliable.
-3. **The whole document's markdown.** Simplest, but it hides the formatting and the comments.
+1. **The formatted text itself (chosen).** The page makes the tapped element editable, as
+   blogllermo's `assets/blogllermo.js` does. blogllermo stores HTML, but a review's file is
+   markdown, so the server turns the edited text back into markdown and checks the result.
+2. **The block's markdown in place (version 1).** Simpler to save, but it shows markdown symbols and
+   needs a box. You rejected it.
+3. **The formatted text, with the agent writing the change into the file.** No conversion code, but
+   your exact words would depend on an agent.
 
 ## 4. Editing
 
 ### What a tap does
 
-A tap opens the editor only when all of these hold:
+A tap starts an edit when the review is open, the diff is not showing, no decision is being sent and
+no comment box is open. As in blogllermo:
 
-- The review is open, the diff is not showing, no decision is being sent and no comment box is open.
-- The tap is on text in the document, not on a link, picture, button or question option.
-- No text was selected when the finger went down. That tap only clears the selection, as today.
-- The Comments sheet is closed. On a phone, a tap with it open only closes it, as today.
+- Taps on links, buttons and pictures keep doing what they do today.
+- A tap that ends or clears a text selection does not start an edit.
+- With the Comments sheet open on a phone, a tap only closes the sheet, as today.
 
-Long press on the phone and drag on the Mac still select text for Comment and Delete. Tapping
-highlighted text opens the editor too. On the Mac the editor waits 250 ms after a click, so a double
-click still selects a word. On the phone it opens at once, because iOS shows the keyboard only when
-the field is focused during the tap itself; long press is the way to select a word there.
+Long press on the phone and drag on the Mac still select text for Comment and Delete. Once an
+element is being edited, selecting inside it is ordinary text selection and shows no Comment bar.
 
-### What opens
+Tapping inline code copies it today. In an open review it places the caret instead; in a closed
+review it still copies.
 
-| Tapped | Opens |
-|---|---|
-| Paragraph, heading, quote | The whole block |
-| List | The innermost item tapped, with its marker and its sub-bullets |
-| Table | The whole table |
-| Code block | The whole block, with its fences, in the code font |
-| Question (`radio`, `checkbox`) | Nothing. You answer it or comment on it |
-| Horizontal line, picture alone in a paragraph | Nothing |
+### What you edit
 
-- Line breaks inside a paragraph that only wrap the source file show as spaces. Saving keeps the
-  file's own wrapping everywhere outside the part you changed.
-- The list marker is part of the text, so Enter followed by `- ` adds a bullet.
-- Deleting all the text deletes the block or item.
+| Tapped | Editable until you tap outside it | Enter |
+|---|---|---|
+| Paragraph | The paragraph | Starts a new paragraph |
+| Title | The title | Saves |
+| Table cell | That cell | Saves |
+| List | The whole list, so the caret can move between bullets | Starts a new bullet |
+| Quote | The whole quote | Starts a new paragraph in it |
+| Code block | The code | Starts a new line |
+
+- Text typed inside bold, italic, a link or inline code takes that formatting. Cmd+B and Cmd+I work
+  on the Mac, as they do in blogllermo.
+- Markdown symbols you type are kept as plain characters: typing `**` shows two asterisks.
+- Paste inserts plain text.
+- Pictures, and code blocks or tables inside a list or quote, cannot be edited there. They can be
+  deleted along with the text around them.
+- Deleting all the text deletes the paragraph, title, list, quote or code block. An emptied table
+  cell stays, empty.
+- Questions (`radio`, `checkbox`), horizontal lines and pictures alone in a paragraph do not open.
 - The review of a project revision is not editable: its text is generated from the proposal.
   Comments work there as before.
-- A block over 64 KiB is not editable. A toast says so.
 
-### Keyboard and caret
+### Caret and keyboard
 
-- The editor is a `textarea` that grows with its text. It uses the block's font and at least 16 px,
-  because iOS zooms the page for anything smaller. Autocorrect is off in code blocks.
-- The page gets the caret from `document.caretRangeFromPoint` before it replaces the block, then
-  focuses the field in the same tap. If the spot has no mapping, the caret goes to the nearest
-  mapped text before it.
-- The page does not jump when the field opens. Once the keyboard is up (`visualViewport` resize), it
-  scrolls only if the caret's line is hidden.
-- **Cancel** and **Done** sit right under the field and move with it. The decision footer hides
-  while you edit.
-- The keyboard's own Done button saves too. On the Mac, Escape cancels and Cmd+Enter saves; neither
-  reaches the page's shortcuts for closing panels and sending feedback.
+- The page reads the caret position under the finger, makes the element editable, focuses it and
+  places the caret, all during the tap. iOS shows the keyboard only under that condition.
+- The element keeps its own font, size and spacing, so no line moves. The browser's focus outline
+  is turned off.
+- The page scrolls only if the keyboard would cover the caret.
+- The strip iOS puts above its keyboard belongs to the system and stays as it is.
+- On the Mac, Escape cancels the edit and Cmd+Enter saves it, as in blogllermo. The page's
+  single-letter shortcuts are off while editing.
+- On the phone, undo works as in any text field, and a saved edit can be reverted from the Comments
+  panel.
 
 ### Saving
 
-- A tap outside saves. If that tap is on another paragraph, the first saves and the second opens
-  without the keyboard closing. Scrolling does not save or close.
-- Unchanged text closes the editor and sends nothing.
-- Only the edited block is redrawn, so the page keeps its place.
-- If the save fails, the text stays in the browser's storage and the editor reopens with it. If you
-  have already opened another paragraph, the text goes to the "not saved" box at the top instead.
-- Text being typed is kept per review as you type, like a comment draft, and comes back after
-  switching apps. If its paragraph changed or the review closed meanwhile, the "not saved" box
-  offers it to copy.
-- An unclosed code fence is refused with "Close the code block first", because it would swallow the
-  rest of the document.
+- A tap anywhere outside the element saves. If the tap is on another element, the first saves and
+  the caret moves to the second without the keyboard closing. If it is on a button, the edit is saved
+  and the button does its job.
+- Closing the keyboard with its own Done button also saves. Scrolling does not save, nor does
+  switching to another app.
+- Unchanged text sends nothing. A successful save shows nothing.
+- If a save fails, a short error message appears, the only case where one does. Your text stays on
+  the page and is sent again on the next tap outside, and before a decision.
+- Text being typed is also kept in the browser's storage, so it comes back if iOS reloads the page.
+  If that element changed or the review closed meanwhile, the existing "not saved" box at the top
+  offers the text to copy.
 
-### Afterwards
+### Finding and undoing edits
 
-- The block shows the new text, formatted, with a colored bar. A deleted block leaves a thin
-  "Deleted" row, so it can still be found and reverted.
-- The Comments panel lists one entry per edited block, with the changed lines before and after and a
-  **Revert** button. Two edited bullets of one list share an entry and are reverted together.
+The document shows your new text with no mark. A deleted element is simply gone. Outside the
+document:
+
+- The Comments panel lists one entry per edited block, with the changed text before and after and a
+  **Revert** button. Two edited cells of one table share an entry and are reverted together.
 - The footer counts edits apart from comments: "2 comments · 1 edit".
-- Tapping an edited block edits your new text.
 
 ## 5. How it works
 
-### Mapping a tap to the markdown
+### In the page
 
-goldmark, the markdown library, records where each text node sits in the source. New renderers for
-text, inline code and code blocks wrap that text in `<span data-s="N">`, where `N` is the start
-position in the editor's text. Text that differs from its source, such as `\*` or `&amp;`, gets a
-span of its own, so inside every other span one displayed character is one source character.
+A new `edit.js` follows blogllermo's `edit()` function: `contenteditable` on the element, the caret
+from `caretPositionFromPoint` or `caretRangeFromPoint`, plain-text paste, and saving on `blur`. It
+differs in these ways:
 
-The spans add no text. Comment positions, highlights and find count text only, so they are
-unaffected.
+- It has no outline, dimming or "Saved" message.
+- A tap outside ends the edit explicitly, because iOS does not always do so for a tap on empty space.
+- Table cells are edited one at a time. In blogllermo the whole table is one element.
+- Copy buttons, pictures and nested code blocks are marked not editable.
 
-Each block from `GET /api/reviews/{id}` gains `units`: the pieces that can be opened, each with its
-line range and editor text. The page therefore has everything before the tap, which the phone's
-keyboard rule requires. This code goes in a new `internal/review/units.go`.
+The page sends the edited element's HTML. The server never stores or shows that HTML; it only reads
+text and formatting from it.
+
+### From the edited text back to markdown
+
+A new `internal/review/edit.go` does this in Go:
+
+1. **Read** the edited HTML into plain pieces: paragraphs or bullets, each a run of text with its
+   formatting (bold, italic, strikethrough, code, link, picture). Everything else a browser adds,
+   such as styles, comment highlights and buttons, is ignored.
+2. **Compare** them with the same pieces of the current markdown, where each character's source
+   position is known from goldmark, the markdown library.
+3. **Change only what differs.** Untouched text keeps its exact source: line wrapping, `*` or `_`,
+   link style, list markers and indentation. New text is escaped where markdown would misread it. A
+   new bullet copies its neighbor's marker and indentation. A `|` in a cell becomes `\|`. A code
+   block gets a longer fence if its new text contains one.
+4. **Check.** The new markdown is rendered and must give the same text and formatting as the page
+   sent. If it does not, the block is written again from the pieces and checked once more. If that
+   fails too, the save is refused with an error. So the file can never silently get something other
+   than what you saw.
 
 ### Storing an edit
 
@@ -146,32 +170,35 @@ most one per top-level block:
 | `quote` | Its original markdown |
 | `body` | Its new markdown, up to 64 KiB; empty means deleted |
 
-Using annotations gives edits what comments already have: repeat-safe saving, live updates, the limit
-per review, and the check that a decision has seen the latest state. It needs no new table. A unique
-index enforces one edit per block.
+Using annotations gives edits what comments already have: live updates, the limit per review, and
+the check that a decision has seen the latest state. It needs no new table. A unique index enforces
+one edit per block.
 
 The page saves with `PUT /api/reviews/{id}/edits/{block}`:
 
 ```json
-{"line_start": 12, "line_end": 14, "before": "…", "after": "…",
- "expected_updated_at": null, "client_key": "…", "source": "ios"}
+{"cell": null, "html": "<p>The upload retries <strong>three</strong> times…</p>",
+ "expected_updated_at": null, "source": "ios"}
 ```
 
-`before` and `after` are the editor's text; the line range is within the block's current text. The
-server:
+`cell` is the cell's number in a table, and null for any other block. The server:
 
-1. Checks that the unit still reads `before` and that the edit is the version the page knew. If not,
-   it answers 409 `stale` and the page shows the newer text.
-2. Puts only the changed part into the block's markdown, restoring indentation and line endings.
+1. Checks that the block's edit is the version the page knew. If not, it answers 409 `stale`; the
+   page shows the newer text and offers yours in the "not saved" box.
+2. Converts the HTML as described above.
 3. Stores the edit, or removes it when the result equals the original.
-4. Answers with the annotation and the redrawn block.
+4. Answers with the annotation and the redrawn block. The page replaces only the edited element, so
+   it keeps its place.
+
+Saves of one review go out one at a time, so two cells edited in a row do not conflict. Sending the
+same save twice gives the same result.
 
 Reverting uses the existing `DELETE /api/reviews/{id}/annotations/{aid}`. The existing `POST` and
 `PATCH` annotation calls refuse the kind `edit`.
 
-An edited block is rendered alone, with the document's link definitions available, and keeps its id.
-So edits never shift the ids that comments and answers use. A question fence typed into an edit shows
-as code in this version.
+An edited block is rendered alone, with the document's link definitions available, and keeps its id
+even when it now holds two paragraphs or none. So edits never shift the ids that comments and
+answers use.
 
 `review.ApplyEdits(content, edits)` returns the edited document. The API returns it as
 `edited_content`, beside the unchanged `content`. The `get_review` tool returns the edited text when
@@ -227,34 +254,38 @@ The next version's diff compares against your edited text, so it shows only what
 - **Reject:** nothing is written. The edits stay visible on the review.
 - **Replaced by a new version while open:** the publishing agent receives the edits with the
   comments, as it does for comments today.
-- **Deciding while an edit is saving:** the decision waits for the save. If the save fails, the
-  decision is not sent.
+- **Deciding while editing or saving:** tapping the decision saves the edit first, and the decision
+  waits for it. If the save fails, the decision is not sent.
 
 ## 7. Parts and tests
 
 | Part | Change | Tests |
 |---|---|---|
-| `internal/review` | Units, source spans, `ApplyEdits`, edits in `Feedback` | Go tests with wrapped paragraphs, nested lists, quotes, tables, escapes, emoji, CRLF; block text is unchanged by the spans |
+| `internal/review` | `edit.go` (HTML to markdown), `ApplyEdits`, edits in `Feedback` | Go tests with HTML captured from Safari and Chrome: typing, Enter, joining and deleting in wrapped paragraphs, nested lists, quotes, cells, links, code, escapes, emoji, CRLF. A fuzz test: an unedited block always gives back its exact source |
 | `internal/store`, `internal/model` | The `edit` kind, its limit and index, stale check, queueing | Go tests for repeats, stale saves, revert, and every decision with only an edit |
-| `internal/api` | `PUT` edits, `edited_content`, revision prompt, diff base | Handler tests for 409, 422 and project revisions |
+| `internal/api` | `PUT` edits, `edited_content`, revision prompt, diff base | Handler tests for 409, 422, two cells in a row and project revisions |
 | `internal/reviewfile`, `cmd/claudio`, `internal/runner` | `review-apply`, and writing the file before a pass | Tests in temporary git repos: clean, changed file, conflict, applied twice, other dirty files |
 | `internal/proxy` | `get_review` returns the edited text | Go test |
-| `internal/api/reviewui/web` | New `edit.js` (the editor) and `editmap.js` (pure caret and quote matching); changes in `doc.js`, `drafts.js`, `unsent.js`, `panel.js`, `comments.js`, `main.js` | `node --test` for the pure parts, the save queue and the decision wait |
+| `internal/api/reviewui/web` | New `edit.js`; changes in `doc.js`, `select.js`, `copybtn.js`, `drafts.js`, `unsent.js`, `panel.js`, `comments.js`, `main.js`, `review.css` | `node --test` for the save queue, kept text and the decision wait |
 
 While an edit is open or saving, the page's 15-second refresh pauses, as it does for a comment.
 
 Automated tests cannot prove the keyboard behavior. Check on the iPhone and the Mac: caret position,
-keyboard on the first tap, moving between two paragraphs, a long paragraph near the bottom,
-autocorrect, long press, and double click on the Mac.
+keyboard on the first tap, no movement or zoom when the caret appears (code is smaller than 16 px,
+where iOS may zoom), tapping empty space, moving between two paragraphs and two cells, a paragraph
+near the bottom, Enter in each element, autocorrect, and long press.
 
-**Suggested order:** (1) units, spans, storage and API; (2) `review-apply`, the runner and the
+**Suggested order:** (1) conversion, storage and API; (2) `review-apply`, the runner and the
 prompts; (3) the page. The page comes last, so no edit can be made before it can reach the file.
 
 ## 8. Points to check
 
-- **Stray taps.** Any tap on text opens the keyboard. If that is annoying in practice, a small Edit
-  switch can be added without changing anything else.
-- **Revert is per block.** Reverting one of two edited bullets in the same list means editing it back
-  by hand.
+- **Edited text looks like the original.** With no mark in the document, the Comments panel and the
+  footer count are the only places that show what you changed.
+- **Lists are edited as a whole**, as in blogllermo. Tapping another bullet of the same list moves
+  the caret; tapping outside the list saves.
+- **Double click on the Mac** now selects a word inside the edit. To comment on a word, drag over it.
+- **Inline code no longer copies on tap** while the review is open. Select it to copy.
+- **Revert is per block.** Reverting one of two edited cells in a table means editing it back by hand.
 - **The inbox's comment count includes edits.** The apps read one number from the server. Showing
   edits separately there needs an app release, so it is left out.
