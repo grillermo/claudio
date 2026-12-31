@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -84,61 +83,21 @@ func runReviewApply(baseURL string, client *http.Client, args []string) error {
 			return fmt.Errorf("claudio review-apply: %s was not changed: %w", doc.Path, err)
 		}
 	}
-	if err := replaceFile(file, merged); err != nil {
+	if err := reviewfile.ReplaceFile(file, merged); err != nil {
 		return fmt.Errorf("claudio review-apply: %w", err)
 	}
 	fmt.Fprintf(stdout, "wrote the edits of review #%d (%d) to %s\n", id, edits, doc.Path)
 	return nil
 }
 
-// documentHere finds a review's document in the checkout around cwd (cwd itself outside git):
-// a relative path starts at its root. It returns the resolved file, and refuses one that lies
-// outside the checkout, whether by its name or through a symlink.
+// documentHere finds a review's document in the checkout around cwd (cwd itself outside git),
+// see reviewfile.Resolve.
 func documentHere(cwd, docPath string) (string, error) {
 	root := cwd
 	if out, err := exec.Command("git", "-C", cwd, "rev-parse", "--show-toplevel").Output(); err == nil {
 		root = strings.TrimSuffix(string(out), "\n")
 	}
-	file := filepath.FromSlash(docPath)
-	if !filepath.IsAbs(file) {
-		file = filepath.Join(root, file)
-	}
-	real, err := filepath.EvalSymlinks(file)
-	if err != nil {
-		return "", fmt.Errorf("cannot read %s: %w", docPath, err)
-	}
-	realRoot, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		return "", err
-	}
-	if rel, err := filepath.Rel(realRoot, real); err != nil || !filepath.IsLocal(rel) {
-		return "", fmt.Errorf("%s resolves to %s, outside this checkout (%s)", docPath, real, realRoot)
-	}
-	return real, nil
-}
-
-// replaceFile writes content to a new file beside file and renames it over file, keeping its
-// mode, so that a failed write leaves the old text whole. A file that cannot be written is refused.
-func replaceFile(file, content string) error {
-	old, err := os.OpenFile(file, os.O_WRONLY, 0) // a rename alone would replace a read-only file
-	if err != nil {
-		return err
-	}
-	info, err := old.Stat()
-	old.Close()
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(file), ".review-apply-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name()) // nothing to remove once renamed
-	_, err = tmp.WriteString(content)
-	if err := errors.Join(err, tmp.Chmod(info.Mode().Perm()), tmp.Close()); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), file)
+	return reviewfile.Resolve(root, docPath)
 }
 
 func getJSON(c *http.Client, url string, out any) error {
