@@ -81,6 +81,7 @@ CREATE TABLE IF NOT EXISTS review_annotations (
 	updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS review_annotations_review ON review_annotations(review_id);
+CREATE UNIQUE INDEX IF NOT EXISTS review_annotations_edit ON review_annotations(review_id, start_block) WHERE kind='edit';
 
 CREATE TABLE IF NOT EXISTS review_answers (
 	review_id INTEGER NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
@@ -322,7 +323,7 @@ func (s *Store) queryReviews(where string, args ...any) ([]model.Review, error) 
 	return out, rows.Err()
 }
 
-// GetReview returns one review with its Content, Annotations (document order), Answers and Images, or ErrNotFound.
+// GetReview returns one review with its Content, EditedContent, Annotations (document order), Answers and Images, or ErrNotFound.
 func (s *Store) GetReview(id int64) (model.Review, error) {
 	rs, err := s.queryReviews(`WHERE r.id=?`, id)
 	if err != nil {
@@ -336,6 +337,9 @@ func (s *Store) GetReview(id int64) (model.Review, error) {
 		return model.Review{}, err
 	}
 	if r.Annotations, err = s.ListAnnotations(id); err != nil {
+		return model.Review{}, err
+	}
+	if r.EditedContent, err = editedContent(r); err != nil {
 		return model.Review{}, err
 	}
 	if r.Answers, err = s.ListAnswers(id); err != nil {
