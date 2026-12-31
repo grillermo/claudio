@@ -256,7 +256,7 @@ func TestPruneKeepsEditedReviewUntilItsJobIsDone(t *testing.T) {
 }
 
 func TestDeletingAnEditedReviewFailsItsUnfinishedJob(t *testing.T) {
-	for _, status := range []string{model.OrchestrateQueued, model.OrchestrateRunning, model.OrchestrateDone} {
+	for _, status := range []string{model.OrchestrateQueued, model.OrchestrateRunning, model.OrchestrateFailed, model.OrchestrateDone} {
 		s, _ := newStore(t)
 		r, job := approveEditedPlanWithTasks(t, s)
 		if _, err := s.db.Exec(`UPDATE orchestrate_jobs SET status=? WHERE id=?`, status, job.ID); err != nil {
@@ -276,6 +276,13 @@ func TestDeletingAnEditedReviewFailsItsUnfinishedJob(t *testing.T) {
 		if got.Status != want || got.Error != reason {
 			t.Errorf("%s job: %s, %q", status, got.Status, got.Error)
 		}
+		if status == model.OrchestrateDone {
+			continue
+		}
+		// The edits are gone, so a retry would go on with the old text.
+		if again, err := s.RetryOrchestrateJob(job.ID); !errors.Is(err, ErrJobNotFailed) || again.Status != model.OrchestrateFailed || again.Error != reason {
+			t.Errorf("%s job: retry returned %+v, %v", status, again, err)
+		}
 	}
 	// Without edits the job does not depend on the review.
 	s, _ := newStore(t)
@@ -285,6 +292,14 @@ func TestDeletingAnEditedReviewFailsItsUnfinishedJob(t *testing.T) {
 	}
 	if job, err := s.OrchestrateJobForReview(r.ID); err != nil || job.Status != model.OrchestrateQueued {
 		t.Errorf("job without edits: %+v, %v", job, err)
+	}
+	// It can be retried without it, too.
+	job, _ := s.OrchestrateJobForReview(r.ID)
+	if _, err := s.FinishOrchestrateJob(job.ID, "agent failed"); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := s.RetryOrchestrateJob(job.ID); err != nil || again.Status != model.OrchestrateQueued {
+		t.Errorf("retry without edits: %+v, %v", again, err)
 	}
 }
 

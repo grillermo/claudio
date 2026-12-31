@@ -265,3 +265,24 @@ func TestAnImageTheUserDeletedIsNoChangeOfTheNextVersion(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+// Deleting an edited review fails the job that was to write its edits; the queue is told.
+func TestDeletingAnEditedReviewAnnouncesItsFailedJob(t *testing.T) {
+	e := newReviewEnv(t)
+	r := editReview(t, e, editMD)
+	var res model.EditResult
+	if c := putEdit(t, e, r, "b1", nil, "<p>Reworded.</p>", nil, &res); c != 200 {
+		t.Fatalf("edit: %d", c)
+	}
+	if c := e.call(t, "POST", "/api/reviews/"+itoa(r.ID)+"/decision", model.ReviewDecision{
+		Decision: model.ReviewDecisionApproved, Source: model.ReviewSourceIOS}, nil); c != 200 {
+		t.Fatalf("approve: %d", c)
+	}
+	events := e.events()
+	if c := e.call(t, "DELETE", "/api/reviews/"+itoa(r.ID), nil, nil); c != 204 {
+		t.Fatalf("delete: %d", c)
+	}
+	if got := eventTypes(events()); got != "orchestrate.updated,review.deleted" {
+		t.Fatalf("events: %s", got)
+	}
+}

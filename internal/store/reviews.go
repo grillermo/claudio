@@ -453,9 +453,15 @@ func (s *Store) PruneReviews() (int, error) {
 	return n, err
 }
 
+// editsLostError is the error of a job whose review was deleted, edits and all, before the job was
+// done. RetryOrchestrateJob refuses such a job.
+func editsLostError(reviewID int64) string {
+	return fmt.Sprintf("review #%d was deleted before its edits were written to the file", reviewID)
+}
+
 // DeleteReview removes a decided or superseded review and its annotations (ON DELETE CASCADE).
 // A newer version that pointed at it loses the previous link (ON DELETE SET NULL).
-// An unfinished job that was to write its edits fails, saying so.
+// A job that has not done its work with the edits fails, or stays failed, with editsLostError.
 // ErrNotFound when id does not exist; ErrReviewLive when the review is draft, open or revising.
 func (s *Store) DeleteReview(id int64) error {
 	return s.inTx(func(tx *Store) error {
@@ -472,9 +478,9 @@ func (s *Store) DeleteReview(id int64) error {
 		}
 		// Before the delete, which takes the edits with it.
 		if _, err := tx.db.Exec(`UPDATE orchestrate_jobs SET status=?, error=?, finished_at=?, lease_until=NULL
-			WHERE review_id=? AND status IN ('queued','running')
+			WHERE review_id=? AND status IN ('queued','running','failed')
 			AND EXISTS(SELECT 1 FROM review_annotations a WHERE a.review_id=orchestrate_jobs.review_id AND a.kind=?)`,
-			model.OrchestrateFailed, fmt.Sprintf("review #%d was deleted before its edits were written to the file", id),
+			model.OrchestrateFailed, editsLostError(id),
 			tx.Now().UnixMilli(), id, model.AnnotationKindEdit); err != nil {
 			return err
 		}

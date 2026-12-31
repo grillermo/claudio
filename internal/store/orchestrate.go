@@ -428,7 +428,8 @@ func (s *Store) FinishOrchestrateJob(id int64, errText string) (model.Orchestrat
 // RetryOrchestrateJob puts a failed job back in the queue. The failure had marked its app's
 // drafts as done with the orchestrator, with the error; they wait for it again. So does one
 // that is on hold: its release then queues a pass. A DocumentKindEdits job settled no drafts,
-// so retrying it leaves them as they are.
+// so retrying it leaves them as they are. A job that lost its edits (editsLostError) is not
+// retried, and ErrJobNotFailed returns it: it would go on with the text before them.
 func (s *Store) RetryOrchestrateJob(id int64) (model.OrchestrateJob, error) {
 	job, err := s.GetOrchestrateJob(id)
 	if err != nil {
@@ -439,8 +440,12 @@ func (s *Store) RetryOrchestrateJob(id int64) (model.OrchestrateJob, error) {
 		return model.OrchestrateJob{}, err
 	}
 	defer tx.Rollback()
+	var lost string // matches no failed job when no review queued this one
+	if job.ReviewID != nil {
+		lost = editsLostError(*job.ReviewID)
+	}
 	res, err := tx.Exec(`UPDATE orchestrate_jobs SET status='queued', claimed_by='', claimed_at=NULL, lease_until=NULL,
-		error='', finished_at=NULL WHERE id=? AND status='failed'`, id)
+		error='', finished_at=NULL WHERE id=? AND status='failed' AND error != ?`, id, lost)
 	if err != nil {
 		return model.OrchestrateJob{}, err
 	}

@@ -508,9 +508,20 @@ func (s *Server) deleteReview(w http.ResponseWriter, r *http.Request) {
 		reviewErr(w, err)
 		return
 	}
+	// Deleting an edited review fails the job that was to write its edits.
+	job, jobErr := s.Store.OrchestrateJobForReview(id)
+	if jobErr != nil && !errors.Is(jobErr, store.ErrNotFound) {
+		writeErr(w, 500, jobErr.Error())
+		return
+	}
 	if err := s.Store.DeleteReview(id); err != nil {
 		reviewErr(w, err)
 		return
+	}
+	if jobErr == nil {
+		if after, err := s.Store.GetOrchestrateJob(job.ID); err == nil && after.Error != job.Error {
+			s.Hub.Publish(model.Event{Type: "orchestrate.updated", OrchestrateJob: &after})
+		}
 	}
 	s.publishReview("review.deleted", rev)
 	w.WriteHeader(204)
