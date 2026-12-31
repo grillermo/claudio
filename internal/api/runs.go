@@ -93,12 +93,20 @@ func (s *Server) statsPending(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, ts)
 }
 
-// maxModelName bounds a reported model name.
-const maxModelName = 200
+// maxModelName and maxAccount bound a reported model name and account email.
+const (
+	maxModelName = 200
+	maxAccount   = 320
+)
+
+// oneWord says whether s holds no spaces or control characters and is at most limit bytes.
+func oneWord(s string, limit int) bool {
+	return len(s) <= limit && !strings.ContainsFunc(s, func(c rune) bool { return unicode.IsSpace(c) || unicode.IsControl(c) })
+}
 
 // putTaskModel serves PUT /api/tasks/{id}/model for the runner: the model a running task's
-// session is using now. It answers the task and publishes task.updated only when the model
-// changed. 409 means the task is not running that tmux session (any more).
+// session is using now, and the account it runs on when the runner knows it. It answers the task
+// and publishes task.updated only when one of them changed. 409 means the task is not running that tmux session (any more).
 func (s *Server) putTaskModel(w http.ResponseWriter, r *http.Request) {
 	id, ok := taskID(w, r)
 	if !ok {
@@ -109,11 +117,16 @@ func (s *Server) putTaskModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	mdl := strings.TrimSpace(req.Model)
-	if mdl == "" || len(mdl) > maxModelName || strings.ContainsFunc(mdl, func(c rune) bool { return unicode.IsSpace(c) || unicode.IsControl(c) }) {
+	if mdl == "" || !oneWord(mdl, maxModelName) {
 		writeErr(w, 422, "model must be a model name")
 		return
 	}
-	task, changed, err := s.Store.ReportTaskModel(id, req.TmuxSession, mdl)
+	account := strings.TrimSpace(req.Account)
+	if !oneWord(account, maxAccount) {
+		writeErr(w, 422, "account must be an email")
+		return
+	}
+	task, changed, err := s.Store.ReportTaskModel(id, req.TmuxSession, mdl, account)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, 404, err.Error())

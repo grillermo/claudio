@@ -387,7 +387,7 @@ struct TaskDetailsView: View {
             headerRow(for: task)
                 .id(Self.topRowID)
             errorRows(for: task)
-            runnerAndModelRows(for: task)
+            runnerModelAndAccountRows(for: task)
             #if os(macOS)
             if layout.showsOpenInHerdr {
                 OpenInHerdrButton(task: task)
@@ -461,9 +461,9 @@ struct TaskDetailsView: View {
         }
     }
 
-    /// Runner and model, de-emphasized: the runner is almost always the same machine.
-    private func runnerAndModelRows(for task: ClaudioTask) -> some View {
-        ForEach(TaskDetails.runtimeRows(for: task).filter { $0.field == .runner || $0.field == .model }, id: \.field) { row in
+    /// Runner, model and account, de-emphasized: the runner is almost always the same machine.
+    private func runnerModelAndAccountRows(for task: ClaudioTask) -> some View {
+        ForEach(TaskDetails.runtimeRows(for: task).filter { [.runner, .model, .account].contains($0.field) }, id: \.field) { row in
             LabeledContent(row.label, value: row.value)
                 .font(.footnote)
                 .copyOnTap(CopyOnTap.text(for: row.value, field: CopyOnTap.field(for: row.field), editable: false))

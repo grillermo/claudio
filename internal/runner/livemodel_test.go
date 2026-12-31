@@ -110,3 +110,41 @@ func TestReportModelsPostsOnlyChanges(t *testing.T) {
 		t.Fatalf("PUTs = %d, want 1: task 1 already shows its model", n)
 	}
 }
+
+func TestReportModelsFollowsTheAccount(t *testing.T) {
+	st, ts := newTestAPI(t)
+	home, agy := t.TempDir(), usagetest.NewAgyDir(t)
+	main, swap := filepath.Join(home, ".claude"), filepath.Join(home, "sessions", "2-bob_example.com")
+	now := time.Now()
+	claude := claimedTask(t, st, "pc", "claude-task-1", "/w/task-1", "claude", "")
+	agyTask := claimedTask(t, st, "pc", "agy-task-2", "/w/task-2", "agy", "")
+	writeTranscript(t, main, "/w/task-1", "s1", "claude-task-1", "claude-opus-5-5", now)
+	agy.Add(t, "c2", "", "/w/task-2", now.UTC().Format("2006-01-02 15:04:05.999999999-07:00"),
+		usagetest.Blob(usagetest.Call{Model: "gemini-4-neon", In: 1, Out: 1, Peak: 1, Window: 1}))
+	state := filepath.Join(home, ".claude.json")
+	writeState := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(state, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := &Runner{Client: NewClient(ts.URL, nil), Machine: "pc", AgyDir: agy.Dir,
+		ClaudeConfigDirs: []string{main, filepath.Join(home, "sessions", "*")}}
+	check := func(step string, id int64, wantModel, wantAccount string) {
+		t.Helper()
+		r.ReportModels(context.Background())
+		task, err := st.GetTask(id)
+		if err != nil || task.ModelObserved != wantModel || task.Account != wantAccount {
+			t.Fatalf("%s: %q on %q, %v; want %q on %q", step, task.ModelObserved, task.Account, err, wantModel, wantAccount)
+		}
+	}
+
+	writeState(`{"oauth`) // unreadable: the model is still reported
+	check("broken account file", claude.ID, "claude-opus-5-5", "")
+	writeState(`{"oauthAccount":{"emailAddress":"ana@example.com"}}`)
+	check("account known later", claude.ID, "claude-opus-5-5", "ana@example.com")
+	// The session moves to another account and keeps its model.
+	writeTranscript(t, swap, "/w/task-1", "s2", "claude-task-1", "claude-opus-5-5", now.Add(time.Minute))
+	check("account switch", claude.ID, "claude-opus-5-5", "bob@example.com")
+	check("agy", agyTask.ID, "gemini-4-neon", "")
+}

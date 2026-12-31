@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"log"
+	"path/filepath"
 	"time"
 
 	"claudio/internal/model"
@@ -10,8 +11,9 @@ import (
 )
 
 // The live model check: while tasks run on this machine the runner reads which model each
-// session is really using and tells the server when it changed, for the app's task details.
-// Only the model's name leaves the machine. It runs in its own goroutine and every failure is
+// session is really using, and on which Claude account, and tells the server when either
+// changed, for the app's task details. Only the model's name and the account's email leave the
+// machine, never anything else from the account's files. It runs in its own goroutine and every failure is
 // only logged, so it can neither fail nor delay a launch or a merge.
 const (
 	defaultModelInterval = 30 * time.Second
@@ -38,8 +40,10 @@ func (r *Runner) modelLoop(ctx context.Context) {
 	}
 }
 
-// ReportModels checks every task running on this machine once and reports the models that
-// differ from what the server has.
+// ReportModels checks every task running on this machine once and reports the models and
+// accounts that differ from what the server has. An account that is not known is not reported,
+// so the server keeps the last one. A server without the account field never shows it back and
+// is told again every time, which changes nothing there.
 func (r *Runner) ReportModels(ctx context.Context) {
 	tasks, err := r.Client.ListRunningTasks(ctx, r.Machine)
 	if err != nil {
@@ -47,15 +51,15 @@ func (r *Runner) ReportModels(ctx context.Context) {
 		return
 	}
 	for _, t := range tasks {
-		mdl, err := r.sessionModel(t)
+		mdl, account, err := r.sessionModel(t)
 		if err != nil {
 			r.logModelError(t.ID, "read the session", err)
 			continue
 		}
-		if mdl == "" || mdl == t.ModelObserved {
+		if mdl == "" || (mdl == t.ModelObserved && (account == "" || account == t.Account)) {
 			continue
 		}
-		if err := r.Client.ReportTaskModel(ctx, t.ID, t.TmuxSession, mdl); err != nil {
+		if err := r.Client.ReportTaskModel(ctx, t.ID, t.TmuxSession, mdl, account); err != nil {
 			r.logModelError(t.ID, "report "+mdl, err)
 		}
 	}
@@ -77,10 +81,11 @@ func (r *Runner) logModelError(taskID int64, what string, err error) {
 }
 
 // sessionModel returns the model of the latest main-session call of a running task, or "" when
-// it has made none yet or its files are not configured.
-func (r *Runner) sessionModel(t model.Task) (string, error) {
+// it has made none yet or its files are not configured, and the email of the Claude account
+// that made it, or "" when that is not known (always for agy).
+func (r *Runner) sessionModel(t model.Task) (mdl, account string, err error) {
 	if t.WorktreePath == "" {
-		return "", nil
+		return "", "", nil
 	}
 	var since time.Time
 	if t.StartedAt != nil {
@@ -89,19 +94,22 @@ func (r *Runner) sessionModel(t model.Task) (string, error) {
 	switch taskAgent(t) {
 	case model.AgentAgy:
 		if r.AgyDir == "" {
-			return "", nil
+			return "", "", nil
 		}
-		return usage.LatestAgyModel(r.AgyDir, t.WorktreePath, since)
+		mdl, err = usage.LatestAgyModel(r.AgyDir, t.WorktreePath, since)
+		return mdl, "", err
 	case model.AgentClaude:
 		return r.claudeSessionModel(t, since)
 	}
-	return "", nil
+	return "", "", nil
 }
 
 // claudeSessionModel takes the newest call across the task's transcripts: there is one per
 // account the session ran on, and an earlier attempt may have left some with the same title.
-func (r *Runner) claudeSessionModel(t model.Task, since time.Time) (string, error) {
-	var mdl string
+// The account is the one whose config dir holds that call's transcript; failing to read it is
+// only logged, so the model is still reported.
+func (r *Runner) claudeSessionModel(t model.Task, since time.Time) (mdl, account string, err error) {
+	var from string
 	var newest time.Time
 	var firstErr error
 	dirs := usage.ExpandDirs(r.ClaudeConfigDirs)
@@ -114,11 +122,16 @@ func (r *Runner) claudeSessionModel(t model.Task, since time.Time) (string, erro
 			continue
 		}
 		if m != "" && !at.Before(since) && (mdl == "" || at.After(newest)) {
-			mdl, newest = m, at
+			mdl, newest, from = m, at, path
 		}
 	}
-	if mdl != "" {
-		return mdl, nil
+	if mdl == "" {
+		return "", "", firstErr
 	}
-	return "", firstErr
+	// <config dir>/projects/<project key>/<session>.jsonl
+	account, err = usage.ClaudeAccount(filepath.Dir(filepath.Dir(filepath.Dir(from))))
+	if err != nil {
+		r.logModelError(t.ID, "read the account", err)
+	}
+	return mdl, account, nil
 }

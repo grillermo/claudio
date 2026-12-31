@@ -196,7 +196,7 @@ func TestGetStatsTasksAllStatuses(t *testing.T) {
 }
 
 // Decision D9: the stats routes must not leak into the task views (agent, model_requested and
-// model_observed are the exception made by task #673).
+// model_observed are the exception made by task #673, account the one made by task #1421).
 func TestTaskListsAndDetailsStayFreeOfRunData(t *testing.T) {
 	base, a, _ := statsServer(t)
 	var list []map[string]any

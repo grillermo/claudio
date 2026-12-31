@@ -362,6 +362,10 @@ type Task struct {
 	Agent          string `json:"agent,omitempty"` // claude or agy
 	ModelRequested string `json:"model_requested,omitempty"`
 	ModelObserved  string `json:"model_observed,omitempty"`
+	// Account is the email of the Claude account the session's latest call ran on, reported
+	// with ModelObserved. It stays after the task finishes and a new claim clears it; empty
+	// when not known and for agy.
+	Account string `json:"account,omitempty"`
 	// Priority orders the queued tasks that are ready to run: the highest first, the oldest
 	// among equals. 0 is the default and a negative one runs last. It never overrides a
 	// dependency. Set with PUT /api/tasks/{id}/priority, or for a whole list with
@@ -455,8 +459,11 @@ type TransitionRequest struct {
 
 // ReportModelRequest is the body of PUT /api/tasks/{id}/model: the model a running task's
 // session is using now. TmuxSession names the attempt, so a late report cannot land on the next.
+// Account is the email of the Claude account it runs on; left out (as older runners do) it
+// keeps the stored one.
 type ReportModelRequest struct {
 	Model       string `json:"model"`
+	Account     string `json:"account,omitempty"`
 	TmuxSession string `json:"tmux_session"`
 }
 

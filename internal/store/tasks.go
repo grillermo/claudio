@@ -166,6 +166,7 @@ func (s *Store) addTaskColumns() error {
 		{"model", "TEXT NOT NULL DEFAULT ''"},          // claim: the --model the runner passed
 		{"effort", "TEXT NOT NULL DEFAULT ''"},         // claim: the effort the runner passed
 		{"model_observed", "TEXT NOT NULL DEFAULT ''"}, // the model the live session uses (ReportTaskModel)
+		{"account", "TEXT NOT NULL DEFAULT ''"},        // model.Task.Account (ReportTaskModel)
 		{"priority", "INTEGER NOT NULL DEFAULT 0"},     // model.Task.Priority
 		{"forced", "INTEGER NOT NULL DEFAULT 0"},       // model.Task.Forced
 		{"placement_order", "INTEGER"},                 // model.Task.PlacementOrder; see placement_order.go
@@ -969,7 +970,7 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 	rows, err := s.db.Query(`SELECT t.id, t.revision, t.app, t.project_id, COALESCE(tp.title, ''), t.kind, t.plan_path, t.title, t.prompt, t.status, t.prev_status, t.hold_until, t.orchestrator_needed, t.app_confirmed,
 		t.orchestrator_error, t.runner_machine, t.worktree_path, t.branch, t.tmux_session,
 		t.summary, t.error, t.created_at, t.started_at, t.completed_at,
-		t.approval_status, t.approval_note, t.approved_at, t.agent, t.model, t.model_observed, t.priority, t.forced, `+placementOrder+`, `+beingPlaced+`, t.commits,
+		t.approval_status, t.approval_note, t.approved_at, t.agent, t.model, t.model_observed, t.account, t.priority, t.forced, `+placementOrder+`, `+beingPlaced+`, t.commits,
 		EXISTS(SELECT 1 FROM questions q WHERE q.task_id=t.id AND q.status='open' AND q.deleted_at IS NULL),
 		COALESCE(tp.approved, 0), `+revisionReviewOf("t.id")+`
 		FROM tasks t LEFT JOIN projects tp ON tp.id=t.project_id `+where, args...)
@@ -987,7 +988,7 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 		if err := rows.Scan(&t.ID, &t.Revision, &t.App, &projectID, &t.ProjectTitle, &t.Kind, &t.PlanPath, &t.Title, &t.Prompt, &t.Status, &t.PrevStatus, &holdUntil, &t.OrchestratorNeeded, &t.AppConfirmed,
 			&t.OrchestratorError, &t.RunnerMachine, &t.WorktreePath, &t.Branch, &t.TmuxSession,
 			&t.Summary, &t.Error, &created, &started, &completed, &t.ApprovalStatus, &t.ApprovalNote, &approved,
-			&t.Agent, &t.ModelRequested, &t.ModelObserved, &t.Priority, &t.Forced, &t.PlacementOrder, &t.BeingPlaced, &commits, &waiting, &projectApproved, &revisionReview); err != nil {
+			&t.Agent, &t.ModelRequested, &t.ModelObserved, &t.Account, &t.Priority, &t.Forced, &t.PlacementOrder, &t.BeingPlaced, &commits, &waiting, &projectApproved, &revisionReview); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(commits), &t.Commits); err != nil {
@@ -1022,9 +1023,10 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 }
 
 // ReportTaskModel stores the model a running task's session is using now, apart from the
-// requested one, and says whether it changed. It returns ErrConflict when the task is not
+// requested one, and the account it runs on, and says whether either changed. An empty account
+// means the runner does not know it and keeps the stored one. It returns ErrConflict when the task is not
 // running tmuxSession (it finished, or was claimed again).
-func (s *Store) ReportTaskModel(id int64, tmuxSession, mdl string) (task model.Task, changed bool, err error) {
+func (s *Store) ReportTaskModel(id int64, tmuxSession, mdl, account string) (task model.Task, changed bool, err error) {
 	err = s.inTx(func(tx *Store) error {
 		if task, err = tx.GetTask(id); err != nil {
 			return err
@@ -1032,13 +1034,16 @@ func (s *Store) ReportTaskModel(id int64, tmuxSession, mdl string) (task model.T
 		if task.Status != model.TaskStatusRunning || task.TmuxSession != tmuxSession {
 			return ErrConflict
 		}
-		if task.ModelObserved == mdl {
+		if account == "" {
+			account = task.Account
+		}
+		if task.ModelObserved == mdl && task.Account == account {
 			return nil
 		}
-		if _, err := tx.db.Exec(`UPDATE tasks SET model_observed=? WHERE id=?`, mdl, id); err != nil {
+		if _, err := tx.db.Exec(`UPDATE tasks SET model_observed=?, account=? WHERE id=?`, mdl, account, id); err != nil {
 			return err
 		}
-		task.ModelObserved, changed = mdl, true
+		task.ModelObserved, task.Account, changed = mdl, account, true
 		return nil
 	})
 	return task, changed, err

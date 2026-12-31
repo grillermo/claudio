@@ -69,10 +69,41 @@ func TestReportModelRefusals(t *testing.T) {
 	if code, _ := putModel(t, srv.URL, 999, `{"model":"m","tmux_session":"claude-1"}`); code != 404 {
 		t.Errorf("no such task = %d, want 404", code)
 	}
-	for _, body := range []string{`{"tmux_session":"claude-1"}`, `{"model":"two words","tmux_session":"claude-1"}`,
+	for _, body := range []string{`{"model":"m","account":"two words","tmux_session":"claude-1"}`, `{"tmux_session":"claude-1"}`, `{"model":"two words","tmux_session":"claude-1"}`,
 		`{"model":"` + strings.Repeat("m", 201) + `","tmux_session":"claude-1"}`} {
 		if code, _ := putModel(t, srv.URL, task.ID, body); code != 422 {
 			t.Errorf("%.40s = %d, want 422", body, code)
 		}
+	}
+}
+
+func TestReportModelCarriesTheAccount(t *testing.T) {
+	srv, st, h := newCappedServer(t, 4)
+	task := readyTask(t, st, "claudio")
+	if _, err := st.ClaimTask(task.ID, model.ClaimRequest{RunnerMachine: "pc", TmuxSession: "claude-1", Agent: "claude"}); err != nil {
+		t.Fatal(err)
+	}
+	// An older runner sends no account, and an unknown one is left out of the task.
+	const old = `{"model":"claude-opus-5-5","tmux_session":"claude-1"}`
+	code, out := putModel(t, srv.URL, task.ID, old)
+	if _, ok := out["account"]; code != 200 || ok {
+		t.Fatalf("report without account = %d %v", code, out)
+	}
+	ch, cancel := h.Subscribe()
+	defer cancel()
+	code, out = putModel(t, srv.URL, task.ID, `{"model":"claude-opus-5-5","account":" ana@example.com ","tmux_session":"claude-1"}`)
+	if code != 200 || out["account"] != "ana@example.com" {
+		t.Fatalf("report = %d %v", code, out)
+	}
+	select {
+	case e := <-ch:
+		if e.Type != "task.updated" || e.Task.Account != "ana@example.com" {
+			t.Fatalf("event = %+v", e)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no task.updated for a new account")
+	}
+	if code, out = putModel(t, srv.URL, task.ID, old); code != 200 || out["account"] != "ana@example.com" {
+		t.Fatalf("a report without account must keep it: %d %v", code, out)
 	}
 }

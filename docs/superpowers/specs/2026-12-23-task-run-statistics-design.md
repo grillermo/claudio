@@ -214,6 +214,8 @@ reconstruction above; the 5m one is the documented rate and is unverified here (
   `model_observed` (all omitted when empty), and `PUT /api/tasks/{id}/model` publishes
   `task.updated` when the observed model changes. Nothing else moved: tokens, cost, context and
   effort stay in the Statistics screen, and the runs' `model_requested` still comes from the claim.
+  Task #1421 adds `account`, the email of the Claude account, reported by the same route and
+  shown for finished tasks too.
 
 ## 5. Data model
 
