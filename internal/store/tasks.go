@@ -111,6 +111,11 @@ func (s *Store) migrateTasks() error {
 			return fmt.Errorf("add questions.deleted_at: %w", err)
 		}
 	}
+	if !cols["project_id"] {
+		if _, err := s.db.Exec(`ALTER TABLE questions ADD COLUMN project_id INTEGER`); err != nil {
+			return fmt.Errorf("add questions.project_id: %w", err)
+		}
+	}
 	if _, err := s.db.Exec(requestKeySchema); err != nil {
 		return fmt.Errorf("request key schema: %w", err)
 	}

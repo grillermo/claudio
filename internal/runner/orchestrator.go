@@ -330,11 +330,13 @@ func (o *Orchestrator) Run(ctx context.Context, repoDir string, graph model.AppG
 	if err != nil {
 		return model.SuggestionsRequest{}, err
 	}
+	taskID, projectID := orchestratorQuestionContext(graph, job, decides)
+	qEnv := orchestratorQuestionEnv(taskID, projectID)
 	var out string
 	if o.AgentCmd == AgentCmdAgy {
-		out, err = o.runAgyOrchestrator(ctx, repoDir, strings.Replace(prompt, orchestratorToolsClaude, orchestratorToolsAgy, 1))
+		out, err = o.runAgyOrchestrator(ctx, repoDir, strings.Replace(prompt, orchestratorToolsClaude, orchestratorToolsAgy, 1), qEnv)
 	} else {
-		out, err = o.runClauto(ctx, repoDir, prompt)
+		out, err = o.runClauto(ctx, repoDir, prompt, qEnv)
 	}
 	if err != nil {
 		return model.SuggestionsRequest{}, err
@@ -374,16 +376,96 @@ func (o *Orchestrator) Run(ctx context.Context, repoDir string, graph model.AppG
 	return req, nil
 }
 
-func (o *Orchestrator) mcpConfigJSON() (string, error) {
+// orchestratorQuestionContext returns the task_id and/or project_id that questions asked
+// during this orchestrator pass belong to (0 when unknown).
+func orchestratorQuestionContext(graph model.AppGraph, job model.OrchestrateJob, decides *followUp) (taskID, projectID int64) {
+	if job.ProjectID != 0 {
+		projectID = job.ProjectID
+	}
+	if job.InfoTaskID != 0 {
+		taskID = job.InfoTaskID
+	}
+	if decides != nil {
+		if taskID == 0 && decides.info.ID != 0 {
+			taskID = decides.info.ID
+		}
+		if projectID == 0 && len(decides.projects) == 1 {
+			projectID = decides.projects[0]
+		}
+	}
+	if taskID == 0 && projectID == 0 && job.ReviewID != nil {
+		for _, n := range graph.Nodes {
+			if n.Task != nil && n.Task.RevisionReviewID != nil && *n.Task.RevisionReviewID == *job.ReviewID {
+				taskID = n.Task.ID
+				if n.Task.ProjectID != nil {
+					projectID = *n.Task.ProjectID
+				}
+				break
+			}
+		}
+	}
+	if taskID == 0 && projectID == 0 && !job.AttachesDocument() && (job.Summary == "" || job.Summary == model.PlaceTasksSummary) {
+		if job.PlaceTaskID != 0 {
+			taskID = job.PlaceTaskID
+		} else if drafts := draftsToPlace(graph, job); len(drafts) > 0 {
+			taskID = drafts[0].ID
+		}
+	}
+	if taskID != 0 && projectID == 0 {
+		for _, n := range graph.Nodes {
+			if n.Task != nil && n.Task.ID == taskID && n.Task.ProjectID != nil {
+				projectID = *n.Task.ProjectID
+				break
+			}
+		}
+	}
+	return taskID, projectID
+}
+
+func orchestratorQuestionEnv(taskID, projectID int64) map[string]string {
+	if taskID <= 0 && projectID <= 0 {
+		return nil
+	}
+	env := make(map[string]string, 2)
+	if taskID > 0 {
+		env["CLAUDIO_TASK_ID"] = strconv.FormatInt(taskID, 10)
+	}
+	if projectID > 0 {
+		env["CLAUDIO_PROJECT_ID"] = strconv.FormatInt(projectID, 10)
+	}
+	return env
+}
+
+// withExtraEnv returns os.Environ() with CLAUDIO_TASK_ID / CLAUDIO_PROJECT_ID replaced by extra.
+func withExtraEnv(extra map[string]string) []string {
+	base := os.Environ()
+	out := make([]string, 0, len(base)+len(extra))
+	for _, kv := range base {
+		if strings.HasPrefix(kv, "CLAUDIO_TASK_ID=") || strings.HasPrefix(kv, "CLAUDIO_PROJECT_ID=") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	for k, v := range extra {
+		out = append(out, k+"="+v)
+	}
+	return out
+}
+
+func (o *Orchestrator) mcpConfigJSON(extraEnv map[string]string) (string, error) {
 	proxyBin := o.ProxyBin
 	if proxyBin == "" {
 		proxyBin = "claudio-proxy"
 	}
+	server := map[string]any{
+		"command": proxyBin,
+	}
+	if len(extraEnv) > 0 {
+		server["env"] = extraEnv
+	}
 	b, err := json.Marshal(map[string]any{
 		"mcpServers": map[string]any{
-			"claudio": map[string]any{
-				"command": proxyBin,
-			},
+			"claudio": server,
 		},
 	})
 	if err != nil {
@@ -393,7 +475,7 @@ func (o *Orchestrator) mcpConfigJSON() (string, error) {
 }
 
 // runClauto runs one orchestrator pass with clauto and returns its stdout.
-func (o *Orchestrator) runClauto(ctx context.Context, repoDir, prompt string) (string, error) {
+func (o *Orchestrator) runClauto(ctx context.Context, repoDir, prompt string, extraEnv map[string]string) (string, error) {
 	bin := o.ClautoBin
 	if bin == "" {
 		bin = "clauto"
@@ -402,7 +484,7 @@ func (o *Orchestrator) runClauto(ctx context.Context, repoDir, prompt string) (s
 	if mdl == "" {
 		mdl = "sonnet"
 	}
-	mcpCfg, err := o.mcpConfigJSON()
+	mcpCfg, err := o.mcpConfigJSON(extraEnv)
 	if err != nil {
 		return "", err
 	}
@@ -421,6 +503,9 @@ func (o *Orchestrator) runClauto(ctx context.Context, repoDir, prompt string) (s
 		"--tools", orchestratorTools,
 	)
 	cmd.Dir = repoDir
+	if len(extraEnv) > 0 {
+		cmd.Env = withExtraEnv(extraEnv)
+	}
 	cmd.Stdin = strings.NewReader(prompt)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
