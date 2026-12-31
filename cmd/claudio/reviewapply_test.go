@@ -201,3 +201,82 @@ func writeDoc(t *testing.T, path, content string) {
 		t.Fatal(err)
 	}
 }
+
+func TestReviewApplyRefusesAnotherAppsCheckout(t *testing.T) {
+	r := applyReview("docs/a.md")
+	r.App = "other"
+	srv, path, _ := applyFixture(t, r, applyDoc)
+	err := run(srv.URL, srv.Client(), []string{"review-apply", "9"}, "")
+	if err == nil || !strings.Contains(err.Error(), `is a review of "other"`) {
+		t.Fatalf("err = %v", err)
+	}
+	wantFile(t, path, applyDoc)
+}
+
+func TestReviewApplyReplacesTheFileAndKeepsItsMode(t *testing.T) {
+	srv, path, _ := applyFixture(t, applyReview("docs/a.md"), applyDoc)
+	if err := os.Chmod(path, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := run(srv.URL, srv.Client(), []string{"review-apply", "9"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.SameFile(before, after) || after.Mode().Perm() != 0o750 {
+		t.Errorf("rewritten in place: %v, mode %v", os.SameFile(before, after), after.Mode())
+	}
+	if files, err := os.ReadDir(filepath.Dir(path)); err != nil || len(files) != 1 {
+		t.Errorf("left behind: %v, %v", files, err)
+	}
+}
+
+func TestReviewApplyRefusesAReadOnlyFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes to read-only files")
+	}
+	srv, path, _ := applyFixture(t, applyReview("docs/a.md"), applyDoc)
+	if err := os.Chmod(path, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(srv.URL, srv.Client(), []string{"review-apply", "9"}, ""); err == nil || !strings.Contains(err.Error(), "permission denied") {
+		t.Fatalf("err = %v", err)
+	}
+	wantFile(t, path, applyDoc)
+}
+
+func TestReviewApplyDeletingEverythingTwice(t *testing.T) {
+	r := applyReview("docs/a.md")
+	r.Content = "It retries twice.\n"
+	r.Annotations[0].LineStart, r.Annotations[0].LineEnd, r.Annotations[0].Body = 1, 1, ""
+	srv, path, out := applyFixture(t, r, r.Content)
+	if err := run(srv.URL, srv.Client(), []string{"review-apply", "9"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(path); err != nil || strings.TrimSpace(string(got)) != "" {
+		t.Fatalf("file = %q, %v", got, err)
+	}
+	out.Reset()
+	if err := run(srv.URL, srv.Client(), []string{"review-apply", "9"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); got != "docs/a.md already has the edits of review #9\n" {
+		t.Errorf("second output = %q", got)
+	}
+}
+
+func TestReviewApplyNeverWritesAFileItWouldReject(t *testing.T) {
+	r := applyReview("docs/a.md")
+	r.Annotations[0].Body = strings.Repeat("x", model.MaxReviewContent)
+	srv, path, _ := applyFixture(t, r, applyDoc)
+	if err := run(srv.URL, srv.Client(), []string{"review-apply", "9"}, ""); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("err = %v", err)
+	}
+	wantFile(t, path, applyDoc)
+}

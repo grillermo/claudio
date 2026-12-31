@@ -41,17 +41,28 @@ func runReviewApply(baseURL string, client *http.Client, args []string) error {
 	if rv.Path == "" {
 		return fmt.Errorf("claudio review-apply: review #%d has no file; get_review returns its edited text", id)
 	}
-	edited, err := reviewfile.EditedText(rv)
+	cwd, err := os.Getwd()
 	if err != nil {
 		return fmt.Errorf("claudio review-apply: %w", err)
 	}
-	cwd, err := os.Getwd()
+	// Another app may have a file at the same path.
+	if app := reviewfile.AppFromCwd(cwd); app != "" && rv.App != "" && app != rv.App {
+		return fmt.Errorf("claudio review-apply: review #%d is a review of %q, and this is a checkout of %q", id, rv.App, app)
+	}
+	edited, err := reviewfile.EditedText(rv)
 	if err != nil {
 		return fmt.Errorf("claudio review-apply: %w", err)
 	}
 	file, err := documentHere(cwd, reviewfile.DocumentPath(rv))
 	if err != nil {
 		return fmt.Errorf("claudio review-apply: %w", err)
+	}
+	// Edits that delete everything leave a file that Read refuses as empty.
+	if strings.TrimSpace(edited) == "" {
+		if now, err := os.ReadFile(file); err == nil && strings.TrimSpace(string(now)) == "" {
+			fmt.Fprintf(stdout, "%s already has the edits of review #%d\n", reviewfile.DocumentPath(rv), id)
+			return nil
+		}
 	}
 	home, _ := os.UserHomeDir()
 	doc, err := reviewfile.Read(cwd, file, home) // the same path rules as publishing it
@@ -68,7 +79,12 @@ func runReviewApply(baseURL string, client *http.Client, args []string) error {
 		fmt.Fprintf(stdout, "%s already has the edits of review #%d\n", doc.Path, id)
 		return nil
 	}
-	if err := os.WriteFile(file, []byte(merged), 0o644); err != nil {
+	if strings.TrimSpace(merged) != "" { // else the user deleted everything
+		if err := reviewfile.CheckContent(merged); err != nil {
+			return fmt.Errorf("claudio review-apply: %s was not changed: %w", doc.Path, err)
+		}
+	}
+	if err := replaceFile(file, merged); err != nil {
 		return fmt.Errorf("claudio review-apply: %w", err)
 	}
 	fmt.Fprintf(stdout, "wrote the edits of review #%d (%d) to %s\n", id, edits, doc.Path)
@@ -99,6 +115,30 @@ func documentHere(cwd, docPath string) (string, error) {
 		return "", fmt.Errorf("%s resolves to %s, outside this checkout (%s)", docPath, real, realRoot)
 	}
 	return real, nil
+}
+
+// replaceFile writes content to a new file beside file and renames it over file, keeping its
+// mode, so that a failed write leaves the old text whole. A file that cannot be written is refused.
+func replaceFile(file, content string) error {
+	old, err := os.OpenFile(file, os.O_WRONLY, 0) // a rename alone would replace a read-only file
+	if err != nil {
+		return err
+	}
+	info, err := old.Stat()
+	old.Close()
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(file), ".review-apply-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name()) // nothing to remove once renamed
+	_, err = tmp.WriteString(content)
+	if err := errors.Join(err, tmp.Chmod(info.Mode().Perm()), tmp.Close()); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), file)
 }
 
 func getJSON(c *http.Client, url string, out any) error {
