@@ -22,6 +22,12 @@
   // Copy button for a text around the document (web/copybtn.js), or nothing without text.
   const copyOf = (text, what) => (text ? RV.copyButton(() => text, { label: 'Copy', what }) : null);
 
+  // 'Comments (2)', or 'Comments (2) · 1 edit'.
+  function commentsTitle() {
+    const edits = RV.state.annotations.filter((a) => a.kind === 'edit').length;
+    return ['Comments (' + (RV.state.annotations.length - edits) + ')', C.editsLabel(edits)].filter(Boolean).join(' · ');
+  }
+
   RV.renderHeader = function () {
     const r = RV.state.review;
     const p = pill(r);
@@ -41,7 +47,7 @@
         RV.isOpen() ? null : el('button', {
           type: 'button', id: 'notes-toggle', class: 'linkish', 'aria-controls': 'drawer',
           onclick: () => RV.togglePanel(),
-          text: 'Comments (' + RV.state.annotations.length + ')',
+          text: commentsTitle(),
         })),
       el('h1', { text: r.title }),
       el('div', { class: 'meta' }, [r.app + (r.machine ? ' · ' + r.machine : ''), r.path].filter(Boolean).join(' · '),
@@ -104,6 +110,19 @@
 
   const composerOpen = () => { const box = $('#composer'); return !!box && !box.hidden; };
 
+  // An edited block in the panel: the changed words before and after.
+  function editCard(a, open) {
+    const { before, after } = C.changedText(a.quote, a.body);
+    return el('div', { class: 'ann ann-text', onclick: () => RV.focusAnnotation(a.id) },
+      el('div', { class: 'ann-kind', text: a.body ? 'Edited' : 'Deleted text' }),
+      before ? el('p', { class: 'ann-edit' }, el('del', { text: before })) : null,
+      after ? el('p', { class: 'ann-edit' }, el('ins', { text: after })) : null,
+      el('div', { class: 'ann-actions' }, open ? el('button', {
+        type: 'button', class: 'linkish', text: 'Revert',
+        onclick: (e) => { e.stopPropagation(); RV.revertEdit(a); },
+      }) : null));
+  }
+
   RV.renderDrawer = function () {
     if (!$('#ann-list')) buildDrawer();
     const list = sorted();
@@ -111,10 +130,11 @@
     $('#note-box').hidden = !open;
     // replaceChildren takes nodes only (no null, no arrays), unlike el().
     $('#ann-list').replaceChildren(...(list.length ? [] : [el('p', { class: 'empty', text: open ? 'No comments yet. Select text to comment on it or mark it for deletion.' : 'No comments.' })]),
-      ...list.map((a) => el('div', { class: 'ann ann-' + (a.kind === 'deletion' ? 'del' : 'comment'), onclick: () => RV.focusAnnotation(a.id) },
+      ...list.map((a) => (a.kind === 'edit' ? editCard(a, open) : el('div', { class: 'ann ann-' + (a.kind === 'deletion' ? 'del' : 'comment'), onclick: () => RV.focusAnnotation(a.id) },
         el('div', { class: 'ann-kind', text: a.kind === 'deletion' ? 'Delete' : 'Comment' }),
         el('blockquote', { text: RV.anchor.clip(a.quote, 140) }),
         a.body ? el('p', { class: 'ann-body', text: a.body }) : null,
+        RV.state.lost.has(a.id) ? el('p', { class: 'ann-lost', text: 'The text was edited' }) : null,
         el('div', { class: 'ann-actions' }, open ? [
           el('button', {
             type: 'button', class: 'linkish', text: 'Edit',
@@ -128,7 +148,7 @@
           el('button', {
             type: 'button', class: 'linkish', text: 'Remove',
             onclick: (e) => { e.stopPropagation(); RV.deleteAnnotation(a.id); },
-          })] : [], copyOf(window.RVCopy.annotationText(a), a.body ? 'comment' : 'quoted text')))),
+          })] : [], copyOf(window.RVCopy.annotationText(a), a.body ? 'comment' : 'quoted text'))))),
     );
   };
 
@@ -150,13 +170,18 @@
     setExpanded(false);
   };
 
+  // True while the sheet covers part of the document: a tap there only puts it away.
+  RV.sheetOpen = () => $('#drawer').classList.contains('open') && narrow();
+
   RV.togglePanel = function () {
-    if ($('#drawer').classList.contains('open') && narrow()) RV.closePanel();
+    if (RV.sheetOpen()) RV.closePanel();
     else RV.openPanel();
   };
 
-  // Where an annotation shows in the document: its marked text, or the picture it is on.
+  // Where an annotation shows in the document: its marked text, the picture it is on, or the
+  // block it edits.
   const marksOf = (id) => [
+    ...RV.state.annotations.filter((a) => a.id === id && a.kind === 'edit').map((a) => $(`#doc .blk[data-block="${a.start_block}"]`)).filter(Boolean),
     ...RV.$$('mark.hl').filter((m) => m.dataset.aid === String(id)),
     ...RV.$$('#doc .img-btn').filter((b) => (b.dataset.aids || '').split(' ').includes(String(id))),
   ];
@@ -336,6 +361,13 @@
       await RV.mic.settle();
       setBusy(false);
       if (!RV.isOpen()) return;
+    }
+    // Text being edited, or not saved yet: the decision waits for it, and is not sent without it.
+    if (RV.editsPending && RV.editsPending()) {
+      setBusy(true);
+      const saved = await RV.saveEdits();
+      setBusy(false);
+      if (!saved || !RV.isOpen()) { disarmReject(); return; }
     }
     // A decision clears the drafts: a comment not saved yet would go with them.
     if (composerOpen() || RV.state.orphanEditor) {

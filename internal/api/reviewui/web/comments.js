@@ -23,6 +23,30 @@
     return n === 1 ? '1 comment' : n + ' comments';
   }
 
+  // '1 edit', '3 edits', or '' for none.
+  function editsLabel(n) {
+    return n > 0 ? n + (n === 1 ? ' edit' : ' edits') : '';
+  }
+
+  // What an edit changed: { before, after }, the words that differ with a few around them.
+  // quote and body are a block's markdown before and after; either result can be ''.
+  function changedText(quote, body, around = 24) {
+    const a = Array.from(quote || ''); // by character, so an emoji is never split
+    const b = Array.from(body || '');
+    const min = Math.min(a.length, b.length);
+    let s = 0;
+    while (s < min && a[s] === b[s]) s++;
+    let e = 0;
+    while (e < min - s && a[a.length - 1 - e] === b[b.length - 1 - e]) e++;
+    const space = (c) => c === undefined || /\s/.test(c);
+    while (s > 0 && !space(a[s - 1])) s--; // whole words
+    while (e > 0 && !space(a[a.length - e])) e--;
+    const from = Math.max(0, s - around);
+    const keep = Math.max(0, e - around); // characters left out at the end
+    const cut = (t) => (from > 0 ? '…' : '') + t.slice(from, t.length - keep).join('').trim() + (keep > 0 ? '…' : '');
+    return { before: a.length ? cut(a) : '', after: b.length ? cut(b) : '' };
+  }
+
   // One line of at most n characters (whitespace folded), ending in an ellipsis when cut.
   // Never splits an emoji's surrogate pair.
   function truncate(s, n) {
@@ -46,6 +70,7 @@
   function preview(annotations, n = 80) {
     const a = latest(annotations);
     if (!a) return '';
+    if (a.kind === 'edit') return a.body ? 'Edited “' + truncate(changedText(a.quote, a.body).after, n) + '”' : 'Deleted “' + truncate(a.quote, n) + '”';
     const quote = '“' + truncate(a.quote, n) + '”';
     return a.kind === 'deletion' ? 'Delete ' + quote : quote;
   }
@@ -58,17 +83,18 @@
   // Everything the summary button shows. questions: {total, answered}, when the document has any.
   function summary(annotations, note, questions) {
     const list = annotations || [];
-    const answered = answeredLabel(questions);
+    const edits = list.filter((a) => a.kind === 'edit').length;
+    const comments = list.length - edits;
+    const parts = [comments ? countLabel(comments) : '', editsLabel(edits), answeredLabel(questions)].filter(Boolean);
     return {
       count: list.length,
-      label: !answered ? countLabel(list.length)
-        : list.length ? countLabel(list.length) + ' · ' + answered : answered,
+      label: parts.join(' · ') || countLabel(0),
       preview: preview(list),
       hasNote: !!(note && String(note).trim()),
     };
   }
 
-  const api = { ordered, countLabel, truncate, latest, preview, answeredLabel, summary };
+  const api = { ordered, countLabel, editsLabel, changedText, truncate, latest, preview, answeredLabel, summary };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.RVComments = api;
 })();
