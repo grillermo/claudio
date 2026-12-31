@@ -88,7 +88,8 @@ func (s *Store) addOrchestrateColumns() error {
 // QueueOrchestrate queues an orchestrator pass for app. A request with a document or a
 // summary (an approved spec, a plan) gets a job of its own, unless a queued one says exactly the
 // same. An empty one joins the app's
-// queued job when there is one, since every pass sees the app's whole graph. A document the
+// queued job when there is one, since every pass sees the app's whole graph, unless that job has
+// edits (an older runner is never handed it) or only writes them. A document the
 // server already handed on returns that job instead of a second one: a queued or running job
 // for the same app and path, or the job its review's approval queued (unless it failed),
 // so a session that calls orchestrate_app after approving does not get the plans twice. A done
@@ -132,7 +133,8 @@ func (s *Store) findOrAddJob(app string, req model.OrchestrateRequest) (model.Or
 	if req.DocumentPath == "" {
 		// A summary joins only a queued job with the same words: a double tap, or a retry.
 		jobs, err := s.queryJobs(`WHERE j.app=? AND j.status='queued' AND j.project_id IS NULL AND (?='' OR (j.summary=? AND j.document_path=''))
-			ORDER BY j.id ASC LIMIT 1`, app, req.Summary, req.Summary)
+			AND j.document_kind != ? AND NOT `+hasEdits+` ORDER BY j.id ASC LIMIT 1`,
+			app, req.Summary, req.Summary, model.DocumentKindEdits)
 		if err != nil {
 			return model.OrchestrateJob{}, err
 		}
@@ -425,7 +427,8 @@ func (s *Store) FinishOrchestrateJob(id int64, errText string) (model.Orchestrat
 
 // RetryOrchestrateJob puts a failed job back in the queue. The failure had marked its app's
 // drafts as done with the orchestrator, with the error; they wait for it again. So does one
-// that is on hold: its release then queues a pass.
+// that is on hold: its release then queues a pass. A DocumentKindEdits job settled no drafts,
+// so retrying it leaves them as they are.
 func (s *Store) RetryOrchestrateJob(id int64) (model.OrchestrateJob, error) {
 	job, err := s.GetOrchestrateJob(id)
 	if err != nil {
@@ -451,9 +454,11 @@ func (s *Store) RetryOrchestrateJob(id int64) (model.OrchestrateJob, error) {
 		}
 		return current, ErrJobNotFailed
 	}
-	if _, err := tx.Exec(`UPDATE tasks SET orchestrator_needed=1, orchestrator_error=''
-		WHERE app=? AND (status='draft' OR (status='on_hold' AND prev_status='draft')) AND orchestrator_error != ''`, job.App); err != nil {
-		return model.OrchestrateJob{}, err
+	if job.DocumentKind != model.DocumentKindEdits {
+		if _, err := tx.Exec(`UPDATE tasks SET orchestrator_needed=1, orchestrator_error=''
+			WHERE app=? AND (status='draft' OR (status='on_hold' AND prev_status='draft')) AND orchestrator_error != ''`, job.App); err != nil {
+			return model.OrchestrateJob{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return model.OrchestrateJob{}, err
@@ -463,7 +468,7 @@ func (s *Store) RetryOrchestrateJob(id int64) (model.OrchestrateJob, error) {
 	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM tasks WHERE app=? AND status='draft' AND orchestrator_needed=1)`, job.App).Scan(&waits); err != nil {
 		return model.OrchestrateJob{}, err
 	}
-	if waits {
+	if waits && job.DocumentKind != model.DocumentKindEdits {
 		if err := s.queueForApp(job.App); err != nil {
 			return model.OrchestrateJob{}, err
 		}

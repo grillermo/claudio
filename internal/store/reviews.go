@@ -416,15 +416,18 @@ func (s *Store) ReopenReview(id int64) (model.Review, error) {
 // model.ReviewRetention ago, and returns how many it removed. Their annotations go with them
 // (ON DELETE CASCADE); newer versions that pointed at them lose the link. A superseded review's
 // age is the created_at of the version that replaced it. Open and revising reviews are never
-// pruned. The caller (claudio-server, P3) runs it daily.
+// pruned, nor is an edited review whose job is not done: the edits are still to be written. The
+// caller (claudio-server, P3) runs it daily.
 func (s *Store) PruneReviews() (int, error) {
 	cutoff := s.Now().Add(-model.ReviewRetention).UnixMilli()
 	var n int
 	err := s.inTx(func(tx *Store) error {
 		res, err := tx.db.Exec(`DELETE FROM reviews WHERE
-		(status=? AND COALESCE(decided_at, created_at) < ?)
-		OR (status=? AND COALESCE((SELECT n.created_at FROM reviews n WHERE n.previous_review_id=reviews.id ORDER BY n.id LIMIT 1), created_at) < ?)`,
-			model.ReviewStatusDecided, cutoff, model.ReviewStatusSuperseded, cutoff)
+		((status=? AND COALESCE(decided_at, created_at) < ?)
+		OR (status=? AND COALESCE((SELECT n.created_at FROM reviews n WHERE n.previous_review_id=reviews.id ORDER BY n.id LIMIT 1), created_at) < ?))
+		AND NOT EXISTS(SELECT 1 FROM orchestrate_jobs j JOIN review_annotations a ON a.review_id=j.review_id
+			WHERE j.review_id=reviews.id AND j.status!=? AND a.kind=?)`,
+			model.ReviewStatusDecided, cutoff, model.ReviewStatusSuperseded, cutoff, model.OrchestrateDone, model.AnnotationKindEdit)
 		if err != nil {
 			return err
 		}
@@ -452,6 +455,7 @@ func (s *Store) PruneReviews() (int, error) {
 
 // DeleteReview removes a decided or superseded review and its annotations (ON DELETE CASCADE).
 // A newer version that pointed at it loses the previous link (ON DELETE SET NULL).
+// An unfinished job that was to write its edits fails, saying so.
 // ErrNotFound when id does not exist; ErrReviewLive when the review is draft, open or revising.
 func (s *Store) DeleteReview(id int64) error {
 	return s.inTx(func(tx *Store) error {
@@ -465,6 +469,14 @@ func (s *Store) DeleteReview(id int64) error {
 		}
 		if status != model.ReviewStatusDecided && status != model.ReviewStatusSuperseded {
 			return ErrReviewLive
+		}
+		// Before the delete, which takes the edits with it.
+		if _, err := tx.db.Exec(`UPDATE orchestrate_jobs SET status=?, error=?, finished_at=?, lease_until=NULL
+			WHERE review_id=? AND status IN ('queued','running')
+			AND EXISTS(SELECT 1 FROM review_annotations a WHERE a.review_id=orchestrate_jobs.review_id AND a.kind=?)`,
+			model.OrchestrateFailed, fmt.Sprintf("review #%d was deleted before its edits were written to the file", id),
+			tx.Now().UnixMilli(), id, model.AnnotationKindEdit); err != nil {
+			return err
 		}
 		_, err = tx.db.Exec(`DELETE FROM reviews WHERE id=?`, id)
 		return err

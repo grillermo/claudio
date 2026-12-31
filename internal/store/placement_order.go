@@ -90,8 +90,9 @@ func queueOrder(db interface {
 	rows, err := db.Query(`SELECT j.id, `+jobTurn+`, `+hasWork+`,
 		CASE WHEN `+onlyPlaces+` THEN (SELECT MIN(`+placementOrder+`) FROM tasks t WHERE t.app=j.app AND `+awaitsPlacement+`) END
 		FROM orchestrate_jobs j WHERE j.status='queued' AND (? OR j.document_kind!=?) AND (? OR j.project_id IS NULL)
-		AND (? OR NOT `+hasEdits+`) ORDER BY `+jobTurn+` ASC`,
-		placeTasksSummary, placeTasksSummary, supports.Documents, model.DocumentKindOther, supports.ProjectFeedback, supports.ReviewEdits)
+		AND (? OR (j.document_kind!=? AND NOT `+hasEdits+`)) ORDER BY `+jobTurn+` ASC`,
+		placeTasksSummary, placeTasksSummary, supports.Documents, model.DocumentKindOther, supports.ProjectFeedback,
+		supports.ReviewEdits, model.DocumentKindEdits)
 	if err != nil {
 		return nil, err
 	}

@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -183,5 +184,135 @@ func TestPassThatOnlyWritesNamesTheFileFromTheRepoRoot(t *testing.T) {
 	job, err := s.OrchestrateJobForReview(r.ID)
 	if err != nil || job.DocumentKind != model.DocumentKindEdits || job.DocumentPath != file || !strings.Contains(job.Summary, file) {
 		t.Fatalf("job: %+v, %v", job, err)
+	}
+}
+
+// approveEditedPlanWithTasks queues the pass that only writes the file.
+func approveEditedPlanWithTasks(t *testing.T, s *Store) (model.Review, model.OrchestrateJob) {
+	t.Helper()
+	addPlanTask(t, s, "claudio", model.TaskKindExecute, planA, model.TaskStatusDone)
+	r := reviewWithEdit(t, s, planA)
+	if _, err := s.DecideReview(r.ID, decide(model.ReviewDecisionApproved, ""), nil); err != nil {
+		t.Fatal(err)
+	}
+	job, err := s.OrchestrateJobForReview(r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r, job
+}
+
+// An older runner is never handed a job with edits, and a pass that only writes creates nothing,
+// so a plain request for a pass joins neither.
+func TestPlainRequestDoesNotJoinAJobWithEdits(t *testing.T) {
+	for _, path := range []string{planA, "docs/superpowers/specs/a-design.md"} {
+		s, _ := newStore(t)
+		if path == planA {
+			addPlanTask(t, s, "claudio", model.TaskKindExecute, planA, model.TaskStatusDone)
+		}
+		r := reviewWithEdit(t, s, path)
+		if _, err := s.DecideReview(r.ID, decide(model.ReviewDecisionApproved, ""), nil); err != nil {
+			t.Fatal(err)
+		}
+		job, err := s.OrchestrateJobForReview(r.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		asked, err := s.QueueOrchestrate("claudio", model.OrchestrateRequest{})
+		if err != nil || asked.ID == job.ID {
+			t.Errorf("%s: a plain request returned %+v, %v", path, asked, err)
+		}
+	}
+}
+
+func TestPassThatOnlyWritesWaitsForANewRunnerWithoutItsAnnotations(t *testing.T) {
+	s, _ := newStore(t)
+	r, _ := approveEditedPlanWithTasks(t, s)
+	if _, err := s.db.Exec(`DELETE FROM review_annotations WHERE review_id=?`, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	old := JobSupport{Documents: true, ProjectFeedback: true}
+	if j, err := s.ClaimOrchestrateJobFor("old", time.Minute, old); err != nil || j != nil {
+		t.Fatalf("old runner got %+v, %v", j, err)
+	}
+}
+
+func TestPruneKeepsEditedReviewUntilItsJobIsDone(t *testing.T) {
+	for _, status := range []string{model.OrchestrateQueued, model.OrchestrateRunning, model.OrchestrateFailed, model.OrchestrateDone} {
+		s, now := newStore(t)
+		r, job := approveEditedPlanWithTasks(t, s)
+		if _, err := s.db.Exec(`UPDATE orchestrate_jobs SET status=? WHERE id=?`, status, job.ID); err != nil {
+			t.Fatal(err)
+		}
+		*now = now.Add(2 * model.ReviewRetention)
+		want := 0
+		if status == model.OrchestrateDone {
+			want = 1
+		}
+		if n, err := s.PruneReviews(); err != nil || n != want {
+			t.Errorf("%s job: pruned %d, %v; want %d (review #%d)", status, n, err, want, r.ID)
+		}
+	}
+}
+
+func TestDeletingAnEditedReviewFailsItsUnfinishedJob(t *testing.T) {
+	for _, status := range []string{model.OrchestrateQueued, model.OrchestrateRunning, model.OrchestrateDone} {
+		s, _ := newStore(t)
+		r, job := approveEditedPlanWithTasks(t, s)
+		if _, err := s.db.Exec(`UPDATE orchestrate_jobs SET status=? WHERE id=?`, status, job.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.DeleteReview(r.ID); err != nil {
+			t.Fatalf("%s: %v", status, err)
+		}
+		got, err := s.GetOrchestrateJob(job.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, reason := model.OrchestrateFailed, fmt.Sprintf("review #%d was deleted before its edits were written to the file", r.ID)
+		if status == model.OrchestrateDone {
+			want, reason = status, ""
+		}
+		if got.Status != want || got.Error != reason {
+			t.Errorf("%s job: %s, %q", status, got.Status, got.Error)
+		}
+	}
+	// Without edits the job does not depend on the review.
+	s, _ := newStore(t)
+	r := approve(t, s, "docs/superpowers/specs/a-design.md", "# Spec", "")
+	if err := s.DeleteReview(r.ID); err != nil {
+		t.Fatal(err)
+	}
+	if job, err := s.OrchestrateJobForReview(r.ID); err != nil || job.Status != model.OrchestrateQueued {
+		t.Errorf("job without edits: %+v, %v", job, err)
+	}
+}
+
+func TestRetryingAPassThatOnlyWritesLeavesDraftsAlone(t *testing.T) {
+	s, _ := newStore(t)
+	_, job := approveEditedPlanWithTasks(t, s)
+	if _, err := s.FinishOrchestrateJob(job.ID, "conflict"); err != nil {
+		t.Fatal(err)
+	}
+	draft, err := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "place me"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Another pass failed on this draft.
+	if _, err := s.db.Exec(`UPDATE tasks SET orchestrator_needed=0, orchestrator_error='other' WHERE id=?`, draft.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`DELETE FROM orchestrate_jobs WHERE id!=?`, job.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RetryOrchestrateJob(job.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.GetTask(draft.ID); got.OrchestratorNeeded || got.OrchestratorError != "other" {
+		t.Errorf("draft: needed=%v error=%q", got.OrchestratorNeeded, got.OrchestratorError)
+	}
+	var jobs int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM orchestrate_jobs`).Scan(&jobs); err != nil || jobs != 1 {
+		t.Errorf("jobs: %d, %v", jobs, err)
 	}
 }
