@@ -44,53 +44,75 @@ func EditedText(r model.Review) (string, error) {
 
 // EditedLines returns a function that turns lines of the reviewed text into the lines where the
 // same blocks stand in the edited text. A range inside an edited block becomes that whole block.
-// A returned range neither starts nor ends on a blank line, unless all of it is blank.
+// A returned range starts and ends on a line with text, when there is one for it.
 func EditedLines(r model.Review) (func(start, end int) (int, int), error) {
 	edits := Edits(r)
-	// moved[i] is how many lines the text after edit i moved down, with edits 0 to i applied.
-	moved := make([]int, len(edits))
-	lines := strings.Count(r.Content, "\n")
-	for i := range edits {
-		text, err := review.ApplyEdits(r.Content, edits[:i+1])
-		if err != nil {
-			return nil, fmt.Errorf("apply the edits of review #%d: %w", r.ID, err)
-		}
-		moved[i] = strings.Count(text, "\n") - lines
-	}
 	text, err := EditedText(r)
 	if err != nil {
 		return nil, err
 	}
-	after := slices.Collect(strings.Lines(text))
-	blank := func(line int) bool { return line >= 1 && line <= len(after) && strings.TrimSpace(after[line-1]) == "" }
-	at := func(line int, last bool) int {
-		by := 0
-		for i, e := range edits {
-			switch {
-			case e.LineEnd < line:
-				by = moved[i]
-				continue
-			case e.LineStart <= line && last:
-				return e.LineEnd + moved[i]
-			case e.LineStart <= line:
-				return e.LineStart + by
-			}
-			break
+	// ApplyEdits adds and removes only blank lines outside the new text, so the lines are found
+	// by counting those with text. through[i] is how many of the first i reviewed lines have
+	// text, and after holds the numbers of the edited lines that have it.
+	through := []int{0}
+	for line := range strings.Lines(r.Content) {
+		through = append(through, through[len(through)-1]+nonBlank(line))
+	}
+	var after []int
+	n := 0
+	for line := range strings.Lines(text) {
+		n++
+		if nonBlank(line) > 0 {
+			after = append(after, n)
 		}
-		return line + by
+	}
+	// at returns the edited line of a reviewed line; last is for the end of a range.
+	at := func(line int, last bool) int {
+		upTo := line - 1 // count the lines with text before this one
+		if last {
+			upTo = line // and this one
+		}
+		by := 0
+		for _, e := range edits {
+			if e.LineStart > line {
+				break
+			}
+			if line <= e.LineEnd { // the first or the last line of the new text
+				if !last {
+					upTo = e.LineStart - 1
+					break
+				}
+				upTo = e.LineEnd
+			}
+			by += nonBlank(e.Body) - nonBlank(e.Quote)
+		}
+		i := through[max(0, min(upTo, len(through)-1))] + by
+		if last {
+			i--
+		}
+		if len(after) == 0 {
+			return 1
+		}
+		return after[max(0, min(i, len(after)-1))] // a deleted block has no line of its own
+	}
+	if len(edits) == 0 {
+		return func(start, end int) (int, int) { return start, end }, nil
 	}
 	return func(start, end int) (int, int) {
 		s := at(start, false)
-		e := max(s, at(end, true)) // a deleted block has no last line
-		// ApplyEdits adds blank lines around some blocks.
-		for s < e && blank(s) {
-			s++
-		}
-		for e > s && blank(e) {
-			e--
-		}
-		return s, e
+		return s, max(s, at(end, true))
 	}, nil
+}
+
+// nonBlank is the number of lines of s that have text.
+func nonBlank(s string) int {
+	n := 0
+	for line := range strings.Lines(s) {
+		if strings.TrimSpace(line) != "" {
+			n++
+		}
+	}
+	return n
 }
 
 // EditConflict says that the file and the user's edits changed the same text.

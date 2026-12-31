@@ -89,6 +89,25 @@ func TestEditedLinesLeavesOutAddedBlankLines(t *testing.T) {
 	}
 }
 
+// ApplyEdits adds a blank line for one edit that it does not add for that edit alone.
+func TestEditedLinesWithBlankLinesAddedByLaterEdits(t *testing.T) {
+	r := model.Review{Content: "a\n# H\n\nx\n# I\ny\n", Annotations: []model.ReviewAnnotation{
+		editOf(2, 2, "# H", "# H2"), editOf(5, 5, "# I", "plain"),
+	}}
+	if got, err := EditedText(r); err != nil || got != "a\n\n# H2\n\nx\n\nplain\n\ny\n" {
+		t.Fatalf("EditedText = %q, %v", got, err)
+	}
+	at, err := EditedLines(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line, want := range map[int]int{1: 1, 2: 3, 4: 5, 5: 7, 6: 9} {
+		if s, e := at(line, line); s != want || e != want {
+			t.Errorf("line %d became %d-%d, want %d", line, s, e, want)
+		}
+	}
+}
+
 func TestMergeEdits(t *testing.T) {
 	ctx := context.Background()
 	elsewhere := strings.Replace(reviewed, "- two\n", "- two\n- three\n", 1)
