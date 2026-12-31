@@ -163,7 +163,7 @@ func serverDown(err error) error {
 // GetReviewInput is the get_review argument.
 type GetReviewInput struct {
 	ReviewID       int64 `json:"review_id" jsonschema:"id returned by create_review"`
-	IncludeContent bool  `json:"include_content,omitempty" jsonschema:"also return the reviewed document's text, in review.content"`
+	IncludeContent bool  `json:"include_content,omitempty" jsonschema:"also return the text of the document with the user's edits in it, in review.content"`
 }
 
 // GetReviewOutput is the get_review result.
@@ -172,7 +172,7 @@ type GetReviewOutput struct {
 	Feedback string       `json:"feedback"`
 }
 
-const getReviewDescription = `Read the state of a review made with create_review: its status (open, revising, decided, superseded), the user's decision and note, its annotations, its answers (option indexes per question block), and "feedback", the same markdown the revision task is given (the answers spelled out, then comments and deletions in document order, with line numbers and quotes). Use it to find out what the user decided after a resume, or to read the annotations of a review you are revising. Pass include_content to also get the text of the document, exactly as the user reviewed it, for when its file is missing or may have changed. "review.images" lists the document's images (reference, URL, width, height): download a URL to look at one. It returns at once and never waits for the user.`
+const getReviewDescription = `Read the state of a review made with create_review: its status (open, revising, decided, superseded), the user's decision and note, its annotations, its answers (option indexes per question block), and "feedback", the same markdown the revision task is given (the answers spelled out, then comments, deletions and the text the user edited, in document order, with line numbers and quotes). Use it to find out what the user decided after a resume, or to read the annotations of a review you are revising. Pass include_content to also get the text of the document, exactly as the user left it: with the edits they made in the review already in it. Use it when its file is missing or may have changed. "review.images" lists the document's images (reference, URL, width, height): download a URL to look at one. It returns at once and never waits for the user.`
 
 func registerGetReview(s *mcp.Server, c *Client) {
 	mcp.AddTool(s, &mcp.Tool{Name: "get_review", Description: getReviewDescription},
@@ -194,10 +194,11 @@ func getReview(ctx context.Context, c *Client, in GetReviewInput) (GetReviewOutp
 	if err != nil {
 		return GetReviewOutput{}, err
 	}
-	rv.Blocks = nil
-	if !in.IncludeContent {
-		rv.Content = ""
+	content := ""
+	if in.IncludeContent {
+		content = rv.TextWithEdits()
 	}
+	rv.Blocks, rv.Content, rv.EditedContent = nil, content, ""
 	rv.URL = reviewfile.AbsURL(c.BaseURL, rv.URL)
 	for i := range rv.Images {
 		rv.Images[i].URL = reviewfile.AbsURL(c.BaseURL, rv.Images[i].URL)

@@ -355,6 +355,37 @@ func TestGetReviewIncludesContentWhenAsked(t *testing.T) {
 	}
 }
 
+func TestGetReviewReturnsTheEditedText(t *testing.T) {
+	h := newReviewHarness(t)
+	h.getBody = model.Review{ID: 8, Version: 1, Status: model.ReviewStatusDecided, Decision: model.ReviewDecisionApprovedWithNote,
+		Content: "Old text.\n", EditedContent: "New text.\n",
+		Annotations: []model.ReviewAnnotation{{ID: 1, Kind: model.AnnotationKindEdit, StartBlock: "b0", EndBlock: "b0", StartOffset: -1, EndOffset: -1,
+			Quote: "Old text.", Body: "New text.", LineStart: 1, LineEnd: 1}}}
+	for include, want := range map[bool]string{true: "New text.\n", false: ""} {
+		var out GetReviewOutput
+		if failed, text := h.call(t, "get_review", map[string]any{"review_id": 8, "include_content": include}, &out); failed {
+			t.Fatal(text)
+		}
+		if out.Review.Content != want || out.Review.EditedContent != "" {
+			t.Errorf("include_content %v: content %q, edited_content %q", include, out.Review.Content, out.Review.EditedContent)
+		}
+		if !strings.Contains(out.Feedback, "Old text.") || !strings.Contains(out.Feedback, "New text.") {
+			t.Errorf("feedback lacks the edit:\n%s", out.Feedback)
+		}
+	}
+}
+
+// Edits that delete the whole document leave edited_content empty, and so out of the JSON.
+func TestGetReviewReturnsNoTextWhenAllOfItWasDeleted(t *testing.T) {
+	h := newReviewHarness(t)
+	h.getBody = model.Review{ID: 9, Version: 1, Status: model.ReviewStatusOpen, Content: "Old text.\n",
+		Annotations: []model.ReviewAnnotation{{ID: 1, Kind: model.AnnotationKindEdit, StartBlock: "b0", EndBlock: "b0", Quote: "Old text.", LineStart: 1, LineEnd: 1}}}
+	var out GetReviewOutput
+	if failed, text := h.call(t, "get_review", map[string]any{"review_id": 9, "include_content": true}, &out); failed || out.Review.Content != "" {
+		t.Fatalf("content %q, %s", out.Review.Content, text)
+	}
+}
+
 func TestCreateReviewDescriptionSaysEveryApprovalIsHandedOn(t *testing.T) {
 	if !strings.Contains(createReviewDescription, "every approved document also goes to the orchestrator") {
 		t.Error(createReviewDescription)
