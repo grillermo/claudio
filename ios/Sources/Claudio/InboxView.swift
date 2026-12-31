@@ -5,7 +5,7 @@ struct InboxView: View {
     @Environment(InboxStore.self) private var store
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
-    @State private var selectedTab: AppTab = .tasks
+    @State private var selectedTab: AppTab = .cards
     @State private var tasksSubtab: TasksSubtab = .inbox
     /// The Tasks tab's stack, over whichever subtab is picked.
     @State private var tasksPath: [InboxRoute] = []

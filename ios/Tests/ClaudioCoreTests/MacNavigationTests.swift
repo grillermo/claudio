@@ -41,9 +41,9 @@ private func q(_ id: Int64, task: Int64? = nil, status: String = "open") -> Ques
              createdAt: Date(timeIntervalSince1970: Double(id)), answeredAt: nil)
 }
 
-@Test func theWindowStartsOnTheInboxWithNothingSelected() {
+@Test func theWindowStartsOnCardsWithNothingSelected() {
     let w = MacWindowState()
-    #expect(w.sidebar == .inbox)
+    #expect(w.sidebar == .cards)
     #expect(w.inboxSelection == nil && w.queuedSelection == nil && w.completedSelection == nil)
 }
 
