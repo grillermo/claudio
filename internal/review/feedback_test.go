@@ -105,3 +105,37 @@ func TestFenceFor(t *testing.T) {
 		}
 	}
 }
+
+func TestFeedbackEdits(t *testing.T) {
+	got := Feedback(FeedbackInput{Version: 1, Decision: "changes_requested", Annotations: []Annotation{
+		{Kind: "edit", StartBlock: "b4", EndBlock: "b4", StartOffset: -1, EndOffset: -1, Quote: "Gone.", LineStart: 9, LineEnd: 9},
+		{Kind: "comment", StartBlock: "b2", EndBlock: "b2", StartOffset: 0, Quote: "It", Body: "Why?", LineStart: 3, LineEnd: 4},
+		{Kind: "edit", StartBlock: "b2", EndBlock: "b2", StartOffset: -1, EndOffset: -1, Quote: "    It `is`\n    old.", Body: "    It is\n    new.", LineStart: 3, LineEnd: 4},
+	}})
+	want := lines(
+		"# Document Feedback — version 1, changes requested",
+		"",
+		"## 1. The reviewer rewrote this (lines 3-4)",
+		"Before:",
+		"```",
+		"    It `is`",
+		"    old.",
+		"```",
+		"After:",
+		"```",
+		"    It is",
+		"    new.",
+		"```",
+		"",
+		`## 2. Feedback on: "It" (lines 3-4)`,
+		"> Why?",
+		"",
+		"## 3. The reviewer deleted this (line 9)",
+		"```",
+		"Gone.",
+		"```",
+	)
+	if got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
