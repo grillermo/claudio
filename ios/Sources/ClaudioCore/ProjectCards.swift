@@ -437,17 +437,31 @@ public struct ProjectCard: Identifiable, Hashable, Sendable {
         return 0
     }
 
-    /// Updates a view's `[cardID: selectedPageID]` dictionary after `cards` refreshes:
-    /// removes gone cards and falls back disappeared page IDs to each card's new first page.
+    /// The page that must take the card over after a live update: the first page of a stuck task
+    /// (`.needsReview`) that was not stuck on `previous`, the same card before the update.
+    /// Nil when no task newly became stuck, so a page the user swiped to stays put.
+    public func takeoverPageID(since previous: ProjectCard?) -> String? {
+        let alreadyStuck = Set((previous?.pages ?? []).filter { $0.stage == .needsReview }.map(\.id))
+        return pages.first { $0.stage == .needsReview && !alreadyStuck.contains($0.id) }?.id
+    }
+
+    /// Updates a view's `[cardID: selectedPageID]` dictionary after the cards refresh from
+    /// `oldCards` to `newCards`: a task that newly became stuck takes its card over, gone cards
+    /// are removed, and disappeared page IDs fall back to each card's new first page.
     public static func reconcileSelections(
         _ selections: [String: String],
-        for cards: [ProjectCard]
+        from oldCards: [ProjectCard],
+        to newCards: [ProjectCard]
     ) -> [String: String] {
+        let oldByID = Dictionary(oldCards.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         var next: [String: String] = [:]
-        for card in cards {
-            guard let previous = selections[card.id],
-                  let resolved = card.resolvedPageID(selected: previous) else { continue }
-            next[card.id] = resolved
+        for card in newCards {
+            if let takeover = card.takeoverPageID(since: oldByID[card.id]) {
+                next[card.id] = takeover
+            } else if let previous = selections[card.id],
+                      let resolved = card.resolvedPageID(selected: previous) {
+                next[card.id] = resolved
+            }
         }
         return next
     }

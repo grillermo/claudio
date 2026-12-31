@@ -193,30 +193,44 @@ struct ProjectCardView: View {
         // of it; 12 pt less leaves (with the 8 pt spacing) a 14 pt peek of the next slide.
         let peekReduction: CGFloat = card.isMultiPage ? 12 : 0
 
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(alignment: .top, spacing: 8) {
-                ForEach(Array(card.pages.enumerated()), id: \.element.id) { index, page in
-                    innerSlide(page, index: index)
-                        .containerRelativeFrame(.horizontal) { length, _ in
-                            max(120, length - peekReduction)
-                        }
-                        // A tap on the peeking neighbor must not fire its CTA.
-                        .allowsHitTesting(page.id == activePage?.id)
-                        .id(page.id)
+        return ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 8) {
+                    ForEach(Array(card.pages.enumerated()), id: \.element.id) { index, page in
+                        innerSlide(page, index: index)
+                            .containerRelativeFrame(.horizontal) { length, _ in
+                                max(120, length - peekReduction)
+                            }
+                            // A tap on the peeking neighbor must not fire its CTA.
+                            .allowsHitTesting(page.id == activePage?.id)
+                            .id(page.id)
+                    }
                 }
+                .scrollTargetLayout()
+                .fixedSize(horizontal: false, vertical: true)
             }
-            .scrollTargetLayout()
-            .fixedSize(horizontal: false, vertical: true)
+            .scrollTargetBehavior(.viewAligned)
+            .scrollPosition(id: scrollPositionBinding, anchor: .center)
+            .safeAreaPadding(.horizontal, 10)
+            .scrollDisabled(!card.isMultiPage)
+            // `scrollPosition` scrolls only when the selected ID changes. A selected page that moves
+            // (its task got stuck and went first) or a card created with a later page selected
+            // keeps its ID, so center the slide here or the header and the slide disagree.
+            .onAppear { centerActivePage(proxy) }
+            .onChange(of: card.pages.map(\.id)) {
+                withAnimation(.snappy(duration: 0.25)) { centerActivePage(proxy) }
+            }
         }
-        .scrollTargetBehavior(.viewAligned)
-        .scrollPosition(id: scrollPositionBinding, anchor: .center)
-        .safeAreaPadding(.horizontal, 10)
-        .scrollDisabled(!card.isMultiPage)
         .overlay {
             if card.isMultiPage {
                 carouselEdgeChevrons
             }
         }
+    }
+
+    private func centerActivePage(_ proxy: ScrollViewProxy) {
+        guard card.isMultiPage, let id = activePage?.id else { return }
+        proxy.scrollTo(id, anchor: .center)
     }
 
     private func innerSlide(_ page: ProjectCardPage, index: Int) -> some View {

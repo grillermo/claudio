@@ -16,7 +16,8 @@ struct ProjectCardsView: View {
     @Environment(\.openURL) private var openURL
     #endif
 
-    /// Stable displayed page ID per card ID, preserved across live WebSocket refreshes.
+    /// Stable displayed page ID per card ID, preserved across live WebSocket refreshes until a
+    /// task newly becomes stuck and takes its card over.
     @State private var selectedPages: [String: String] = [:]
     /// Card IDs with an in-flight transition or project approval (guards double-taps).
     @State private var busyCards: Set<String> = []
@@ -111,12 +112,12 @@ struct ProjectCardsView: View {
         .navigationBarTitleDisplayMode(.large)
         #endif
         .statusToolbar()
-        .onChange(of: allCards) { _, updated in
+        .onChange(of: allCards) { previous, updated in
             if selectedApp != nil, ProjectCard.resolvedAppFilter(selectedApp, in: updated) == nil {
                 selectedApp = nil
             }
             withAnimation(.snappy(duration: 0.25)) {
-                selectedPages = ProjectCard.reconcileSelections(selectedPages, for: updated)
+                selectedPages = ProjectCard.reconcileSelections(selectedPages, from: previous, to: updated)
             }
         }
         .sheet(item: $followUpTask) { task in
