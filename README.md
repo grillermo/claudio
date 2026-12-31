@@ -57,7 +57,9 @@ what to swap. It is shared as a working example under the [AGPL-3.0](#license); 
 8. **Review documents from your phone.** Specs and plans an agent publishes with
    `create_review` show up in the Inbox. Select text to comment, delete whole sections, then
    **Approve**, **Approve with note**, **Send feedback** or **Reject**. Feedback queues a
-   revision task, and the revised version (v2, v3, …) comes back to the same card.
+   revision task, and the revised version (v2, v3, …) comes back to the same card. You can also
+   edit the text in place. When you approve a review with edits, the runner writes them into the
+   file and commits it on `main` before any further planning.
 
 ```mermaid
 flowchart LR
