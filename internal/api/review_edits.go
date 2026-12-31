@@ -25,13 +25,13 @@ func (s *Server) editable(r model.Review) (bool, error) {
 
 // drawBlock is block b of a document with the user's edit, if any, in it. Everything but the HTML
 // stays the original's, so an edit never moves the ids and lines that comments and answers use.
-func drawBlock(content string, b review.Block, edit *model.ReviewAnnotation, images map[string]review.ImageSource) (model.ReviewBlock, error) {
+func drawBlock(b review.Block, edit *model.ReviewAnnotation, render func(string) (string, error)) (model.ReviewBlock, error) {
 	out := model.ReviewBlock{ID: b.ID, Kind: b.Kind, Level: b.Level, LineStart: b.LineStart, LineEnd: b.LineEnd, HTML: b.HTML}
 	if edit == nil {
 		return out, nil
 	}
-	drawn, err := review.RenderEditedBlock(content, b.ID, edit.Body, images)
-	out.HTML = drawn.HTML
+	var err error
+	out.HTML, err = render(edit.Body)
 	return out, err
 }
 
@@ -83,7 +83,11 @@ func (s *Server) putEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	answer := func(edit *model.ReviewAnnotation, stale bool) {
-		block, err := drawBlock(rev.Content, b, edit, images)
+		var render func(string) (string, error) // needed only to draw an edit
+		if edit != nil {
+			render = review.EditRenderer(rev.Content, images)
+		}
+		block, err := drawBlock(b, edit, render)
 		if err != nil {
 			reviewErr(w, err)
 			return
@@ -102,8 +106,17 @@ func (s *Server) putEdit(w http.ResponseWriter, r *http.Request) {
 	if current != nil && current.Body != "" { // a deleted block has no text to compare with
 		from = current.Body
 	}
-	body, err := review.ConvertEdit(rev.Content, from, in.HTML, in.Cell)
-	if err != nil {
+	var body string
+	restored := false
+	// Converting from an edit cannot bring back how the original was written, so ask first whether
+	// this is the original text. A table cannot: it would drop the edits of its other cells.
+	if current != nil && in.Cell == nil {
+		original, err := review.ConvertEdit(rev.Content, quote, in.HTML, nil)
+		restored = err == nil && original == quote
+	}
+	if restored {
+		body = quote
+	} else if body, err = review.ConvertEdit(rev.Content, from, in.HTML, in.Cell); err != nil {
 		switch {
 		case !store.SameEdit(current, in.ExpectedUpdatedAt): // it was made from another text
 			answer(current, true)

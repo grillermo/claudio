@@ -109,8 +109,13 @@ func (s *Server) fullReview(id int64) (model.Review, error) {
 		return model.Review{}, err
 	}
 	r.Blocks = make([]model.ReviewBlock, 0, len(blocks))
+	var render func(string) (string, error) // made for the first edit: it reads the whole document
 	for _, b := range blocks {
-		drawn, err := drawBlock(r.Content, b, store.EditOf(r.Annotations, b.ID), stored)
+		edit := store.EditOf(r.Annotations, b.ID)
+		if edit != nil && render == nil {
+			render = review.EditRenderer(r.Content, stored)
+		}
+		drawn, err := drawBlock(b, edit, render)
 		if err != nil {
 			return model.Review{}, err
 		}

@@ -191,3 +191,23 @@ func TestAProjectRevisionIsNotEditable(t *testing.T) {
 		t.Errorf("got %d, want 422", c)
 	}
 }
+
+// An earlier edit loses how the source was written; typing the original text again gets it back.
+func TestRestoringTheOriginalTextRemovesTheEdit(t *testing.T) {
+	e := newReviewEnv(t)
+	r := editReview(t, e, "An _old_ word.\n")
+	var changed, restored model.EditResult
+	if c := putEdit(t, e, r, "b0", nil, "<p>A new word.</p>", nil, &changed); c != 200 || changed.Annotation == nil {
+		t.Fatalf("change: %d %+v", c, changed)
+	}
+	var stale model.EditConflict
+	if c := putEdit(t, e, r, "b0", nil, "<p>An <em>old</em> word.</p>", nil, &stale); c != 409 || stale.Annotation == nil {
+		t.Fatalf("stale restore: %d %+v", c, stale)
+	}
+	if c := putEdit(t, e, r, "b0", nil, "<p>An <em>old</em> word.</p>", &changed.Annotation.UpdatedAt, &restored); c != 200 || restored.Annotation != nil {
+		t.Fatalf("restore: %d %+v", c, restored.Annotation)
+	}
+	if got := fetch(t, e, r); got.EditedContent != "" || len(got.Annotations) != 0 {
+		t.Fatalf("after restoring: %q %+v", got.EditedContent, got.Annotations)
+	}
+}
