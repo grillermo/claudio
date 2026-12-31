@@ -274,3 +274,15 @@ func RepoPath(app, p string) string {
 	}
 	return rel
 }
+
+// DocumentPath is the path of a review's file relative to the root of its app's repo (see
+// RepoPath). A relative stored path starts at the folder it was published from, r.Cwd, which may
+// be a subfolder of the checkout.
+func DocumentPath(r model.Review) string {
+	p := strings.TrimSpace(r.Path)
+	cwd := path.Clean(filepath.ToSlash(r.Cwd))
+	if !path.IsAbs(p) && r.App != "" && strings.Contains(cwd+"/", "/c/"+r.App+"/") {
+		p = path.Join(cwd, p)
+	}
+	return RepoPath(r.App, p)
+}

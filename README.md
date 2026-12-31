@@ -212,7 +212,8 @@ any Mac (`--download` installs the published release instead). See the
 
 `ask_question`, `record_answer`, `open_questions`, `complete_task`, `add_to_queue`,
 `orchestrate_app`, `create_review` and `get_review`. There is also a small `claudio` CLI: `claudio done`,
-`claudio add <app> "<prompt>"`, `claudio review <file>` and `claudio notify`.
+`claudio add <app> "<prompt>"`, `claudio review <file>`, `claudio review-apply <review-id>` (writes the
+edits you made in a review into its file; safe to repeat) and `claudio notify`.
 
 ### Agent notifications (`claudio notify`)
 

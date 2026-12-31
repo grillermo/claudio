@@ -4,6 +4,7 @@
 //	claudio done [--summary "..."] [task-id]
 //	claudio add [--title "..."] <app> "<prompt>"
 //	claudio review <file> [--title T] [--summary S] [--review-id N] [--change-summary C] [--json]
+//	claudio review-apply <review-id>
 //	claudio notify --title T [--link URL [--label L]]... [--failed] [--task N] <message>
 //	claudio stop-hook
 package main
@@ -50,7 +51,7 @@ func main() {
 
 func run(baseURL string, client *http.Client, args []string, envTaskID string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: claudio <done|add|review|notify|stop-hook> [args...]")
+		return fmt.Errorf("usage: claudio <done|add|review|review-apply|notify|stop-hook> [args...]")
 	}
 	switch args[0] {
 	case "done":
@@ -94,6 +95,8 @@ func run(baseURL string, client *http.Client, args []string, envTaskID string) e
 
 	case "review":
 		return runReview(baseURL, client, args[1:], envTaskID)
+	case "review-apply":
+		return runReviewApply(baseURL, client, args[1:])
 	case "notify":
 		return runNotify(baseURL, client, args[1:], envTaskID)
 	case "stop-hook":
