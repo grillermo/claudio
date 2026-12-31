@@ -143,6 +143,7 @@ code.copy-inline { cursor: pointer; }
 /* editing in place (web/edit.js): only the caret shows, and nothing moves */
 #doc { -webkit-tap-highlight-color: transparent; }
 .blk-body[contenteditable], .blk-body [contenteditable] { outline: none; caret-color: var(--accent); }
+.blk.pulse { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 4px; } /* its edit card was tapped */
 
 /* highlights */
 mark.hl { color: inherit; border-radius: 2px; }

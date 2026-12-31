@@ -365,8 +365,14 @@
     // Text being edited, or not saved yet: the decision waits for it, and is not sent without it.
     if (RV.editsPending && RV.editsPending()) {
       setBusy(true);
-      const saved = await RV.saveEdits();
-      setBusy(false);
+      let saved = false;
+      try {
+        saved = await RV.saveEdits();
+      } catch (e) {
+        RV.toast('Could not save the edit, so the decision was not sent.');
+      } finally {
+        setBusy(false);
+      }
       if (!saved || !RV.isOpen()) { disarmReject(); return; }
     }
     // A decision clears the drafts: a comment not saved yet would go with them.

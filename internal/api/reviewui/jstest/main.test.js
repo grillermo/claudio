@@ -190,6 +190,32 @@ test('the poll leaves a lost pick for the decision to notice', async () => {
   assert.equal(await p.RV.answersSaved(), false);
 });
 
+test('nothing is redrawn while text is edited or its save is on the way', async () => {
+  const p = await page(review());
+  const drawn = p.refreshed;
+  p.answer = review({ annotations: [{ id: 4, kind: 'edit' }] });
+  p.RV.editsPending = () => true;
+  await p.tick();
+  assert.equal(p.refreshed, drawn);
+  p.RV.editsPending = () => false;
+  await p.tick();
+  assert.equal(p.refreshed, drawn + 1);
+  assert.deepEqual(p.toasts, ['Edits changed on another device.']);
+});
+
+test('keys typed in the text are not shortcuts', async () => {
+  const p = await page(review());
+  const did = [];
+  p.RV.actOnSelection = (kind) => did.push(kind);
+  p.RV.decide = (d) => did.push(d);
+  const key = (over, target) => p.on.keydown.forEach((fn) => fn({ target, preventDefault() {}, ...over }));
+  key({ key: 'c' }, { tagName: 'P', isContentEditable: true });
+  key({ key: 'Enter', metaKey: true }, { tagName: 'P', isContentEditable: true });
+  assert.deepEqual(did, []);
+  key({ key: 'c' }, { tagName: 'BODY' });
+  assert.deepEqual(did, ['comment']);
+});
+
 test('nothing is redrawn while a picture is open in the viewer', async () => {
   const p = await page(review());
   const drawn = p.refreshed;

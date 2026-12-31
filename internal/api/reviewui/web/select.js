@@ -82,6 +82,7 @@
     clearTimeout(timer);
     timer = setTimeout(() => {
       if (!RV.isOpen() || RV.state.diffOn || !$('#composer').hidden) return;
+      if (RV.editing && RV.editing()) { clearPending(); return; } // selecting inside an edit is only that
       const s = selectionAnchor();
       if (s) {
         pending = s.anchor;

@@ -443,3 +443,31 @@ test('no decision is sent when the edit could not be saved', async () => {
   assert.equal(p.calls.api.length, 0);
   assert.equal(p.RV.deciding(), false);
 });
+
+test('a decision waits for text not saved yet, and is not sent without it', async () => {
+  for (const saved of [false, true]) {
+    const { RV, calls, tap, menu } = page();
+    let answer;
+    RV.editsPending = () => true;
+    RV.saveEdits = () => new Promise((r) => { answer = r; });
+    tap('approved');
+    await flush();
+    assert.equal(menu().busy, true);
+    assert.equal(calls.api.length, 0);
+    answer(saved);
+    await flush();
+    assert.equal(calls.api.length, saved ? 1 : 0);
+    assert.equal(menu().busy, false);
+  }
+});
+
+test('saving the text throwing sends no decision and leaves the menu usable', async () => {
+  const { RV, calls, tap, menu } = page();
+  RV.editsPending = () => true;
+  RV.saveEdits = async () => { throw new Error('boom'); };
+  tap('approved');
+  await flush();
+  assert.equal(calls.api.length, 0);
+  assert.equal(menu().busy, false);
+  assert.equal(calls.toasts.length, 1);
+});

@@ -2,7 +2,7 @@
 // web/edit.js without a page: the save queue, and what becomes of kept text after a reload.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createSaves, keptFate } = require('../web/edit.js');
+const { createSaves, keptFate, mergeKept, sameKept } = require('../web/edit.js');
 
 const flush = () => new Promise((r) => setImmediate(r));
 const OK = { ok: true, status: 200, data: { annotation: { id: 1 }, block: {} } };
@@ -266,4 +266,33 @@ test('a stale reply for a text dropped meanwhile says so', async () => {
     await done;
     assert.deepEqual(seen, [dropped]);
   }
+});
+
+test('a stale reply for a dropped text does not hold back the waiting decision', async () => {
+  const q = queue();
+  q.saves.put(item('b1', 'one'));
+  q.saves.flush();
+  const decision = q.saves.flush({ all: true });
+  q.saves.drop('b1', null); // reverted or discarded while on its way
+  await q.reply(STALE);
+  assert.equal(await decision, true);
+});
+
+test('storing what this tab holds leaves the texts of another tab alone', () => {
+  const theirs = item('b1', 'theirs');
+  const other = item('b2', 'theirs too', 1);
+  assert.deepEqual(mergeKept([theirs, other], [], []), [theirs, other], 'a tap in and out changes nothing');
+  const mine = item('b3', 'mine');
+  assert.deepEqual(mergeKept([theirs, mine], [mine], []), [theirs], 'saved or dropped here: gone');
+  const newer = item('b3', 'mine, newer');
+  assert.deepEqual(mergeKept([theirs, mine], [mine], [newer]), [theirs, newer]);
+  assert.deepEqual(mergeKept([theirs], [], [item('b1', 'typed here')]), [item('b1', 'typed here')], 'one text per element');
+  const rewritten = item('b3', 'the other tab typed over mine');
+  assert.deepEqual(mergeKept([rewritten], [mine], []), [rewritten]);
+});
+
+test('a kept text is the same one by its place and its HTML', () => {
+  assert.equal(sameKept(item('b1', 'a'), { ...item('b1', 'a'), tried: true }), true);
+  assert.equal(sameKept(item('b1', 'a'), item('b1', 'b')), false);
+  assert.equal(sameKept(item('b1', 'a', 0), item('b1', 'a', 1)), false);
 });
