@@ -12,10 +12,11 @@
 
   // The comments made on a picture: its block and quote, and an empty range, so none of the
   // text is marked. A text selection has a length, or covers the whole block (-1).
-  function commentsOn(annotations, block, quote, pos = null) {
+  // here(a) decides between two copies of the same picture.
+  function commentsOn(annotations, block, quote, here = () => true) {
     return annotations.filter((a) => a.start_block === block && a.end_block === block
       && a.start_offset >= 0 && a.start_offset === a.end_offset && a.quote === quote
-      && (pos == null || a.start_offset === pos)).map((a) => a.id);
+      && here(a)).map((a) => a.id);
   }
 
   if (typeof module !== 'undefined' && module.exports) module.exports = { imageQuote, commentsOn };
@@ -26,7 +27,15 @@
   let byBlock = new Map(); // block id -> its images, in document order
 
   RV.imagesOf = (block) => byBlock.get(block) || [];
-  RV.resetImages = () => { byBlock = new Map(); };
+  // Forgets the pictures of one block, or of all of them.
+  RV.resetImages = (block) => { if (block) byBlock.delete(block); else byBlock = new Map(); };
+
+  // The comment's picture. An edit moves a picture in its text, so the place only decides
+  // between two copies of the same one.
+  RV.imageOf = function (a) {
+    const same = RV.imagesOf(a.start_block).filter((x) => x.quote === a.quote);
+    return same.find((x) => x.pos === a.start_offset) || same[0] || null;
+  };
 
   // UTF-16 offset of the image in the body's text, the units annotations count in.
   function textBefore(body, node) {
@@ -82,7 +91,7 @@
   RV.markImages = function () {
     for (const btn of RV.$$('#doc .img-btn')) {
       const item = RV.imagesOf(btn.dataset.block)[Number(btn.dataset.n)];
-      const ids = item ? commentsOn(RV.state.annotations, item.block, item.quote, item.pos) : [];
+      const ids = item ? commentsOn(RV.state.annotations, item.block, item.quote, (a) => RV.imageOf(a) === item) : [];
       btn.classList.toggle('img-commented', ids.length > 0);
       btn.dataset.aids = ids.join(' ');
     }

@@ -41,6 +41,50 @@
     };
   }
 
+  // How many characters a and b share at their end (dir -1) or their start (dir 1).
+  function shared(a, b, dir) {
+    const n = Math.min(a.length, b.length);
+    let k = 0;
+    while (k < n && (dir > 0 ? a[k] === b[k] : a[a.length - 1 - k] === b[b.length - 1 - k])) k++;
+    return k;
+  }
+
+  // Where annotation a's quote is now, as { si, so, ei, eo }, or null when the text was edited
+  // and it is gone. First where it was made; else in the same blocks, at the place whose
+  // surroundings fit the saved words best. A short quote must have some of those words next to
+  // it, or a comment on one "the" would move to another.
+  function locate(texts, a) {
+    const si = blockNumber(a.start_block);
+    const ei = blockNumber(a.end_block);
+    if (si < 0 || ei < si || ei >= texts.length) return null;
+    const len = texts[ei].length;
+    const so = a.start_offset < 0 ? 0 : a.start_offset;
+    const eo = a.end_offset < 0 ? len : a.end_offset;
+    if (so <= texts[si].length && eo <= len && buildAnchor(texts, si, so, ei, eo).quote === a.quote) return { si, so, ei, eo };
+    if (!a.quote) return null;
+    const all = texts.slice(si, ei + 1).join('\n');
+    const prefix = a.prefix || '';
+    const suffix = a.suffix || '';
+    const need = a.quote.length >= CTX ? 0 : Math.min(8, prefix.length + suffix.length);
+    let best = -1;
+    let bestScore = -1;
+    for (let at = all.indexOf(a.quote); at >= 0; at = all.indexOf(a.quote, at + 1)) {
+      const end = at + a.quote.length;
+      const score = shared(all.slice(Math.max(0, at - CTX), at), prefix, -1) + shared(all.slice(end, end + CTX), suffix, 1);
+      const nearer = score === bestScore && Math.abs(at - so) < Math.abs(best - so);
+      if (score >= need && (score > bestScore || nearer)) { best = at; bestScore = score; }
+    }
+    if (best < 0) return null;
+    const place = (pos) => {
+      let i = si;
+      while (i < ei && pos > texts[i].length) { pos -= texts[i].length + 1; i++; }
+      return [i, pos];
+    };
+    const [s, sOff] = place(best);
+    const [e, eOff] = place(best + a.quote.length);
+    return { si: s, so: sOff, ei: e, eo: eOff };
+  }
+
   // The blocks of the section headed by blocks[i]: [first, last] indexes, or null if it is not a heading.
   function sectionRange(blocks, i) {
     const h = blocks[i];
@@ -65,7 +109,7 @@
     return one.length > n ? one.slice(0, n) + '…' : one;
   }
 
-  const api = { blockNumber, buildAnchor, sectionRange, selectionSection, clip };
+  const api = { blockNumber, buildAnchor, locate, sectionRange, selectionSection, clip };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.RVAnchor = api;
 })();

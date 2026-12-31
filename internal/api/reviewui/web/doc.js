@@ -4,7 +4,7 @@
   const RV = (window.RV = {
     anchor: window.RVAnchor,
     state: {
-      review: null, blocks: [], texts: [], annotations: [], answers: [], diff: [], diffOn: false, ios: false, source: 'web',
+      review: null, blocks: [], texts: [], annotations: [], lost: new Set(), answers: [], diff: [], diffOn: false, ios: false, source: 'web',
       // localStorage can throw (private mode, blocked storage): then nothing is kept.
       drafts: window.RVDrafts.create((() => { try { return window.localStorage; } catch (e) { return null; } })()),
     },
@@ -90,20 +90,36 @@
     RV.state.texts = [];
     RV.resetImages();
     RV.state.blocks.forEach((b, i) => {
-      const body = RV.el('div', { class: 'blk-body' });
-      body.innerHTML = b.html; // goldmark output with raw HTML disabled (internal/review/render.go)
-      for (const a of body.querySelectorAll('a[href]')) {
-        a.target = '_blank';
-        a.rel = 'noopener noreferrer';
-      }
-      RV.wireQuestion(body, b); // web/questions.js: adds no text either
-      RV.addCopyButtons(body); // web/copybtn.js: adds no text, so the offsets below hold
-      RV.wireImages(body, b, i); // web/images.js: adds no text either
-      const blk = RV.el('div', { class: 'blk blk-' + b.kind, 'data-block': b.id, 'data-index': String(i) }, body);
-      doc.append(blk);
-      RV.state.texts[i] = body.textContent;
+      doc.append(RV.el('div', { class: 'blk blk-' + b.kind, 'data-block': b.id, 'data-index': String(i) }, blockBody(b, i)));
     });
     RV.applyHighlights();
+  };
+
+  // The element holding block i's text; sets the text its annotations count in.
+  function blockBody(b, i) {
+    const body = RV.el('div', { class: 'blk-body' });
+    // goldmark output with raw HTML disabled (internal/review/render.go), or that same HTML as
+    // edited on this page and not saved yet (web/edit.js)
+    body.innerHTML = RV.editedHTML ? RV.editedHTML(b) : b.html;
+    for (const a of body.querySelectorAll('a[href]')) {
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+    }
+    RV.wireQuestion(body, b); // web/questions.js: adds no text either
+    RV.addCopyButtons(body); // web/copybtn.js: adds no text, so the offsets below hold
+    RV.wireImages(body, b, i); // web/images.js: adds no text either
+    RV.state.texts[i] = body.textContent;
+    return body;
+  }
+
+  // Draws one block again in its place, after an edit (web/edit.js). The rest does not move.
+  RV.redrawBlock = function (i) {
+    const blk = RV.$$('#doc .blk')[i];
+    if (!blk) return; // the diff is showing
+    RV.resetImages(blk.dataset.block);
+    blk.replaceChildren(blockBody(RV.state.blocks[i], i));
+    RV.applyHighlights();
+    if (RV.find) RV.find.refresh();
   };
 
   // Wrap [s, e) of body's text in <mark>. Text offsets do not change, so marks can overlap safely.
@@ -131,25 +147,42 @@
     }
   }
 
+  // Draws every highlight again, where its quote is now. The element being edited is left alone:
+  // changing its text nodes would move the caret. It gets its highlights when the edit ends.
   RV.applyHighlights = function () {
     const { annotations, texts } = RV.state;
     const bodies = RV.$$('#doc .blk-body');
+    const open = bodies.map((b) => b.isContentEditable || !!b.querySelector('[contenteditable]'));
+    bodies.forEach((body, i) => {
+      if (open[i]) return;
+      const marks = body.querySelectorAll('mark.hl');
+      for (const m of marks) m.replaceWith(...m.childNodes);
+      if (marks.length) body.normalize();
+    });
+    const lost = new Set(); // annotations whose text is gone (web/panel.js says so)
     for (const a of annotations) {
-      const si = RV.anchor.blockNumber(a.start_block);
-      const ei = RV.anchor.blockNumber(a.end_block);
-      if (si < 0 || ei < si || ei >= bodies.length) continue;
+      if (a.kind === 'edit') continue; // an edit leaves no mark
+      if (a.start_offset >= 0 && a.start_offset === a.end_offset) { // on a picture (web/images.js)
+        if (!RV.imageOf(a)) lost.add(a.id);
+        continue;
+      }
+      const at = RV.anchor.locate(texts, a);
+      if (!at) { lost.add(a.id); continue; }
       const cls = 'hl ' + (a.kind === 'deletion' ? 'hl-del' : 'hl-comment');
-      for (let i = si; i <= ei; i++) {
-        const len = texts[i].length;
-        const s = i === si && a.start_offset >= 0 ? a.start_offset : 0;
-        const e = i === ei && a.end_offset >= 0 ? a.end_offset : len;
-        wrapRange(bodies[i], Math.min(s, len), Math.min(e, len), cls, a.id);
+      for (let i = at.si; i <= at.ei; i++) {
+        if (!open[i]) wrapRange(bodies[i], i === at.si ? at.so : 0, i === at.ei ? at.eo : texts[i].length, cls, a.id);
       }
     }
+    RV.state.lost = lost;
     RV.markImages(); // web/images.js
   };
 
   RV.refresh = function () {
+    if (RV.editing && RV.editing()) { // redrawing would take the caret away: once the edit ends
+      RV.refreshAfterEdit(); // web/edit.js
+      RV.renderPanel();
+      return;
+    }
     if (RV.state.diffOn) RV.renderDiff();
     else RV.renderDoc();
     RV.renderPanel();
