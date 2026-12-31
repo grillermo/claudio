@@ -193,7 +193,8 @@ func (s *Server) listReviews(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, out)
 }
 
-// reviewDiff answers the line diff between a review and its previous version.
+// reviewDiff answers the line diff between a review and its previous version, as the user edited
+// it: what is left is what the agent changed.
 func (s *Server) reviewDiff(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r, "id")
 	if !ok {
@@ -213,7 +214,7 @@ func (s *Server) reviewDiff(w http.ResponseWriter, r *http.Request) {
 		reviewErr(w, err)
 		return
 	}
-	hunks := review.Diff(prev.Content, cur.Content)
+	hunks := review.Diff(prev.TextWithEdits(), cur.Content)
 	if hunks == nil {
 		hunks = []review.Hunk{}
 	}
@@ -293,8 +294,8 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 		req.Title = defaultTitle(body.Content, body.Path)
 	}
 	if prev != nil {
-		summary := review.Summarize(prev.Content, body.Content)
-		summary.ImagesChanged = review.ChangedImages(model.ImageHashes(prev.Images), model.ImageHashes(images))
+		summary := review.Summarize(prev.TextWithEdits(), body.Content)
+		summary.ImagesChanged = review.ChangedImages(imagesLeft(*prev), model.ImageHashes(images))
 		req.DiffSummary = summary.String()
 	}
 	// The linked task before the review is stored: a new version inherits the previous one's.
@@ -336,13 +337,20 @@ func (s *Server) createReview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 201, answer)
 }
 
-// undeliveredFeedback is the comments and answers on a replaced version that was still open: they never
+// unwrittenEdits follows feedback with edits that goes to the agent that replaced the version.
+const unwrittenEdits = `The reviewer edited or deleted text directly in the previous version, and no file has those changes. Put each text under "After" into the document word for word, and leave deleted text out, except where another comment asks for something else.`
+
+// undeliveredFeedback is the comments, edits and answers on a replaced version that was still open: they never
 // went to a revision task, so the agent that replaced it gets them.
 func undeliveredFeedback(old model.Review) string {
 	if old.Status != model.ReviewStatusSuperseded || old.Decision != "" || len(old.Annotations)+len(old.Answers) == 0 {
 		return ""
 	}
-	return feedbackFor(old, model.ReviewDecisionChangesRequested, "")
+	feedback := feedbackFor(old, model.ReviewDecisionChangesRequested, "")
+	if slices.ContainsFunc(old.Annotations, func(a model.ReviewAnnotation) bool { return a.Kind == model.AnnotationKindEdit }) {
+		feedback += "\n" + unwrittenEdits
+	}
+	return feedback
 }
 
 // writeRepeatedPublish answers a publish that made nothing new. It may be the retry of one whose

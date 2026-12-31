@@ -147,7 +147,7 @@ func createReview(ctx context.Context, c *Client, in CreateReviewInput) (CreateR
 		msg += " Warning: " + strings.Join(images.Warnings, "; ") + "."
 	}
 	if rv.UndeliveredFeedback != "" {
-		msg += " The user had already commented on or answered questions in the previous version. This feedback reached nobody else, so handle it now and publish another version if it changes the document:\n\n" + rv.UndeliveredFeedback
+		msg += " The user had already commented on, edited or answered questions in the previous version. This feedback reached nobody else, so handle it now and publish another version if it changes the document:\n\n" + rv.UndeliveredFeedback
 	}
 	return CreateReviewOutput{ReviewID: rv.ID, Version: rv.Version, URL: url, Status: rv.Status, Message: msg}, nil
 }

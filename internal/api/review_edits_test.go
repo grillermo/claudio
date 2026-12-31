@@ -211,3 +211,57 @@ func TestRestoringTheOriginalTextRemovesTheEdit(t *testing.T) {
 		t.Fatalf("after restoring: %q %+v", got.EditedContent, got.Annotations)
 	}
 }
+
+func TestTheNextVersionIsComparedWithTheEditedText(t *testing.T) {
+	e := newReviewEnv(t)
+	r := editReview(t, e, specV1)
+	putEdit(t, e, r, "b1", nil, "<p>My own intro.</p>", nil, nil)
+	next := newReviewBody(strings.Replace(specV1, "Intro paragraph.", "My own intro.", 1) + "\nMore.\n")
+	next["review_id"] = r.ID
+	var v2 model.Review
+	if c := e.call(t, "POST", "/api/reviews", next, &v2); c != 201 || !strings.HasPrefix(v2.DiffSummary, "+2 / -0 lines") {
+		t.Fatalf("v2: %d %q", c, v2.DiffSummary)
+	}
+	var d struct {
+		Hunks []struct {
+			Op    string   `json:"op"`
+			Lines []string `json:"lines"`
+		} `json:"hunks"`
+	}
+	e.call(t, "GET", "/api/reviews/"+itoa(v2.ID)+"/diff", nil, &d)
+	for _, h := range d.Hunks {
+		if h.Op == "del" || h.Op == "add" && strings.Contains(strings.Join(h.Lines, "\n"), "intro") {
+			t.Errorf("the diff shows the user's own edit: %+v", h)
+		}
+	}
+}
+
+// The agent replaces a version the user had only edited.
+func TestPublishingOverAnOpenVersionReturnsItsEdits(t *testing.T) {
+	e := newReviewEnv(t)
+	r := editReview(t, e, specV1)
+	putEdit(t, e, r, "b1", nil, "<p>My own intro.</p>", nil, nil)
+	next := newReviewBody(specV1 + "\nMore.\n")
+	next["review_id"] = r.ID
+	for _, want := range []int{201, 200} { // the second is a repeat
+		var v2 model.Review
+		c := e.call(t, "POST", "/api/reviews", next, &v2)
+		if c != want || v2.EditedContent != "" {
+			t.Fatalf("%d, want %d: %+v", c, want, v2)
+		}
+		for _, s := range []string{"Intro paragraph.", "My own intro.", unwrittenEdits} {
+			if !strings.Contains(v2.UndeliveredFeedback, s) {
+				t.Errorf("feedback lacks %q:\n%s", s, v2.UndeliveredFeedback)
+			}
+		}
+	}
+}
+
+func TestAnImageTheUserDeletedIsNoChangeOfTheNextVersion(t *testing.T) {
+	r := model.Review{Content: "![a](a.png)\n\n![b](b.png)\n", EditedContent: "![b](b.png)\n",
+		Images:      []model.ReviewImage{{Ref: "a.png", SHA256: "1"}, {Ref: "b.png", SHA256: "2"}},
+		Annotations: []model.ReviewAnnotation{{Kind: model.AnnotationKindEdit, StartBlock: "b0", Quote: "![a](a.png)"}}}
+	if got := imagesLeft(r); len(got) != 1 || got["b.png"] != "2" {
+		t.Fatalf("got %v", got)
+	}
+}

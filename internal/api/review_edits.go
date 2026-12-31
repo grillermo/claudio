@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 
@@ -33,6 +34,17 @@ func drawBlock(b review.Block, edit *model.ReviewAnnotation, render func(string)
 	var err error
 	out.HTML, err = render(edit.Body)
 	return out, err
+}
+
+// imagesLeft maps each image reference still in r's edited text to its file hash.
+func imagesLeft(r model.Review) map[string]string {
+	hashes := model.ImageHashes(r.Images)
+	used := map[string]bool{}
+	for _, i := range review.Images(r.TextWithEdits()) {
+		used[i.Ref] = true
+	}
+	maps.DeleteFunc(hashes, func(ref, _ string) bool { return !used[ref] })
+	return hashes
 }
 
 // putEdit saves the user's new text of one block, sent as the HTML of the edited element. Text
