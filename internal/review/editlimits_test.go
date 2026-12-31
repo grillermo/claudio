@@ -124,3 +124,30 @@ func TestConvertBlockLinkInALongTitle(t *testing.T) {
 		}
 	}
 }
+
+// Formatting that changes all along one code span opens that span again each time, which must
+// not read all of it each time.
+func TestConvertAlternatingCodeTime(t *testing.T) {
+	run := strings.Repeat("<b>a</b>c", 128*1024/9)
+	const block = "hello world [t](u) and `c`"
+	const table = "| h |\n|---|\n| " + block + " |"
+	cell := 1
+	for name, c := range map[string]struct {
+		src, html string
+		cell      *int
+	}{
+		"paragraph": {block, "<p><code>" + run + "</code></p>", nil},
+		"cell":      {table, "<code>" + run + "</code>", &cell},
+	} {
+		start := time.Now()
+		got, err := ConvertEdit(c.src, c.src, c.html, c.cell)
+		took := time.Since(start)
+		t.Logf("%s: %v", name, took)
+		if err != nil || !strings.Contains(got, "**`a`**`c`") {
+			t.Errorf("%s: wrong result, %v", name, err)
+		}
+		if took > 5*time.Second {
+			t.Errorf("%s: took %v", name, took)
+		}
+	}
+}

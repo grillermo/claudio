@@ -47,8 +47,9 @@ func TestConvertEditBadCell(t *testing.T) {
 	for _, c := range []struct {
 		src  string
 		cell int
-	}{{"| a |\n|---|", 1}, {"| a |\n|---|", -1}, {"text", 0}, {"", 0}} {
-		if _, err := ConvertEdit(c.src, c.src, "x", &c.cell); !errors.Is(err, ErrUnconvertible) {
+	}{{"| a |\n|---|", 1}, {"| a |\n|---|", -1}, {"| a |\n|---|", 9}, {"text", 0}, {"", 0}} {
+		// A request error, not the reviewer's text.
+		if _, err := ConvertEdit(c.src, c.src, "x", &c.cell); err == nil || errors.Is(err, ErrUnconvertible) {
 			t.Errorf("cell %d of %q: %v", c.cell, c.src, err)
 		}
 	}

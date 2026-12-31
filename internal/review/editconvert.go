@@ -13,7 +13,7 @@ import (
 
 func unconvertible(why string) error { return fmt.Errorf("%w: %s", ErrUnconvertible, why) }
 
-// endings gives markdown the document's line endings. Everything here works on "\n", but what
+// endings gives markdown the block's line endings. Everything here works on "\n", but what
 // is checked is always the final text: goldmark reads a few things differently with "\r\n".
 func (c converter) endings(markdown string) string {
 	if c.crlf {
@@ -47,17 +47,21 @@ func (c converter) convertBlock(raw, page string) (string, error) {
 	for _, l := range old {
 		checkSource(src, l)
 	}
-	w := writer{src: src, old: old, new: edited, from: match(old, edited)}
+	w := writer{src: src, old: old, new: edited, from: match(old, edited), windows: c.windows}
 	for _, l := range edited { // a browser may type U+00A0 in code too
 		if l.kind == leafCode && !strings.Contains(src, "\u00a0") {
 			l.text = strings.ReplaceAll(l.text, "\u00a0", " ")
 		}
 	}
 	want = describe(edited)
+	shows := func(markdown string) bool {
+		got, err := c.page(markdown)
+		return err == nil && describe(got) == want
+	}
 	return w.first(w.write, func(out string) (string, bool) {
 		out = c.endings(strings.TrimRight(out, "\n") + missingLinks(src, out))
-		got, err := c.page(out)
-		return out, err == nil && describe(got) == want && sameLinks(src, out)
+		// The line ending that will follow the block can change how its last line is read.
+		return out, shows(out) && (!c.windows || shows(out+"\r\n")) && sameLinks(src, out)
 	})
 }
 
@@ -153,7 +157,12 @@ func missingLinks(old, new string) string {
 // error wraps ErrUnconvertible.
 func ConvertEdit(doc, blockMarkdown, html string, cell *int) (string, error) {
 	c := newConverter(doc, nil)
-	c.crlf = lineEnding(blockMarkdown+doc) == "\r\n"
+	own := blockMarkdown
+	if !strings.Contains(own, "\n") { // a single line has no line ending of its own
+		own = doc
+	}
+	c.crlf = lineEnding(own) == "\r\n"
+	c.windows = strings.Contains(blockMarkdown+doc, "\r\n")
 	if cell != nil {
 		return c.convertCell(blockMarkdown, html, *cell)
 	}

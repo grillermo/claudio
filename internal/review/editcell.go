@@ -1,6 +1,8 @@
 package review
 
 import (
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -14,11 +16,11 @@ func (c converter) convertCell(raw, page string, cell int) (string, error) {
 	doc := c.parse([]byte(src))
 	table, ok := doc.FirstChild().(*extast.Table)
 	if !ok || table.NextSibling() != nil {
-		return "", unconvertible("the block is not a table")
+		return "", errors.New("the block is not a table")
 	}
 	cols := len(table.Alignments)
 	if cell < 0 || cols == 0 || cell/cols >= table.ChildCount() {
-		return "", unconvertible("the table has no such cell")
+		return "", fmt.Errorf("the table has no cell %d", cell)
 	}
 	row := table.FirstChild()
 	for i := 0; i < cell/cols; i++ {

@@ -133,7 +133,7 @@ func FuzzConvertEdit(f *testing.F) {
 				edits = append(edits, Edit{LineStart: b.LineStart, LineEnd: b.LineEnd, Quote: src, Body: got})
 			}
 			first := 0
-			if _, err := ConvertEdit(doc, src, typed, &first); err != nil && !errors.Is(err, ErrUnconvertible) {
+			if _, err := ConvertEdit(doc, src, typed, &first); b.Kind == "table" && err != nil && !errors.Is(err, ErrUnconvertible) {
 				t.Fatal(err)
 			}
 		}

@@ -1,6 +1,7 @@
 package review
 
 import (
+	"bytes"
 	"fmt"
 	"regexp"
 	"sort"
@@ -10,7 +11,13 @@ import (
 // ApplyEdits returns content with the edits made. It fails when an edit does not match the
 // content or two edits overlap. Everything outside the edited blocks stays as it is, except that
 // a blank line is added beside an edited block when the text would otherwise run into it, and
-// that a deleted block takes the blank lines after it along.
+// that a deleted block takes the blank lines after it along. An edited block keeps the line
+// ending that followed it.
+//
+// The blank lines are added when the result does not show what the edits do, and the result is
+// not checked again after that. A blank line does not keep everything apart: deleting a block
+// can merge the lists or indented code blocks on both sides of it, and indented code after a
+// bullet can become part of that bullet.
 func ApplyEdits(content string, edits []Edit) (string, error) {
 	if len(edits) == 0 {
 		return content, nil
@@ -45,7 +52,6 @@ var endBlankRe = regexp.MustCompile(`(?:\r?\n[ \t]*)+$`)
 // splice makes the edits. With apart set, every edited block gets blank lines around it.
 func splice(content string, es []Edit, apart bool) string {
 	ix := newLineIndex([]byte(content))
-	nl := lineEnding(content)
 	var b strings.Builder
 	blankBefore := func() bool {
 		s := strings.TrimRight(b.String(), " \t\r")
@@ -60,6 +66,11 @@ func splice(content string, es []Edit, apart bool) string {
 	for _, e := range es {
 		copyTo(e.LineStart)
 		next = e.LineEnd + 1
+		// The line ending of the block, or the document's when it is the last line without one.
+		nl := lineEnding(string(ix.text(e.LineEnd)))
+		if !bytes.HasSuffix(ix.text(e.LineEnd), []byte("\n")) {
+			nl = lineEnding(content)
+		}
 		body := strings.TrimRight(e.Body, "\r\n")
 		if strings.TrimSpace(body) == "" {
 			if blankBefore() || next > ix.count {
@@ -68,12 +79,16 @@ func splice(content string, es []Edit, apart bool) string {
 				}
 				if next > ix.count { // the last block: no blank lines at the end either
 					rest := endBlankRe.ReplaceAllString(b.String(), "")
+					end := "\n" // the line ending of what is now last
+					if strings.HasPrefix(endBlankRe.FindString(b.String()), "\r") {
+						end = "\r\n"
+					}
 					if strings.TrimSpace(rest) == "" {
 						rest = ""
 					}
 					b.Reset()
 					if b.WriteString(rest); rest != "" && strings.HasSuffix(content, "\n") {
-						b.WriteString(nl)
+						b.WriteString(end)
 					}
 				}
 			} else if !ix.blank(next) {

@@ -3,6 +3,7 @@ package review
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -24,6 +25,7 @@ type writer struct {
 	reuse    int
 	italic   string // the mark for new italics, "*" or "_"
 	cell     bool   // the text is one table cell
+	windows  bool   // a Windows line ending may follow any line
 
 	index  map[*leaf]int     // of old
 	closes map[string]string // by address, the end of the links in old; "" if they differ
@@ -205,7 +207,9 @@ func (w *writer) gap(i int) {
 	for _, b := range l.path[n:] {
 		start += b.open
 	}
-	if l.kind == leafText && len(l.units) == 0 { // no space after an empty bullet
+	// No space after an empty bullet, unless "\r\n" may follow: goldmark does not read "-\r\n"
+	// as a bullet.
+	if l.kind == leafText && len(l.units) == 0 && !w.windows {
 		start = strings.TrimRight(start, " ")
 	}
 	w.out.WriteString(start)
@@ -490,6 +494,7 @@ func (w *writer) inline(l *leaf) (string, bool) {
 	oneLine := w.cell || l.kind == leafHead
 	lineStart := !oneLine
 	var open []*span
+	codeEnd := "" // closes the code span that is open
 	for i := 0; i < len(l.units); i++ {
 		u := l.units[i]
 		n := 0
@@ -497,7 +502,7 @@ func (w *writer) inline(l *leaf) (string, bool) {
 			n++
 		}
 		for k := len(open) - 1; k >= n; k-- {
-			b.WriteString(w.closeOf(l, spans, i, open[k]))
+			b.WriteString(w.closeOf(l, open[k], codeEnd))
 		}
 		open = open[:n:n]
 		whole := false
@@ -507,7 +512,11 @@ func (w *writer) inline(l *leaf) (string, bool) {
 				i, whole = end-1, true
 				break
 			}
-			b.WriteString(w.openOf(l, spans, i, s))
+			mark := s.open
+			if s.kind == 'c' {
+				mark, codeEnd = codeMarks(l, spans, i, len(open))
+			}
+			b.WriteString(mark)
 			open = append(open, s)
 		}
 		if whole {
@@ -582,7 +591,7 @@ func (w *writer) inline(l *leaf) (string, bool) {
 		}
 	}
 	for k := len(open) - 1; k >= 0; k-- {
-		b.WriteString(w.closeOf(l, spans, len(l.units), open[k]))
+		b.WriteString(w.closeOf(l, open[k], codeEnd))
 	}
 	return b.String(), true
 }
@@ -624,29 +633,18 @@ func (w *writer) untouched(l *leaf, spans [][]*span, i int, s *span) bool {
 	return true
 }
 
-func (w *writer) openOf(l *leaf, spans [][]*span, i int, s *span) string {
-	if s.kind != 'c' {
-		return s.open
+// closeOf closes s. codeEnd is what closes it when it is code.
+func (w *writer) closeOf(l *leaf, s *span, codeEnd string) string {
+	if s.kind == 'c' {
+		return codeEnd
 	}
-	open, _ := codeMarks(l, spans, i, s)
-	return open
-}
-
-// closeOf closes s, whose last unit is i-1.
-func (w *writer) closeOf(l *leaf, spans [][]*span, i int, s *span) string {
 	// A title underlined with "=" or "-" whose source is reused may go on over several lines.
 	wrapped := l.kind == leafHead && l.src != nil && w.reuse < reuseNone &&
 		strings.Contains(cut(w.src, l.src.textFrom, l.src.textTo), "\n")
 	if s.kind == 'a' && (w.cell || l.kind == leafHead && !wrapped) {
 		return oneLineEnd(s.close, s.href)
 	}
-	if s.kind != 'c' {
-		return s.close
-	}
-	for i--; i > 0 && hasSpan(spans[i-1], s); i-- {
-	}
-	_, end := codeMarks(l, spans, i, s)
-	return end
+	return s.close
 }
 
 var (
@@ -664,13 +662,17 @@ func oneLineEnd(end, href string) string {
 	return breakRe.ReplaceAllString(end, " ")
 }
 
-// codeMarks are the backticks around the code that starts at unit i: those of s, or longer ones
-// when the code contains them.
-func codeMarks(l *leaf, spans [][]*span, i int, s *span) (string, string) {
+// codeMarks are the backticks around the code span that opens at unit i, depth marks deep:
+// those of its source, or longer ones when the code contains them. The span lasts until it or
+// a mark around it closes. Only those units are read, so that a run of code whose other
+// formatting keeps changing is not read again each time it is opened.
+func codeMarks(l *leaf, spans [][]*span, i, depth int) (string, string) {
+	held := spans[i][:depth+1]
+	s := held[depth]
 	runs := map[int]bool{}
 	run, longest := 0, 0
 	first, last := "", ""
-	for k := i; k < len(l.units) && hasSpan(spans[k], s); k++ {
+	for k := i; k < len(l.units) && len(spans[k]) > depth && slices.Equal(spans[k][:depth+1], held); k++ {
 		last = l.units[k].text
 		if k == i {
 			first = last

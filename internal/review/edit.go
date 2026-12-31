@@ -75,7 +75,10 @@ func joinHTML(blocks []Block) string {
 type converter struct {
 	md   goldmark.Markdown
 	refs []parser.Reference
-	crlf bool // the document has Windows line endings
+	crlf bool // the edited block is written with Windows line endings
+	// windows is set when the document or the block has a Windows line ending anywhere, so
+	// that one may follow whatever is written.
+	windows bool
 }
 
 func newConverter(doc string, images map[string]ImageSource) converter {
