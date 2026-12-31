@@ -154,7 +154,8 @@
   const later = new Set();  // blocks to draw again once no edit is open in them
   let active = null;        // the open edit
   let refreshLater = false; // RV.refresh was asked for while an edit was open
-  let press = null;         // the finger or mouse button that is down
+  let press = null;         // the finger or mouse button that is down, or whose click is still to come
+  const reverting = new Set(); // unsent texts held back while their block is reverted
 
   const indexOf = (block) => RV.state.blocks.findIndex((b) => b.id === block);
   const bodyOf = (block) => { const b = $(`#doc .blk[data-block="${block}"]`); return b && b.firstElementChild; };
@@ -351,7 +352,7 @@
     else for (const b of [...later]) redraw(b);
   }
 
-  // A mouse blurs while its button is down; a finger after it lifted, with the click right behind.
+  // A mouse blurs while its button is down; a finger after it lifted, with the click behind.
   function repaintAfterTap() {
     setTimeout(() => { if (press) repaintAfterTap(); else repaint(); }, press ? 30 : 0);
   }
@@ -451,7 +452,8 @@
       });
     },
     saved(it, data) {
-      rebase([...saves.list(), active], it, data.annotation);
+      reverting.delete(it); // on its way when Revert was pressed: the server has it
+      rebase([...saves.list(), ...reverting, active], it, data.annotation);
       persist();
       adoptBlock(data, it.block);
       RV.renderUnsent(); // a text the server refused before is no longer to be listed
@@ -536,21 +538,40 @@
 
   // The panel's Revert button. The original text comes with the review: DELETE answers nothing.
   RV.revertEdit = async function (a) {
-    for (const it of saves.list()) if (it.block === a.start_block) saves.drop(it.block, it.cell);
+    // Held back, not thrown away: the revert may fail.
+    const held = saves.list().filter((it) => it.block === a.start_block);
+    for (const it of held) { reverting.add(it); saves.drop(it.block, it.cell); }
     await saves.flush();
     redraw(a.start_block); // without the dropped text, also when the DELETE below fails
     const now = editOf(a.start_block);
-    if (!now) return;
+    if (!now) { for (const it of held) reverting.delete(it); return; }
     const res = await RV.api('DELETE', `/api/reviews/${RV.state.review.id}/annotations/${now.id}`);
-    if (!res.ok && res.status !== 404) { RV.apiError(res, 'Could not revert the edit.'); return; }
+    const failed = !res.ok && res.status !== 404;
+    const kept = held.filter((it) => reverting.delete(it)); // not those the server got meanwhile
+    if (failed) { putBack(kept); RV.apiError(res, 'Could not revert the edit.'); return; }
     await RV.reload();
   };
+
+  // The texts a failed Revert held back. Where something newer was typed meanwhile, without seeing
+  // the held text, it goes to the "not saved" box instead.
+  function putBack(items) {
+    if (!items.length) return;
+    for (const it of items) {
+      const typedOver = saves.get(it.block, it.cell)
+        || (active && keyOf(active.block, active.cell) === keyOf(it.block, it.cell));
+      if (typedOver) setAside(it);
+      else saves.put(it);
+    }
+    redraw(items[0].block);
+    RV.renderUnsent();
+  }
 
   // --- taps ---
   // A click starts an edit: iOS shows the keyboard only inside one. pointerup ends it, because a
   // tap on empty space gives iOS no click and no blur.
   const TAP_PX = 10;
   const TAP_MS = 500;
+  const CLICK_MS = 400; // how long a lifted finger's click is waited for
   const OWN = 'a, button, input, textarea, select, summary, label, img'; // taps that do something else
   let hadSelection = false; // the tap that clears a selection does not start an edit
 
@@ -564,15 +585,21 @@
     const p = press;
     press = null;
     if (!p || Math.hypot(e.clientX - p.x, e.clientY - p.y) > TAP_PX || e.timeStamp - p.t > TAP_MS) return;
+    // Nothing is drawn again before the click, which can be a task of its own. Empty space gives
+    // iOS none, hence the timeout.
+    const up = press = { ...p };
+    setTimeout(() => { if (press === up) press = null; }, CLICK_MS);
     const t = e.target;
     if (!t.closest) return;
     if (active) {
       const own = t.closest(OWN);
       if (active.host.contains(t) && !(own && own.tagName === 'BUTTON')) return;
       if (!own && spotAt(t)) return; // the click moves the caret there
-      finish(active, true);
+      finish(active, true, true);
     } else if (!t.closest('#unsent, #decide')) flush();
   }, true);
+
+  document.addEventListener('click', () => { press = null; }, true);
 
   $('#doc').addEventListener('click', (e) => {
     const t = e.target;
