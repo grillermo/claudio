@@ -14,6 +14,7 @@ import (
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
 	extast "github.com/yuin/goldmark/extension/ast"
+	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
 )
 
@@ -40,17 +41,21 @@ var closeFenceRe = regexp.MustCompile("^\\s{0,3}(`{3,}|~{3,})\\s*$")
 //
 // goldmark gives a source position only to some nodes, so a block starts at the first source
 // line of its first descendant that has one (a fenced block starts one line earlier, at its
-// opening fence). A block with no such anchor (a thematic break, an empty fence) starts at the
-// next non-blank line after the previous block. A block ends on the last non-blank line before
+// opening fence). A block with no such anchor (a thematic break, an empty bullet) starts at the
+// position goldmark gives the block itself. A block ends on the last non-blank line before
 // the next block starts, which also takes in lines goldmark drops, like a table's delimiter row.
 func Render(src string) ([]Block, error) { return RenderImages(src, nil) }
 
 // RenderImages is Render for a document with stored images, keyed by the reference as written.
 // A local reference that is not in stored renders as an "image not available" box.
 func RenderImages(src string, stored map[string]ImageSource) ([]Block, error) {
-	m := newMarkdown(stored)
+	return renderBlocks(src, newMarkdown(stored), parser.NewContext())
+}
+
+// renderBlocks renders src with m. pc may bring link definitions from elsewhere.
+func renderBlocks(src string, m goldmark.Markdown, pc parser.Context) ([]Block, error) {
 	b := []byte(src)
-	doc := md.Parser().Parse(text.NewReader(b))
+	doc := md.Parser().Parse(text.NewReader(b), parser.WithContext(pc))
 	ix := newLineIndex(b)
 
 	type span struct {
@@ -61,6 +66,9 @@ func RenderImages(src string, stored map[string]ImageSource) ([]Block, error) {
 	prevLast := 0
 	for n := doc.FirstChild(); n != nil; n = n.NextSibling() {
 		start := firstLine(n, ix)
+		if pos := n.Pos(); pos >= 0 && (start == 0 || ix.of(pos) < start) {
+			start = ix.of(pos) // a rule, or a list or quote that starts with an empty line
+		}
 		if start == 0 {
 			start = ix.nextNonBlank(prevLast + 1)
 		}
