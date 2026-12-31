@@ -214,6 +214,13 @@ private let embeddedJSON = #"""
   },
   {
     "platform": "macos",
+    "version": "0.12.3",
+    "build": "40",
+    "date": "2026-12-30",
+    "notes": "What's new in 0.12.3:\n\n• ios: raise the Cards inner slide above its tint in dark mode\n• macos: wire Cards sidebar row, wide-column stack and Cmd+4/Cmd+5 shortcuts\n• ios: add Cards tab and navigation stack to InboxView\n• ios: add ProjectCardsView grid, filter chips, CTAs, sheets and 409 notice\n• ios: fix ProjectCardView tap targets, row alignment, app pill and VoiceOver paging\n• ios: add Proposal C ProjectCardView with 5-segment track and peeking inner slide\n• ios: add Proposal C project card color tokens and adaptive surfaces\n• core: add AppTab.cards, SidebarItem.cards (Cmd+4) and PaletteCommand.cards"
+  },
+  {
+    "platform": "macos",
     "version": "0.12.2",
     "build": "39",
     "date": "2026-12-29",
