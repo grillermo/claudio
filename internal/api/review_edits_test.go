@@ -1,0 +1,193 @@
+package api
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"claudio/internal/model"
+)
+
+const editMD = "# Spec\n\nIntro paragraph.\n\n| A | B |\n|---|---|\n| one | two |\n\n---\n\n```radio\nWhich?\n- X\n- Y\n```\n"
+
+func editReview(t *testing.T, e *reviewEnv, content string) model.Review {
+	t.Helper()
+	var r model.Review
+	if c := e.call(t, "POST", "/api/reviews", newReviewBody(content), &r); c != 201 {
+		t.Fatalf("create: %d", c)
+	}
+	e.wantPush(t)
+	return r
+}
+
+func putEdit(t *testing.T, e *reviewEnv, r model.Review, block string, cell *int, html string, expected *time.Time, out any) int {
+	t.Helper()
+	return e.call(t, "PUT", "/api/reviews/"+itoa(r.ID)+"/edits/"+block,
+		model.EditInput{Cell: cell, HTML: html, ExpectedUpdatedAt: expected, Source: model.ReviewSourceIOS}, out)
+}
+
+func fetch(t *testing.T, e *reviewEnv, r model.Review) model.Review {
+	t.Helper()
+	var got model.Review
+	if c := e.call(t, "GET", "/api/reviews/"+itoa(r.ID), nil, &got); c != 200 {
+		t.Fatalf("get: %d", c)
+	}
+	return got
+}
+
+func TestEditingAParagraph(t *testing.T) {
+	e := newReviewEnv(t)
+	r := editReview(t, e, editMD)
+	original := fetch(t, e, r)
+	if !original.Editable || original.EditedContent != "" {
+		t.Fatalf("before: %+v", original)
+	}
+	events := e.events()
+
+	var first, second, removed model.EditResult
+	if c := putEdit(t, e, r, "b1", nil, "<p>Intro, <strong>reworded</strong>.</p>", nil, &first); c != 200 || first.Annotation == nil ||
+		first.Annotation.Kind != "edit" || first.Annotation.Quote != "Intro paragraph." || first.Annotation.Body != "Intro, **reworded**." {
+		t.Fatalf("first: %d %+v", c, first)
+	}
+	if b := first.Block; b.ID != "b1" || b.Kind != "paragraph" || b.LineStart != 3 || !strings.Contains(b.HTML, "<strong>reworded</strong>") {
+		t.Fatalf("redrawn block: %+v", b)
+	}
+	got := fetch(t, e, r)
+	if got.Content != editMD || got.EditedContent != strings.Replace(editMD, "Intro paragraph.", "Intro, **reworded**.", 1) {
+		t.Fatalf("content %q, edited %q", got.Content, got.EditedContent)
+	}
+	if got.Blocks[1] != first.Block || len(got.Blocks) != len(original.Blocks) || got.Blocks[2] != original.Blocks[2] {
+		t.Fatalf("blocks: %+v", got.Blocks)
+	}
+
+	// The same save again, as after a lost reply.
+	if c := putEdit(t, e, r, "b1", nil, "<p>Intro, <strong>reworded</strong>.</p>", nil, &second); c != 200 ||
+		second.Annotation == nil || second.Annotation.ID != first.Annotation.ID || !second.Annotation.UpdatedAt.Equal(first.Annotation.UpdatedAt) {
+		t.Fatalf("repeat: %d %+v", c, second)
+	}
+	if c := putEdit(t, e, r, "b1", nil, "<p>Shorter.</p>", &first.Annotation.UpdatedAt, &second); c != 200 || second.Annotation.Body != "Shorter." {
+		t.Fatalf("second: %d %+v", c, second)
+	}
+	if c := putEdit(t, e, r, "b1", nil, "<p>Intro paragraph.</p>", &second.Annotation.UpdatedAt, &removed); c != 200 ||
+		removed.Annotation != nil || removed.Block != original.Blocks[1] {
+		t.Fatalf("original text: %d %+v", c, removed)
+	}
+	if got := eventTypes(events()); got != "review.annotation.created,review.annotation.updated,review.annotation.deleted" {
+		t.Fatalf("events: %s", got)
+	}
+}
+
+func TestDeletingAndRevertingABlock(t *testing.T) {
+	e := newReviewEnv(t)
+	r := editReview(t, e, editMD)
+	var res model.EditResult
+	for range 2 { // the second is a repeat
+		if c := putEdit(t, e, r, "b1", nil, "", nil, &res); c != 200 || res.Annotation == nil || res.Annotation.Body != "" || res.Block.ID != "b1" || res.Block.HTML != "" {
+			t.Fatalf("delete: %d %+v", c, res)
+		}
+	}
+	got := fetch(t, e, r)
+	if strings.Contains(got.EditedContent, "Intro") || got.Blocks[2].ID != "b2" || got.Blocks[2].Kind != "table" {
+		t.Fatalf("after deleting: %q %+v", got.EditedContent, got.Blocks)
+	}
+	if c := e.call(t, "DELETE", "/api/reviews/"+itoa(r.ID)+"/annotations/"+itoa(res.Annotation.ID), nil, nil); c != 204 {
+		t.Fatalf("revert: %d", c)
+	}
+	if got := fetch(t, e, r); got.EditedContent != "" || !strings.Contains(got.Blocks[1].HTML, "Intro paragraph.") {
+		t.Fatalf("after reverting: %+v", got)
+	}
+}
+
+func TestEditingTwoCellsInARow(t *testing.T) {
+	e := newReviewEnv(t)
+	r := editReview(t, e, editMD)
+	third, fourth := 2, 3 // the header's cells are 0 and 1
+	var one, two model.EditResult
+	if c := putEdit(t, e, r, "b2", &third, "<td>uno</td>", nil, &one); c != 200 {
+		t.Fatalf("first cell: %d", c)
+	}
+	if c := putEdit(t, e, r, "b2", &fourth, "<td>dos</td>", &one.Annotation.UpdatedAt, &two); c != 200 || two.Annotation.ID != one.Annotation.ID {
+		t.Fatalf("second cell: %d %+v", c, two)
+	}
+	for _, want := range []string{"uno", "dos", "| A | B |"} {
+		if !strings.Contains(two.Annotation.Body, want) {
+			t.Errorf("table lacks %q: %q", want, two.Annotation.Body)
+		}
+	}
+	if !strings.Contains(two.Block.HTML, "uno") || !strings.Contains(two.Block.HTML, "dos") {
+		t.Errorf("redrawn table: %s", two.Block.HTML)
+	}
+}
+
+func TestAStaleEditAnswers409WithTheOtherText(t *testing.T) {
+	e := newReviewEnv(t)
+	r := editReview(t, e, editMD)
+	var phone model.EditResult
+	putEdit(t, e, r, "b1", nil, "<p>From the phone.</p>", nil, &phone)
+	var c model.EditConflict
+	if code := putEdit(t, e, r, "b1", nil, "<p>From the Mac.</p>", nil, &c); code != 409 || c.Code != model.ConflictStale ||
+		c.Annotation == nil || c.Annotation.Body != "From the phone." || !strings.Contains(c.Block.HTML, "From the phone.") {
+		t.Fatalf("Mac: %d %+v", code, c)
+	}
+	// Reverted on the phone: there is no edit any more.
+	e.call(t, "DELETE", "/api/reviews/"+itoa(r.ID)+"/annotations/"+itoa(phone.Annotation.ID), nil, nil)
+	c = model.EditConflict{}
+	if code := putEdit(t, e, r, "b1", nil, "<p>From the Mac.</p>", &phone.Annotation.UpdatedAt, &c); code != 409 ||
+		c.Annotation != nil || !strings.Contains(c.Block.HTML, "Intro paragraph.") {
+		t.Fatalf("Mac, after the revert: %d %+v", code, c)
+	}
+}
+
+func TestEditsThatAreRefused(t *testing.T) {
+	e := newReviewEnv(t)
+	r := editReview(t, e, editMD)
+	cell, far := 0, 99
+	for name, c := range map[string]struct {
+		block string
+		cell  *int
+		html  string
+		want  int
+	}{
+		"unknown block":           {"b9", nil, "x", 404},
+		"horizontal line":         {"b3", nil, "x", 422},
+		"question":                {"b4", nil, "x", 422},
+		"table without a cell":    {"b2", nil, "x", 422},
+		"cell of a paragraph":     {"b1", &cell, "x", 422},
+		"cell the table has not":  {"b2", &far, "<td>x</td>", 422},
+		"over the length allowed": {"b1", nil, "<p>" + strings.Repeat("a", model.MaxEditBody+1) + "</p>", 422},
+		"request too large":       {"b1", nil, strings.Repeat("a", maxEditRequest), 413},
+	} {
+		if got := putEdit(t, e, r, c.block, c.cell, c.html, nil, nil); got != c.want {
+			t.Errorf("%s: got %d, want %d", name, got, c.want)
+		}
+	}
+	var res model.EditResult
+	putEdit(t, e, r, "b1", nil, "<p>New.</p>", nil, &res)
+	notes := "/api/reviews/" + itoa(r.ID) + "/annotations"
+	if c := e.call(t, "PATCH", notes+"/"+itoa(res.Annotation.ID), model.AnnotationUpdate{Body: "x"}, nil); c != 422 {
+		t.Errorf("PATCH of an edit: %d", c)
+	}
+	body := commentBody()
+	body["kind"] = "edit"
+	if c := e.call(t, "POST", notes, body, nil); c != 422 {
+		t.Errorf("POST of an edit: %d", c)
+	}
+	e.call(t, "POST", decisionPath(r), map[string]string{"decision": "rejected", "source": "ios"}, nil)
+	if c := putEdit(t, e, r, "b1", nil, "<p>Late.</p>", &res.Annotation.UpdatedAt, nil); c != 409 {
+		t.Errorf("a decided review: %d", c)
+	}
+	if got := fetch(t, e, r); got.Editable || got.Blocks[1].HTML != res.Block.HTML || !strings.Contains(got.EditedContent, "New.") {
+		t.Errorf("the edits must stay visible after rejecting: %+v", got)
+	}
+}
+
+func TestAProjectRevisionIsNotEditable(t *testing.T) {
+	e := newReviewEnv(t)
+	r, _, _ := proposeRevision(t, e)
+	if got := fetch(t, e, r); got.Editable {
+		t.Error("shown as editable")
+	}
+	if c := putEdit(t, e, r, "b0", nil, "<h1>Mine</h1>", nil, nil); c != 422 {
+		t.Errorf("got %d, want 422", c)
+	}
+}
