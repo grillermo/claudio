@@ -119,6 +119,7 @@
     RV.resetImages(blk.dataset.block);
     blk.replaceChildren(blockBody(RV.state.blocks[i], i));
     RV.applyHighlights();
+    if (RV.syncViewer) RV.syncViewer(); // web/viewer.js: its picture may be gone
     if (RV.find) RV.find.refresh();
   };
 

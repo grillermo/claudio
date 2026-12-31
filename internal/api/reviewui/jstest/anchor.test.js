@@ -101,3 +101,13 @@ test('locate follows a quote across blocks', () => {
   assert.deepEqual(A.locate(['zero one two', 'three', 'four five'], a), { si: 0, so: 9, ei: 2, eo: 4 });
   assert.equal(A.locate(['one two', '3', 'four five'], a), null);
 });
+
+test('locate does not stay at the old offset when another copy has moved onto it', () => {
+  const a = made(['run A\nrun B\nrun C'], 0, 6, 0, 9); // 'run' on line B
+  assert.deepEqual(A.locate(['run B\nrun C'], a), { si: 0, so: 0, ei: 0, eo: 3 });
+});
+
+test('locate keeps a quote in place when only its neighbours changed', () => {
+  const a = made(['Save the file now.'], 0, 5, 0, 8); // 'the'
+  assert.deepEqual(A.locate(['Keep the old one. Then stop.'], a), { si: 0, so: 5, ei: 0, eo: 8 });
+});
