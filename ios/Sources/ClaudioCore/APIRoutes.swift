@@ -46,9 +46,15 @@ public enum APIRoutes {
         base.appending(path: "api/app-folders")
     }
 
-    /// GET: the user's skills (SkillList), for `/skill` autocomplete in New Task.
-    public static func skills(_ base: URL) -> URL {
-        base.appending(path: "api/skills")
+    /// GET: the user's skills (SkillList), for `/skill` autocomplete in New Task. With `app`,
+    /// also that app's local skills and commands; an older server ignores it.
+    public static func skills(_ base: URL, app: String? = nil) -> URL {
+        let url = base.appending(path: "api/skills")
+        guard let app, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        components.queryItems = [URLQueryItem(name: "app", value: app)]
+        // URLComponents leaves "+" alone, which a Go server reads as a space.
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        return components.url ?? url
     }
 
     /// POST {"text"}: the app a spoken request is about (PickAppResult).

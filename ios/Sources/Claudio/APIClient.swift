@@ -279,9 +279,10 @@ struct APIClient: Sendable {
         return try JSON.decoder.decode(AppFolders.self, from: data).apps
     }
 
-    /// The user's skills from `GET /api/skills`, or empty on an older server (404).
-    func skills() async throws -> [Skill] {
-        try await getOptional(SkillList.self, APIRoutes.skills(baseURL))?.skills ?? []
+    /// The user's skills from `GET /api/skills`, with `app`'s local ones when given, or empty on
+    /// an older server (404).
+    func skills(app: String?) async throws -> [Skill] {
+        try await getOptional(SkillList.self, APIRoutes.skills(baseURL, app: app))?.skills ?? []
     }
 
     func pickApp(text: String) async throws -> PickAppResult {

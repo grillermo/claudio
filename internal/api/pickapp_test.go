@@ -145,9 +145,9 @@ func TestRenameTaskAppRoute(t *testing.T) {
 func TestSkillsRoute(t *testing.T) {
 	root := t.TempDir()
 	for name, body := range map[string]string{
-		"report":  "---\nname: report\ndescription: HTML report\n---\n",
-		"adr":     "---\nname: adr\ndescription: Record ADR\n---\n",
-		"broken":  "no frontmatter\n",
+		"report": "---\nname: report\ndescription: HTML report\n---\n",
+		"adr":    "---\nname: adr\ndescription: Record ADR\n---\n",
+		"broken": "no frontmatter\n",
 	} {
 		dir := filepath.Join(root, "agents-configs", "skills", name)
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -199,6 +199,52 @@ func TestSkillsRouteWithoutPickerOrFolder(t *testing.T) {
 		}
 		if resp.StatusCode != 200 || got.Skills == nil || len(got.Skills) != 0 {
 			t.Fatalf("skills = %d %#v, want 200 []", resp.StatusCode, got.Skills)
+		}
+	}
+}
+
+func TestSkillsRouteOfAnApp(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "c")
+	for path, body := range map[string]string{
+		"c/agents-configs/skills/report/SKILL.md": "---\nname: report\ndescription: global\n---\n",
+		"c/my jobs/.claude/skills/start/SKILL.md": "---\ndescription: Start here\n---\n",
+		"c/my jobs/.claude/commands/report.md":    "---\ndescription: local\n---\n",
+		"x/.claude/skills/secret/SKILL.md":        "---\nname: secret\n---\n",
+	} {
+		file := filepath.Join(parent, path)
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv := newPickerServer(t, &apppicker.Picker{Root: root})
+	global := []apppicker.Skill{{Name: "report", Description: "global"}}
+	for query, want := range map[string][]apppicker.Skill{
+		"?app=my%20jobs": {{Name: "report", Description: "local"}, {Name: "start", Description: "Start here"}},
+		"":               global,
+		"?app=":          global,
+		"?app=New%20App": global,
+		"?app=unknown":   global,
+		"?app=..%2Fx":    global,
+		"?app=../x":      global,
+	} {
+		resp, err := http.Get(srv.URL + "/api/skills" + query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			Skills []apppicker.Skill `json:"skills"`
+		}
+		err = json.NewDecoder(resp.Body).Decode(&got)
+		resp.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != 200 || !slices.Equal(got.Skills, want) {
+			t.Errorf("GET /api/skills%s = %d %#v, want 200 %#v", query, resp.StatusCode, got.Skills, want)
 		}
 	}
 }

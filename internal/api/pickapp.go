@@ -24,12 +24,13 @@ func (s *Server) appFolders(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string][]string{"apps": folders})
 }
 
-// skills lists the user's skills from agents-configs/skills under the apps folder, sorted by
-// name. A missing folder or broken SKILL.md returns an empty or shorter list, never an error.
+// skills lists the user's skills from agents-configs/skills under the apps folder, plus the
+// local skills and slash commands of ?app=<folder> when it names an app folder, sorted by
+// name. An unknown app, missing folder or broken file gives a shorter list, never an error.
 func (s *Server) skills(w http.ResponseWriter, r *http.Request) {
 	list := []apppicker.Skill{}
 	if s.Picker != nil {
-		list = s.Picker.Skills()
+		list = s.Picker.Skills(r.URL.Query().Get("app"))
 	}
 	writeJSON(w, 200, map[string][]apppicker.Skill{"skills": list})
 }

@@ -94,7 +94,6 @@ final class InboxStore {
             savedModelSettings = SavedSetting()
             savedAvailableModels = SavedSetting()
             savedAgentSettings = SavedSetting()
-            cachedSkills = []
             // Rows still waiting to be written belong to the old server.
             if viewedFlush != nil { saveViewed(server: oldValue) }
             // Not for the new server; a full sync with the old one sends its marks anyway.
@@ -1117,18 +1116,28 @@ final class InboxStore {
         return cachedAppFolders
     }
 
-    /// The last skills fetched from the current server, cached in memory for New Task autocomplete.
-    private(set) var cachedSkills: [Skill] = []
+    /// The skills fetched so far, per server and app, for New Task autocomplete.
+    private var skillCache = SkillCache()
 
-    /// Fetches skills from `GET /api/skills`. An older server without the route returns `[]`;
-    /// a network failure falls back to `cachedSkills`.
-    func skills() async -> [Skill] {
-        let server = serverURL
-        if let list = try? await client.skills() {
-            if server == serverURL { cachedSkills = list }
-            return list
+    /// The skill list New Task needs while `app` is selected on the current server.
+    func skillsKey(app: String?) -> SkillCache.Key {
+        SkillCache.Key(server: serverURL, app: app)
+    }
+
+    /// What is known for `key` without asking the server.
+    func cachedSkills(for key: SkillCache.Key) -> [Skill] {
+        skillCache.skills(for: key)
+    }
+
+    /// Fetches `key`'s skills from `GET /api/skills`. An older server without the route returns
+    /// `[]`; a network failure falls back to `cachedSkills(for:)`.
+    func skills(for key: SkillCache.Key) async -> [Skill] {
+        // The client always talks to the current server.
+        guard key.server == serverURL, let list = try? await client.skills(app: key.app) else {
+            return cachedSkills(for: key)
         }
-        return server == serverURL ? cachedSkills : []
+        skillCache.store(list, for: key)
+        return list
     }
 
     /// The app a spoken request is about. Any failure is no pick, with the reason.
