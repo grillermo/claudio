@@ -103,7 +103,7 @@ flowchart LR
 - **Apps** tab with each app's **graph**: every project drawn as a cluster, task cards with
   plan, execute and deploy badges and status, question nodes, and edges you can inspect or
   remove. Pan, pinch to zoom, connect tasks
-  with tap-to-connect, approve drafts, and re-run the orchestrator.
+  by dragging from a card's anchor to another card or with tap-to-connect, approve drafts, and re-run the orchestrator.
 - **Orchestrator queue** screen showing pending, leased and failed orchestrator jobs, with
   retry.
 - **Task details** shared by the graph and the Tasks lists: state, app, kind,
