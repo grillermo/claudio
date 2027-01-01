@@ -188,7 +188,7 @@ then drops the reply. "Delay" means the same proxy holding a reply for some seco
 | Review note and open comment | `rv:<id>:note`, `rv:<id>:editor` (`web/drafts.js:7-11`) | Useful, not essential |
 | Unsaved task, answer and new task text | Memory only | Keep on the device at least (E1, E4) |
 | Last app used for a new task | `VoiceAppAutoPick.lastAppStorageKey` (`InboxStore.swift:510-518`) | Optional |
-| Completed filter and grouping, graph layout | `completedFilter`, `completedGroupByProject`, `graphLayoutMode` | No, a per-device preference |
+| Completed filter and grouping | `completedFilter`, `completedGroupByProject` | No, a per-device preference |
 | Review scroll position | `rv:<id>:v<n>:scroll` | No |
 | Server, speech and DevLog addresses, speech token | `@AppStorage`, Keychain | No |
 | Mac shortcut, dismissed updates, app folder cache | `UserDefaults` | No |

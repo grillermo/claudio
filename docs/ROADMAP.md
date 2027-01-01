@@ -97,7 +97,7 @@ Execute wave by wave (tasks in the same wave can run in parallel in isolated wor
 - **Prerequisite:** M5 API deployed (can be built in parallel with or right after M6).
 - **Completed:**
   - [x] **`ClaudioCore` + `lukilabs/dagre-swift` (`SwiftDagre`)**:
-    - Vendored MIT-licensed `lukilabs/dagre-swift` `0.1.0` under `ios/Packages/dagre-swift` with a Linux `NSLock` fallback and linked `SwiftDagre` into `ClaudioCore` in `ios/Package.swift`.
+    - Vendored MIT-licensed `lukilabs/dagre-swift` `0.1.0` under `ios/Packages/dagre-swift` with a Linux `NSLock` fallback and linked `SwiftDagre` into `ClaudioCore` in `ios/Package.swift`. (Since removed: the graph has only the column layout, `GraphLayout.column`.)
     - Added Codable models (`ClaudioTask`, `TaskDependency`, `GraphNode`, `GraphEdge`, `ProjectSummary`, `ProjectGraph`, request DTOs), upgraded `ServerEvent`/`Question`, and added `GraphLayout` wrapper (`rankdir: .topBottom` default on iPhone, `.leftRight` option on Mac/landscape).
     - Unit tests in `ClaudioCoreTests` (`GraphModelsTests`, `GraphLayoutTests`) passing on Linux via `CLAUDIO_CORE_ONLY=1 swift test` (26 tests, 0 failures).
   - [x] **SwiftUI Graph UI (`ios/Sources/Claudio/`)**:
@@ -121,7 +121,7 @@ Execute wave by wave (tasks in the same wave can run in parallel in isolated wor
 - [x] **Plan 6, task placement:** `docs/superpowers/plans/2026-12-21-m8-task-placement.md`. `ApplySuggestions` runs in one transaction and places each new task in a project; edges into started work are skipped and kept on the job (`skipped_edges`); every project has one `deploy` task that waits for all its other tasks.
 - [x] **Plan 2, project → app in iOS:** the Projects tab is now Apps; `ClaudioCore` builds the `/api/apps` routes (`APIRoutes`) so tests cover them.
 - [x] **Plan 4, orchestrator v2:** one pass turns a spec into plan/execute pairs plus a deploy task, each with a placement; `CheckSuggestions` rejects output that breaks the prompt's rules. The orchestrator runs with `--strict-mcp-config --tools Read,Grep,Glob`.
-- [x] **Plan 8, iOS project clusters and queue view:** each project is drawn as a cluster on the graph (SwiftDagre's compound layout), task cards carry plan/execute/deploy badges, and the Orchestrator Queue screen (Apps tab toolbar) shows agent load, jobs and Retry.
+- [x] **Plan 8, iOS project clusters and queue view:** each project is drawn as a cluster on the graph (at first with SwiftDagre's compound layout, since removed), task cards carry plan/execute/deploy badges, and the Orchestrator Queue screen (Apps tab toolbar) shows agent load, jobs and Retry.
 - [x] **Fewer pushes (task #241):** the phone only gets deploys and errors (`project_done`, `needs_review`, `merge_failed`) plus open-question and review pushes; `task_done` for ordinary tasks is no longer sent.
 - [x] **Plan 9, test gate and stuck sessions:** `.claudio/check` gates merges; the reaper flags gone or idle sessions (see section 2).
 - [x] **Plan 10, runner-aware skills and PC runner pane:** `brainstorming` is the only caller of `orchestrate_app`; skills inside a Claudio task only commit and call `complete_task`. `~/c/server/after-reboot.linux.sh` starts `claudio-runner` on the PC at boot.
@@ -240,7 +240,7 @@ Unknown kinds or modes; a missing placement or reason; placement fields that do 
 
 ## 5. Non-Negotiable Architecture Decisions (Do Not Drift)
 
-1. **No React / web graph UI:** Native SwiftUI (`Custom SwiftUI Canvas` + `lukilabs/dagre-swift`) inside the Claudio iOS/macOS app.
+1. **No React / web graph UI:** Native SwiftUI (custom SwiftUI `Canvas` + `ClaudioCore`'s own column layout) inside the Claudio iOS/macOS app.
 2. **Questions are first-class graph nodes:** A task can be blocked by **multiple** questions (and/or tasks) and only unblocks when **all** of them are `answered`/`done`, receiving all answers/summaries in its upstream context.
 3. **Human approval gate:** Orchestrator always creates/wires `draft` tasks; nothing executes until approved (`queued`) on the graph.
 4. **Orchestrator owns decomposition, once per spec:** `brainstorming` calls `orchestrate_app` (old name: `orchestrate_project`) once the spec is approved in Plannotator, and that single pass creates every plan/execute pair and the deploy task (section 4). `writing-plans` runs inside a "write plan K" task, writes only its part to the given path and does not call the orchestrator (skill edit: M8 plan 10). No skill slices tasks by hand.

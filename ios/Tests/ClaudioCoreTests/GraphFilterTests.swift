@@ -187,7 +187,7 @@ private let mixed = AppGraph(
     let g = try #require(mixed.isolated(toTask: 30))
     #expect(keys(g) == ["task:30"])
     #expect(g.edges.isEmpty)
-    #expect(try !GraphLayout.compute(for: g).nodes.isEmpty)
+    #expect(!GraphLayout.column(for: g).nodes.isEmpty)
 }
 
 @Test func isolatingAnUnknownTaskGivesNoGraph() {
