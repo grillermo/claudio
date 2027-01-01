@@ -1280,12 +1280,14 @@ func (s *Store) addLoopTaskInTx(lp model.Loop, runID int64, req model.AddLoopTas
 		return model.AddLoopTaskResponse{}, err
 	}
 
+	var mainTask model.Task
+	var deployPtr *int64
 	if hasOpen {
-		mainTask, err := s.GetTask(openTaskID)
+		mainTask, err = s.GetTask(openTaskID)
 		if err != nil {
 			return model.AddLoopTaskResponse{}, err
 		}
-		deployPtr := nullPtr(openDeployID)
+		deployPtr = nullPtr(openDeployID)
 		unstarted := (mainTask.Status == model.TaskStatusDraft || mainTask.Status == model.TaskStatusQueued) && mainTask.StartedAt == nil
 		if openFP == req.Fingerprint || !unstarted {
 			return model.AddLoopTaskResponse{
@@ -1296,36 +1298,10 @@ func (s *Store) addLoopTaskInTx(lp model.Loop, runID int64, req model.AddLoopTas
 				Message:      fmt.Sprintf("Open task #%d already covers %s.", mainTask.ID, req.Subject),
 			}, nil
 		}
-		// Open, unstarted, different fingerprint -> update prompt & fingerprint in place.
-		if err := s.updateLoopTask(lp, req, mainTask, &deployPtr, fx); err != nil {
-			return model.AddLoopTaskResponse{}, err
-		}
-		if _, err := s.db.Exec(`UPDATE loop_tasks SET fingerprint=?, loop_run_id=?, deploy_task_id=? WHERE id=?`,
-			req.Fingerprint, runID, deployPtr, openLTID); err != nil {
-			return model.AddLoopTaskResponse{}, err
-		}
-		mainTask, err = s.GetTask(mainTask.ID)
-		if err != nil {
-			return model.AddLoopTaskResponse{}, err
-		}
-		if mainTask.Status == model.TaskStatusQueued {
-			deps, err := s.wireOpenLoopSiblings(mainTask.ID)
-			if err != nil {
-				return model.AddLoopTaskResponse{}, err
-			}
-			fx.CreatedDeps = append(fx.CreatedDeps, deps...)
-		}
-		fx.UpdatedTasks = append(fx.UpdatedTasks, mainTask)
-		return model.AddLoopTaskResponse{
-			Result:       model.AddLoopTaskUpdated,
-			TaskID:       &mainTask.ID,
-			DeployTaskID: deployPtr,
-			ProjectID:    mainTask.ProjectID,
-			Message:      fmt.Sprintf("Updated open task #%d for %s.", mainTask.ID, req.Subject),
-		}, nil
 	}
 
-	// 2. Check already_tried: any closed loop_tasks row with same (loop_id, subject, fingerprint).
+	// 2. Check already_tried, before creating a task or updating the open one:
+	// any closed loop_tasks row with the same (loop_id, subject, fingerprint).
 	if !force {
 		var priorTaskID int64
 		err := s.db.QueryRow(`SELECT task_id FROM loop_tasks
@@ -1362,6 +1338,36 @@ func (s *Store) addLoopTaskInTx(lp model.Loop, runID int64, req model.AddLoopTas
 		}
 	}
 
+	if hasOpen {
+		// Open, unstarted, different fingerprint -> update prompt & fingerprint in place.
+		if err := s.updateLoopTask(lp, req, mainTask, &deployPtr, fx); err != nil {
+			return model.AddLoopTaskResponse{}, err
+		}
+		if _, err := s.db.Exec(`UPDATE loop_tasks SET fingerprint=?, loop_run_id=?, deploy_task_id=? WHERE id=?`,
+			req.Fingerprint, runID, deployPtr, openLTID); err != nil {
+			return model.AddLoopTaskResponse{}, err
+		}
+		mainTask, err = s.GetTask(mainTask.ID)
+		if err != nil {
+			return model.AddLoopTaskResponse{}, err
+		}
+		if mainTask.Status == model.TaskStatusQueued {
+			deps, err := s.wireOpenLoopSiblings(mainTask.ID)
+			if err != nil {
+				return model.AddLoopTaskResponse{}, err
+			}
+			fx.CreatedDeps = append(fx.CreatedDeps, deps...)
+		}
+		fx.UpdatedTasks = append(fx.UpdatedTasks, mainTask)
+		return model.AddLoopTaskResponse{
+			Result:       model.AddLoopTaskUpdated,
+			TaskID:       &mainTask.ID,
+			DeployTaskID: deployPtr,
+			ProjectID:    mainTask.ProjectID,
+			Message:      fmt.Sprintf("Updated open task #%d for %s.", mainTask.ID, req.Subject),
+		}, nil
+	}
+
 	// 3. Create new project + main task (+ optional deploy task).
 	proj, err := s.CreateProject(model.CreateProjectRequest{App: req.App, Title: req.Title})
 	if err != nil {
@@ -1376,7 +1382,7 @@ func (s *Store) addLoopTaskInTx(lp model.Loop, runID int64, req model.AddLoopTas
 	if req.NeedsApproval {
 		firstStatus = model.TaskStatusDraft
 	}
-	mainTask, err := s.insertTaskWithStatus(model.CreateTaskRequest{
+	mainTask, err = s.insertTaskWithStatus(model.CreateTaskRequest{
 		App:       req.App,
 		ProjectID: &proj.ID,
 		Kind:      model.TaskKindTask,
@@ -1389,7 +1395,7 @@ func (s *Store) addLoopTaskInTx(lp model.Loop, runID int64, req model.AddLoopTas
 	}
 	fx.CreatedTasks = append(fx.CreatedTasks, mainTask)
 
-	var deployPtr *int64
+	deployPtr = nil // an open task's deploy pointer never carries over to a new one
 	if req.DeployPrompt != "" {
 		dt, err := s.insertTaskWithStatus(model.CreateTaskRequest{
 			App:       req.App,
@@ -1593,15 +1599,72 @@ func (s *Store) wireOpenLoopSiblings(taskID int64) ([]model.Dependency, error) {
 	return added, nil
 }
 
-// removeCrossProjectLoopDeps drops outgoing edges from a cancelled loop task to other projects'
-// loop tasks so cancelling readitsoon does not leave readitsoon/major blocked forever.
+// cancelIdleLoopDeploy cancels the deploy task of a cancelled loop update task when it has not
+// started and its project holds no other work for it to ship. It must run inside inTx.
+func (s *Store) cancelIdleLoopDeploy(cancelledTaskID int64) error {
+	var deployID int64
+	err := s.db.QueryRow(`SELECT dt.id FROM loop_tasks lt JOIN tasks dt ON dt.id = lt.deploy_task_id
+		WHERE lt.task_id=? AND dt.status IN ('draft','queued','on_hold') AND dt.started_at IS NULL
+		  AND NOT EXISTS (SELECT 1 FROM tasks w
+		                  WHERE w.project_id=dt.project_id AND w.kind!='deploy' AND w.status!='cancelled')`,
+		cancelledTaskID).Scan(&deployID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = s.fire(deployID, lifecycle.Cancel, FireOpts{Actor: lifecycle.ActorSystem})
+	return err
+}
+
+// removeCrossProjectLoopDeps drops the server's edges from a cancelled loop task to other
+// projects' loop tasks so cancelling readitsoon does not leave readitsoon/major blocked
+// forever. When only the deploy task is cancelled and its update task is still open, the
+// waiting tasks wait on the update task instead: both work in the same repo.
 func (s *Store) removeCrossProjectLoopDeps(cancelledTaskID int64) error {
-	_, err := s.db.Exec(`DELETE FROM task_dependencies
+	const edges = `FROM task_dependencies
 		WHERE dep_kind='task' AND dep_id=? AND source=?
 		  AND EXISTS (SELECT 1 FROM loop_tasks WHERE task_id=? OR deploy_task_id=?)
 		  AND task_id IN (SELECT task_id FROM loop_tasks WHERE task_id IS NOT NULL)
 		  AND COALESCE((SELECT project_id FROM tasks WHERE id=task_dependencies.task_id), -1) !=
-		      COALESCE((SELECT project_id FROM tasks WHERE id=?), -2)`,
-		cancelledTaskID, model.DepSourceOrchestrator, cancelledTaskID, cancelledTaskID, cancelledTaskID)
-	return err
+		      COALESCE((SELECT project_id FROM tasks WHERE id=?), -2)`
+	args := []any{cancelledTaskID, model.DepSourceOrchestrator, cancelledTaskID, cancelledTaskID, cancelledTaskID}
+	var updateID int64
+	err := s.db.QueryRow(`SELECT t.id FROM loop_tasks lt JOIN tasks t ON t.id = lt.task_id
+		WHERE lt.deploy_task_id=? AND t.status NOT IN ('done','cancelled')`, cancelledTaskID).Scan(&updateID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	var moved []model.Dependency
+	if updateID != 0 {
+		rows, err := s.db.Query(`SELECT task_id, reason `+edges, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var d model.Dependency
+			if err := rows.Scan(&d.TaskID, &d.Reason); err != nil {
+				return err
+			}
+			moved = append(moved, d)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		rows.Close() // the database has one connection
+	}
+	if _, err := s.db.Exec(`DELETE `+edges, args...); err != nil {
+		return err
+	}
+	for _, d := range moved {
+		_, err := s.AddDependency(d.TaskID, model.AddDependencyRequest{
+			DepKind: model.DepKindTask, DepID: updateID, Source: model.DepSourceOrchestrator, Reason: d.Reason,
+		})
+		if err != nil && !errors.Is(err, ErrCycle) {
+			return err
+		}
+	}
+	return nil
 }

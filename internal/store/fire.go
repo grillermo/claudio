@@ -309,6 +309,9 @@ func (h *fireHooks) OnDone(_ context.Context, commits []string) error {
 // queues the agent's tmux session for a kill when the task was running (what DeleteTask does).
 func (h *fireHooks) OnCancelled(context.Context) error {
 	if !h.opts.NoWire { // a pass hands a replaced task's edges over itself
+		if err := h.tx.cancelIdleLoopDeploy(h.before.ID); err != nil {
+			return err
+		}
 		if err := h.tx.removeCrossProjectLoopDeps(h.before.ID); err != nil {
 			return err
 		}

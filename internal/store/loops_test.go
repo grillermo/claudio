@@ -1042,11 +1042,8 @@ func TestLoopMajorTaskWaitsForStartedSiblingOnApprove(t *testing.T) {
 		t.Fatalf("readitsoon/major must wait while started readitsoon is open")
 	}
 
-	// Cancelling readitsoon (and its deploy task) removes the cross-project wait edge so major becomes ready.
+	// Cancelling readitsoon (which cancels its deploy task too) removes the cross-project wait edge so major becomes ready.
 	if _, err := s.Fire(*minor.TaskID, lifecycle.Cancel, FireOpts{}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Fire(*minor.DeployTaskID, lifecycle.Cancel, FireOpts{}); err != nil {
 		t.Fatal(err)
 	}
 	next, err = s.NextReadyTask()
@@ -1112,7 +1109,7 @@ func mustFire(t *testing.T, s *Store, id int64, trig lifecycle.Trigger) {
 func TestAddLoopTaskCancelledUpdateDoesNotBlockNextVersion(t *testing.T) {
 	s, _, caller := loopRunFixture(t)
 	first, _ := addLoop(t, s, loopReq(caller, "a@1"))
-	mustFire(t, s, *first.TaskID, lifecycle.Cancel) // only the update task: its deploy task stays queued
+	mustFire(t, s, *first.TaskID, lifecycle.Cancel)
 
 	same, _ := addLoop(t, s, loopReq(caller, "a@1"))
 	if same.Result != model.AddLoopTaskAlreadyTried {
@@ -1184,7 +1181,6 @@ func TestCreateLoopTaskAnywayRefusesWhenSubjectReopened(t *testing.T) {
 	s, lp, caller := loopRunFixture(t)
 	first, _ := addLoop(t, s, loopReq(caller, "a@1"))
 	mustFire(t, s, *first.TaskID, lifecycle.Cancel)
-	mustFire(t, s, *first.DeployTaskID, lifecycle.Cancel)
 	addLoop(t, s, loopReq(caller, "a@1")) // already_tried
 	next, _ := addLoop(t, s, loopReq(caller, "a@2"))
 	detail, err := s.GetLoopDetail(lp.Slug, 10)
@@ -1212,5 +1208,93 @@ func TestCancelLoopTaskKeepsUserEdges(t *testing.T) {
 	waiting, err := s.Waiting(model.DepKindTask, *a.TaskID)
 	if err != nil || !slices.Contains(waiting, *b.TaskID) {
 		t.Fatalf("the user's edge was removed: %v, %v", waiting, err)
+	}
+}
+
+func TestCancelLoopUpdateCancelsUnstartedDeploy(t *testing.T) {
+	for _, running := range []bool{false, true} {
+		t.Run(fmt.Sprintf("running=%v", running), func(t *testing.T) {
+			s, _, caller := loopRunFixture(t)
+			first, _ := addLoop(t, s, loopReq(caller, "a@1"))
+			if running {
+				if _, err := s.ClaimTask(*first.TaskID, model.ClaimRequest{RunnerMachine: "pc", TmuxSession: "u1"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			mustFire(t, s, *first.TaskID, lifecycle.Cancel)
+			if got := mustTask(t, s, *first.DeployTaskID).Status; got != model.TaskStatusCancelled {
+				t.Fatalf("deploy = %s, want cancelled", got)
+			}
+		})
+	}
+}
+
+func TestCancelLoopUpdateKeepsDeployWithOtherWork(t *testing.T) {
+	s, _, caller := loopRunFixture(t)
+	first, _ := addLoop(t, s, loopReq(caller, "a@1"))
+	if _, err := s.CreateTask(model.CreateTaskRequest{App: "readitsoon", ProjectID: first.ProjectID, Prompt: "more"}); err != nil {
+		t.Fatal(err)
+	}
+	mustFire(t, s, *first.TaskID, lifecycle.Cancel)
+	if got := mustTask(t, s, *first.DeployTaskID).Status; got == model.TaskStatusCancelled {
+		t.Fatal("the deploy task still has other work to ship")
+	}
+}
+
+// siblingWaiting starts readitsoon's update and returns it with a queued readitsoon/major
+// that waits on it.
+func siblingWaiting(t *testing.T) (*Store, model.AddLoopTaskResponse, int64) {
+	t.Helper()
+	s, _, caller := loopRunFixture(t)
+	minor, _ := addLoop(t, s, loopReq(caller, "a@1"))
+	if _, err := s.ClaimTask(*minor.TaskID, model.ClaimRequest{RunnerMachine: "pc", TmuxSession: "u1"}); err != nil {
+		t.Fatal(err)
+	}
+	req := loopReq(caller, "a@2")
+	req.Subject = "readitsoon/major"
+	major, _ := addLoop(t, s, req)
+	return s, minor, *major.TaskID
+}
+
+func hasWait(t *testing.T, s *Store, task, dep int64) bool {
+	t.Helper()
+	waiting, err := s.Waiting(model.DepKindTask, dep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return slices.Contains(waiting, task)
+}
+
+func TestCancelSiblingDeployMovesWaitToRunningUpdate(t *testing.T) {
+	s, minor, major := siblingWaiting(t)
+	mustFire(t, s, *minor.DeployTaskID, lifecycle.Cancel)
+	if !hasWait(t, s, major, *minor.TaskID) || hasWait(t, s, major, *minor.DeployTaskID) {
+		t.Fatal("the wait must move to the running update task")
+	}
+	if next, err := s.NextReadyTask(); err != nil || (next != nil && next.ID == major) {
+		t.Fatalf("major must still wait: %+v, %v", next, err)
+	}
+}
+
+func TestCancelRunningSiblingUpdateUnblocksWaiter(t *testing.T) {
+	s, minor, major := siblingWaiting(t)
+	mustFire(t, s, *minor.TaskID, lifecycle.Cancel)
+	if next, err := s.NextReadyTask(); err != nil || next == nil || next.ID != major {
+		t.Fatalf("major must be ready: %+v, %v", next, err)
+	}
+}
+
+func TestAddLoopTaskUpdateRespectsAlreadyTried(t *testing.T) {
+	s, _, caller := loopRunFixture(t)
+	first, _ := addLoop(t, s, loopReq(caller, "a@1"))
+	mustFire(t, s, *first.TaskID, lifecycle.Cancel)
+	open, _ := addLoop(t, s, loopReq(caller, "a@2"))
+
+	resp, _ := addLoop(t, s, loopReq(caller, "a@1"))
+	if resp.Result != model.AddLoopTaskAlreadyTried || resp.TaskID == nil || *resp.TaskID != *first.TaskID {
+		t.Fatalf("resp = %+v", resp)
+	}
+	if got := mustTask(t, s, *open.TaskID).Prompt; got != "update a@2" {
+		t.Fatalf("open task was changed to a cancelled version: %q", got)
 	}
 }
