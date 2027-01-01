@@ -274,7 +274,7 @@ const orchestratorTools = "Read,Grep,Glob"
 // orchestratorDisallowedMCPTools blocks every claudio MCP tool other than ask_question,
 // so the orchestrator can ask the user when there are competing options without mutating
 // tasks, publishing reviews or triggering another orchestrator pass.
-const orchestratorDisallowedMCPTools = "mcp__claudio__record_answer,mcp__claudio__open_questions,mcp__claudio__complete_task,mcp__claudio__create_review,mcp__claudio__get_review,mcp__claudio__add_to_queue,mcp__claudio__orchestrate_app,mcp__claudio__orchestrate_project"
+const orchestratorDisallowedMCPTools = "mcp__claudio__record_answer,mcp__claudio__open_questions,mcp__claudio__complete_task,mcp__claudio__create_review,mcp__claudio__get_review,mcp__claudio__add_to_queue,mcp__claudio__add_loop_task,mcp__claudio__orchestrate_app,mcp__claudio__orchestrate_project"
 
 // orchestratorToolsClaude is how the prompt names the orchestrator's tools under Claude;
 // orchestratorToolsAgy replaces it under agy, whose read-only agent has only read_file.
