@@ -1707,8 +1707,9 @@ func (s *Store) removeCrossProjectLoopDeps(cancelledTaskID, deleting int64) erro
 }
 
 // repointLoopTask keeps the subject of a replaced loop update task covered: its loop_tasks row
-// moves to the last task of created that is not a deploy task. It does nothing for other tasks, or
-// when nothing replaces it. It must run inside inTx.
+// moves to the last task of created that is not a deploy task, and a replacement with no loop run
+// gets the replaced task's. It does nothing for other tasks, or when nothing replaces it. It must
+// run inside inTx.
 func (s *Store) repointLoopTask(oldID int64, created []model.Task) error {
 	var next int64
 	for _, t := range created {
@@ -1724,6 +1725,12 @@ func (s *Store) repointLoopTask(oldID int64, created []model.Task) error {
 		return err
 	}
 	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return err
+	}
+	// Left without one, the next start's backfill would give it the row's run as "created".
+	if _, err := s.db.Exec(`UPDATE tasks SET loop_part=?, loop_run_id=`+loopRunOfTask+`
+		WHERE id=? AND loop_run_id IS NULL AND `+loopRunOfTask+` IS NOT NULL`,
+		model.LoopPartFollowUp, oldID, next, oldID); err != nil {
 		return err
 	}
 	t, err := s.GetTask(next)

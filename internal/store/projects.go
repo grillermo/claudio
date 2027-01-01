@@ -424,6 +424,7 @@ type pass struct {
 	joined       []int64              // projects that got a task, in order
 	job          model.OrchestrateJob // the pass's job; empty for a revision and for an old runner without job_id
 	loopRuns     map[int64]int64      // project -> loop run of the first task this pass gave it that has one, for its deploy task
+	fromDraft    []model.Task         // the tasks of res.Tasks that say they replace the draft
 	rewire       []int64              // projects that lost a replaced draft: re-wired, but given no deploy task
 	reasons      map[int64]string     // new task -> why it was placed where it is
 	res          model.SuggestionsResult
@@ -621,7 +622,19 @@ func (p *pass) addTask(st model.SuggestedTask) error {
 		p.reasons[t.ID] = "Joined as " + st.Placement.Mode + ": " + strings.TrimSpace(st.Placement.Reason)
 	}
 	p.res.Tasks = append(p.res.Tasks, t)
+	if st.FromDraft {
+		p.fromDraft = append(p.fromDraft, t)
+	}
 	return nil
+}
+
+// replacements returns the tasks that stand in for the replaced draft. A pass with work of its own
+// says which they are (from_draft); when it says nothing, any task of the pass may be one.
+func (p *pass) replacements() []model.Task {
+	if !p.job.OnlyPlaces() && len(p.fromDraft) > 0 {
+		return p.fromDraft
+	}
+	return p.res.Tasks
 }
 
 // loadReplaced checks that the draft to replace is still one: the user may have approved or

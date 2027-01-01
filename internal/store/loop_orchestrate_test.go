@@ -205,3 +205,121 @@ func TestFeedbackOnARevisionKeepsTheLoopRun(t *testing.T) {
 		t.Errorf("feedback job: loop run %d, want %d", got, *task.LoopRunID)
 	}
 }
+
+// coverWith makes task id the update task that the loop run of runTask covers subject with.
+func coverWith(t *testing.T, s *Store, lp model.Loop, runTask model.Task, id int64) {
+	t.Helper()
+	if _, err := s.db.Exec(`INSERT INTO loop_tasks(loop_id, loop_run_id, task_id, subject, fingerprint, created_at) VALUES(?,?,?,'x','y',1)`,
+		lp.ID, *runTask.LoopRunID, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// coveringTask returns the task that covers the one loop subject.
+func coveringTask(t *testing.T, s *Store) int64 {
+	t.Helper()
+	var id int64
+	if err := s.db.QueryRow(`SELECT task_id FROM loop_tasks`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func TestARevisionsReplacementOfALoopTaskKeepsItsLoopRunInAMixedProject(t *testing.T) {
+	f := newRevisionFixture(t)
+	lp, task := startLoopRun(t, f.s, "App updates")
+	if _, err := f.s.db.Exec(`UPDATE tasks SET loop_run_id=?, loop_part=? WHERE id=?`, *task.LoopRunID, model.LoopPartCreated, f.check.ID); err != nil {
+		t.Fatal(err)
+	}
+	coverWith(t, f.s, lp, task, f.check.ID)
+	f.decide(t, f.propose(t), model.ReviewDecisionApproved, "")
+	id := coveringTask(t, f.s)
+	if got := f.task(t, id); got.Title != "Pair the TV" {
+		t.Fatalf("covered by %q", got.Title)
+	}
+	wantLoop(t, f.s, id, *task.LoopRunID, model.LoopPartFollowUp)
+	if err := f.s.backfillLoopRuns(); err != nil { // a restart
+		t.Fatal(err)
+	}
+	wantLoop(t, f.s, id, *task.LoopRunID, model.LoopPartFollowUp)
+}
+
+func TestADocumentPassMovesALoopSubjectToTheDraftsReplacement(t *testing.T) {
+	s, _ := newStore(t)
+	lp, one := startLoopRun(t, s, "App updates")
+	draft := addTask(t, s, model.CreateTaskRequest{SourceTaskID: one.ID})
+	coverWith(t, s, lp, one, draft.ID)
+	job, err := s.QueueOrchestrate("claudio", model.OrchestrateRequest{DocumentPath: "docs/a.md"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	startJob(t, s, job.ID)
+	res := applyPass(t, s, model.SuggestionsRequest{JobID: job.ID, ReplaceTaskID: &draft.ID, NewTasks: []model.SuggestedTask{
+		{ClientID: "draft", Title: "From the draft", Prompt: "p", FromDraft: true, Placement: placeIn("Draft work")},
+		{ClientID: "doc", Title: "From the document", Prompt: "p", Placement: placeIn("Document work")},
+	}})
+	if got := coveringTask(t, s); got != res.Tasks[0].ID {
+		t.Errorf("covered by task %d, want the draft's replacement %d", got, res.Tasks[0].ID)
+	}
+	wantLoop(t, s, res.Tasks[1].ID, 0, "")
+}
+
+func TestFeedbackOnARevisionOfAWholeProjectKeepsTheLoopRun(t *testing.T) {
+	f := newRevisionFixture(t)
+	_, task := startLoopRun(t, f.s, "App updates")
+	if _, err := f.s.db.Exec(`UPDATE tasks SET loop_run_id=?, loop_part=? WHERE project_id=?`,
+		*task.LoopRunID, model.LoopPartFollowUp, f.proj.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.db.Exec(`UPDATE orchestrate_jobs SET status='done'`); err != nil {
+		t.Fatal(err)
+	}
+	job, _, err := f.s.QueueProjectFeedback(f.proj.ID, model.ProjectFeedbackRequest{Text: "pyatv works"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	startJob(t, f.s, job.ID)
+	f.job = job
+	rev := f.revision()
+	rev.InfoTaskID = 0
+	res, err := f.apply(rev)
+	if err != nil || res.Review == nil {
+		t.Fatalf("no review: %+v, %v", res, err)
+	}
+	r, err := f.s.GetReview(res.Review.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.decide(t, r, model.ReviewDecisionChangesRequested, "Keep the check")
+	var id int64
+	if err := f.s.db.QueryRow(`SELECT MAX(id) FROM orchestrate_jobs`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if id == job.ID {
+		t.Fatal("no feedback job")
+	}
+	if got := jobLoop(t, f.s, id); got != *task.LoopRunID {
+		t.Errorf("feedback job: loop run %d, want %d", got, *task.LoopRunID)
+	}
+}
+
+func TestAnAlreadyQueuedJobKeepsItsLoopRun(t *testing.T) {
+	s, _ := newStore(t)
+	_, one := startLoopRun(t, s, "App updates")
+	_, two := startLoopRun(t, s, "Sentry checks")
+	for _, req := range []model.OrchestrateRequest{{Summary: "Plan it"}, {DocumentPath: "docs/a.md"}} {
+		req.SourceTaskID = one.ID
+		first, err := s.QueueOrchestrate("claudio", req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.SourceTaskID = two.ID
+		again, err := s.QueueOrchestrate("claudio", req)
+		if err != nil || again.ID != first.ID {
+			t.Fatalf("%+v: job %d, want %d, %v", req, again.ID, first.ID, err)
+		}
+		if got := jobLoop(t, s, first.ID); got != *one.LoopRunID {
+			t.Errorf("%+v: loop run %d, want %d", req, got, *one.LoopRunID)
+		}
+	}
+}

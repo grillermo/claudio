@@ -1604,7 +1604,7 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 		}
 	}
 	if p.replaced != nil && len(req.NewTasks) > 0 {
-		if err := s.repointLoopTask(p.replaced.ID, p.res.Tasks); err != nil {
+		if err := s.repointLoopTask(p.replaced.ID, p.replacements()); err != nil {
 			return p.res, err
 		}
 		for _, t := range p.res.Tasks { // what this pass created in the draft's place
