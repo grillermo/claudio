@@ -205,3 +205,64 @@ func TestPostLoopTasksForbiddenForNonLoopTask(t *testing.T) {
 		t.Fatalf("status = %d, want 403", r.StatusCode)
 	}
 }
+
+// A drain that only skips a waiting run (nothing starts) must still show in the PATCH answer.
+func TestPatchLoopRereadsLoopWhenDrainOnlySkips(t *testing.T) {
+	_, ts, now := newLoopServer(t)
+	post := func(path string, body any) *http.Response {
+		t.Helper()
+		r := doReq(t, "POST", ts.URL+path, body)
+		t.Cleanup(func() { r.Body.Close() })
+		if r.StatusCode != 200 {
+			t.Fatalf("POST %s status = %d", path, r.StatusCode)
+		}
+		return r
+	}
+	patch := func(enabled bool) model.Loop {
+		t.Helper()
+		r := doReq(t, "PATCH", ts.URL+"/api/loops/sentry", model.UpdateLoopRequest{Enabled: &enabled})
+		defer r.Body.Close()
+		var lp model.Loop
+		if err := json.NewDecoder(r.Body).Decode(&lp); err != nil || r.StatusCode != 200 {
+			t.Fatalf("PATCH = %d, %v", r.StatusCode, err)
+		}
+		return lp
+	}
+	cancel := func(taskID int64) {
+		t.Helper()
+		post(fmt.Sprintf("/api/tasks/%d/transitions/cancel", taskID), model.TransitionRequest{Actor: "user"})
+	}
+	event := func(id string, occurred time.Time) model.LoopEventResponse {
+		t.Helper()
+		var out model.LoopEventResponse
+		json.NewDecoder(post("/api/loops/sentry/events", model.LoopEventRequest{
+			Key: "k-" + id, Subject: id, OccurredAt: &occurred, Vars: map[string]string{"issue_id": id},
+		}).Body).Decode(&out)
+		return out
+	}
+
+	start := *now
+	post("/api/loops", model.CreateLoopRequest{
+		Name: "Sentry", Trigger: model.LoopTriggerEvent, App: "daisolar-chat", Prompt: "Issue {{issue_id}}",
+	})
+	first := event("101", start)
+	*now = start.Add(10 * time.Minute)
+	waiting := event("202", start)
+	if first.TaskID == nil || waiting.Result != model.LoopEventResultWaiting {
+		t.Fatalf("events = %+v, %+v", first, waiting)
+	}
+	patch(false)
+	cancel(*first.TaskID)
+	// Cover subject 202 with a manual run dated before the waiting run, so the latter stays last_run.
+	*now = start.Add(5 * time.Minute)
+	var manual model.RunLoopResponse
+	json.NewDecoder(post("/api/loops/sentry/run", model.RunLoopRequest{
+		Subject: "202", Vars: map[string]string{"issue_id": "202"},
+	}).Body).Decode(&manual)
+	cancel(manual.Task.ID)
+
+	lp := patch(true)
+	if lp.LastRun == nil || lp.LastRun.ID != waiting.RunID || lp.LastRun.Status != model.LoopRunSkipped {
+		t.Fatalf("last_run after re-enable = %+v, want run %d skipped", lp.LastRun, waiting.RunID)
+	}
+}

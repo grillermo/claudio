@@ -85,10 +85,12 @@ func (s *Server) updateLoop(w http.ResponseWriter, r *http.Request) {
 	default:
 		// Re-enabling an event loop may unblock waiting events immediately.
 		if lp.Enabled && lp.Trigger == model.LoopTriggerEvent {
-			if started, _, derr := s.Store.DrainWaitingRuns(lp.ID); derr != nil {
+			if started, changed, derr := s.Store.DrainWaitingRuns(lp.ID); derr != nil {
 				log.Printf("drain waiting runs for loop %s: %v", lp.Slug, derr)
-			} else if started != nil {
-				s.Hub.Publish(model.Event{Type: "task.created", Task: started})
+			} else if changed {
+				if started != nil {
+					s.Hub.Publish(model.Event{Type: "task.created", Task: started})
+				}
 				if fresh, gerr := s.Store.GetLoop(lp.Slug); gerr == nil {
 					lp = fresh
 				}
