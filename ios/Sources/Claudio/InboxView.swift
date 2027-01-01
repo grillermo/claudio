@@ -19,6 +19,8 @@ struct InboxView: View {
     @State private var wasInBackground = false
     /// The Apps tab's stack: an app name opens that app's graph.
     @State private var appsPath: [String] = []
+    /// The Loops tab's stack: loop details and tasks opened from runs or task pills.
+    @State private var loopsPath: [LoopsRoute] = []
     @State private var updateChecker = UpdateChecker()
     #if os(iOS)
     @State private var updateInstaller = UpdateInstaller()
@@ -109,6 +111,32 @@ struct InboxView: View {
                 Tab("Apps", systemImage: "point.3.connected.trianglepath.dotted", value: AppTab.apps) {
                     NavigationStack(path: $appsPath) {
                         AppsView(onCreated: showCreatedTask)
+                    }
+                }
+                Tab("Loops", systemImage: "repeat", value: AppTab.loops) {
+                    NavigationStack(path: $loopsPath) {
+                        LoopsListView()
+                            .navigationDestination(for: LoopsRoute.self) { route in
+                                switch route {
+                                case .loop(let slug):
+                                    LoopDetailView(
+                                        slug: slug,
+                                        onOpenTask: { loopsPath.append(.task($0)) },
+                                        // A task pushed on top of the loop stays.
+                                        onDeleted: { loopsPath.removeAll { $0 == .loop(slug) } }
+                                    )
+                                case .task(let id):
+                                    TaskDetailsView(
+                                        taskID: id,
+                                        context: .list,
+                                        onShowInGraph: showInGraph,
+                                        onFollowUpCreated: showCreatedTask,
+                                        onDelete: { deletedID in
+                                            loopsPath.removeAll { $0 == .task(deletedID) }
+                                        }
+                                    )
+                                }
+                            }
                     }
                 }
             }
@@ -1360,6 +1388,7 @@ struct CompletedTaskRow: View {
             TaskSubtitle(task: task, projectTitle: projectTitle)
             HStack(spacing: 6) {
                 if let kindTag { CompletedKindTag(kind: kindTag) }
+                LoopTag(task: task)
                 if showApp {
                     Text(task.app)
                         .font(.caption)
@@ -1438,6 +1467,7 @@ struct DraftTaskRow: View {
                 StatusPill(text: TaskStatusText.detailsPill(task.status == TaskHold.onHoldStatus ? TaskHold.onHoldStatus : task.badgeStatus), color: taskStatusColor(task.badgeStatus))
                 ForcedTag(task: task)
                 NeedsApprovalTag(task: task)
+                LoopTag(task: task)
                 Spacer()
             }
         }

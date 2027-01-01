@@ -1,6 +1,6 @@
 import Foundation
 
-/// A row in the Mac window's sidebar. The Tasks group (Inbox, Queued, Completed), Cards, and the
+/// A row in the Mac window's sidebar. The Tasks group (Inbox, Queued, Completed), Cards, the
 /// Orchestrator Queue and Loops are fixed rows (⌘1–⌘6); every app from GET /api/apps follows, opening its graph.
 public enum SidebarItem: Hashable, Sendable, Identifiable {
     case inbox, queued, completed
