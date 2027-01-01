@@ -468,15 +468,40 @@ func (s *Store) openLoopRunBrief(loopID int64, trigger string) (*model.LoopRunBr
 }
 
 func (s *Store) listLoopRuns(loopID int64, limit int) ([]model.LoopRun, error) {
+	out, err := s.queryLoopRuns(`WHERE r.loop_id=? ORDER BY r.created_at DESC, r.id DESC LIMIT ?`, loopID, limit)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if out[i].Tasks, out[i].Skipped, err = s.listLoopRunTasks(out[i].ID); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) getLoopRunByID(id int64) (model.LoopRun, error) {
+	runs, err := s.queryLoopRuns(`WHERE r.id=?`, id)
+	if err != nil {
+		return model.LoopRun{}, err
+	}
+	if len(runs) == 0 {
+		return model.LoopRun{}, ErrNotFound
+	}
+	return runs[0], nil
+}
+
+// queryLoopRuns loads run rows without the tasks they created.
+func (s *Store) queryLoopRuns(where string, args ...any) ([]model.LoopRun, error) {
 	rows, err := s.db.Query(`SELECT r.id, r.loop_id, r.cause, r.scheduled_at, COALESCE(r.event_key, ''),
 		r.subject, r.vars_json, r.occurred_at, r.status, r.reason, r.task_id,
 		`+liveTaskStatusExpr+`, COALESCE(t.summary, ''), COALESCE(t.error, ''),
 		r.created_at, r.started_at
-		FROM loop_runs r LEFT JOIN tasks t ON t.id = r.task_id
-		WHERE r.loop_id=? ORDER BY r.created_at DESC, r.id DESC LIMIT ?`, loopID, limit)
+		FROM loop_runs r LEFT JOIN tasks t ON t.id = r.task_id `+where, args...)
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
 	out := []model.LoopRun{}
 	for rows.Next() {
 		var r model.LoopRun
@@ -486,7 +511,6 @@ func (s *Store) listLoopRuns(loopID int64, limit int) ([]model.LoopRun, error) {
 		if err := rows.Scan(&r.ID, &r.LoopID, &r.Cause, &schedAt, &r.EventKey,
 			&r.Subject, &varsJSON, &occAt, &r.Status, &r.Reason, &taskID,
 			&r.TaskStatus, &r.TaskSummary, &r.TaskError, &createdAt, &startedAt); err != nil {
-			rows.Close()
 			return nil, err
 		}
 		r.ScheduledAt = millis(schedAt)
@@ -500,17 +524,7 @@ func (s *Store) listLoopRuns(loopID int64, limit int) ([]model.LoopRun, error) {
 		r.Tasks = []model.LoopRunTask{}
 		out = append(out, r)
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	rows.Close()
-	for i := range out {
-		if out[i].Tasks, out[i].Skipped, err = s.listLoopRunTasks(out[i].ID); err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
+	return out, rows.Err()
 }
 
 func (s *Store) listLoopRunTasks(runID int64) ([]model.LoopRunTask, []model.LoopSkippedTask, error) {
@@ -569,4 +583,230 @@ func (s *Store) listLoopRunTasks(runID int64) ([]model.LoopRunTask, []model.Loop
 		})
 	}
 	return created, skipped, rows.Err()
+}
+
+// TickResult lists what one TickLoops pass created or updated, for WebSocket publishing.
+type TickResult struct {
+	CreatedTasks   []model.Task
+	UpdatedLoopIDs []int64
+}
+
+// startRunTask creates an approved project titled after lp and one queued task (no orchestrator
+// pass, no deploy task). It must run inside inTx.
+func (s *Store) startRunTask(lp model.Loop, subject, renderedPrompt string) (model.Task, error) {
+	proj, err := s.CreateProject(model.CreateProjectRequest{App: lp.App, Title: lp.Name})
+	if err != nil {
+		return model.Task{}, err
+	}
+	if _, err := s.db.Exec(`UPDATE projects SET approved=1 WHERE id=?`, proj.ID); err != nil {
+		return model.Task{}, err
+	}
+	title := lp.Name
+	if subject != "" {
+		title = fmt.Sprintf("%s (%s)", lp.Name, subject)
+	}
+	return s.insertTaskWithStatus(model.CreateTaskRequest{
+		App:       lp.App,
+		ProjectID: &proj.ID,
+		Kind:      model.TaskKindTask,
+		Title:     title,
+		Prompt:    renderedPrompt,
+		Model:     lp.Model,
+	}, false, model.TaskStatusQueued)
+}
+
+// RunLoopNow starts a manual run for an active loop (even if paused). Returns *LoopOpenError
+// when a run is already open, or ErrInvalidLoop when required variables are missing/invalid.
+func (s *Store) RunLoopNow(slug string, req model.RunLoopRequest) (model.RunLoopResponse, error) {
+	var out model.RunLoopResponse
+	err := s.inTx(func(tx *Store) error {
+		lp, err := tx.GetLoop(slug)
+		if err != nil {
+			return err
+		}
+		if lp.Trigger == model.LoopTriggerEvent {
+			err = model.ValidateLoopVars(lp.Prompt, req.Vars)
+		} else {
+			err = model.ValidateLoopVarValues(req.Vars)
+		}
+		if err == nil {
+			// The subject ends up in the task title, so it follows the same limits.
+			err = model.ValidateLoopVarValues(map[string]string{"subject": req.Subject})
+		}
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalidLoop, err)
+		}
+		open, err := tx.openLoopRunBrief(lp.ID, lp.Trigger)
+		if err != nil {
+			return err
+		}
+		if open != nil {
+			return &LoopOpenError{OpenRunID: open.ID, OpenTaskID: open.TaskID}
+		}
+		prompt := lp.Prompt
+		if lp.Trigger == model.LoopTriggerEvent {
+			prompt = model.RenderLoopPrompt(lp.Prompt, req.Vars)
+		}
+		subject := strings.TrimSpace(req.Subject)
+		task, err := tx.startRunTask(lp, subject, prompt)
+		if err != nil {
+			return err
+		}
+		varsJSON := "{}"
+		if len(req.Vars) > 0 {
+			b, err := json.Marshal(req.Vars)
+			if err != nil {
+				return err
+			}
+			varsJSON = string(b)
+		}
+		now := tx.Now().UnixMilli()
+		res, err := tx.db.Exec(`INSERT INTO loop_runs(loop_id, cause, subject, vars_json, status, task_id, created_at, started_at)
+			VALUES(?,?,?,?,?,?,?,?)`,
+			lp.ID, model.LoopCauseManual, subject, varsJSON, model.LoopRunStarted, task.ID, now, now)
+		if err != nil {
+			return err
+		}
+		runID, err := res.LastInsertId()
+		if err != nil {
+			return err
+		}
+		// Re-read the task so the read-only LoopID and LoopSlug are populated.
+		if out.Task, err = tx.GetTask(task.ID); err != nil {
+			return err
+		}
+		out.Run, err = tx.getLoopRunByID(runID)
+		return err
+	})
+	if err != nil {
+		return model.RunLoopResponse{}, err
+	}
+	return out, nil
+}
+
+// TickLoops fires any due schedule loops (recording missed or skipped: still_open as needed)
+// and drains waiting events on event loops whose open run passed the 24-hour blocking window.
+// A loop that fails does not stop the others: the result lists everything that was committed,
+// also when the returned error is not nil.
+func (s *Store) TickLoops() (TickResult, error) {
+	var res TickResult
+	var errs []error
+	tick := func(query string, args []any, one func(int64) (*model.Task, bool, error)) {
+		ids, err := s.queryIDs(query, args...)
+		if err != nil {
+			errs = append(errs, err)
+			return
+		}
+		for _, id := range ids {
+			task, changed, err := one(id)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("loop %d: %w", id, err))
+				continue
+			}
+			if task != nil {
+				res.CreatedTasks = append(res.CreatedTasks, *task)
+			}
+			if changed {
+				res.UpdatedLoopIDs = append(res.UpdatedLoopIDs, id)
+			}
+		}
+	}
+	tick(`SELECT id FROM loops
+		WHERE deleted_at IS NULL AND enabled=1 AND trigger='schedule'
+		  AND next_run_at IS NOT NULL AND next_run_at <= ?
+		ORDER BY next_run_at ASC, id ASC`, []any{s.Now().UnixMilli()}, s.tickOneScheduleLoop)
+	// Also drain event loops with waiting runs (handles a blocker crossing the 24h limit).
+	tick(`SELECT DISTINCT l.id FROM loops l
+		JOIN loop_runs r ON r.loop_id = l.id
+		WHERE l.deleted_at IS NULL AND l.enabled=1 AND l.trigger='event' AND r.status='waiting'
+		ORDER BY l.id ASC`, nil, s.DrainWaitingRuns)
+	return res, errors.Join(errs...)
+}
+
+// queryIDs returns the single id column of a query, with its rows closed.
+func (s *Store) queryIDs(query string, args ...any) ([]int64, error) {
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+func (s *Store) tickOneScheduleLoop(loopID int64) (*model.Task, bool, error) {
+	var created *model.Task
+	var changed bool
+	err := s.inTx(func(tx *Store) error {
+		lp, err := tx.getLoopByID(loopID, false)
+		if errors.Is(err, ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		now := tx.Now()
+		if !lp.Enabled || lp.Trigger != model.LoopTriggerSchedule || lp.Schedule == nil || lp.NextRunAt == nil || lp.NextRunAt.After(now) {
+			return nil
+		}
+		due := lp.NextRunAt.In(now.Location())
+		nowMS := now.UnixMilli()
+		if now.Sub(due) > model.LoopGraceWindow {
+			if _, err := tx.db.Exec(`INSERT INTO loop_runs(loop_id, cause, scheduled_at, status, created_at) VALUES(?,?,?,?,?)`,
+				lp.ID, model.LoopCauseSchedule, due.UnixMilli(), model.LoopRunMissed, nowMS); err != nil {
+				return err
+			}
+			// The first occurrence still on time or ahead: after days off, today's run may
+			// be inside the grace window and must not be lost with the old one.
+			due = model.NextScheduleTime(*lp.Schedule, now.Add(-model.LoopGraceWindow-time.Nanosecond))
+		}
+		next := due
+		if !due.After(now) {
+			open, err := tx.openLoopRunBrief(lp.ID, lp.Trigger)
+			if err != nil {
+				return err
+			}
+			if open != nil {
+				if _, err := tx.db.Exec(`INSERT INTO loop_runs(loop_id, cause, scheduled_at, status, reason, created_at) VALUES(?,?,?,?,?,?)`,
+					lp.ID, model.LoopCauseSchedule, due.UnixMilli(), model.LoopRunSkipped, model.LoopSkipStillOpen, nowMS); err != nil {
+					return err
+				}
+			} else {
+				task, err := tx.startRunTask(lp, "", lp.Prompt)
+				if err != nil {
+					return err
+				}
+				if _, err := tx.db.Exec(`INSERT INTO loop_runs(loop_id, cause, scheduled_at, status, task_id, created_at, started_at) VALUES(?,?,?,?,?,?,?)`,
+					lp.ID, model.LoopCauseSchedule, due.UnixMilli(), model.LoopRunStarted, task.ID, nowMS, nowMS); err != nil {
+					return err
+				}
+				if task, err = tx.GetTask(task.ID); err != nil {
+					return err
+				}
+				created = &task
+			}
+			next = model.NextScheduleTime(*lp.Schedule, now)
+		}
+		if _, err := tx.db.Exec(`UPDATE loops SET next_run_at=?, updated_at=? WHERE id=?`, next.UnixMilli(), nowMS, lp.ID); err != nil {
+			return err
+		}
+		changed = true
+		return nil
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	return created, changed, nil
+}
+
+// DrainWaitingRuns is implemented in full in Task 6; stubbed here so Task 5 compiles cleanly.
+func (s *Store) DrainWaitingRuns(loopID int64) (*model.Task, bool, error) {
+	return nil, false, nil
 }
