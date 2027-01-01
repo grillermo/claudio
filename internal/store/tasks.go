@@ -91,6 +91,9 @@ func (s *Store) migrateTasks() error {
 	if _, err := s.db.Exec(fixSchema); err != nil {
 		return fmt.Errorf("fix schema: %w", err)
 	}
+	if _, err := s.db.Exec(orchestratorRunSchema); err != nil {
+		return fmt.Errorf("orchestrator run schema: %w", err)
+	}
 	if _, err := s.db.Exec(runSchema); err != nil {
 		return fmt.Errorf("run schema: %w", err)
 	}
