@@ -12,10 +12,6 @@ struct GraphView: View {
     /// Gets a follow-up task created from the task details sheet, once that sheet has closed.
     var onCreated: (ClaudioTask) -> Void = { _ in }
 
-    /// Column by default; the branching (dagre) graph is a toolbar choice, kept across launches.
-    @AppStorage(GraphLayoutMode.userDefaultsKey) private var layoutMode: GraphLayoutMode = .defaultMode
-    /// Only used by the branching layout.
-    @State private var direction: GraphDirection = .topBottom
     /// Off by default: the graph shows only tasks that are not done.
     @State private var showDoneTasks = false
     @State private var cachedLayout = GraphLayout(
@@ -132,7 +128,6 @@ struct GraphView: View {
     /// on a narrow iPhone.
     private var graphMenu: some View {
         Menu {
-            layoutPickers
             doneTasksToggle
             Button("Reset Zoom", systemImage: "viewfinder") { resetViewport() }
         } label: {
@@ -143,17 +138,6 @@ struct GraphView: View {
     @ToolbarContentBuilder
     private var graphToolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
-            Menu {
-                layoutPickers
-            } label: {
-                Label(
-                    "Layout: \(layoutMode.title)",
-                    systemImage: layoutMode == .column
-                        ? "list.bullet.rectangle"
-                        : "point.3.connected.trianglepath.dotted"
-                )
-            }
-
             Menu {
                 doneTasksToggle
             } label: {
@@ -178,20 +162,6 @@ struct GraphView: View {
     private var doneTasksToggle: some View {
         Toggle("Show done tasks", isOn: $showDoneTasks)
             .disabled(isolatedGraph != nil)
-    }
-
-    @ViewBuilder
-    private var layoutPickers: some View {
-        Picker("Layout", selection: $layoutMode) {
-            Label("Column", systemImage: "list.bullet.rectangle").tag(GraphLayoutMode.column)
-            Label("Graph", systemImage: "point.3.connected.trianglepath.dotted").tag(GraphLayoutMode.branching)
-        }
-        if layoutMode == .branching {
-            Picker("Direction", selection: $direction) {
-                Label("Top-Bottom", systemImage: "arrow.down.square").tag(GraphDirection.topBottom)
-                Label("Left-Right", systemImage: "arrow.right.square").tag(GraphDirection.leftRight)
-            }
-        }
     }
 
     /// Loads this app's graph, with a spinner only when nothing is cached yet.
@@ -248,12 +218,6 @@ struct GraphView: View {
         }
         .onChange(of: app) {
             isolation = nil
-        }
-        .onChange(of: direction) {
-            recomputeLayout()
-        }
-        .onChange(of: layoutMode) {
-            recomputeLayout()
         }
         .onChange(of: showDoneTasks) {
             recomputeLayout()
@@ -551,15 +515,9 @@ struct GraphView: View {
     }
 
     private func recomputeLayout() {
-        do {
-            cachedLayout = try GraphLayout.compute(for: visibleGraph, mode: layoutMode, direction: direction)
-        } catch {
-            DevLog.event("graph.layout.error", ["app": app, "error": String(describing: error)])
-            cachedLayout = GraphLayout(size: GraphSize(width: 0, height: 0), nodes: [], edges: [])
-        }
+        cachedLayout = GraphLayout.column(for: visibleGraph)
         DevLog.event("graph.layout", logFields.merging([
             "edges": String(cachedLayout.edges.count), "empty": String(cachedLayout.nodes.isEmpty),
-            "mode": String(describing: layoutMode),
         ]) { a, _ in a })
     }
 
@@ -766,10 +724,7 @@ struct GraphView: View {
                 withAnimation(.easeInOut(duration: 0.15)) { zoom(by: 0.8) }
             },
             showDoneTasks: showDoneTasks,
-            toggleShowDone: isolatedGraph == nil ? { showDoneTasks.toggle() } : nil,
-            toggleDirection: layoutMode == .branching
-                ? { direction = direction == .topBottom ? .leftRight : .topBottom }
-                : nil
+            toggleShowDone: isolatedGraph == nil ? { showDoneTasks.toggle() } : nil
         )
     }
 

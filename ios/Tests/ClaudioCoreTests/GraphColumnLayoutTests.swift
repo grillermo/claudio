@@ -39,14 +39,8 @@ private func mixedGraph() -> AppGraph {
     )
 }
 
-@Test func columnIsTheDefaultMode() {
-    #expect(GraphLayoutMode.defaultMode == .column)
-    #expect(GraphLayoutMode.userDefaultsKey == "graphLayoutMode")
-    #expect(GraphLayoutMode(rawValue: "branching") == .branching)
-}
-
 @Test func columnPutsEveryNodeOnTheSameCenterX() throws {
-    let layout = try GraphLayout.compute(for: mixedGraph(), mode: .column)
+    let layout = GraphLayout.column(for: mixedGraph())
     #expect(layout.nodes.count == 6)
     let xs = Set(layout.nodes.map(\.center.x))
     #expect(xs.count == 1)
@@ -61,7 +55,7 @@ private func mixedGraph() -> AppGraph {
 
 @Test func columnRespectsTopologicalOrder() throws {
     let graph = mixedGraph()
-    let layout = try GraphLayout.compute(for: graph, mode: .column)
+    let layout = GraphLayout.column(for: graph)
     let y = Dictionary(uniqueKeysWithValues: layout.nodes.map { ($0.node.nodeKey, $0.center.y) })
     for edge in graph.edges {
         #expect(try #require(y[edge.fromKey]) < (try #require(y[edge.toKey])), "\(edge.edgeKey)")
@@ -69,7 +63,7 @@ private func mixedGraph() -> AppGraph {
 }
 
 @Test func columnKeepsProjectMembersContiguous() throws {
-    let layout = try GraphLayout.compute(for: mixedGraph(), mode: .column)
+    let layout = GraphLayout.column(for: mixedGraph())
     #expect(keysTopToBottom(layout) == ["task:1", "task:3", "task:2", "task:4", "question:6", "task:5"])
     // Each cluster box holds its own tasks and no other node.
     #expect(layout.clusters.count == 2)
@@ -100,7 +94,7 @@ private func mixedGraph() -> AppGraph {
 }
 
 @Test func columnEmptyGraph() throws {
-    let layout = try GraphLayout.compute(for: AppGraph(app: "empty"), mode: .column)
+    let layout = GraphLayout.column(for: AppGraph(app: "empty"))
     #expect(layout.nodes.isEmpty && layout.edges.isEmpty && layout.clusters.isEmpty)
     #expect(layout.size == GraphSize(width: 0, height: 0))
 }

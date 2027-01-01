@@ -1,37 +1,6 @@
 import Foundation
 
-/// How the app graph places its nodes.
-public enum GraphLayoutMode: String, CaseIterable, Equatable, Hashable, Sendable {
-    /// Every node in one vertical column, each below what it depends on. The default.
-    case column
-    /// Dagre's branching layout, top to bottom or left to right.
-    case branching
-
-    public static let defaultMode: GraphLayoutMode = .column
-    /// UserDefaults key the graph screen keeps the choice under.
-    public static let userDefaultsKey = "graphLayoutMode"
-
-    public var title: String {
-        switch self {
-        case .column: return "Column"
-        case .branching: return "Graph"
-        }
-    }
-}
-
 extension GraphLayout {
-    /// Lays the graph out in the given mode; `direction` only matters for `.branching`.
-    public static func compute(
-        for graph: AppGraph,
-        mode: GraphLayoutMode,
-        direction: GraphDirection = .topBottom
-    ) throws -> GraphLayout {
-        switch mode {
-        case .column: return column(for: graph)
-        case .branching: return try compute(for: graph, direction: direction)
-        }
-    }
-
     /// Space between two nodes in the column that share a cluster, or that are both outside one.
     public static let columnNodeGap: Double = 36
     /// Space between two nodes in the column when a cluster border runs between them: room for

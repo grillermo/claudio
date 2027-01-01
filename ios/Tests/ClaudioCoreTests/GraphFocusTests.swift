@@ -45,7 +45,7 @@ import ClaudioCore
             GraphEdge(id: 2, fromKind: "task", fromId: 2, toKind: "task", toId: 3, source: "user", reason: nil),
         ]
     )
-    let layout = try GraphLayout.compute(for: graph, direction: .topBottom)
+    let layout = GraphLayout.column(for: graph)
     let viewport = GraphSize(width: 390, height: 700)
     let center = try #require(layout.node(forKey: "task:3")).center
     let offset = try #require(GraphViewport.focusOffset(forTask: 3, in: layout, scale: 1, viewport: viewport))
@@ -55,6 +55,6 @@ import ClaudioCore
 @Test func focusOffsetIsNilForATaskNotDrawn() throws {
     let task = ClaudioTask(id: 1, app: "claudio", title: "T", prompt: "p", status: "queued")
     let graph = AppGraph(app: "claudio", nodes: [GraphNode(kind: "task", id: 1, task: task)], edges: [])
-    let layout = try GraphLayout.compute(for: graph, direction: .topBottom)
+    let layout = GraphLayout.column(for: graph)
     #expect(GraphViewport.focusOffset(forTask: 99, in: layout, scale: 1, viewport: GraphSize(width: 300, height: 300)) == nil)
 }
