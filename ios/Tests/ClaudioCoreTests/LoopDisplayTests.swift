@@ -1,0 +1,187 @@
+import Foundation
+import Testing
+import ClaudioCore
+
+@Suite struct LoopDisplayTests {
+    private let calendar: Calendar = {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = TimeZone(secondsFromGMT: -6 * 3600)!
+        return c
+    }()
+
+    private func date(_ y: Int, _ m: Int, _ d: Int, _ h: Int, _ min: Int) -> Date {
+        calendar.date(from: DateComponents(year: y, month: m, day: d, hour: h, minute: min))!
+    }
+
+    @Test func triggerSummariesCoverDailyWeeklyWeekdaysMonthlyAndEvent() {
+        let daily = ClaudioLoop(
+            id: 1, slug: "a", name: "App updates", trigger: .schedule,
+            schedule: LoopSchedule(kind: .daily, hour: 9, minute: 0),
+            app: "server", prompt: "p"
+        )
+        #expect(LoopDisplay.triggerSummary(for: daily) == "Every day at 9:00")
+        #expect(LoopDisplay.listSubtitle(for: daily) == "Every day at 9:00 · runs in server")
+
+        let weekdays = ClaudioLoop(
+            id: 2, slug: "b", name: "B", trigger: .schedule,
+            schedule: LoopSchedule(kind: .weekly, hour: 14, minute: 5, weekdays: [1, 2, 3, 4, 5]),
+            app: "claudio", prompt: "p"
+        )
+        #expect(LoopDisplay.triggerSummary(for: weekdays) == "Weekdays at 14:05")
+
+        let customDays = ClaudioLoop(
+            id: 3, slug: "c", name: "C", trigger: .schedule,
+            schedule: LoopSchedule(kind: .weekly, hour: 10, minute: 30, weekdays: [4, 1]),
+            app: "claudio", prompt: "p"
+        )
+        #expect(LoopDisplay.triggerSummary(for: customDays) == "Mon, Thu at 10:30")
+
+        let monthly = ClaudioLoop(
+            id: 4, slug: "d", name: "D", trigger: .schedule,
+            schedule: LoopSchedule(kind: .monthly, hour: 8, minute: 0, day: 15),
+            app: "server", prompt: "p"
+        )
+        #expect(LoopDisplay.triggerSummary(for: monthly) == "Monthly on day 15 at 8:00")
+
+        let event = ClaudioLoop(
+            id: 5, slug: "sentry", name: "Sentry investigations", trigger: .event,
+            app: "daisolar-chat", prompt: "Investigate {{issue_id}}", placeholders: ["issue_id"]
+        )
+        #expect(LoopDisplay.triggerSummary(for: event) == "Event")
+        #expect(LoopDisplay.listSubtitle(for: event) == "Event · daisolar-chat")
+    }
+
+    @Test func relativeDateTimeLabelsHandleTodayYesterdayTomorrowAndDates() {
+        let now = date(2027, 1, 2, 12, 0)
+        #expect(LoopDisplay.dateTimeLabel(date(2027, 1, 2, 9, 0), now: now, calendar: calendar) == "Today 9:00")
+        #expect(LoopDisplay.dateTimeLabel(date(2027, 1, 1, 9, 0), now: now, calendar: calendar) == "Yesterday 9:00")
+        #expect(LoopDisplay.dateTimeLabel(date(2027, 1, 3, 9, 0), now: now, calendar: calendar) == "Tomorrow 9:00")
+        #expect(LoopDisplay.dateTimeLabel(date(2027, 1, 15, 8, 33), now: now, calendar: calendar) == "Jan 15, 8:33")
+        #expect(LoopDisplay.dateTimeLabel(date(2026, 12, 30, 8, 33), now: now, calendar: calendar) == "Dec 30, 2026, 8:33")
+    }
+
+    @Test func listLastRunLineAndBadgesReflectLoopState() {
+        let now = date(2027, 1, 1, 11, 0)
+        let running = ClaudioLoop(
+            id: 1, slug: "app-updates", name: "App updates", enabled: true, trigger: .schedule,
+            schedule: LoopSchedule(kind: .daily, hour: 9, minute: 0),
+            app: "server", prompt: "p",
+            nextRunAt: date(2027, 1, 2, 9, 0),
+            lastRun: LoopRunBrief(id: 10, status: "started", taskId: 450, taskStatus: "done", createdAt: date(2027, 1, 1, 9, 0))
+        )
+        #expect(LoopDisplay.lastRunLine(for: running, now: now, calendar: calendar) == "Last run today 9:00: Done")
+        #expect(LoopDisplay.listBadges(for: running, now: now, calendar: calendar) == [
+            LoopBadge(text: "Next: tomorrow 9:00", tone: .gray),
+        ])
+
+        var paused = running
+        paused.enabled = false
+        paused.nextRunAt = nil
+        paused.lastRun = nil
+        #expect(LoopDisplay.lastRunLine(for: paused, now: now, calendar: calendar) == "No runs yet")
+        #expect(LoopDisplay.listBadges(for: paused, now: now, calendar: calendar) == [
+            LoopBadge(text: "Paused", tone: .gray),
+        ])
+
+        var open = running
+        open.openRun = LoopRunBrief(id: 11, status: "started", taskId: 455, taskStatus: "running", createdAt: now)
+        #expect(LoopDisplay.listBadges(for: open, now: now, calendar: calendar) == [
+            LoopBadge(text: "Running", tone: .indigo),
+            LoopBadge(text: "Next: tomorrow 9:00", tone: .gray),
+        ])
+    }
+
+    @Test func runLabelsAndPillsCoverCreatedTasksNoTasksMissedSkippedWaitingAndNeedsReview() {
+        let now = date(2027, 1, 1, 11, 0)
+
+        let withTasks = LoopRun(
+            id: 1, loopId: 1, cause: "schedule", scheduledAt: date(2027, 1, 1, 9, 0),
+            status: "started", taskId: 450, taskStatus: "done",
+            taskSummary: "31 apps checked, 2 tasks created\nSecond line ignored",
+            tasks: [
+                LoopRunTask(id: 1, taskId: 451, app: "readitsoon", title: "Update readitsoon", subject: "readitsoon", fingerprint: "a@1", taskStatus: "queued"),
+                LoopRunTask(id: 2, taskId: 452, app: "devin", title: "Update devin", subject: "devin", fingerprint: "b@2", taskStatus: "draft"),
+            ],
+            createdAt: date(2027, 1, 1, 9, 0)
+        )
+        #expect(LoopDisplay.runTitle(withTasks, now: now, calendar: calendar) == "Today 9:00")
+        #expect(LoopDisplay.runSubtitle(withTasks) == "31 apps checked, 2 tasks created")
+        #expect(LoopDisplay.runStatusPill(withTasks) == nil)
+        #expect(LoopDisplay.taskPill(withTasks.tasks[0]) == LoopBadge(text: "readitsoon", tone: .blue))
+        #expect(LoopDisplay.taskPill(withTasks.tasks[1]) == LoopBadge(text: "devin: needs approval", tone: .orange))
+
+        let quietDone = LoopRun(
+            id: 2, loopId: 1, cause: "schedule", scheduledAt: date(2026, 12, 31, 9, 0),
+            status: "started", taskId: 440, taskStatus: "done",
+            taskSummary: "31 apps checked, 0 tasks created",
+            tasks: [],
+            createdAt: date(2026, 12, 31, 9, 0)
+        )
+        #expect(LoopDisplay.runStatusPill(quietDone) == LoopBadge(text: "Done", tone: .green))
+
+        let missed = LoopRun(
+            id: 3, loopId: 1, cause: "schedule", scheduledAt: date(2026, 12, 30, 9, 0),
+            status: "missed", createdAt: date(2026, 12, 30, 9, 15)
+        )
+        #expect(LoopDisplay.runSubtitle(missed) == "The server was off at the scheduled time")
+        #expect(LoopDisplay.runStatusPill(missed) == LoopBadge(text: "Missed", tone: .gray))
+
+        let stuck = LoopRun(
+            id: 4, loopId: 1, cause: "manual", status: "started", taskId: 430,
+            taskStatus: "needs_review", taskError: "Session lost\nMore detail",
+            createdAt: date(2027, 1, 1, 10, 0)
+        )
+        #expect(LoopDisplay.runTitle(stuck, now: now, calendar: calendar) == "Today 10:00 · Manual")
+        #expect(LoopDisplay.runSubtitle(stuck) == "Session lost")
+        #expect(LoopDisplay.runStatusPill(stuck) == LoopBadge(text: "Needs review", tone: .red))
+
+        let pausedEvent = LoopRun(
+            id: 5, loopId: 2, cause: "event", subject: "7922990008",
+            vars: ["issue_id": "7922990008"], status: "skipped", reason: "paused",
+            createdAt: date(2027, 1, 1, 10, 5)
+        )
+        #expect(LoopDisplay.runTitle(pausedEvent, now: now, calendar: calendar) == "Today 10:05 · 7922990008")
+        #expect(LoopDisplay.runSubtitle(pausedEvent) == "Skipped while paused")
+        #expect(LoopDisplay.canStartPausedRun(pausedEvent))
+
+        let waitingEvent = LoopRun(
+            id: 6, loopId: 2, cause: "event", subject: "7922990009",
+            status: "waiting", createdAt: date(2027, 1, 1, 10, 10)
+        )
+        #expect(LoopDisplay.runSubtitle(waitingEvent) == "Waiting for the open run to finish")
+        #expect(LoopDisplay.runStatusPill(waitingEvent) == LoopBadge(text: "Waiting", tone: .gray))
+        #expect(!LoopDisplay.canStartPausedRun(waitingEvent))
+    }
+
+    @Test func modelLabelUsesAvailableLabelsOrHumanizesAliases() {
+        #expect(LoopDisplay.modelLabel("", availableLabels: [:]) == "Default")
+        #expect(LoopDisplay.modelLabel("sonnet", availableLabels: [:]) == "Sonnet")
+        #expect(LoopDisplay.modelLabel("claude-sonnet-4-6", availableLabels: ["claude-sonnet-4-6": "Sonnet 4.6"]) == "Sonnet 4.6")
+        #expect(LoopDisplay.modelLabel("custom-model", availableLabels: [:]) == "custom-model")
+    }
+
+    @Test func liveListStateAppliesUpdatedAndDeletedEventsInStableOrder() {
+        let t1 = Date(timeIntervalSince1970: 100)
+        let t2 = Date(timeIntervalSince1970: 200)
+        let a = ClaudioLoop(id: 1, slug: "a", name: "A", trigger: .event, app: "x", prompt: "p", createdAt: t1, updatedAt: t1)
+        let b = ClaudioLoop(id: 2, slug: "b", name: "B", trigger: .event, app: "y", prompt: "p", createdAt: t2, updatedAt: t2)
+
+        var list = LoopsListState.applying(b, deleted: false, to: [])
+        list = LoopsListState.applying(a, deleted: false, to: list)
+        #expect(list.map(\.slug) == ["a", "b"])
+
+        var aEdited = a
+        aEdited.name = "A edited"
+        list = LoopsListState.applying(aEdited, deleted: false, to: list)
+        #expect(list.map(\.name) == ["A edited", "B"])
+
+        var aDeleted = aEdited
+        aDeleted.deletedAt = Date(timeIntervalSince1970: 300)
+        list = LoopsListState.applying(aDeleted, deleted: true, to: list)
+        #expect(list.map(\.slug) == ["b"])
+
+        #expect(LoopsListState.isDeletion(ServerEvent(type: "loop.deleted", loop: aDeleted)))
+        #expect(LoopsListState.isDeletion(ServerEvent(type: "loop.updated", loop: aDeleted)))
+        #expect(!LoopsListState.isDeletion(ServerEvent(type: "loop.updated", loop: b)))
+    }
+}
