@@ -2,9 +2,11 @@ package model
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
+	_ "time/tzdata"
 )
 
 func TestSlugify(t *testing.T) {
@@ -167,5 +169,77 @@ func TestLoopEventAndDetailJSONContract(t *testing.T) {
 	}
 	if len(back.Runs) != 1 || back.Runs[0].ID != 12 || back.Runs[0].Tasks == nil {
 		t.Fatalf("runs must round-trip with tasks as an array: %s", full)
+	}
+}
+
+// Paraguay's clocks jumped from 00:00 to 01:00 on 2023-10-01, so that month has no midnight on the 1st.
+func TestNextScheduleTimeMonthStartingInDSTGap(t *testing.T) {
+	loc, err := time.LoadLocation("America/Asuncion")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := NextScheduleTime(LoopSchedule{Kind: ScheduleMonthly, Hour: 9, Day: 15}, time.Date(2023, 9, 20, 0, 0, 0, 0, loc))
+	if want := time.Date(2023, 10, 15, 9, 0, 0, 0, loc); !got.Equal(want) {
+		t.Fatalf("NextScheduleTime = %s, want %s", got, want)
+	}
+}
+
+func TestValidateLoopVarValuesRejectsControlCharacters(t *testing.T) {
+	for _, r := range []rune{'\n', '\r', '\t', '\v', '\f', 0, 0x1b, 0x7f, 0x85, '\u2028', '\u2029'} {
+		if err := ValidateLoopVarValues(map[string]string{"v": "a" + string(r) + "b"}); err == nil {
+			t.Errorf("value with %U should fail", r)
+		}
+	}
+	if err := ValidateLoopVarValues(map[string]string{"v": "a b é 漢"}); err != nil {
+		t.Fatalf("printable value rejected: %v", err)
+	}
+}
+
+func TestNormalizeSchedule(t *testing.T) {
+	valid := []struct{ in, want LoopSchedule }{
+		{LoopSchedule{Kind: ScheduleDaily}, LoopSchedule{Kind: ScheduleDaily}},
+		{LoopSchedule{Kind: ScheduleDaily, Hour: 23, Minute: 59}, LoopSchedule{Kind: ScheduleDaily, Hour: 23, Minute: 59}},
+		{LoopSchedule{Kind: ScheduleWeekly, Weekdays: []int{6, 0, 6, 3, 0}}, LoopSchedule{Kind: ScheduleWeekly, Weekdays: []int{0, 3, 6}}},
+		{LoopSchedule{Kind: ScheduleMonthly, Day: 1}, LoopSchedule{Kind: ScheduleMonthly, Day: 1}},
+		{LoopSchedule{Kind: ScheduleMonthly, Day: 31}, LoopSchedule{Kind: ScheduleMonthly, Day: 31}},
+	}
+	for _, tc := range valid {
+		got, err := NormalizeSchedule(tc.in)
+		if err != nil || !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("NormalizeSchedule(%+v) = %+v, %v; want %+v", tc.in, got, err, tc.want)
+		}
+	}
+	for _, in := range []LoopSchedule{
+		{},
+		{Kind: "hourly"},
+		{Kind: ScheduleDaily, Hour: -1},
+		{Kind: ScheduleDaily, Hour: 24},
+		{Kind: ScheduleDaily, Minute: -1},
+		{Kind: ScheduleDaily, Minute: 60},
+		{Kind: ScheduleDaily, Weekdays: []int{1}},
+		{Kind: ScheduleDaily, Day: 1},
+		{Kind: ScheduleWeekly},
+		{Kind: ScheduleWeekly, Weekdays: []int{-1}},
+		{Kind: ScheduleWeekly, Weekdays: []int{7}},
+		{Kind: ScheduleWeekly, Weekdays: []int{1}, Day: 1},
+		{Kind: ScheduleMonthly},
+		{Kind: ScheduleMonthly, Day: 32},
+		{Kind: ScheduleMonthly, Day: 1, Weekdays: []int{1}},
+	} {
+		if got, err := NormalizeSchedule(in); err == nil {
+			t.Errorf("NormalizeSchedule(%+v) = %+v, want an error", in, got)
+		}
+	}
+}
+
+func TestValidLoopSlug(t *testing.T) {
+	for in, want := range map[string]bool{
+		"a": true, "app-updates": true, "loop-2027": true, "tasks-daily": true,
+		"": false, "tasks": false, "App": false, "a--b": false, "-a": false, "a-": false,
+		"a_b": false, "a b": false, "a/b": false, "é": false, "a\n": false,
+	} {
+		if got := ValidLoopSlug(in); got != want {
+			t.Errorf("ValidLoopSlug(%q) = %v, want %v", in, got, want)
+		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -297,12 +298,16 @@ func LoopPlaceholders(prompt string) []string {
 	return out
 }
 
+func isLineBreakOrControl(r rune) bool {
+	return unicode.IsControl(r) || r == '\u2028' || r == '\u2029'
+}
+
 // ValidateLoopVarValues checks that every provided variable value is single-line and at most
 // MaxLoopVarLength runes.
 func ValidateLoopVarValues(vars map[string]string) error {
 	for k, v := range vars {
-		if strings.ContainsAny(v, "\r\n") {
-			return fmt.Errorf("variable %q must be single-line", k)
+		if strings.ContainsFunc(v, isLineBreakOrControl) {
+			return fmt.Errorf("variable %q must be single-line, without control characters", k)
 		}
 		if utf8.RuneCountInString(v) > MaxLoopVarLength {
 			return fmt.Errorf("variable %q exceeds %d characters", k, MaxLoopVarLength)
@@ -396,8 +401,9 @@ func NextScheduleTime(sched LoopSchedule, after time.Time) time.Time {
 		}
 	case ScheduleMonthly:
 		for offset := 0; offset <= 2; offset++ {
-			first := time.Date(y, m+time.Month(offset), 1, 0, 0, 0, 0, loc)
-			lastDay := time.Date(first.Year(), first.Month()+1, 0, 0, 0, 0, 0, loc).Day()
+			// Calendar math in UTC: a DST jump at midnight would move loc's 1st into the month before.
+			first := time.Date(y, m+time.Month(offset), 1, 0, 0, 0, 0, time.UTC)
+			lastDay := time.Date(first.Year(), first.Month()+1, 0, 0, 0, 0, 0, time.UTC).Day()
 			day := min(sched.Day, lastDay)
 			cand := time.Date(first.Year(), first.Month(), day, sched.Hour, sched.Minute, 0, 0, loc)
 			if cand.After(after) {
