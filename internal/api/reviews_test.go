@@ -242,7 +242,7 @@ func TestCreateReviewV1PublishesEventAndPush(t *testing.T) {
 	if push.event != model.ReviewEventCreated || push.review.ID != r.ID || push.openCount != 1 {
 		t.Fatalf("push: %+v", push)
 	}
-	if got := eventTypes(events()); got != "review.created" {
+	if got := eventTypes(events()); got != "review.created,notification.created" {
 		t.Fatalf("events: %s", got)
 	}
 }
@@ -286,7 +286,7 @@ func TestCreateReviewDifferentContentSamePathPublishesNextVersion(t *testing.T) 
 	if push.event != model.ReviewEventRevised || push.review.ID != v2.ID || push.review.DiffSummary != v2.DiffSummary {
 		t.Fatalf("push: %+v", push)
 	}
-	if got := eventTypes(events()); got != "review.updated,review.created" {
+	if got := eventTypes(events()); got != "review.updated,review.created,notification.created" {
 		t.Fatalf("events: %s", got)
 	}
 	var old model.Review

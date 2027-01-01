@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"claudio/internal/model"
+	"claudio/internal/push"
 )
 
 // brief is r without the heavy fields: what events, lists and create answers carry.
@@ -21,8 +22,16 @@ func (s *Server) publishReview(typ string, r model.Review) {
 	s.Hub.Publish(model.Event{Type: typ, Review: &b})
 }
 
-// notifyReview pushes a published review without holding up the response, as notifyTask does.
+// notifyReview records the bell entry and pushes a published review without holding up the
+// response, as notifyTrigger does.
 func (s *Server) notifyReview(r model.Review, event string) {
+	r = brief(r)
+	var bellID int64
+	if alert, ok := push.ReviewAlert(r, event); ok {
+		if saved, err := s.recordBell(alert); err == nil {
+			bellID = saved.ID
+		}
+	}
 	if s.Notifier == nil {
 		return
 	}
@@ -30,11 +39,10 @@ func (s *Server) notifyReview(r model.Review, event string) {
 	if err != nil {
 		return
 	}
-	r = brief(r)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		s.Notifier.NotifyReview(ctx, r, event, openCount)
+		s.Notifier.NotifyReview(ctx, r, event, openCount, bellID)
 	}()
 }
 
