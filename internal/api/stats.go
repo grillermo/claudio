@@ -106,6 +106,21 @@ func (s *Server) getStats(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, resp)
 }
 
+// getStatsLoops serves GET /api/stats/loops with the filters of /api/stats.
+func (s *Server) getStatsLoops(w http.ResponseWriter, r *http.Request) {
+	f, err := statsFilter(r.URL.Query())
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	resp, err := s.Store.StatsLoops(f)
+	if err != nil {
+		writeStatsErr(w, err)
+		return
+	}
+	writeJSON(w, 200, resp)
+}
+
 // getStatsTop serves GET /api/stats/top?metric=cost|weekly_pct|tokens|output|peak_context|duration&limit=20
 // plus the filters of /api/stats.
 func (s *Server) getStatsTop(w http.ResponseWriter, r *http.Request) {

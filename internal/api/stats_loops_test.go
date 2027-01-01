@@ -110,3 +110,40 @@ func TestStatsWeeklyPctIsOmittedUntilMeasuredAndCostStays(t *testing.T) {
 		t.Fatalf("a known zero cost is 0%%, not unknown: %v", totals)
 	}
 }
+
+func TestGetStatsLoopsHTTP(t *testing.T) {
+	s, ts, now := newLoopServer(t)
+	day := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	*now = day.Add(time.Hour)
+	if _, err := s.Store.RecordWeeklyLimitReadings([]model.WeeklyLimitReading{
+		{Account: "claude@grillermo.com", ReadAt: day, Pct: 10, ResetsAt: day.Add(72 * time.Hour), WeightUSD: 0},
+		{Account: "claude@grillermo.com", ReadAt: day.Add(time.Hour), Pct: 20, ResetsAt: day.Add(72 * time.Hour), WeightUSD: 200},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	lp, err := s.Store.CreateLoop(model.CreateLoopRequest{
+		Name: "App updates", Trigger: model.LoopTriggerSchedule,
+		Schedule: &model.LoopSchedule{Kind: model.ScheduleDaily, Hour: 9}, App: "server", Prompt: "Check",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := s.Store.RunLoopNow(lp.Slug, model.RunLoopRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decodeRuns(t, putJSON(t, fmt.Sprintf("%s/api/tasks/%d/runs", ts.URL, run.Task.ID),
+		model.PutRunsRequest{Runs: []model.TaskRun{apiRun("s1", day)}}))
+
+	var got model.LoopStatsResponse
+	getJSON(t, ts.URL+"/api/stats/loops", &got)
+	if len(got.Loops) != 1 || got.Loops[0].ID != lp.ID || got.Loops[0].Runs != 1 ||
+		got.Loops[0].WeeklyPct == nil || !nearF(*got.Loops[0].WeeklyPct, 0.1) ||
+		got.Totals.WeeklyPct == nil || !nearF(*got.Totals.WeeklyPct, 0.1) ||
+		got.Totals.CostUSD == nil || *got.Totals.CostUSD != 2.0 {
+		t.Fatalf("GET /api/stats/loops: %+v", got)
+	}
+	if code := status(t, ts.URL+"/api/stats/loops?loop=bad"); code != 400 {
+		t.Fatalf("bad loop filter = %d, want 400", code)
+	}
+}

@@ -319,7 +319,10 @@ func (s *Store) loadRuns(where string, args ...any) ([]model.TaskRun, error) {
 		if cost.Valid {
 			u.CostUSD = &cost.Float64
 		}
-		i := byID[runID]
+		i, ok := byID[runID]
+		if !ok {
+			continue // its run was stored after the query above
+		}
 		out[i].Usage = append(out[i].Usage, u)
 	}
 	if err := urows.Err(); err != nil {

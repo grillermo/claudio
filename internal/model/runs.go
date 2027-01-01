@@ -247,3 +247,34 @@ type StatsTasksPage struct {
 	Tasks []StatsTask `json:"tasks"`
 	Total int         `json:"total"`
 }
+
+// LoopStatsTotals holds aggregated usage across loops (or one loop).
+type LoopStatsTotals struct {
+	Runs             int      `json:"runs"`
+	Tasks            int      `json:"tasks"`
+	TasksWithoutPct  int      `json:"tasks_without_pct"`
+	InputTokens      int64    `json:"input_tokens"`
+	OutputTokens     int64    `json:"output_tokens"`
+	CacheReadTokens  int64    `json:"cache_read_tokens"`
+	CacheWriteTokens int64    `json:"cache_write_tokens"`
+	TotalTokens      int64    `json:"total_tokens"`
+	CostUSD          *float64 `json:"cost_usd"`
+	WeeklyPct        *float64 `json:"weekly_pct,omitempty"`
+}
+
+// LoopStatsRow is one loop's row in GET /api/stats/loops.
+type LoopStatsRow struct {
+	ID      int64  `json:"id"`
+	Slug    string `json:"slug"`
+	Name    string `json:"name"`
+	Enabled bool   `json:"enabled"`
+	Deleted bool   `json:"deleted"`
+	LoopStatsTotals
+}
+
+// LoopStatsResponse is the body of GET /api/stats/loops. Loops is never null.
+type LoopStatsResponse struct {
+	Totals      LoopStatsTotals   `json:"totals"`
+	Loops       []LoopStatsRow    `json:"loops"`
+	WeeklyLimit WeeklyLimitStatus `json:"weekly_limit"`
+}

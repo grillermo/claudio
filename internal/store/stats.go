@@ -78,6 +78,7 @@ func runConds(f model.StatsFilter) (conds []string, args []any, err error) {
 // or an orchestrator pass.
 type statRow struct {
 	taskID                                     int64  // 0 for a pass, which is not a task
+	loopID, loopRunID                          int64  // 0 outside any loop
 	part                                       string // model.LoopPart*; "" outside any loop
 	app, agent, model                          string
 	started                                    time.Time
@@ -86,11 +87,15 @@ type statRow struct {
 	// priced: the session itself has a cost. One unpriced model leaves the whole session without
 	// one, and then without a percentage, even on its priced usage rows.
 	priced bool
+	// pct is the row's share of the weekly limit, decided once by loadStatRows: nil when the
+	// session or the row is unpriced, or nothing is measured. Aggregations only add it up.
+	pct *float64
 }
 
 // loadStatRows reads the rows Stats aggregates: usage rows when the filter or the grouping is
 // by model (a session mixes models), session rows otherwise. includePasses adds orchestrator
-// passes, which have no project and so are left out when f narrows to one.
+// passes, which have no project and so are left out when f narrows to one. It also sets each
+// row's pct.
 func (s *Store) loadStatRows(f model.StatsFilter, includePasses bool) ([]statRow, error) {
 	byModel := f.Model != "" || f.GroupBy == model.GroupByModel
 	conds, args, err := runConds(f)
@@ -114,19 +119,38 @@ func (s *Store) loadStatRows(f model.StatsFilter, includePasses bool) ([]statRow
 		return conds, args
 	}
 	conds, args = modelCond(conds, args)
-	out, err := s.queryStatRows(nil, `SELECT r.task_id, CASE WHEN t.loop_run_id IS NULL THEN '' ELSE t.loop_part END,
-		t.app, `+cols+` FROM task_runs r JOIN tasks t ON t.id=r.task_id`+runUsage+
+	out, err := s.queryStatRows(nil, `SELECT r.task_id, COALESCE(lr.loop_id, 0), COALESCE(lr.id, 0),
+		CASE WHEN t.loop_run_id IS NULL THEN '' ELSE t.loop_part END,
+		t.app, `+cols+` FROM task_runs r JOIN tasks t ON t.id=r.task_id
+		LEFT JOIN loop_runs lr ON lr.id=t.loop_run_id`+runUsage+
 		` WHERE `+strings.Join(conds, " AND "), args...)
-	if err != nil || !includePasses || f.ProjectID != nil {
-		return out, err
-	}
-	conds, args, err = sharedConds(f, "r.app", "r.loop_run_id")
 	if err != nil {
 		return nil, err
 	}
-	conds, args = modelCond(append(conds, "1=1"), args)
-	return s.queryStatRows(out, `SELECT 0, CASE WHEN r.loop_run_id IS NULL THEN '' ELSE '`+model.LoopPartPlanning+`' END,
-		r.app, `+cols+` FROM orchestrator_runs r`+passUsage+` WHERE `+strings.Join(conds, " AND "), args...)
+	if includePasses && f.ProjectID == nil {
+		conds, args, err = sharedConds(f, "r.app", "r.loop_run_id")
+		if err != nil {
+			return nil, err
+		}
+		conds, args = modelCond(append(conds, "1=1"), args)
+		out, err = s.queryStatRows(out, `SELECT 0, COALESCE(lr.loop_id, 0), COALESCE(lr.id, 0),
+			CASE WHEN r.loop_run_id IS NULL THEN '' ELSE '`+model.LoopPartPlanning+`' END,
+			r.app, `+cols+` FROM orchestrator_runs r LEFT JOIN loop_runs lr ON lr.id=r.loop_run_id`+passUsage+
+			` WHERE `+strings.Join(conds, " AND "), args...)
+		if err != nil {
+			return nil, err
+		}
+	}
+	scale, err := s.loadWeeklyScale()
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if r := &out[i]; r.priced && r.cost.Valid {
+			r.pct = scale.pct(&r.cost.Float64, r.started)
+		}
+	}
+	return out, nil
 }
 
 // queryStatRows appends the rows of query to out. It closes them before returning, which frees
@@ -140,7 +164,7 @@ func (s *Store) queryStatRows(out []statRow, query string, args ...any) ([]statR
 	for rows.Next() {
 		var r statRow
 		var started int64
-		if err := rows.Scan(&r.taskID, &r.part, &r.app, &r.agent, &r.model, &started, &r.input, &r.output,
+		if err := rows.Scan(&r.taskID, &r.loopID, &r.loopRunID, &r.part, &r.app, &r.agent, &r.model, &started, &r.input, &r.output,
 			&r.cacheRead, &r.cacheWrite, &r.peak, &r.cost, &r.priced); err != nil {
 			return nil, err
 		}
@@ -179,7 +203,7 @@ func statKey(groupBy string, r statRow) string {
 // aggregate sums rows into one group. Cost is nil when no row knows its cost, and WeeklyPct
 // also until a weekly limit is measured. Passes add usage but are not tasks: they count in
 // neither task number nor the peak context.
-func aggregate(key string, rows []statRow, scale weeklyScale) model.StatsGroup {
+func aggregate(key string, rows []statRow) model.StatsGroup {
 	g := model.StatsGroup{Key: key}
 	priced := map[int64]bool{} // every task, true once any of its rows has a cost
 	var peaks []int64
@@ -198,11 +222,9 @@ func aggregate(key string, rows []statRow, scale weeklyScale) model.StatsGroup {
 			cost += r.cost.Float64
 			known = true
 		}
-		if r.priced && r.cost.Valid {
-			if p := scale.pct(&r.cost.Float64, r.started); p != nil {
-				pct += *p
-				pctKnown = true
-			}
+		if r.pct != nil {
+			pct += *r.pct
+			pctKnown = true
 		}
 	}
 	g.Tasks = len(priced)
@@ -243,15 +265,11 @@ func (s *Store) Stats(f model.StatsFilter) (model.StatsResponse, error) {
 	if err != nil {
 		return model.StatsResponse{}, err
 	}
-	scale, err := s.loadWeeklyScale()
-	if err != nil {
-		return model.StatsResponse{}, err
-	}
 	limit, err := s.WeeklyLimitStatus()
 	if err != nil {
 		return model.StatsResponse{}, err
 	}
-	resp := model.StatsResponse{Totals: aggregate("", rows, scale), Groups: []model.StatsGroup{}, WeeklyLimit: limit}
+	resp := model.StatsResponse{Totals: aggregate("", rows), Groups: []model.StatsGroup{}, WeeklyLimit: limit}
 	if f.GroupBy == "" {
 		return resp, nil
 	}
@@ -261,7 +279,7 @@ func (s *Store) Stats(f model.StatsFilter) (model.StatsResponse, error) {
 		byKey[k] = append(byKey[k], r)
 	}
 	for k, rs := range byKey {
-		resp.Groups = append(resp.Groups, aggregate(k, rs, scale))
+		resp.Groups = append(resp.Groups, aggregate(k, rs))
 	}
 	timeline := f.GroupBy == model.GroupByHour || f.GroupBy == model.GroupByDay || f.GroupBy == model.GroupByWeek
 	slices.SortFunc(resp.Groups, func(a, b model.StatsGroup) int {
