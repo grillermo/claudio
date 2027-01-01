@@ -205,4 +205,22 @@ import ClaudioCore
         #expect(LoopsListState.isDeletion(ServerEvent(type: "loop.updated", loop: aDeleted)))
         #expect(!LoopsListState.isDeletion(ServerEvent(type: "loop.updated", loop: b)))
     }
+
+    @Test func liveListStateIgnoresUpdatesForADeletedLoop() {
+        let old = ClaudioLoop(id: 1, slug: "a", name: "Old", trigger: .event, app: "x", prompt: "p", createdAt: Date(timeIntervalSince1970: 100))
+        let reused = ClaudioLoop(id: 2, slug: "a", name: "New", trigger: .event, app: "x", prompt: "p", createdAt: Date(timeIntervalSince1970: 200))
+        var oldDeleted = old
+        oldDeleted.deletedAt = Date(timeIntervalSince1970: 150)
+
+        var state = LoopsListState()
+        var list = state.merging(old, deleted: false, into: [])
+        list = state.merging(oldDeleted, deleted: true, into: list)
+        // The server read this before the delete and published it after.
+        list = state.merging(old, deleted: false, into: list)
+        #expect(list.isEmpty)
+        #expect(state.isDeleted(old.id))
+        #expect(state.excludingDeleted([old, reused]).map(\.id) == [2])
+        // A new loop with the same slug has its own id.
+        #expect(state.merging(reused, deleted: false, into: list).map(\.id) == [2])
+    }
 }

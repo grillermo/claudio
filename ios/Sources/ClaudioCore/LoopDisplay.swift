@@ -331,7 +331,30 @@ public enum LoopDisplay {
 }
 
 /// Pure rules for keeping `InboxStore.loops` current from `loop.updated` and `loop.deleted` events.
-public enum LoopsListState {
+public struct LoopsListState: Sendable {
+    /// Loops known to be deleted. The server can publish a `loop.updated` it read before the
+    /// delete after `loop.deleted`; ids are never reused, so such an update is always stale.
+    private var deletedIDs: Set<Int64> = []
+
+    public init() {}
+
+    public func isDeleted(_ id: Int64) -> Bool { deletedIDs.contains(id) }
+
+    /// `applying`, remembering deletions so that no later update brings a deleted loop back.
+    public mutating func merging(
+        _ loop: ClaudioLoop,
+        deleted: Bool,
+        into loops: [ClaudioLoop]
+    ) -> [ClaudioLoop] {
+        if deleted || loop.isDeleted { deletedIDs.insert(loop.id) }
+        return Self.applying(loop, deleted: isDeleted(loop.id), to: loops)
+    }
+
+    /// A fetched list without the loops deleted since it was read.
+    public func excludingDeleted(_ loops: [ClaudioLoop]) -> [ClaudioLoop] {
+        loops.filter { !isDeleted($0.id) }
+    }
+
     public static func isDeletion(_ event: ServerEvent) -> Bool {
         event.type == "loop.deleted" || event.loop?.isDeleted == true
     }
