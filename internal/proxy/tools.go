@@ -202,7 +202,8 @@ func addToQueue(ctx context.Context, c *Client, in AddToQueueInput) (AddToQueueO
 	if app == "" {
 		return AddToQueueOutput{}, fmt.Errorf("app is required: this session's directory %q is not inside an app folder (~/c/<app>)", c.Session.Cwd)
 	}
-	task, err := c.CreateTask(ctx, model.CreateTaskRequest{App: app, Title: strings.TrimSpace(in.Title), Prompt: in.Prompt})
+	task, err := c.CreateTask(ctx, model.CreateTaskRequest{App: app, Title: strings.TrimSpace(in.Title), Prompt: in.Prompt,
+		SourceTaskID: c.sourceTask()})
 	if err != nil {
 		return AddToQueueOutput{}, err
 	}

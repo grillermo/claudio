@@ -91,6 +91,9 @@ func (s *Store) migrateTasks() error {
 	if _, err := s.db.Exec(fixSchema); err != nil {
 		return fmt.Errorf("fix schema: %w", err)
 	}
+	if _, err := s.db.Exec(orchestratorRunSchema); err != nil {
+		return fmt.Errorf("orchestrator run schema: %w", err)
+	}
 	if _, err := s.db.Exec(runSchema); err != nil {
 		return fmt.Errorf("run schema: %w", err)
 	}
@@ -176,6 +179,8 @@ func (s *Store) addTaskColumns() error {
 		{"commits", "TEXT NOT NULL DEFAULT '[]'"},      // JSON []string; model.Task.Commits, set by OnDone
 		{"task_model", "TEXT NOT NULL DEFAULT ''"},     // model.Task.Model: configured per-task Claude model override
 		{"task_effort", "TEXT NOT NULL DEFAULT ''"},    // model.Task.Effort: configured per-task effort override
+		{"loop_run_id", "INTEGER"},                     // model.Task.LoopRunID; see loop_source.go
+		{"loop_part", "TEXT NOT NULL DEFAULT ''"},      // model.LoopPart*
 	} {
 		if cols[c.name] {
 			continue
@@ -187,6 +192,9 @@ func (s *Store) addTaskColumns() error {
 	// Not in taskSchema: that runs before the column exists.
 	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS tasks_project_id ON tasks(project_id)`); err != nil {
 		return fmt.Errorf("index tasks.project_id: %w", err)
+	}
+	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS tasks_loop_run_id ON tasks(loop_run_id) WHERE loop_run_id IS NOT NULL`); err != nil {
+		return fmt.Errorf("index tasks.loop_run_id: %w", err)
 	}
 	if _, err := s.db.Exec(revisionTriggers); err != nil {
 		return fmt.Errorf("revision triggers: %w", err)
@@ -396,9 +404,13 @@ func (s *Store) insertTaskWithStatus(req model.CreateTaskRequest, needsOrchestra
 	if first != "" {
 		status = first
 	}
+	loopRun, loopPart, err := s.loopOfNewTask(req)
+	if err != nil {
+		return model.Task{}, err
+	}
 	now := s.Now().UnixMilli()
-	res, err := s.db.Exec(`INSERT INTO tasks(app, project_id, kind, plan_path, title, prompt, status, orchestrator_needed, task_model, task_effort, created_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?)`, req.App, req.ProjectID, req.Kind, req.PlanPath, req.Title, req.Prompt, status, needsOrchestrator, req.Model, req.Effort, now)
+	res, err := s.db.Exec(`INSERT INTO tasks(app, project_id, kind, plan_path, title, prompt, status, orchestrator_needed, task_model, task_effort, loop_run_id, loop_part, created_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, req.App, req.ProjectID, req.Kind, req.PlanPath, req.Title, req.Prompt, status, needsOrchestrator, req.Model, req.Effort, loopRun, loopPart, now)
 	if err != nil {
 		return model.Task{}, err
 	}
@@ -1047,7 +1059,7 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 	rows, err := s.db.Query(`SELECT t.id, t.revision, t.app, t.project_id, COALESCE(tp.title, ''), t.kind, t.plan_path, t.title, t.prompt, t.status, t.prev_status, t.hold_until, t.orchestrator_needed, t.app_confirmed,
 		t.orchestrator_error, t.runner_machine, t.worktree_path, t.branch, t.tmux_session,
 		t.summary, t.error, t.created_at, t.started_at, t.completed_at,
-		t.approval_status, t.approval_note, t.approved_at, t.task_model, t.task_effort, t.agent, t.model, t.model_observed, t.account, t.priority, t.forced, `+placementOrder+`, `+beingPlaced+`, t.commits, `+taskImagesJSON+`,
+		t.approval_status, t.approval_note, t.approved_at, t.task_model, t.task_effort, t.loop_run_id, t.loop_part, t.agent, t.model, t.model_observed, t.account, t.priority, t.forced, `+placementOrder+`, `+beingPlaced+`, t.commits, `+taskImagesJSON+`,
 		EXISTS(SELECT 1 FROM questions q WHERE q.task_id=t.id AND q.status='open' AND q.deleted_at IS NULL),
 		COALESCE(tp.approved, 0), `+revisionReviewOf("t.id")+`,
 		(SELECT lr.loop_id FROM loop_runs lr WHERE lr.task_id=t.id),
@@ -1062,12 +1074,12 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 		var t model.Task
 		var created int64
 		var commits, images string
-		var projectID, started, completed, holdUntil, approved, revisionReview, loopID sql.NullInt64
+		var projectID, started, completed, holdUntil, approved, revisionReview, loopID, loopRunID sql.NullInt64
 		var waiting, projectApproved bool
 		if err := rows.Scan(&t.ID, &t.Revision, &t.App, &projectID, &t.ProjectTitle, &t.Kind, &t.PlanPath, &t.Title, &t.Prompt, &t.Status, &t.PrevStatus, &holdUntil, &t.OrchestratorNeeded, &t.AppConfirmed,
 			&t.OrchestratorError, &t.RunnerMachine, &t.WorktreePath, &t.Branch, &t.TmuxSession,
 			&t.Summary, &t.Error, &created, &started, &completed, &t.ApprovalStatus, &t.ApprovalNote, &approved,
-			&t.Model, &t.Effort, &t.Agent, &t.ModelRequested, &t.ModelObserved, &t.Account, &t.Priority, &t.Forced, &t.PlacementOrder, &t.BeingPlaced, &commits, &images, &waiting, &projectApproved, &revisionReview, &loopID, &t.LoopSlug); err != nil {
+			&t.Model, &t.Effort, &loopRunID, &t.LoopPart, &t.Agent, &t.ModelRequested, &t.ModelObserved, &t.Account, &t.Priority, &t.Forced, &t.PlacementOrder, &t.BeingPlaced, &commits, &images, &waiting, &projectApproved, &revisionReview, &loopID, &t.LoopSlug); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(commits), &t.Commits); err != nil {
@@ -1080,6 +1092,7 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 			t.ProjectID = &projectID.Int64
 		}
 		t.LoopID = nullPtr(loopID)
+		t.LoopRunID = nullPtr(loopRunID)
 		t.CreatedAt = time.UnixMilli(created)
 		t.HoldUntil = millis(holdUntil)
 		t.ApprovedAt = millis(approved)
@@ -1520,6 +1533,7 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 	if err != nil {
 		return p.res, err
 	}
+	p.job = job
 	// Before the rest: a document's job that runs again must not ask about these drafts again.
 	if err := p.applyMoves(req, job); err != nil {
 		return p.res, err
@@ -1593,7 +1607,7 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 		}
 	}
 	if p.replaced != nil && len(req.NewTasks) > 0 {
-		if err := s.repointLoopTask(p.replaced.ID, p.res.Tasks); err != nil {
+		if err := s.repointLoopTask(p.replaced.ID, p.replacements()); err != nil {
 			return p.res, err
 		}
 		for _, t := range p.res.Tasks { // what this pass created in the draft's place

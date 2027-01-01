@@ -39,6 +39,36 @@ func (s *Server) putRuns(w http.ResponseWriter, r *http.Request) {
 	s.writeRuns(w, id, err)
 }
 
+// putOrchestratorRuns serves PUT /api/orchestrate/jobs/{id}/runs for the runner: {"runs":[…]}
+// upserts the agent sessions of the job's pass. It answers all the job's sessions, and publishes no
+// event: no queue view shows run data.
+func (s *Server) putOrchestratorRuns(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, 400, "bad id")
+		return
+	}
+	var req model.PutRunsRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.None || len(req.Runs) == 0 {
+		writeErr(w, 422, `send "runs" with at least one session`)
+		return
+	}
+	runs, err := s.Store.UpsertOrchestratorRuns(id, req.Runs)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeErr(w, 404, err.Error())
+	case errors.Is(err, store.ErrInvalidRun):
+		writeErr(w, 422, err.Error())
+	case err != nil:
+		writeErr(w, 500, err.Error())
+	default:
+		writeJSON(w, 200, runs)
+	}
+}
+
 // getRuns serves GET /api/tasks/{id}/runs: the task's runs with usage, oldest first.
 func (s *Server) getRuns(w http.ResponseWriter, r *http.Request) {
 	id, ok := taskID(w, r)

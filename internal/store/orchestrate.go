@@ -35,7 +35,7 @@ const jobColumns = `j.id, j.app, j.document_path, j.summary, j.status, j.claimed
 	COALESCE(j.place_task_id, 0),
 	COALESCE((SELECT pr.info_task_id FROM project_revisions pr WHERE pr.job_id=j.id), 0),
 	COALESCE(j.project_id, 0),
-	COALESCE((SELECT pr.review_id FROM project_revisions pr WHERE pr.job_id=j.id), 0), ` + hasEdits
+	COALESCE((SELECT pr.review_id FROM project_revisions pr WHERE pr.job_id=j.id), 0), ` + hasEdits + `, j.loop_run_id`
 
 // addOrchestrateColumns gives orchestrate_jobs its status and lease. It runs at every Open and
 // changes nothing the second time.
@@ -57,6 +57,7 @@ func (s *Store) addOrchestrateColumns() error {
 		{"turn", "INTEGER"},                           // place in the queue; NULL is the id (jobTurn)
 		{"place_task_id", "INTEGER"},                  // model.OrchestrateJob.PlaceTaskID, set by claimJob
 		{"project_id", "INTEGER"},                     // model.OrchestrateJob.ProjectID: feedback on a whole project
+		{"loop_run_id", "INTEGER"},                    // model.OrchestrateJob.LoopRunID
 	} {
 		if cols[c.name] {
 			continue
@@ -153,8 +154,9 @@ func (s *Store) findOrAddJob(app string, req model.OrchestrateRequest) (model.Or
 			return jobs[0], nil
 		}
 	}
-	res, err := s.db.Exec(`INSERT INTO orchestrate_jobs(app, document_path, summary, status, created_at) VALUES(?,?,?,'queued',?)`,
-		app, req.DocumentPath, req.Summary, s.Now().UnixMilli())
+	res, err := s.db.Exec(`INSERT INTO orchestrate_jobs(app, document_path, summary, status, created_at, loop_run_id)
+		VALUES(?,?,?,'queued',?,`+loopRunOfTask+`)`,
+		app, req.DocumentPath, req.Summary, s.Now().UnixMilli(), req.SourceTaskID)
 	if err != nil {
 		return model.OrchestrateJob{}, err
 	}
@@ -229,8 +231,9 @@ func (s *Store) QueueProjectFeedback(projectID int64, req model.ProjectFeedbackR
 		if err != nil {
 			return err
 		}
-		res, err := tx.db.Exec(`INSERT INTO orchestrate_jobs(app, summary, status, created_at, project_id) VALUES(?,?,'queued',?,?)`,
-			proj.App, req.Text, tx.Now().UnixMilli(), proj.ID)
+		res, err := tx.db.Exec(`INSERT INTO orchestrate_jobs(app, summary, status, created_at, project_id, loop_run_id)
+			VALUES(?,?,'queued',?,?,`+loopRunOfProject+`)`,
+			proj.App, req.Text, tx.Now().UnixMilli(), proj.ID, proj.ID)
 		if err != nil {
 			return err
 		}
@@ -295,9 +298,9 @@ func (s *Store) queueDocumentReview(r model.Review, note string) error {
 
 // queueReviewJob queues the job of an approved review; a second one for the same review is a no-op.
 func (s *Store) queueReviewJob(r model.Review, kind, docPath, summary string) error {
-	_, err := s.db.Exec(`INSERT OR IGNORE INTO orchestrate_jobs(app, document_kind, document_path, summary, status, created_at, review_id)
-		VALUES(?,?,?,?,'queued',?,?)`,
-		r.App, kind, docPath, summary, s.Now().UnixMilli(), r.ID)
+	_, err := s.db.Exec(`INSERT OR IGNORE INTO orchestrate_jobs(app, document_kind, document_path, summary, status, created_at, review_id, loop_run_id)
+		VALUES(?,?,?,?,'queued',?,?,`+loopRunOfTask+`)`,
+		r.App, kind, docPath, summary, s.Now().UnixMilli(), r.ID, r.TaskID)
 	return err
 }
 
@@ -601,12 +604,12 @@ func (s *Store) queryJobs(where string, args ...any) ([]model.OrchestrateJob, er
 	var out []model.OrchestrateJob
 	for rows.Next() {
 		var j model.OrchestrateJob
-		var claimed, lease, finished, review sql.NullInt64
+		var claimed, lease, finished, review, loopRun sql.NullInt64
 		var skipped string
 		var created int64
 		if err := rows.Scan(&j.ID, &j.App, &j.DocumentPath, &j.Summary, &j.Status, &j.ClaimedBy, &claimed,
 			&lease, &j.Error, &finished, &skipped, &review, &j.DocumentKind, &created, &j.PlaceTaskID, &j.InfoTaskID,
-			&j.ProjectID, &j.RevisionReviewID, &j.HasEdits); err != nil {
+			&j.ProjectID, &j.RevisionReviewID, &j.HasEdits, &loopRun); err != nil {
 			return nil, err
 		}
 		if skipped != "" {
@@ -615,6 +618,7 @@ func (s *Store) queryJobs(where string, args ...any) ([]model.OrchestrateJob, er
 			}
 		}
 		j.ClaimedAt, j.LeaseUntil, j.FinishedAt = millis(claimed), millis(lease), millis(finished)
+		j.LoopRunID = nullPtr(loopRun)
 		if review.Valid {
 			j.ReviewID = &review.Int64
 		}

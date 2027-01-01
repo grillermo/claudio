@@ -185,8 +185,16 @@ func (c *Client) CreateTask(ctx context.Context, req model.CreateTaskRequest) (m
 func (c *Client) OrchestrateApp(ctx context.Context, app, documentPath, summary string) (model.OrchestrateJob, error) {
 	var out model.OrchestrateJob
 	path := "/api/apps/" + url.PathEscape(app) + "/orchestrate"
-	_, err := c.do(ctx, "POST", path, model.OrchestrateRequest{DocumentPath: documentPath, Summary: summary}, &out)
+	_, err := c.do(ctx, "POST", path, model.OrchestrateRequest{DocumentPath: documentPath, Summary: summary, SourceTaskID: c.sourceTask()}, &out)
 	return out, err
+}
+
+// sourceTask is the task this session runs, which the work it queues comes from; 0 outside a task.
+func (c *Client) sourceTask() int64 {
+	if c.TaskID == nil {
+		return 0
+	}
+	return *c.TaskID
 }
 
 // home is the directory whose "c" folder holds every app; empty Home means the user's home.

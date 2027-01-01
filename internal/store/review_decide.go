@@ -154,6 +154,9 @@ func (s *Store) DecideReview(id int64, d model.ReviewDecision, revision func(mod
 			if req.App == "" {
 				req.App = r.App
 			}
+			if r.TaskID != nil {
+				req.SourceTaskID = *r.TaskID
+			}
 			// Straight to queued, bypassing the orchestrator (spec D2/D4): not a transition.
 			task, err := tx.insertTaskWithStatus(req, false, model.TaskStatusQueued)
 			if err != nil {

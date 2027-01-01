@@ -14,6 +14,13 @@ const (
 // RunSources are the Source values a runner may post.
 var RunSources = []string{RunSourceClaudeCostState, RunSourceClaudeTranscript, RunSourceAgyGenMetadata}
 
+// RunSourceClaudeResult marks an orchestrator pass whose numbers are what claude -p printed when it
+// ended. A task's run never has it.
+const RunSourceClaudeResult = "claude-result"
+
+// PassSources are the Source values a runner may post for an orchestrator pass.
+var PassSources = append([]string{RunSourceClaudeResult}, RunSources...)
+
 // Where a run's cost came from (TaskRun.CostSource).
 const (
 	CostSourceClaudeCode = "claude-code"
@@ -90,6 +97,17 @@ type TaskRun struct {
 	Usage             []TaskRunUsage `json:"usage"`
 }
 
+// OrchestratorRun is one agent session of an orchestrator pass: a TaskRun of a job instead of a
+// task. Its part is always LoopPartPlanning. TaskID hides the embedded one, and Attempt counts the
+// sessions of the job, which has several when it ran again.
+type OrchestratorRun struct {
+	JobID     int64  `json:"job_id"`
+	App       string `json:"app"`
+	LoopRunID *int64 `json:"loop_run_id,omitempty"` // nil when the pass belongs to no loop run
+	TaskID    int64  `json:"task_id,omitempty"`     // always 0
+	TaskRun
+}
+
 // RunStats is the compact summary of a task's runs. Only the stats routes return it; Task
 // never carries it (decision D9; Task has only the agent and model of the current run).
 type RunStats struct {
@@ -138,7 +156,8 @@ func RunStatsOf(runs []TaskRun) RunStats {
 	return out
 }
 
-// PutRunsRequest is the body of PUT /api/tasks/{id}/runs: runs to upsert, or None to mark a
+// PutRunsRequest is the body of PUT /api/orchestrate/jobs/{id}/runs, without None, and of
+// PUT /api/tasks/{id}/runs: runs to upsert, or None to mark a
 // task whose agent files were gone. Exactly one of the two.
 type PutRunsRequest struct {
 	Runs []TaskRun `json:"runs,omitempty"`

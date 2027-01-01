@@ -91,7 +91,7 @@ func (s *Store) migrateLoops() error {
 	if _, err := s.db.Exec(loopSchema); err != nil {
 		return fmt.Errorf("loop schema: %w", err)
 	}
-	return nil
+	return s.backfillLoopRuns()
 }
 
 func validateLoopFields(name, trigger string, sched *model.LoopSchedule, app, prompt, mdl, taskMdl string) (normSched *model.LoopSchedule, err error) {
@@ -672,6 +672,9 @@ func (s *Store) RunLoopNow(slug string, req model.RunLoopRequest) (model.RunLoop
 		if err != nil {
 			return err
 		}
+		if err := tx.linkRunTask(task.ID); err != nil {
+			return err
+		}
 		// Re-read the task so the read-only LoopID and LoopSlug are populated.
 		if out.Task, err = tx.GetTask(task.ID); err != nil {
 			return err
@@ -786,6 +789,9 @@ func (s *Store) tickOneScheduleLoop(loopID int64) (*model.Task, bool, error) {
 				}
 				if _, err := tx.db.Exec(`INSERT INTO loop_runs(loop_id, cause, scheduled_at, status, task_id, created_at, started_at) VALUES(?,?,?,?,?,?,?)`,
 					lp.ID, model.LoopCauseSchedule, due.UnixMilli(), model.LoopRunStarted, task.ID, nowMS, nowMS); err != nil {
+					return err
+				}
+				if err := tx.linkRunTask(task.ID); err != nil {
 					return err
 				}
 				if task, err = tx.GetTask(task.ID); err != nil {
@@ -975,6 +981,9 @@ func (s *Store) HandleLoopEvent(slug string, req model.LoopEventRequest) (model.
 			return err
 		}
 		id, _ := r.LastInsertId()
+		if err := tx.linkRunTask(task.ID); err != nil {
+			return err
+		}
 		task, err = tx.GetTask(task.ID)
 		if err != nil {
 			return err
@@ -1048,6 +1057,9 @@ func (s *Store) DrainWaitingRuns(loopID int64) (*model.Task, bool, error) {
 			nowMS := tx.Now().UnixMilli()
 			if _, err := tx.db.Exec(`UPDATE loop_runs SET status=?, task_id=?, started_at=? WHERE id=?`,
 				model.LoopRunStarted, task.ID, nowMS, waitID); err != nil {
+				return err
+			}
+			if err := tx.linkRunTask(task.ID); err != nil {
 				return err
 			}
 			task, err = tx.GetTask(task.ID)
@@ -1340,7 +1352,7 @@ func (s *Store) addLoopTaskInTx(lp model.Loop, runID int64, req model.AddLoopTas
 
 	if hasOpen {
 		// Open, unstarted, different fingerprint -> update prompt & fingerprint in place.
-		if err := s.updateLoopTask(lp, req, mainTask, &deployPtr, fx); err != nil {
+		if err := s.updateLoopTask(lp, runID, req, mainTask, &deployPtr, fx); err != nil {
 			return model.AddLoopTaskResponse{}, err
 		}
 		if _, err := s.db.Exec(`UPDATE loop_tasks SET fingerprint=?, loop_run_id=?, deploy_task_id=? WHERE id=?`,
@@ -1389,6 +1401,8 @@ func (s *Store) addLoopTaskInTx(lp model.Loop, runID int64, req model.AddLoopTas
 		Title:     req.Title,
 		Prompt:    formatLoopTaskPrompt(req.Prompt, req.NeedsApproval, req.ApprovalReason),
 		Model:     lp.TaskModel,
+		LoopRunID: runID,
+		LoopPart:  model.LoopPartCreated,
 	}, false, firstStatus)
 	if err != nil {
 		return model.AddLoopTaskResponse{}, err
@@ -1404,6 +1418,8 @@ func (s *Store) addLoopTaskInTx(lp model.Loop, runID int64, req model.AddLoopTas
 			Title:     finalTaskTitle,
 			Prompt:    req.DeployPrompt,
 			Model:     lp.TaskModel,
+			LoopRunID: runID,
+			LoopPart:  model.LoopPartCreated,
 		}, false, firstStatus)
 		if err != nil {
 			return model.AddLoopTaskResponse{}, err
@@ -1451,7 +1467,7 @@ func (s *Store) addLoopTaskInTx(lp model.Loop, runID int64, req model.AddLoopTas
 
 // updateLoopTask replaces the proposal of an open, unstarted loop task. deployPtr is its
 // deploy task, and is changed when one is added or dropped. It must run inside inTx.
-func (s *Store) updateLoopTask(lp model.Loop, req model.AddLoopTaskRequest, main model.Task, deployPtr **int64, fx *AddLoopTaskEffects) error {
+func (s *Store) updateLoopTask(lp model.Loop, runID int64, req model.AddLoopTaskRequest, main model.Task, deployPtr **int64, fx *AddLoopTaskEffects) error {
 	// A draft in an approved project was parked by the user (or demoted): only one that was
 	// waiting for the proposal's own approval is approved by a proposal that needs none.
 	var wasApproved bool
@@ -1463,6 +1479,11 @@ func (s *Store) updateLoopTask(lp model.Loop, req model.AddLoopTaskRequest, main
 		if _, err := s.db.Exec(`UPDATE projects SET title=?, approved=? WHERE id=?`, req.Title, !req.NeedsApproval, *main.ProjectID); err != nil {
 			return err
 		}
+	}
+	// takeOver makes a task this update changes the work of run runID.
+	takeOver := func(id int64) error {
+		_, err := s.db.Exec(`UPDATE tasks SET loop_run_id=?, loop_part=? WHERE id=?`, runID, model.LoopPartCreated, id)
+		return err
 	}
 	// replace writes the new text, bumping the revision so an editor with the old one is
 	// refused, and moves the task to the status the new proposal asks for.
@@ -1479,6 +1500,9 @@ func (s *Store) updateLoopTask(lp model.Loop, req model.AddLoopTaskRequest, main
 		}
 		return err
 	}
+	if err := takeOver(main.ID); err != nil {
+		return err
+	}
 	if err := replace(main, req.Title, formatLoopTaskPrompt(req.Prompt, req.NeedsApproval, req.ApprovalReason)); err != nil {
 		return err
 	}
@@ -1491,6 +1515,9 @@ func (s *Store) updateLoopTask(lp model.Loop, req model.AddLoopTaskRequest, main
 		}
 		if dt.StartedAt != nil || (dt.Status != model.TaskStatusDraft && dt.Status != model.TaskStatusQueued) {
 			break
+		}
+		if err := takeOver(dt.ID); err != nil {
+			return err
 		}
 		if req.DeployPrompt != "" {
 			err = replace(dt, dt.Title, req.DeployPrompt)
@@ -1515,6 +1542,7 @@ func (s *Store) updateLoopTask(lp model.Loop, req model.AddLoopTaskRequest, main
 		dt, err := s.insertTaskWithStatus(model.CreateTaskRequest{
 			App: main.App, ProjectID: main.ProjectID, Kind: model.TaskKindDeploy,
 			Title: finalTaskTitle, Prompt: req.DeployPrompt, Model: lp.TaskModel,
+			LoopRunID: runID, LoopPart: model.LoopPartCreated,
 		}, false, status)
 		if err != nil {
 			return err
@@ -1679,8 +1707,9 @@ func (s *Store) removeCrossProjectLoopDeps(cancelledTaskID, deleting int64) erro
 }
 
 // repointLoopTask keeps the subject of a replaced loop update task covered: its loop_tasks row
-// moves to the last task of created that is not a deploy task. It does nothing for other tasks, or
-// when nothing replaces it. It must run inside inTx.
+// moves to the last task of created that is not a deploy task, and a replacement with no loop run
+// gets the replaced task's. It does nothing for other tasks, or when nothing replaces it. It must
+// run inside inTx.
 func (s *Store) repointLoopTask(oldID int64, created []model.Task) error {
 	var next int64
 	for _, t := range created {
@@ -1696,6 +1725,12 @@ func (s *Store) repointLoopTask(oldID int64, created []model.Task) error {
 		return err
 	}
 	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return err
+	}
+	// Left without one, the next start's backfill would give it the row's run as "created".
+	if _, err := s.db.Exec(`UPDATE tasks SET loop_part=?, loop_run_id=`+loopRunOfTask+`
+		WHERE id=? AND loop_run_id IS NULL AND `+loopRunOfTask+` IS NOT NULL`,
+		model.LoopPartFollowUp, oldID, next, oldID); err != nil {
 		return err
 	}
 	t, err := s.GetTask(next)

@@ -117,7 +117,9 @@ public struct PendingTaskSends: Codable, Equatable, Sendable {
     ) -> PendingTaskSend {
         var once = CreateOnce()
         let stamped = once.stamp(CreateTaskRequest(
-            app: app, prompt: prompt, images: images.isEmpty ? nil : images.map(\.sha256)))
+            app: app, prompt: prompt,
+            sourceTaskId: followUpEdge.flatMap { $0.depKind == "task" ? $0.depId : nil },
+            images: images.isEmpty ? nil : images.map(\.sha256)))
         let send = PendingTaskSend(
             id: id,
             request: stamped,

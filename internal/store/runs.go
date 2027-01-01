@@ -69,15 +69,15 @@ func (s *Store) taskLaunch(id int64) (agent, model, effort string, err error) {
 	return
 }
 
-func validateRun(r model.TaskRun) error {
+func validateRun(r model.TaskRun, sources []string) error {
 	bad := func(format string, a ...any) error {
 		return fmt.Errorf("%w: %s", ErrInvalidRun, fmt.Sprintf(format, a...))
 	}
 	if r.Agent != model.AgentClaude && r.Agent != model.AgentAgy {
 		return bad("agent must be %s or %s, got %q", model.AgentClaude, model.AgentAgy, r.Agent)
 	}
-	if !slices.Contains(model.RunSources, r.Source) {
-		return bad("source must be one of %v, got %q", model.RunSources, r.Source)
+	if !slices.Contains(sources, r.Source) {
+		return bad("source must be one of %v, got %q", sources, r.Source)
 	}
 	if strings.TrimSpace(r.SourceRef) == "" {
 		return bad("source_ref required")
@@ -107,6 +107,20 @@ func validateRun(r model.TaskRun) error {
 	return nil
 }
 
+// sumUsage sets a run's token totals to the sums of its usage rows, when it has any.
+func sumUsage(r *model.TaskRun) {
+	if len(r.Usage) == 0 {
+		return
+	}
+	r.InputTokens, r.OutputTokens, r.CacheReadTokens, r.CacheWriteTokens = 0, 0, 0, 0
+	for _, u := range r.Usage {
+		r.InputTokens += u.InputTokens
+		r.OutputTokens += u.OutputTokens
+		r.CacheReadTokens += u.CacheReadTokens
+		r.CacheWriteTokens += u.CacheWriteTokens
+	}
+}
+
 // UpsertTaskRuns stores runs of a task by (task_id, source_ref), replacing their usage rows,
 // then renumbers the task's attempts in started_at order and returns all its runs. A run with
 // usage rows gets its token totals from them. ModelRequested and EffortRequested default to
@@ -114,7 +128,7 @@ func validateRun(r model.TaskRun) error {
 // unknown task, ErrInvalidRun for a run that fails validation (nothing is stored then).
 func (s *Store) UpsertTaskRuns(taskID int64, runs []model.TaskRun) ([]model.TaskRun, error) {
 	for _, r := range runs {
-		if err := validateRun(r); err != nil {
+		if err := validateRun(r, model.RunSources); err != nil {
 			return nil, err
 		}
 	}
@@ -131,15 +145,7 @@ func (s *Store) UpsertTaskRuns(taskID int64, runs []model.TaskRun) ([]model.Task
 			return err
 		}
 		for _, r := range runs {
-			if len(r.Usage) > 0 {
-				r.InputTokens, r.OutputTokens, r.CacheReadTokens, r.CacheWriteTokens = 0, 0, 0, 0
-				for _, u := range r.Usage {
-					r.InputTokens += u.InputTokens
-					r.OutputTokens += u.OutputTokens
-					r.CacheReadTokens += u.CacheReadTokens
-					r.CacheWriteTokens += u.CacheWriteTokens
-				}
-			}
+			sumUsage(&r)
 			if r.ModelRequested == "" {
 				r.ModelRequested = reqModel
 			}

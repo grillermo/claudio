@@ -113,3 +113,20 @@ private let serverB = URL(string: "http://192.168.1.4:4610")!
     #expect(kv.object(forKey: PerServerKey.of(PendingTaskSends.storageKey, server: serverA)) == nil)
     #expect(NewTaskDraft.restore(from: kv) == "Newer draft being typed")
 }
+
+@Test func followUpNamesTheTaskItComesFrom() throws {
+    var queue = PendingTaskSends()
+    let followUp = queue.enqueue(
+        app: "claudio", prompt: "Also add tests", userText: "Also add tests",
+        followUpEdge: FollowUpEdge(depId: 42, reason: "Follow-up to task #42"))
+    #expect(followUp.request.sourceTaskId == 42)
+    let body = String(decoding: try JSON.encoder.encode(followUp.request), as: UTF8.self)
+    #expect(body.contains(#""source_task_id":42"#))
+
+    let plain = queue.enqueue(app: "claudio", prompt: "New idea", userText: "New idea")
+    #expect(plain.request.sourceTaskId == nil)
+    let question = queue.enqueue(
+        app: "claudio", prompt: "After the answer", userText: "After the answer",
+        followUpEdge: FollowUpEdge(depKind: "question", depId: 7, reason: "Waits for the answer"))
+    #expect(question.request.sourceTaskId == nil)
+}
