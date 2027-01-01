@@ -223,6 +223,12 @@ any Mac (`--download` installs the published release instead). See the
   - anything else, or a check that fails, goes to *needs review* with the reason.
 
   No session is killed.
+- **Weekly limits**: every 30 minutes it reads each Claude account's weekly percentage from
+  `cswap list --json`, adds up the usage of that account's transcripts on this machine since the
+  last reading, and sends both to the server (`PUT /api/runner/weekly-limits`). **Only one runner
+  must do this**, on the machine where Claude runs: two would erase each other's usage. So it is
+  on by default on Linux only; set `CLAUDIO_CSWAP` (or `-cswap`) to turn it on elsewhere, or to
+  an empty value to turn it off.
 - **DevLog receiver** for debugging the iOS app: records the app sends (off until you set a
   DevLog URL in its Settings) land in `~/.cache/claudio/devlog.log`. It listens on
   `-devlog-addr` (`:19480`; empty disables), LAN and tailnet peers only (refusing Cloudflare
@@ -499,6 +505,7 @@ the tools with their arguments, example prompts and troubleshooting are in
 | `CLAUDIO_PLAN_EFFORT`, `CLAUDIO_EXECUTE_EFFORT` | runner | Claude effort per task kind |
 | `CLAUDIO_AGY_TASK_MODEL`, `CLAUDIO_AGY_PLAN_MODEL`, `CLAUDIO_AGY_EXECUTE_MODEL`, `CLAUDIO_AGY_EXPLAINER_MODEL` | runner | agy models (`-agy-task-model`, `-agy-plan-model`, `-agy-execute-model`, `-agy-explainer-model`); an empty one falls back to the task model |
 | `CLAUDIO_AGY_PLAN_EFFORT`, `CLAUDIO_AGY_EXECUTE_EFFORT`, `CLAUDIO_AGY_EXPLAINER_EFFORT` | runner | agy effort per task kind (`-agy-plan-effort`, `-agy-execute-effort`, `-agy-explainer-effort`) |
+| `CLAUDIO_CSWAP` | runner | `cswap` executable for weekly limit readings (`-cswap`). Default `cswap` on Linux, empty (off) elsewhere; off too when not installed. Only one runner must poll |
 | `CLAUDIO_MACHINE` | proxy, `claudio` CLI | Machine name shown on Inbox cards and notifications (default: hostname) |
 | `CLAUDIO_TASK_ID` | proxy, `claudio` CLI | Set by the runner in each task session |
 | `CLAUDIO_UPLOAD_BASE` | `./deploy` | Where the iOS build is published |
@@ -510,6 +517,8 @@ Runner flags worth knowing: `-check-timeout` (10m), `-reap-interval` (5m), `-idl
 token usage for run statistics; a sweep every 10 minutes collects it for finished tasks that have none, the tests, type checks, linters and builds a Claude task ran are read from its transcript too and served by `GET /api/tasks/{id}/checks`, and a check every 30 seconds reports the model each running task is using; an explainer's quota check also reads agy's default model from `settings.json` there), and `-devlog-addr` /
 `-devlog-file` (`CLAUDIO_DEVLOG_ADDR`, `CLAUDIO_DEVLOG_FILE`; see [docs/devlog.md](docs/devlog.md)). Models, effort and the
 agent cap set from the phone's Settings override the flags and environment for the next launch.
+`-cswap` (`CLAUDIO_CSWAP`, see above) and `-weekly-limit-interval` (30m) control the weekly limit
+readings; give `-cswap` to one runner only.
 
 ## Architecture
 

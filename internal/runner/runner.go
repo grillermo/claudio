@@ -128,6 +128,19 @@ type Runner struct {
 	// caller can re-exec it; task sessions live in tmux and Reconcile restores them. nil never does.
 	BinaryReplaced func() bool
 
+	// CswapBin is the cswap executable asked for each Claude account's weekly percentage; empty
+	// disables. WeeklyLimitInterval is how often; <= 0 means 30 minutes.
+	CswapBin            string
+	WeeklyLimitInterval time.Duration
+	// WeeklyLimitNow overrides time.Now for the weekly limit readings, in tests.
+	WeeklyLimitNow func() time.Time
+
+	// Only PollWeeklyLimits touches these: each account's last reading the server has (keys
+	// lowercased), and whether the server has been asked for them.
+	weeklyLimitLastRead map[string]time.Time
+	weeklyLimitSeeded   bool
+	cswapTimeout        time.Duration // <= 0 means 30 s; shortened in tests
+
 	mu     sync.Mutex
 	active map[int64]string // taskID -> tmux_session, of the tasks that take a slot (see occupy)
 	orch   sync.WaitGroup   // the orchestrator pass running in the background, if any
@@ -244,6 +257,7 @@ func (r *Runner) Run(ctx context.Context) error {
 		go r.statsLoop(ctx)
 		go r.modelLoop(ctx)
 	}
+	defer r.startWeeklyLimits(ctx)()
 	defer r.WaitOrchestrator()
 	for {
 		if err := ctx.Err(); err != nil {

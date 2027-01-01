@@ -38,6 +38,7 @@ The Statistics UI plan relies on these exact routes, query parameters, status co
 
 - **`weekly_pct`**: Percentage points of one full week across all counted Claude accounts (`0.5` means `0.5%`, `3.7` means `3.7%`, `100.0` means one full week; ranges longer than 7 days such as 30 d or All can exceed `100.0`).
 - **`weekly_pct` when unknown**: Pointer is `nil` and the key is **omitted** from JSON (`omitempty`), never `0`. A known zero cost when limits are measured serializes as `0`. An agy-only or unpriced task/loop/run always omits `weekly_pct` and increments `tasks_without_pct`.
+- **Unpriced sessions:** a session (task run or orchestrator pass) with a model that has no price has no `weekly_pct` in any view, under any grouping or filter, and neither do its usage rows. `cost_usd` may still report what its priced usage rows add up to (`group_by=model`, model filter), so a row can have `cost_usd` and no `weekly_pct`.
 - **`cost_usd`**: Retained on every struct that already had it (`TaskRun`, `TaskRunUsage`, `RunStats`, `StatsGroup`) and included on the new loop stats structs so older apps continue working unchanged.
 - **Older-server detection**: New servers always include the `"weekly_limit"` object in `GET /api/stats` (and answer `200` on `GET /api/stats/loops`). Older servers omit `"weekly_limit"` and return `404` on `/api/stats/loops`.
 - **Adding-up invariants (hold under every combination of `from`, `to`, `app`, `project_id`, `agent`, `model`, `loop`):**
@@ -58,10 +59,11 @@ CREATE TABLE IF NOT EXISTS weekly_limit_readings (
 	read_at     INTEGER NOT NULL,        -- Unix ms
 	pct         REAL NOT NULL,           -- cswap sevenDay.pct
 	resets_at   INTEGER NOT NULL,        -- Unix ms of cswap sevenDay.resetsAt
-	weight_usd  REAL NOT NULL DEFAULT 0, -- PC Claude API-cost weight since previous reading
+	weight_usd  REAL NOT NULL DEFAULT 0, -- PC Claude API-cost weight in (since_at, read_at]
+	since_at    INTEGER NOT NULL DEFAULT 0,  -- Unix ms; 0: from the previous reading
 	UNIQUE(account, read_at)
 );
-CREATE INDEX IF NOT EXISTS weekly_limit_readings_account_time ON weekly_limit_readings(account, read_at);
+CREATE INDEX IF NOT EXISTS weekly_limit_readings_time ON weekly_limit_readings(read_at, account);
 
 CREATE TABLE IF NOT EXISTS weekly_limits (
 	week_start      TEXT NOT NULL,       -- Monday UTC 'YYYY-MM-DD'
@@ -73,8 +75,13 @@ CREATE TABLE IF NOT EXISTS weekly_limits (
 	updated_at      INTEGER NOT NULL,    -- Unix ms
 	PRIMARY KEY (week_start, account)
 );
-CREATE INDEX IF NOT EXISTS weekly_limits_week ON weekly_limits(week_start);
 ```
+
+**Readings (`model.WeeklyLimitReading`):** `account`, `read_at`, `since` (optional), `pct`, `resets_at`, `weight_usd`. `weight_usd` covers `(since, read_at]`; no `since` means since the previous reading, and `since == read_at` means unknown. A later window that covers an earlier reading zeroes that reading's weight, so nothing counts twice.
+
+**Validation** (one bad reading refuses the whole batch with `422`): `account` non-empty, at most 320 bytes, no whitespace; `read_at` and `resets_at` required; `read_at` at most 24 h ahead of the server clock; `pct` 0–1000; `weight_usd` 0–1e7; `since` not after `read_at`.
+
+**Runner:** `-cswap` (env `CLAUDIO_CSWAP`) defaults to `cswap` on Linux only and to empty, which is off, elsewhere: only one runner may poll.
 
 ### 3. Routes & Query Parameters
 
@@ -112,7 +119,7 @@ CREATE INDEX IF NOT EXISTS weekly_limits_week ON weekly_limits(week_start);
   ]
 }
 ```
-(`total_week_size` and `week_size` are omitted when nil; `accounts` is always an array, never `null`. When `measured` is `false`, Statistics shows "Measuring your weekly limit".)
+(`total_week_size` and `week_size` are omitted when nil; `accounts` is always an array, never `null`. When `measured` is `false`, Statistics shows "Measuring your weekly limit". `measured` can be `true` with no `total_week_size` and an empty `accounts`, when no account was read in the last 7 days.)
 
 **`GET /api/stats` (`model.StatsResponse`):**
 ```json
@@ -201,7 +208,7 @@ CREATE INDEX IF NOT EXISTS weekly_limits_week ON weekly_limits(week_start);
   }
 }
 ```
-(`loops` is never `null`. Active/paused loops stay in `loops` even with `runs: 0` unless excluded by `loop=none` or `loop=<other>`. Deleted loops appear with `"deleted": true` only when they have matching usage under the active filters. When `loops` is empty, the UI hides the Loops section.)
+(`group_by` is ignored here. `loops` is ordered by `weekly_pct` (unknown last), then `total_tokens`, then `id`. `loops` is never `null`. Active/paused loops stay in `loops` even with `runs: 0` unless excluded by `loop=none` or `loop=<other>`. Deleted loops appear with `"deleted": true` only when they have matching usage under the active filters. When `loops` is empty, the UI hides the Loops section.)
 
 **`GET /api/stats/loops/{id}/runs` (`model.LoopRunsStatsPage`):**
 ```json
@@ -271,7 +278,7 @@ CREATE INDEX IF NOT EXISTS weekly_limits_week ON weekly_limits(week_start);
   }
 }
 ```
-(`subject`, `task_id`, `weekly_pct`, `planning` use `omitempty`. `runs` and `tasks` are always JSON arrays, never `null`. `tasks` are ordered `run`, then `created`, then `follow_up`, then `task.id ASC`.)
+(`subject`, `task_id`, `weekly_pct`, `planning` use `omitempty`. `runs` and `tasks` are always JSON arrays, never `null`. `tasks` are ordered `run`, then `created`, then `follow_up`, then `task.id ASC`. `runs` are newest `started_at` first, then `id` descending. The path id replaces any `loop` parameter, a `limit` over 200 is clamped, and a soft-deleted loop still answers `200`. A task's `agent`/`model` are those of its matching session with the most API calls; under a `model` filter, that model.)
 
 ---
 

@@ -35,9 +35,11 @@ func parseStatsTime(v string) (time.Time, error) {
 	return t, nil
 }
 
-// statsFilter reads from, to, app, project_id, agent, model and group_by.
+// statsFilter reads from, to, app, project_id, agent, model, loop and group_by. The store
+// validates loop and group_by.
 func statsFilter(q url.Values) (model.StatsFilter, error) {
-	f := model.StatsFilter{App: q.Get("app"), Agent: q.Get("agent"), Model: q.Get("model"), GroupBy: q.Get("group_by")}
+	f := model.StatsFilter{App: q.Get("app"), Agent: q.Get("agent"), Model: q.Get("model"),
+		Loop: q.Get("loop"), GroupBy: q.Get("group_by")}
 	var err error
 	if f.From, err = parseStatsTime(q.Get("from")); err != nil {
 		return f, fmt.Errorf("bad from: %w", err)
@@ -88,7 +90,8 @@ func writeStatsErr(w http.ResponseWriter, err error) {
 	writeErr(w, 500, err.Error())
 }
 
-// getStats serves GET /api/stats?from=&to=&app=&project_id=&agent=&model=&group_by=hour|day|week|model|agent|app.
+// getStats serves GET /api/stats?from=&to=&app=&project_id=&agent=&model=&loop=any|none|<id>
+// &group_by=hour|day|week|model|agent|app|loop_part.
 func (s *Server) getStats(w http.ResponseWriter, r *http.Request) {
 	f, err := statsFilter(r.URL.Query())
 	if err != nil {
@@ -103,7 +106,57 @@ func (s *Server) getStats(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, resp)
 }
 
-// getStatsTop serves GET /api/stats/top?metric=cost|tokens|output|peak_context|duration&limit=20
+// getStatsLoops serves GET /api/stats/loops with the filters of /api/stats.
+func (s *Server) getStatsLoops(w http.ResponseWriter, r *http.Request) {
+	f, err := statsFilter(r.URL.Query())
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	resp, err := s.Store.StatsLoops(f)
+	if err != nil {
+		writeStatsErr(w, err)
+		return
+	}
+	writeJSON(w, 200, resp)
+}
+
+// getStatsLoopRuns serves GET /api/stats/loops/{id}/runs?limit=50&offset=0 plus the filters of /api/stats.
+func (s *Server) getStatsLoopRuns(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, 400, "bad loop id")
+		return
+	}
+	q := r.URL.Query()
+	f, err := statsFilter(q)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	limit, err := intParam(q, "limit", defaultStatsTasks, 1)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	offset, err := intParam(q, "offset", 0, 0)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	page, err := s.Store.StatsLoopRuns(id, f, min(limit, maxStatsTasks), offset)
+	if errors.Is(err, store.ErrNotFound) {
+		writeErr(w, 404, err.Error())
+		return
+	}
+	if err != nil {
+		writeStatsErr(w, err)
+		return
+	}
+	writeJSON(w, 200, page)
+}
+
+// getStatsTop serves GET /api/stats/top?metric=cost|weekly_pct|tokens|output|peak_context|duration&limit=20
 // plus the filters of /api/stats.
 func (s *Server) getStatsTop(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()

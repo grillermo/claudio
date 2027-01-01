@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"syscall"
 	"time"
@@ -49,6 +50,8 @@ func main() {
 	claudeConfigDirs := flag.String("claude-config-dirs",
 		envDefault("CLAUDIO_CLAUDE_CONFIG_DIRS", "~/.claude,~/.local/share/claude-swap/sessions/*"),
 		"comma separated Claude Code config dirs (globs allowed, ~ expanded) searched for a merged task's transcript, to record its token usage; empty disables; env CLAUDIO_CLAUDE_CONFIG_DIRS")
+	cswapBin := flag.String("cswap", envDefault("CLAUDIO_CSWAP", defaultCswap(runtime.GOOS)), "cswap executable asked for each Claude account's weekly percentage; only one runner may have it (default \"cswap\" on Linux, empty elsewhere; empty or not installed disables); env CLAUDIO_CSWAP")
+	weeklyLimitInterval := flag.Duration("weekly-limit-interval", 30*time.Minute, "how often to ask cswap for the weekly Claude percentages")
 	agyDir := flag.String("agy-dir", envDefault("CLAUDIO_AGY_DIR", filepath.Join(home, ".gemini", "antigravity-cli")),
 		"agy's data dir (conversation_summaries.db and conversations/), opened read-only to collect run statistics; empty skips agy statistics; env CLAUDIO_AGY_DIR")
 	agyTaskModel := flag.String("agy-task-model", envDefault("CLAUDIO_AGY_TASK_MODEL", ""), "agy --model for tasks (empty = agy's own default); env CLAUDIO_AGY_TASK_MODEL")
@@ -146,6 +149,14 @@ func main() {
 		AgyDir:           *agyDir,
 		AgyConfigDir:     *geminiConfig,
 	}
+	r.WeeklyLimitInterval = *weeklyLimitInterval
+	if *cswapBin != "" {
+		if _, err := exec.LookPath(*cswapBin); err == nil {
+			r.CswapBin = *cswapBin
+		} else {
+			log.Printf("weekly-limits: off: %v", err)
+		}
+	}
 	if *idleJudgeModel != "" {
 		r.IdleJudge = runner.ClaudeIdleJudge(*clautoBin, *idleJudgeModel)
 	}
@@ -171,6 +182,15 @@ func main() {
 	if err != nil && ctx.Err() == nil {
 		log.Fatalf("claudio-runner exited: %v", err)
 	}
+}
+
+// defaultCswap is the -cswap default. Weekly limits are measured on one machine, the Linux PC
+// that runs the tasks: two runners polling would erase each other's weights.
+func defaultCswap(goos string) string {
+	if goos == "linux" {
+		return "cswap"
+	}
+	return ""
 }
 
 // envDefault returns the value of key when set in the environment (even if empty),

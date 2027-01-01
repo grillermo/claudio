@@ -32,3 +32,12 @@ func TestAppsDirFlag(t *testing.T) {
 		})
 	}
 }
+
+// Only one runner may poll cswap, and the spec says the PC: elsewhere it is off by default.
+func TestDefaultCswap(t *testing.T) {
+	for goos, want := range map[string]string{"linux": "cswap", "darwin": "", "windows": ""} {
+		if got := defaultCswap(goos); got != want {
+			t.Errorf("defaultCswap(%q) = %q, want %q", goos, got, want)
+		}
+	}
+}

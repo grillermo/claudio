@@ -319,10 +319,31 @@ func (s *Store) loadRuns(where string, args ...any) ([]model.TaskRun, error) {
 		if cost.Valid {
 			u.CostUSD = &cost.Float64
 		}
-		i := byID[runID]
+		i, ok := byID[runID]
+		if !ok {
+			continue // its run was stored after the query above
+		}
 		out[i].Usage = append(out[i].Usage, u)
 	}
-	return out, urows.Err()
+	if err := urows.Err(); err != nil {
+		return nil, err
+	}
+	urows.Close() // the database has one connection: free it before the next query
+	scale, err := s.loadWeeklyScale()
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		run := &out[i]
+		run.WeeklyPct = scale.pct(run.CostUSD, run.StartedAt)
+		if run.CostUSD == nil {
+			continue // one unpriced model leaves the whole session without a percentage
+		}
+		for j := range run.Usage {
+			run.Usage[j].WeeklyPct = scale.pct(run.Usage[j].CostUSD, run.StartedAt)
+		}
+	}
+	return out, nil
 }
 
 // PendingStatsTasks returns up to limit tasks that ran on machine and still need their usage

@@ -10,9 +10,13 @@ func near(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
 func TestContextWindow(t *testing.T) {
 	cases := map[string]int64{
 		"claude-opus-5-5":             1_000_000,
+		"claude-opus-5-6":             1_000_000,
+		"claude-opus-5-6[1m]":         1_000_000,
 		"claude-sonnet-5-5":           1_000_000,
 		"claude-sonnet-5-6":           1_000_000,
 		"claude-haiku-5-5":            1_000_000,
+		"claude-sonnet-5":             1_000_000,
+		"claude-opus-4-8":             1_000_000,
 		"claude-fable-5-2":            1_000_000,
 		"claude-opus-5-5-20261201":    1_000_000, // dated snapshot
 		"claude-opus-5-5[1m]":         1_000_000, // Claude Code's suffix
@@ -55,13 +59,44 @@ func TestCostSonnet56(t *testing.T) {
 	}
 }
 
+func TestCostOpus56(t *testing.T) {
+	// Opus 5.6: $4/M input, $20/M output, $0.20/M cache read, $5/M 5m write, $8/M 1h write.
+	got, ok := Cost("claude-opus-5-6", Tokens{
+		Input: 1_000_000, Output: 1_000_000, CacheRead: 1_000_000, CacheWrite5m: 1_000_000, CacheWrite1h: 1_000_000,
+	})
+	if !ok || !near(got, 37.20) {
+		t.Fatalf("Cost(opus-5-6) = %v, %v; want 37.20, true", got, ok)
+	}
+	if got2, ok := Cost("claude-opus-5-6[1m]", Tokens{Input: 500_000}); !ok || !near(got2, 2.0) {
+		t.Fatalf("Cost(opus-5-6[1m]) = %v, %v; want 2.0, true", got2, ok)
+	}
+}
+
+func TestCostSonnet5AndOpus48(t *testing.T) {
+	all := Tokens{Input: 1_000_000, Output: 1_000_000, CacheRead: 1_000_000, CacheWrite5m: 1_000_000, CacheWrite1h: 1_000_000}
+	for model, want := range map[string]float64{
+		"claude-sonnet-5": 2 + 10 + 0.20 + 2.50 + 4,
+		"claude-opus-4-8": 5 + 25 + 0.50 + 6.25 + 10,
+	} {
+		if got, ok := Cost(model, all); !ok || !near(got, want) {
+			t.Errorf("Cost(%s) = %v, %v; want %v, true", model, got, ok, want)
+		}
+	}
+}
+
+func TestCostHaiku55WithCache(t *testing.T) {
+	// Haiku 5.5 (<=100K): $0.10/M input, $0.50/M output, $0.01/M cache read, $0.125/M 5m write, $0.20/M 1h write.
+	got, ok := Cost("claude-haiku-5-5", Tokens{
+		Input: 1_000_000, Output: 1_000_000, CacheRead: 1_000_000, CacheWrite5m: 1_000_000, CacheWrite1h: 1_000_000,
+	})
+	if !ok || !near(got, 0.935) {
+		t.Fatalf("Cost(haiku-5-5 with cache) = %v, %v; want 0.935, true", got, ok)
+	}
+}
+
 func TestCostUnknownWhenUnpriced(t *testing.T) {
 	if _, ok := Cost("mystery-model", Tokens{Input: 1}); ok {
 		t.Error("an unknown model must not be priced")
-	}
-	// Haiku has no known cache-read price (spec 3.5), so any cache token makes the cost unknown.
-	if _, ok := Cost("claude-haiku-5-5", Tokens{Input: 10, CacheRead: 1}); ok {
-		t.Error("haiku with cache tokens must be unknown")
 	}
 	got, ok := Cost("claude-haiku-5-5", Tokens{Input: 1000, Output: 1000})
 	if !ok || !near(got, 0.0006) {
