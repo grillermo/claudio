@@ -61,6 +61,8 @@ type Server struct {
 	IOSVersion func() string
 	// HeartbeatInterval is the time between WebSocket heartbeats. 0 means DefaultHeartbeat.
 	HeartbeatInterval time.Duration
+	// LoopTickInterval is the time between loop scheduler ticks. 0 means one minute.
+	LoopTickInterval time.Duration
 	// notifyMu keeps one agent notification at a time between the repeat lookup and the
 	// record of the send, so two senders of one event cannot both push it.
 	notifyMu sync.Mutex
@@ -69,8 +71,10 @@ type Server struct {
 // DefaultHeartbeat is the time between two heartbeats on a WebSocket.
 const DefaultHeartbeat = 30 * time.Second
 
-// Handler returns the routes.
+// Handler returns the routes. Call it before starting the server's background loops: it
+// also connects the store to the hub.
 func (s *Server) Handler() http.Handler {
+	s.Store.OnLoopDeps = s.publishLoopDeps
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]bool{"ok": true}) })
 	mux.HandleFunc("POST /api/sessions/heartbeat", s.heartbeat)
@@ -145,6 +149,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/settings/models/available", s.getAvailableModels)
 	mux.HandleFunc("POST /api/settings/models/available", s.postAvailableModels)
 	mux.HandleFunc("POST /api/settings/models/warning", s.postModelWarning)
+	mux.HandleFunc("GET /api/loops", s.listLoops)
+	mux.HandleFunc("POST /api/loops", s.createLoop)
+	mux.HandleFunc("POST /api/loops/tasks", s.postLoopTask)
+	mux.HandleFunc("GET /api/loops/{slug}", s.getLoop)
+	mux.HandleFunc("PATCH /api/loops/{slug}", s.updateLoop)
+	mux.HandleFunc("DELETE /api/loops/{slug}", s.deleteLoop)
+	mux.HandleFunc("POST /api/loops/{slug}/run", s.runLoopNow)
+	mux.HandleFunc("POST /api/loops/{slug}/events", s.postLoopEvent)
+	mux.HandleFunc("POST /api/loops/{slug}/tasks/{id}/create-anyway", s.createLoopTaskAnyway)
 	mux.HandleFunc("GET /api/wait", s.wait)
 	mux.HandleFunc("GET /ws", s.ws)
 	s.mountReviews(mux)

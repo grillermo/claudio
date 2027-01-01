@@ -289,6 +289,9 @@ func (s *Server) updateTask(w http.ResponseWriter, r *http.Request) {
 		for i := range moved.Tasks {
 			s.Hub.Publish(model.Event{Type: "task.updated", Task: &moved.Tasks[i]})
 		}
+		if req.Status != nil {
+			s.afterTaskChanged(task)
+		}
 		writeJSON(w, 200, task)
 	}
 }
@@ -306,6 +309,7 @@ func (s *Server) deleteTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
+	loopID, _ := s.Store.LoopIDForTask(id) // the delete clears the run's reference
 	task, effects, err := s.Store.DeleteTaskEffects(id, expected)
 	switch {
 	case errors.Is(err, store.ErrStale):
@@ -328,6 +332,7 @@ func (s *Server) deleteTask(w http.ResponseWriter, r *http.Request) {
 		if slices.ContainsFunc(effects.DeletedQuestions, func(q model.Question) bool { return q.Status == model.StatusOpen }) {
 			s.notifyBadge()
 		}
+		s.afterLoopRunTaskDeleted(loopID)
 		w.WriteHeader(204)
 	}
 }

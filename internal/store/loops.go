@@ -1636,35 +1636,43 @@ func (s *Store) removeCrossProjectLoopDeps(cancelledTaskID int64) error {
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	var moved []model.Dependency
-	if updateID != 0 {
-		rows, err := s.db.Query(`SELECT task_id, reason `+edges, args...)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var d model.Dependency
-			if err := rows.Scan(&d.TaskID, &d.Reason); err != nil {
-				return err
-			}
-			moved = append(moved, d)
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		rows.Close() // the database has one connection
+	rows, err := s.db.Query(`SELECT id, task_id, dep_kind, dep_id, source, reason, created_at `+edges, args...)
+	if err != nil {
+		return err
 	}
+	defer rows.Close()
+	var removed []model.Dependency
+	for rows.Next() {
+		var d model.Dependency
+		var created int64
+		if err := rows.Scan(&d.ID, &d.TaskID, &d.DepKind, &d.DepID, &d.Source, &d.Reason, &created); err != nil {
+			return err
+		}
+		d.CreatedAt = time.UnixMilli(created)
+		removed = append(removed, d)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	rows.Close() // the database has one connection
 	if _, err := s.db.Exec(`DELETE `+edges, args...); err != nil {
 		return err
 	}
-	for _, d := range moved {
-		_, err := s.AddDependency(d.TaskID, model.AddDependencyRequest{
+	s.loopDeps.removed = append(s.loopDeps.removed, removed...)
+	if updateID == 0 {
+		return nil
+	}
+	for _, d := range removed {
+		dep, err := s.AddDependency(d.TaskID, model.AddDependencyRequest{
 			DepKind: model.DepKindTask, DepID: updateID, Source: model.DepSourceOrchestrator, Reason: d.Reason,
 		})
-		if err != nil && !errors.Is(err, ErrCycle) {
+		if errors.Is(err, ErrCycle) {
+			continue
+		}
+		if err != nil {
 			return err
 		}
+		s.loopDeps.added = append(s.loopDeps.added, dep)
 	}
 	return nil
 }

@@ -77,9 +77,11 @@ func main() {
 		envCap = strconv.Itoa(maxAgents)
 	}
 	log.Printf("claudio-server listening on %s (agent cap: the max_agents setting, else CLAUDIO_MAX_AGENTS=%s, else %d; the orchestrator counts as one)", *addr, envCap, api.DefaultMaxAgents)
+	handler := api.PrivateOnly(srv.Handler()) // before the background loops: it wires the store's events
 	go srv.ReleaseHolds(context.Background())
+	go srv.RunLoops(context.Background())
 	go pruneEvery(24*time.Hour, nil, pruneReviews(st))
-	log.Fatal(http.ListenAndServe(*addr, api.PrivateOnly(srv.Handler())))
+	log.Fatal(http.ListenAndServe(*addr, handler))
 }
 
 // backfillConflictFixes queues a fix task for each task stuck in needs_review on a merge

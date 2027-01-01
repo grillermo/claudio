@@ -159,6 +159,7 @@ func (s *Store) fireCollect(id int64, t lifecycle.Trigger, o FireOpts) (model.Ta
 			return model.Task{}, nil, err
 		}
 		if len(deps) > 0 { // the new edges raised its revision
+			s.loopDeps.added = append(s.loopDeps.added, deps...)
 			if after, err = s.GetTask(id); err != nil {
 				return model.Task{}, nil, err
 			}
