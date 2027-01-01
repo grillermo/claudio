@@ -9,7 +9,9 @@ import "strings"
 // and the runner has no API key to ask the Models API, so it is a table (spec 3.4).
 // Source: Anthropic model table (claude-api reference, cached 2026-11-03);
 // claude-sonnet-5-6 from https://platform.claude.com/docs/en/models/sonnet-5-6/overview (2026-12-24);
-// claude-opus-5-6 from https://platform.claude.com/docs/en/models/opus-5-6/overview (2027-01-01).
+// claude-opus-5-6 from https://platform.claude.com/docs/en/models/opus-5-6/overview (2027-01-01);
+// claude-sonnet-5 and claude-opus-4-8 from
+// https://platform.claude.com/docs/en/about-claude/models/overview (2027-01-01).
 var contextWindows = map[string]int64{
 	"claude-opus-5-5":   1_000_000,
 	"claude-opus-5-6":   1_000_000,
@@ -17,6 +19,8 @@ var contextWindows = map[string]int64{
 	"claude-sonnet-5-6": 1_000_000,
 	"claude-haiku-5-5":  1_000_000,
 	"claude-fable-5-2":  1_000_000,
+	"claude-sonnet-5":   1_000_000,
+	"claude-opus-4-8":   1_000_000,
 }
 
 // ModelPrice is USD per million tokens. A 5 minute cache write costs 1.25x Input and a 1 hour
@@ -32,6 +36,7 @@ type ModelPrice struct {
 // claude-opus-5-6 and claude-haiku-5-5 cache read (2027-01-01) from
 // https://platform.claude.com/docs/en/about-claude/pricing. Haiku 5.5 uses its standard
 // <=100K prompt tier ($0.10/$0.50/$0.01 per MTok; 5m write 1.25x = $0.125, 1h write 2x = $0.20).
+// claude-sonnet-5 and claude-opus-4-8 are from the same page (2027-01-01).
 var prices = map[string]ModelPrice{
 	"claude-opus-5-5":   {Input: 4, Output: 20, CacheRead: 0.20, CacheKnown: true},
 	"claude-opus-5-6":   {Input: 4, Output: 20, CacheRead: 0.20, CacheKnown: true},
@@ -39,6 +44,8 @@ var prices = map[string]ModelPrice{
 	"claude-sonnet-5-6": {Input: 2, Output: 10, CacheRead: 0.10, CacheKnown: true},
 	"claude-haiku-5-5":  {Input: 0.10, Output: 0.50, CacheRead: 0.01, CacheKnown: true},
 	"claude-fable-5-2":  {Input: 8, Output: 40, CacheRead: 0.20, CacheKnown: true},
+	"claude-sonnet-5":   {Input: 2, Output: 10, CacheRead: 0.20, CacheKnown: true},
+	"claude-opus-4-8":   {Input: 5, Output: 25, CacheRead: 0.50, CacheKnown: true},
 }
 
 // lookup finds a model by exact id, or by id followed by a dated suffix ("-2026…") or Claude

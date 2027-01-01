@@ -25,10 +25,9 @@ func writeWeightFixture(t *testing.T, path, content string, modTime time.Time) {
 
 func TestClaudeAccountWeightWindowSubagentsAndAccountFilter(t *testing.T) {
 	home := t.TempDir()
-	// Account A has two config dirs (~/.claude and a claude-swap session dir) plus a symlink to one.
+	// Account A has two config dirs: ~/.claude and a claude-swap session dir.
 	dirA1 := filepath.Join(home, ".claude")
 	dirA2 := filepath.Join(home, "1-alice_example.com")
-	dirA2Link := filepath.Join(home, "link-alice")
 	dirB := filepath.Join(home, "2-bob_example.com")
 	for _, d := range []string{dirA1, dirA2, dirB} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
@@ -37,9 +36,6 @@ func TestClaudeAccountWeightWindowSubagentsAndAccountFilter(t *testing.T) {
 	}
 	if err := os.WriteFile(filepath.Join(home, ".claude.json"),
 		[]byte(`{"oauthAccount":{"emailAddress":"alice@example.com"}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(dirA2, dirA2Link); err != nil {
 		t.Fatal(err)
 	}
 
@@ -75,7 +71,7 @@ func TestClaudeAccountWeightWindowSubagentsAndAccountFilter(t *testing.T) {
 		`{"type":"assistant","timestamp":"2027-01-01T10:15:00Z","message":{"id":"msg_bob","model":"claude-opus-5-6","usage":{"input_tokens":1000000,"output_tokens":0}}}
 `, until)
 
-	got, err := ClaudeAccountWeight([]string{dirA1, dirA2, dirA2Link, dirB}, "ALICE@example.com", since, until)
+	got, err := ClaudeAccountWeight([]string{dirA1, dirA2, dirB}, "ALICE@example.com", since, until)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,4 +150,121 @@ func TestClaudeAccountWeightSymlinkedProjects(t *testing.T) {
 	if err != nil || !near(got, 4) {
 		t.Fatalf("weight = %v, %v; want 4, nil", got, err)
 	}
+}
+
+// Two config dirs that are one on disk count once, even for calls with no message id.
+func TestClaudeAccountWeightSymlinkedConfigDir(t *testing.T) {
+	home := t.TempDir()
+	dir, link := filepath.Join(home, "1-alice_example.com"), filepath.Join(home, "2-alice_example.com")
+	since, until := ts(t, "2027-01-01T10:00:00Z"), ts(t, "2027-01-01T10:30:00Z")
+	writeWeightFixture(t, filepath.Join(dir, "projects", "-p", "s.jsonl"), weightLine("", "2027-01-01T10:05:00Z", 0), until)
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := ClaudeAccountWeight([]string{dir, link}, "alice@example.com", since, until)
+	if err != nil || !near(got, 4) {
+		t.Fatalf("weight = %v, %v; want 4, nil", got, err)
+	}
+}
+
+// The window is (since, until]: a call at since belongs to the previous one.
+func TestClaudeAccountWeightExcludesCallAtSince(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "1-alice_example.com")
+	since, until := ts(t, "2027-01-01T10:00:00Z"), ts(t, "2027-01-01T10:30:00Z")
+	writeWeightFixture(t, filepath.Join(dir, "projects", "-p", "s.jsonl"), weightLine("msg_a", "2027-01-01T10:00:00Z", 0), until)
+
+	got, err := ClaudeAccountWeight([]string{dir}, "alice@example.com", since, until)
+	if err != nil || got != 0 {
+		t.Fatalf("weight = %v, %v; want 0, nil", got, err)
+	}
+}
+
+// One call in two files takes the larger usage and the earlier time.
+func TestClaudeAccountWeightMergesCopiesAcrossFiles(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "1-alice_example.com")
+	t0, t1, t2 := ts(t, "2027-01-01T09:30:00Z"), ts(t, "2027-01-01T10:00:00Z"), ts(t, "2027-01-01T10:30:00Z")
+	writeWeightFixture(t, filepath.Join(dir, "projects", "-p", "s1.jsonl"), weightLine("msg_a", "2027-01-01T09:59:00Z", 0), t2)
+	writeWeightFixture(t, filepath.Join(dir, "projects", "-p", "s2.jsonl"), weightLine("msg_a", "2027-01-01T10:05:00Z", 1_000_000), t2)
+
+	first, err := ClaudeAccountWeight([]string{dir}, "alice@example.com", t0, t1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := ClaudeAccountWeight([]string{dir}, "alice@example.com", t1, t2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !near(first, 24) || second != 0 {
+		t.Fatalf("windows = %v, %v; want 24, 0", first, second)
+	}
+}
+
+// A partial sum would be lost for good, because the caller moves on: what cannot be read is
+// an error. A missing projects dir or a file that vanished is not.
+func TestClaudeAccountWeightReadErrors(t *testing.T) {
+	since, until := ts(t, "2027-01-01T10:00:00Z"), ts(t, "2027-01-01T10:30:00Z")
+	line := weightLine("msg_a", "2027-01-01T10:05:00Z", 0)
+	// setup returns alice's config dir with one readable call in it.
+	setup := func(t *testing.T) string {
+		dir := filepath.Join(t.TempDir(), "1-alice_example.com")
+		writeWeightFixture(t, filepath.Join(dir, "projects", "-p", "s.jsonl"), line, until)
+		return dir
+	}
+	lock := func(t *testing.T, path string) {
+		if os.Geteuid() == 0 {
+			t.Skip("root reads everything")
+		}
+		fi, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(path, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.Chmod(path, fi.Mode().Perm()) })
+	}
+	wantError := func(t *testing.T, dirs ...string) {
+		t.Helper()
+		if got, err := ClaudeAccountWeight(dirs, "alice@example.com", since, until); err == nil {
+			t.Fatalf("weight = %v, nil; want an error", got)
+		}
+	}
+
+	t.Run("projects root", func(t *testing.T) {
+		dir := setup(t)
+		lock(t, filepath.Join(dir, "projects"))
+		wantError(t, dir)
+	})
+	t.Run("project folder", func(t *testing.T) {
+		dir := setup(t)
+		lock(t, filepath.Join(dir, "projects", "-p"))
+		wantError(t, dir)
+	})
+	t.Run("transcript", func(t *testing.T) {
+		dir := setup(t)
+		lock(t, filepath.Join(dir, "projects", "-p", "s.jsonl"))
+		wantError(t, dir)
+	})
+	t.Run("account", func(t *testing.T) {
+		other := filepath.Join(t.TempDir(), "work")
+		writeWeightFixture(t, filepath.Join(other, ".claude.json"), "{cut off", time.Time{})
+		writeWeightFixture(t, filepath.Join(other, "projects", "-p", "s.jsonl"), line, until)
+		wantError(t, setup(t), other)
+	})
+	t.Run("nothing to lose", func(t *testing.T) {
+		dir := setup(t)
+		if err := os.Symlink("gone", filepath.Join(dir, "projects", "-p", "vanished.jsonl")); err != nil {
+			t.Fatal(err)
+		}
+		// A broken state file in a dir without transcripts.
+		empty := filepath.Join(t.TempDir(), "work")
+		writeWeightFixture(t, filepath.Join(empty, ".claude.json"), "{cut off", time.Time{})
+		missing := filepath.Join(t.TempDir(), "2-alice_example.com")
+
+		got, err := ClaudeAccountWeight([]string{dir, empty, missing}, "alice@example.com", since, until)
+		if err != nil || !near(got, 4) {
+			t.Fatalf("weight = %v, %v; want 4, nil", got, err)
+		}
+	})
 }

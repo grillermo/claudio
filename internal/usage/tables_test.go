@@ -15,6 +15,8 @@ func TestContextWindow(t *testing.T) {
 		"claude-sonnet-5-5":           1_000_000,
 		"claude-sonnet-5-6":           1_000_000,
 		"claude-haiku-5-5":            1_000_000,
+		"claude-sonnet-5":             1_000_000,
+		"claude-opus-4-8":             1_000_000,
 		"claude-fable-5-2":            1_000_000,
 		"claude-opus-5-5-20261201":    1_000_000, // dated snapshot
 		"claude-opus-5-5[1m]":         1_000_000, // Claude Code's suffix
@@ -67,6 +69,18 @@ func TestCostOpus56(t *testing.T) {
 	}
 	if got2, ok := Cost("claude-opus-5-6[1m]", Tokens{Input: 500_000}); !ok || !near(got2, 2.0) {
 		t.Fatalf("Cost(opus-5-6[1m]) = %v, %v; want 2.0, true", got2, ok)
+	}
+}
+
+func TestCostSonnet5AndOpus48(t *testing.T) {
+	all := Tokens{Input: 1_000_000, Output: 1_000_000, CacheRead: 1_000_000, CacheWrite5m: 1_000_000, CacheWrite1h: 1_000_000}
+	for model, want := range map[string]float64{
+		"claude-sonnet-5": 2 + 10 + 0.20 + 2.50 + 4,
+		"claude-opus-4-8": 5 + 25 + 0.50 + 6.25 + 10,
+	} {
+		if got, ok := Cost(model, all); !ok || !near(got, want) {
+			t.Errorf("Cost(%s) = %v, %v; want %v, true", model, got, ok, want)
+		}
 	}
 }
 
