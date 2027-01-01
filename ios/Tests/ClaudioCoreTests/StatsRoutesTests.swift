@@ -65,3 +65,23 @@ private let now = ISO8601DateFormatter().date(from: "2026-12-23T12:00:00Z")!
     #expect(narrowed.agent == "agy")
     #expect(narrowed.model == "gemini-4-neon")
 }
+
+@Test func statsRoutesCarryTheLoopFilter() {
+    let f = StatsFilters(range: .all, loop: .loop(3))
+    #expect(APIRoutes.stats(base, filters: f, groupBy: .loopPart, now: now).absoluteString
+            == "http://192.168.1.1:4610/api/stats?loop=3&group_by=loop_part")
+    #expect(APIRoutes.statsTasks(base, filters: f, search: nil, limit: 5, offset: 0, now: now).absoluteString
+            == "http://192.168.1.1:4610/api/stats/tasks?loop=3&limit=5&offset=0")
+}
+
+@Test func statsLoopsRoute() {
+    let f = StatsFilters(range: .week, app: "readitsoon", loop: .anyLoop)
+    #expect(APIRoutes.statsLoops(base, filters: f, now: now).absoluteString
+            == "http://192.168.1.1:4610/api/stats/loops?from=2026-12-16&app=readitsoon&loop=any")
+}
+
+@Test func statsLoopRunsRouteNamesTheLoopOnlyInThePath() {
+    let f = StatsFilters(range: .week, agent: "claude", loop: .loop(3))
+    #expect(APIRoutes.statsLoopRuns(base, loopID: 3, filters: f, limit: 50, offset: 100, now: now).absoluteString
+            == "http://192.168.1.1:4610/api/stats/loops/3/runs?from=2026-12-16&agent=claude&limit=50&offset=100")
+}

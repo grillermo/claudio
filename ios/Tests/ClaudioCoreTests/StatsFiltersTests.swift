@@ -97,3 +97,24 @@ private let now = ISO8601DateFormatter().date(from: "2026-12-23T12:00:00Z")!
     #expect(f.cleared().hasFilters == false)
     #expect(f.cleared().range == .all)
 }
+
+@Test func statsLoopFilterRoundTripsItsQueryValue() {
+    for filter in [StatsLoopFilter.anyLoop, .noLoop, .loop(7)] {
+        #expect(StatsLoopFilter(queryValue: filter.queryValue) == filter)
+    }
+    #expect(StatsLoopFilter(queryValue: "app-updates") == nil)
+}
+
+@Test func statsFiltersSendAndClearTheLoop() {
+    var f = StatsFilters(range: .all, model: "m")
+    f.loop = .noLoop
+    #expect(f.queryItems(now: now).map { "\($0.name)=\($0.value ?? "")" } == ["model=m", "loop=none"])
+    f.model = nil
+    #expect(f.hasFilters)
+    #expect(f.cleared().loop == nil)
+}
+
+@Test func statsFiltersForLoopKeepsTheOtherFilters() {
+    let f = StatsFilters(range: .month, app: "readitsoon", agent: "claude", loop: .anyLoop).forLoop(3)
+    #expect(f == StatsFilters(range: .month, app: "readitsoon", agent: "claude", loop: .loop(3)))
+}
