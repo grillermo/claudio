@@ -21,6 +21,10 @@ private struct ShowChangeLogKey: EnvironmentKey {
     static let defaultValue: @MainActor @Sendable () -> Void = {}
 }
 
+private struct ShowNotificationsKey: EnvironmentKey {
+    static let defaultValue: @MainActor @Sendable () -> Void = {}
+}
+
 extension EnvironmentValues {
     /// Also read by task details, whose install hint only makes sense in a sheet.
     var screenPresentation: ScreenPresentation {
@@ -44,20 +48,27 @@ private extension EnvironmentValues {
         get { self[ShowChangeLogKey.self] }
         set { self[ShowChangeLogKey.self] = newValue }
     }
+
+    var showNotifications: @MainActor @Sendable () -> Void {
+        get { self[ShowNotificationsKey.self] }
+        set { self[ShowNotificationsKey.self] = newValue }
+    }
 }
 
 extension View {
     /// Marks every screen inside, pushed ones included, as part of a tab's stack, and gives
-    /// their three-dot menu its Settings, Change Log and Statistics actions.
+    /// their toolbar its Notifications, Settings, Change Log and Statistics actions.
     func tabStackScreens(
         showSettings: @escaping @MainActor @Sendable () -> Void,
         showStatistics: @escaping @MainActor @Sendable () -> Void,
-        showChangeLog: @escaping @MainActor @Sendable () -> Void
+        showChangeLog: @escaping @MainActor @Sendable () -> Void,
+        showNotifications: @escaping @MainActor @Sendable () -> Void
     ) -> some View {
         environment(\.screenPresentation, .tabStack)
             .environment(\.showSettings, showSettings)
             .environment(\.showStatistics, showStatistics)
             .environment(\.showChangeLog, showChangeLog)
+            .environment(\.showNotifications, showNotifications)
     }
 
     /// Keeps the status items out of a sheet's screens. A sheet inherits the environment of
@@ -87,6 +98,7 @@ private struct StatusToolbarModifier<Own: View>: ViewModifier {
     @Environment(\.showSettings) private var showSettings
     @Environment(\.showStatistics) private var showStatistics
     @Environment(\.showChangeLog) private var showChangeLog
+    @Environment(\.showNotifications) private var showNotifications
     #endif
 
     func body(content: Content) -> some View {
@@ -96,6 +108,9 @@ private struct StatusToolbarModifier<Own: View>: ViewModifier {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     own
                     ConnectionBadge(connected: store.connected)
+                    if store.bell.isVisible {
+                        NotificationBellButton(unreadCount: store.bell.unreadCount, action: showNotifications)
+                    }
                     MoreMenu(onSettings: showSettings, onChangeLog: showChangeLog, onStatistics: showStatistics)
                 }
             } else if Own.self != EmptyView.self {

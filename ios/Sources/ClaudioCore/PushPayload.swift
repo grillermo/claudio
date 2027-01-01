@@ -59,6 +59,10 @@ public enum PushPayload {
         int64(userInfo["project_id"])
     }
 
+    public static func notificationID(from userInfo: [AnyHashable: Any]) -> Int64? {
+        int64(userInfo["notification_id"])
+    }
+
     public static func taskEvent(from userInfo: [AnyHashable: Any]) -> TaskPushEvent? {
         (userInfo["event"] as? String).flatMap(TaskPushEvent.init(rawValue:))
     }

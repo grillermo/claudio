@@ -53,4 +53,9 @@ extension PushPayload {
         }
         return route(from: userInfo).map(PushTap.screen)
     }
+
+    /// Tapping an entry in the notification bell goes to the same place as tapping the iOS push.
+    public static func tap(for notification: BellNotification, action: String = "") -> PushTap? {
+        tap(from: notification.userInfo, action: action)
+    }
 }
