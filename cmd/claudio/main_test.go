@@ -265,3 +265,21 @@ func TestDoneFallsBackToRetryMergeFromNeedsReview(t *testing.T) {
 		t.Fatalf("paths %v, want %v", paths, want)
 	}
 }
+
+func TestCLIAddNamesTheSessionsTask(t *testing.T) {
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body = nil
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		_ = json.NewEncoder(w).Encode(model.Task{ID: 8, App: "claudio", Status: "draft"})
+	}))
+	defer srv.Close()
+	for env, want := range map[string]any{"41": float64(41), "": nil, "x": nil} {
+		if err := run(srv.URL, srv.Client(), []string{"add", "claudio", "do", "thing"}, env); err != nil {
+			t.Fatal(err)
+		}
+		if body["source_task_id"] != want {
+			t.Errorf("CLAUDIO_TASK_ID=%q: source_task_id %v, want %v", env, body["source_task_id"], want)
+		}
+	}
+}

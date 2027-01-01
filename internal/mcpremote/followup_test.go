@@ -204,3 +204,22 @@ func (h *harness) deps(t *testing.T, id int64) []model.Dependency {
 	}
 	return out
 }
+
+func TestAddFollowUpTaskJoinsTheLoopRunOfItsOriginal(t *testing.T) {
+	h := newHarness(t)
+	lp, err := h.store.CreateLoop(model.CreateLoopRequest{Name: "Sentry", Trigger: model.LoopTriggerEvent, App: "claudio", Prompt: "Look"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := h.task(t, model.CreateTaskRequest{App: "claudio", Title: "Investigate", Prompt: "Look"})
+	res, err := h.store.AttachLoopTasks(lp.Slug, model.AttachLoopTasksRequest{Tasks: []model.AttachLoopTask{{TaskID: orig.ID}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out FollowUpOutput
+	h.call(t, "add_follow_up_task", map[string]any{"task_id": orig.ID, "prompt": "Fix it"}, &out)
+	got, err := h.store.GetTask(out.ID)
+	if err != nil || got.LoopRunID == nil || *got.LoopRunID != res.Runs[0].ID || got.LoopPart != model.LoopPartFollowUp {
+		t.Fatalf("follow-up: %+v, %v", got, err)
+	}
+}

@@ -117,7 +117,7 @@ func addFollowUpTask(ctx context.Context, c *Client, in AddFollowUpTaskInput) (F
 		return FollowUpOutput{}, fmt.Errorf("task %d was cancelled; a cancelled task cannot get a follow-up (use add_task for new work)", in.TaskID)
 	}
 	t, err := c.CreateTask(ctx, model.CreateTaskRequest{App: original.App, Title: strings.TrimSpace(in.Title),
-		Prompt: composeFollowUp(in.Prompt, original)})
+		Prompt: composeFollowUp(in.Prompt, original), SourceTaskID: original.ID})
 	if err != nil {
 		return FollowUpOutput{}, err
 	}
