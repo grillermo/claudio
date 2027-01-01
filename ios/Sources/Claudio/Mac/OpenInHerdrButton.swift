@@ -8,11 +8,9 @@ enum HerdrOpener {
 
     /// Opens a Herdr tab for `task` and returns a user-facing error message on failure,
     /// or `nil` on success (or when `task` has no runner machine / tmux session).
-    static func open(_ task: ClaudioTask) -> String? {
-        guard let command = HerdrLink.attachCommand(for: task) else { return nil }
-        let cwd = HerdrLink.cwd(machine: task.runnerMachine, worktreePath: task.worktreePath)
+    static func open(_ task: ClaudioTask) async -> String? {
         do {
-            try HerdrCLI.openTab(label: task.app, cwd: cwd, command: command)
+            try await HerdrCLI.openTab(for: task)
             return nil
         } catch {
             return error.localizedDescription
@@ -20,8 +18,8 @@ enum HerdrOpener {
     }
 }
 
-/// "Open in Herdr": creates a new tab in Herdr, the user's terminal emulator, and types the
-/// task's tmux attach command into it directly. Replaces "Open in VVTerm" on the Mac build,
+/// "Open in Herdr": opens a new tab in the `claudio` space of Herdr, the user's terminal
+/// emulator, attached to the task's tmux session. Replaces "Open in VVTerm" on the Mac build,
 /// since VVTerm has no Mac app. Renders nothing for a task without a runner machine and tmux
 /// session.
 struct OpenInHerdrButton: View {
@@ -32,7 +30,7 @@ struct OpenInHerdrButton: View {
     var body: some View {
         if HerdrLink.canOpen(for: task) {
             Button {
-                problem = HerdrOpener.open(task)
+                Task { problem = await HerdrOpener.open(task) }
             } label: {
                 Label("Open in Herdr", systemImage: "terminal")
             }
