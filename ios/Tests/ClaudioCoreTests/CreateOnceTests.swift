@@ -27,6 +27,7 @@ import ClaudioCore
     let stuck = ClaudioTask(id: 9, app: "alpha", prompt: "p", status: "needs_review")
     let request = try #require(FixProblemSheetModel.request(instructions: "", for: stuck))
     #expect(request.fixesTaskId == 9)
+    #expect(request.sourceTaskId == 9)
     #expect(String(decoding: try JSON.encoder.encode(request), as: UTF8.self).contains(#""fixes_task_id":9"#))
     let refusal = TransitionRefusal.decode(Data("""
     {"error":"task #12 already fixes this problem","code":"fix_exists","task":{"id":12,"app":"alpha",
