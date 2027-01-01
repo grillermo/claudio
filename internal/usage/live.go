@@ -13,29 +13,39 @@ import (
 // Reading the model a live session is using now. Unlike the parsers of a finished run these
 // read only the newest calls, so they are cheap enough to repeat while a task runs.
 
-// tailChunk is how much of a transcript's end LatestClaudeModel reads first; it reads further
-// back in chunks that double, only while it has found no call.
+// tailChunk is how much of a transcript's end scanBack reads first; it reads further
+// back in chunks that double, only while its caller has not found what it looks for.
 const tailChunk = 256 << 10
 
 // LatestClaudeModel returns the model of the last main-thread call in a transcript and when it
 // was made. Subagent (sidechain) calls and Claude Code's own "<synthetic>" messages do not
 // count. An empty model and no error means the session has made no call yet.
-func LatestClaudeModel(path string) (string, time.Time, error) {
+func LatestClaudeModel(path string) (mdl string, at time.Time, err error) {
+	err = scanBack(path, func(line []byte) bool {
+		var ok bool
+		mdl, at, ok = mainThreadCall(line)
+		return ok
+	})
+	return mdl, at, err
+}
+
+// scanBack calls fn with each line of the file, the last one first, until fn returns true.
+func scanBack(path string, fn func(line []byte) (stop bool)) error {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", time.Time{}, err
+		return err
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		return "", time.Time{}, err
+		return err
 	}
 	var rest []byte // the start of the first line seen so far, whose head is in an earlier chunk
 	for end, size := fi.Size(), int64(tailChunk); end > 0; size *= 2 {
 		start := max(end-size, 0)
 		buf := make([]byte, end-start, end-start+int64(len(rest)))
 		if _, err := f.ReadAt(buf, start); err != nil {
-			return "", time.Time{}, err
+			return err
 		}
 		buf = append(buf, rest...)
 		for {
@@ -43,8 +53,8 @@ func LatestClaudeModel(path string) (string, time.Time, error) {
 			if i < 0 && start > 0 {
 				break
 			}
-			if mdl, at, ok := mainThreadCall(buf[i+1:]); ok {
-				return mdl, at, nil
+			if fn(buf[i+1:]) {
+				return nil
 			}
 			if i < 0 {
 				break
@@ -53,7 +63,7 @@ func LatestClaudeModel(path string) (string, time.Time, error) {
 		}
 		rest, end = buf, start
 	}
-	return "", time.Time{}, nil
+	return nil
 }
 
 var assistantMark = []byte(`"assistant"`)
