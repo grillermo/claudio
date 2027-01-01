@@ -9,6 +9,7 @@ import (
 
 	"claudio/internal/model"
 	"claudio/internal/review"
+	"claudio/internal/reviewfile"
 )
 
 const plansDir = "docs/superpowers/plans/"
@@ -84,8 +85,9 @@ func outsideWorktree(p string) string {
 }
 
 // queuePlanReview queues the orchestrator pass that creates the tasks implementing the approved
-// plans, once per review. It queues nothing when every plan already has a live task. The
-// approval note, if any, is guidance for the work and travels in the job's summary.
+// plans, once per review. When every plan already has a live task it queues nothing, or, if the
+// user edited the text, a pass that only writes the edits to the file. The approval note, if any,
+// is guidance for the work and travels in the job's summary.
 func (s *Store) queuePlanReview(r model.Review, docPath string, plans []string, note string) error {
 	var todo []string
 	for _, p := range plans {
@@ -98,7 +100,12 @@ func (s *Store) queuePlanReview(r model.Review, docPath string, plans []string, 
 		}
 	}
 	if len(todo) == 0 {
-		return nil
+		if len(reviewfile.Edits(r)) == 0 {
+			return nil
+		}
+		file := reviewfile.DocumentPath(r) // the file to write, also when published from a subfolder
+		return s.queueReviewJob(r, model.DocumentKindEdits, file,
+			fmt.Sprintf("Plan review #%d (%s) approved with edits: write them to %s. Its tasks already exist", r.ID, r.Title, file))
 	}
 	summary := fmt.Sprintf("Plan review #%d (%s) approved: implement %s", r.ID, r.Title, strings.Join(todo, ", "))
 	if note = strings.TrimSpace(note); note != "" {

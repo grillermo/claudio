@@ -1136,14 +1136,25 @@ func (s *Store) SetTaskOrder(ids []int64) (ordered, changed []model.Task, err er
 
 // NextReadyTask returns the queued task to run next when a slot is free: a forced one first, then
 // the one with the highest priority, the oldest among equals. Its incoming task dependencies are
-// all done and its incoming question dependencies all answered.
+// all done and its incoming question dependencies all answered. A task that waits for a review's
+// edits to be written is left out (heldForEdits).
 func (s *Store) NextReadyTask() (*model.Task, error) { return s.nextReady(false) }
 
 // NextForcedTask is NextReadyTask among the forced tasks only: what may run when no slot is free.
 func (s *Store) NextForcedTask() (*model.Task, error) { return s.nextReady(true) }
 
 func (s *Store) nextReady(forcedOnly bool) (*model.Task, error) {
+	held, err := s.heldForEdits()
+	if err != nil {
+		return nil, err
+	}
+	args := []any{forcedOnly}
+	for _, id := range held {
+		args = append(args, id)
+	}
+	// The 0 keeps the list non-empty; no task has that id.
 	ts, err := s.queryTasks(`WHERE t.status='queued' AND (t.forced OR NOT ?)
+		AND t.id NOT IN (0`+strings.Repeat(",?", len(held))+`)
 		AND NOT EXISTS (
 			SELECT 1 FROM task_dependencies d
 			JOIN tasks up ON d.dep_kind='task' AND up.id=d.dep_id
@@ -1154,7 +1165,7 @@ func (s *Store) nextReady(forcedOnly bool) (*model.Task, error) {
 			JOIN questions q ON d.dep_kind='question' AND q.id=d.dep_id
 			WHERE d.task_id=t.id AND q.status != 'answered' AND q.deleted_at IS NULL
 		)
-		ORDER BY t.forced DESC, t.priority DESC, t.id ASC LIMIT 1`, forcedOnly)
+		ORDER BY t.forced DESC, t.priority DESC, t.id ASC LIMIT 1`, args...)
 	if err != nil || len(ts) == 0 {
 		return nil, err
 	}
@@ -1313,7 +1324,7 @@ func (s *Store) failPass(app string, jobID int64, errText string) error {
 		if err != nil {
 			return err
 		}
-		if job.ProjectID == 0 {
+		if job.ProjectID == 0 && job.DocumentKind != model.DocumentKindEdits {
 			if err := tx.settleDrafts(app, job, errText, false, nil); err != nil {
 				return err
 			}
@@ -1557,8 +1568,9 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 	if err := p.loadProjects(); err != nil {
 		return p.res, err
 	}
-	// A project feedback pass places no unrelated drafts, so it never settles them.
-	if job.ProjectID == 0 {
+	// A project feedback pass places no unrelated drafts, so it never settles them. Nor does one
+	// that only writes edits.
+	if job.ProjectID == 0 && job.DocumentKind != model.DocumentKindEdits {
 		// The orchestrator places one draft per pass, and a spec's pass may place none. The app's
 		// other drafts without a project then wait for the next pass. Only a pass that placed a
 		// draft that had no project (placedOne) keeps the others waiting: replacing a draft that

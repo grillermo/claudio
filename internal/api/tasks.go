@@ -400,7 +400,13 @@ func (s *Server) orchestrateApp(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	job, err := s.Store.QueueOrchestrate(r.PathValue("app"), req)
+	var job model.OrchestrateJob
+	var err error
+	// Queuing a failed job again also changes the drafts that wait for it.
+	s.publishingChanges(r.PathValue("app"), func() []model.Task {
+		job, err = s.Store.QueueOrchestrate(r.PathValue("app"), req)
+		return nil
+	})
 	if err != nil {
 		writeErr(w, 422, err.Error())
 		return

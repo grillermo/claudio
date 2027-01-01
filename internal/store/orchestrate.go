@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"claudio/internal/model"
+	"claudio/internal/reviewfile"
 )
 
 // ErrJobNotFailed is returned by RetryOrchestrateJob for a job that has not failed.
@@ -26,12 +27,15 @@ const placeTasksSummary = model.PlaceTasksSummary
 const hasWork = `NOT (j.document_path='' AND j.project_id IS NULL AND j.summary=? AND NOT EXISTS (
 	SELECT 1 FROM tasks t WHERE t.app=j.app AND t.status='draft' AND t.orchestrator_needed=1))`
 
+// hasEdits is true for an orchestrate_jobs row j whose review the user edited.
+const hasEdits = `EXISTS(SELECT 1 FROM review_annotations ra WHERE ra.review_id=j.review_id AND ra.kind='` + model.AnnotationKindEdit + `')`
+
 const jobColumns = `j.id, j.app, j.document_path, j.summary, j.status, j.claimed_by, j.claimed_at,
 	j.lease_until, j.error, j.finished_at, j.skipped_edges, j.review_id, j.document_kind, j.created_at,
 	COALESCE(j.place_task_id, 0),
 	COALESCE((SELECT pr.info_task_id FROM project_revisions pr WHERE pr.job_id=j.id), 0),
 	COALESCE(j.project_id, 0),
-	COALESCE((SELECT pr.review_id FROM project_revisions pr WHERE pr.job_id=j.id), 0)`
+	COALESCE((SELECT pr.review_id FROM project_revisions pr WHERE pr.job_id=j.id), 0), ` + hasEdits
 
 // addOrchestrateColumns gives orchestrate_jobs its status and lease. It runs at every Open and
 // changes nothing the second time.
@@ -85,12 +89,15 @@ func (s *Store) addOrchestrateColumns() error {
 // QueueOrchestrate queues an orchestrator pass for app. A request with a document or a
 // summary (an approved spec, a plan) gets a job of its own, unless a queued one says exactly the
 // same. An empty one joins the app's
-// queued job when there is one, since every pass sees the app's whole graph. A document the
+// queued job when there is one, since every pass sees the app's whole graph, unless that job has
+// edits (an older runner is never handed it) or only writes them. A document the
 // server already handed on returns that job instead of a second one: a queued or running job
 // for the same app and path, or the job its review's approval queued (unless it failed),
 // so a session that calls orchestrate_app after approving does not get the plans twice. A done
 // job of a DocumentKindOther document does not count: its pass may have created nothing, and
-// asking for the document by name then asks for more.
+// asking for the document by name then asks for more. Nor does any DocumentKindEdits job, which
+// creates nothing. A job with edits for the path that is not done is returned instead, queued again
+// if it failed (unfinishedEditsJob): a new job could plan from the file without them.
 func (s *Store) QueueOrchestrate(app string, req model.OrchestrateRequest) (model.OrchestrateJob, error) {
 	app = strings.TrimSpace(app)
 	if app == "" {
@@ -115,9 +122,18 @@ func (s *Store) QueueOrchestrate(app string, req model.OrchestrateRequest) (mode
 // findOrAddJob is QueueOrchestrate's lookups and insert. It must run inside inTx.
 func (s *Store) findOrAddJob(app string, req model.OrchestrateRequest) (model.OrchestrateJob, error) {
 	if req.DocumentPath != "" {
-		jobs, err := s.queryJobs(`WHERE j.app=? AND j.document_path=? AND (j.status IN ('queued','running')
+		edits, err := s.unfinishedEditsJob(app, req.DocumentPath)
+		switch {
+		case err != nil:
+			return model.OrchestrateJob{}, err
+		case edits != nil && edits.Status == model.OrchestrateFailed:
+			return s.RetryOrchestrateJob(edits.ID)
+		case edits != nil:
+			return *edits, nil
+		}
+		jobs, err := s.queryJobs(`WHERE j.app=? AND j.document_path=? AND j.document_kind != ? AND (j.status IN ('queued','running')
 			OR (j.review_id IS NOT NULL AND j.status != 'failed' AND j.document_kind != ?)) ORDER BY j.id ASC LIMIT 1`,
-			app, req.DocumentPath, model.DocumentKindOther)
+			app, req.DocumentPath, model.DocumentKindEdits, model.DocumentKindOther)
 		if err != nil {
 			return model.OrchestrateJob{}, err
 		}
@@ -128,7 +144,8 @@ func (s *Store) findOrAddJob(app string, req model.OrchestrateRequest) (model.Or
 	if req.DocumentPath == "" {
 		// A summary joins only a queued job with the same words: a double tap, or a retry.
 		jobs, err := s.queryJobs(`WHERE j.app=? AND j.status='queued' AND j.project_id IS NULL AND (?='' OR (j.summary=? AND j.document_path=''))
-			ORDER BY j.id ASC LIMIT 1`, app, req.Summary, req.Summary)
+			AND j.document_kind != ? AND NOT `+hasEdits+` ORDER BY j.id ASC LIMIT 1`,
+			app, req.Summary, req.Summary, model.DocumentKindEdits)
 		if err != nil {
 			return model.OrchestrateJob{}, err
 		}
@@ -143,6 +160,35 @@ func (s *Store) findOrAddJob(app string, req model.OrchestrateRequest) (model.Or
 	}
 	id, _ := res.LastInsertId()
 	return s.GetOrchestrateJob(id)
+}
+
+// unfinishedEditsJob returns the job of the latest approval of docPath when the user's edits are
+// still to be written by it, or nil. docPath may name the file as the job does or from the repo
+// root, as the approval note does.
+func (s *Store) unfinishedEditsJob(app, docPath string) (*model.OrchestrateJob, error) {
+	jobs, err := s.queryJobs(`WHERE j.app=? AND j.review_id IS NOT NULL ORDER BY j.id DESC`, app)
+	if err != nil {
+		return nil, err
+	}
+	want := outsideWorktree(path.Clean(docPath))
+	for _, j := range jobs {
+		unfinished := j.HasEdits && j.Status != model.OrchestrateDone
+		match := j.DocumentPath == docPath || j.DocumentPath == want
+		if !match && unfinished {
+			r, err := s.GetReview(*j.ReviewID)
+			if err != nil {
+				return nil, err
+			}
+			match = reviewfile.DocumentPath(r) == want
+		}
+		if match {
+			if unfinished {
+				return &j, nil
+			}
+			return nil, nil
+		}
+	}
+	return nil, nil
 }
 
 // QueueProjectFeedback queues an orchestrator pass carrying the user's feedback on a whole
@@ -270,7 +316,7 @@ func (s *Store) OrchestrateJobForReview(reviewID int64) (model.OrchestrateJob, e
 // NextOrchestrateJob returns the queued job that ClaimOrchestrateJob would hand out next, or
 // nil. It changes nothing.
 func (s *Store) NextOrchestrateJob() (*model.OrchestrateJob, error) {
-	queue, err := queueOrder(s.db, true, true)
+	queue, err := queueOrder(s.db, supportsAll)
 	if err != nil {
 		return nil, err
 	}
@@ -289,22 +335,31 @@ func (s *Store) NextOrchestrateJob() (*model.OrchestrateJob, error) {
 // every app) or when nothing is queued. A running job whose lease has run out goes back to
 // queued first, so a runner that died mid-pass does not block the queue.
 func (s *Store) ClaimOrchestrateJob(runner string, lease time.Duration) (*model.OrchestrateJob, error) {
-	return s.claimJob(runner, lease, true, true)
+	return s.claimJob(runner, lease, supportsAll)
 }
 
-// ClaimOrchestrateJobFor is ClaimOrchestrateJob filtered by what the polling runner supports:
-// otherDocuments for DocumentKindOther jobs, projectFeedback for jobs with ProjectID.
-func (s *Store) ClaimOrchestrateJobFor(runner string, lease time.Duration, otherDocuments, projectFeedback bool) (*model.OrchestrateJob, error) {
-	return s.claimJob(runner, lease, otherDocuments, projectFeedback)
+// JobSupport is what the polling runner knows how to do. A job that needs something else stays
+// queued for a newer runner.
+type JobSupport struct {
+	Documents       bool // DocumentKindOther jobs
+	ProjectFeedback bool // jobs with ProjectID
+	ReviewEdits     bool // jobs with HasEdits: an older runner would go on with the text before the edits
+}
+
+var supportsAll = JobSupport{Documents: true, ProjectFeedback: true, ReviewEdits: true}
+
+// ClaimOrchestrateJobFor is ClaimOrchestrateJob filtered by what the polling runner supports.
+func (s *Store) ClaimOrchestrateJobFor(runner string, lease time.Duration, supports JobSupport) (*model.OrchestrateJob, error) {
+	return s.claimJob(runner, lease, supports)
 }
 
 // ClaimSpecOrPlanJob is ClaimOrchestrateJob for a runner from before DocumentKindOther, which
 // would implement such a document as if it were a plan. Those jobs stay queued.
 func (s *Store) ClaimSpecOrPlanJob(runner string, lease time.Duration) (*model.OrchestrateJob, error) {
-	return s.claimJob(runner, lease, false, false)
+	return s.claimJob(runner, lease, JobSupport{})
 }
 
-func (s *Store) claimJob(runner string, lease time.Duration, otherDocuments, projectFeedback bool) (*model.OrchestrateJob, error) {
+func (s *Store) claimJob(runner string, lease time.Duration, supports JobSupport) (*model.OrchestrateJob, error) {
 	now := s.Now().UnixMilli()
 	tx, err := s.begin()
 	if err != nil {
@@ -325,7 +380,7 @@ func (s *Store) claimJob(runner string, lease time.Duration, otherDocuments, pro
 		SELECT j.id FROM orchestrate_jobs j WHERE j.status='queued' AND NOT `+hasWork+`)`, placeTasksSummary); err != nil {
 		return nil, err
 	}
-	queue, err := queueOrder(tx, otherDocuments, projectFeedback)
+	queue, err := queueOrder(tx, supports)
 	if err != nil {
 		return nil, err
 	}
@@ -336,13 +391,14 @@ func (s *Store) claimJob(runner string, lease time.Duration, otherDocuments, pro
 	if err := takeTurn(tx, queue); err != nil {
 		return nil, err
 	}
-	// The pass that carries feedback on a revision or a whole project leaves every draft alone.
+	// The pass that carries feedback on a revision or a whole project leaves every draft alone, and
+	// so does the one that only writes edits.
 	if _, err := tx.Exec(`UPDATE orchestrate_jobs SET status='running', claimed_by=?, claimed_at=?, lease_until=?,
-		place_task_id=CASE WHEN orchestrate_jobs.project_id IS NOT NULL
+		place_task_id=CASE WHEN orchestrate_jobs.project_id IS NOT NULL OR orchestrate_jobs.document_kind=?
 			OR EXISTS(SELECT 1 FROM project_revisions pr WHERE pr.job_id=orchestrate_jobs.id) THEN NULL
 			ELSE (SELECT t.id FROM tasks t WHERE t.app=orchestrate_jobs.app AND `+awaitsPlacement+`
 				ORDER BY `+placementOrder+` LIMIT 1) END
-		WHERE id=?`, runner, now, now+lease.Milliseconds(), id); err != nil {
+		WHERE id=?`, runner, now, now+lease.Milliseconds(), model.DocumentKindEdits, id); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -411,45 +467,58 @@ func (s *Store) FinishOrchestrateJob(id int64, errText string) (model.Orchestrat
 
 // RetryOrchestrateJob puts a failed job back in the queue. The failure had marked its app's
 // drafts as done with the orchestrator, with the error; they wait for it again. So does one
-// that is on hold: its release then queues a pass.
+// that is on hold: its release then queues a pass. A DocumentKindEdits job settled no drafts,
+// so retrying it leaves them as they are. A job that lost its edits (editsLostError) is not
+// retried, and ErrJobNotFailed returns it: it would go on with the text before them.
 func (s *Store) RetryOrchestrateJob(id int64) (model.OrchestrateJob, error) {
+	var out model.OrchestrateJob
+	err := s.inTx(func(tx *Store) error {
+		var err error
+		out, err = tx.retryJob(id)
+		return err
+	})
+	if err != nil && !errors.Is(err, ErrJobNotFailed) {
+		return model.OrchestrateJob{}, err
+	}
+	return out, err
+}
+
+// retryJob is RetryOrchestrateJob inside inTx.
+func (s *Store) retryJob(id int64) (model.OrchestrateJob, error) {
 	job, err := s.GetOrchestrateJob(id)
 	if err != nil {
 		return model.OrchestrateJob{}, err
 	}
-	tx, err := s.begin()
-	if err != nil {
-		return model.OrchestrateJob{}, err
+	var lost string // matches no failed job when no review queued this one
+	if job.ReviewID != nil {
+		lost = editsLostError(*job.ReviewID)
 	}
-	defer tx.Rollback()
-	res, err := tx.Exec(`UPDATE orchestrate_jobs SET status='queued', claimed_by='', claimed_at=NULL, lease_until=NULL,
-		error='', finished_at=NULL WHERE id=? AND status='failed'`, id)
+	res, err := s.db.Exec(`UPDATE orchestrate_jobs SET status='queued', claimed_by='', claimed_at=NULL, lease_until=NULL,
+		error='', finished_at=NULL WHERE id=? AND status='failed' AND error != ?`, id, lost)
 	if err != nil {
 		return model.OrchestrateJob{}, err
 	}
 	if n, err := res.RowsAffected(); err != nil {
 		return model.OrchestrateJob{}, err
 	} else if n == 0 {
-		tx.Rollback()
 		current, gerr := s.GetOrchestrateJob(id)
 		if gerr != nil {
 			return model.OrchestrateJob{}, gerr
 		}
 		return current, ErrJobNotFailed
 	}
-	if _, err := tx.Exec(`UPDATE tasks SET orchestrator_needed=1, orchestrator_error=''
-		WHERE app=? AND (status='draft' OR (status='on_hold' AND prev_status='draft')) AND orchestrator_error != ''`, job.App); err != nil {
-		return model.OrchestrateJob{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return model.OrchestrateJob{}, err
+	if job.DocumentKind != model.DocumentKindEdits {
+		if _, err := s.db.Exec(`UPDATE tasks SET orchestrator_needed=1, orchestrator_error=''
+			WHERE app=? AND (status='draft' OR (status='on_hold' AND prev_status='draft')) AND orchestrator_error != ''`, job.App); err != nil {
+			return model.OrchestrateJob{}, err
+		}
 	}
 	// The drafts that wait again need a job that only places tasks; the retried one may not be.
 	var waits bool
 	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM tasks WHERE app=? AND status='draft' AND orchestrator_needed=1)`, job.App).Scan(&waits); err != nil {
 		return model.OrchestrateJob{}, err
 	}
-	if waits {
+	if waits && job.DocumentKind != model.DocumentKindEdits {
 		if err := s.queueForApp(job.App); err != nil {
 			return model.OrchestrateJob{}, err
 		}
@@ -495,7 +564,7 @@ func (s *Store) ListOrchestrateJobs() ([]model.OrchestrateJob, error) {
 	if err != nil {
 		return nil, err
 	}
-	queue, err := queueOrder(s.db, true, true)
+	queue, err := queueOrder(s.db, supportsAll)
 	if err != nil {
 		return nil, err
 	}
@@ -537,7 +606,7 @@ func (s *Store) queryJobs(where string, args ...any) ([]model.OrchestrateJob, er
 		var created int64
 		if err := rows.Scan(&j.ID, &j.App, &j.DocumentPath, &j.Summary, &j.Status, &j.ClaimedBy, &claimed,
 			&lease, &j.Error, &finished, &skipped, &review, &j.DocumentKind, &created, &j.PlaceTaskID, &j.InfoTaskID,
-			&j.ProjectID, &j.RevisionReviewID); err != nil {
+			&j.ProjectID, &j.RevisionReviewID, &j.HasEdits); err != nil {
 			return nil, err
 		}
 		if skipped != "" {

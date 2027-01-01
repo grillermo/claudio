@@ -768,6 +768,7 @@ const (
 	DocumentKindSpec  = "spec"     // turn it into plans
 	DocumentKindPlan  = "plan"     // a plan or plan index: implement it
 	DocumentKindOther = "document" // anything else: decide what comes next, if anything
+	DocumentKindEdits = "edits"    // a plan that has its tasks: only write the user's edits to its file
 )
 
 // PlaceTasksSummary is the summary of a job that the server queued only because drafts wait for
@@ -794,6 +795,9 @@ type OrchestrateJob struct {
 	FinishedAt    *time.Time    `json:"finished_at,omitempty"`
 	SkippedEdges  []SkippedEdge `json:"skipped_edges,omitempty"` // suggested edges the server left out
 	ReviewID      *int64        `json:"review_id,omitempty"`     // the approved review that queued it
+	// HasEdits says that the user edited the review's text: before the pass, the runner writes the
+	// edits to the document's file in the app's main checkout and commits it.
+	HasEdits bool `json:"has_edits,omitempty"`
 	// InfoTaskID is set on the job that carries the user's feedback on a project revision: the
 	// information task of that revision. The feedback and the proposal are in Summary.
 	InfoTaskID int64 `json:"info_task_id,omitempty"`

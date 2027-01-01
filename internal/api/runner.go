@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"claudio/internal/model"
+	"claudio/internal/store"
 )
 
 // DefaultMaxAgents is the cap on running agents when neither the max_agents setting nor
@@ -63,7 +64,8 @@ func (s *Server) orchestrateLease() time.Duration {
 // cap). ?can_run=0 says the runner is at a cap of its own (-slots). Neither cap holds back a task
 // the user forced.
 // ?runner= names the runner that claims an orchestrate job, and ?documents=1 says it knows the
-// jobs of approved documents that are neither a spec nor a plan. ?started=1 says the runner has
+// jobs of approved documents that are neither a spec nor a plan. ?review_edits=1 says it writes the
+// user's edits of a review to the file before the pass. ?started=1 says the runner has
 // just started and has no pass in flight, so a job it still holds is queued again first.
 func (s *Server) runnerNext(w http.ResponseWriter, r *http.Request) {
 	canRun := r.URL.Query().Get("can_run") != "0"
@@ -84,10 +86,13 @@ func (s *Server) runnerNext(w http.ResponseWriter, r *http.Request) {
 			s.publishPass(job)
 		}
 	}
-	otherDocuments := r.URL.Query().Get("documents") == "1"
-	projectFeedback := r.URL.Query().Get("project_feedback") == "1"
+	supports := store.JobSupport{
+		Documents:       r.URL.Query().Get("documents") == "1",
+		ProjectFeedback: r.URL.Query().Get("project_feedback") == "1",
+		ReviewEdits:     r.URL.Query().Get("review_edits") == "1",
+	}
 	claimJob := func(runner string, lease time.Duration) (*model.OrchestrateJob, error) {
-		return s.Store.ClaimOrchestrateJobFor(runner, lease, otherDocuments, projectFeedback)
+		return s.Store.ClaimOrchestrateJobFor(runner, lease, supports)
 	}
 	timeout := s.MaxWait
 	if secs, err := strconv.Atoi(r.URL.Query().Get("timeout")); err == nil && secs > 0 && time.Duration(secs)*time.Second < timeout {

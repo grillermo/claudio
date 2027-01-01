@@ -244,7 +244,7 @@ func (r *Runner) Run(ctx context.Context) error {
 
 // Step fetches one work item from /api/runner/next and handles it. An orchestrate job runs in
 // the background, so merges and launches keep flowing during a pass; the server hands out
-// one job at a time.
+// one job at a time. The user's edits of the job's review are written first, in this call.
 func (r *Runner) Step(ctx context.Context) error {
 	r.init()
 	// At its own cap the runner still gets merges, orchestrate jobs and forced tasks.
@@ -270,6 +270,16 @@ func (r *Runner) Step(ctx context.Context) error {
 	case "orchestrate":
 		if work.OrchestrateJob != nil {
 			job := *work.OrchestrateJob
+			// Here and not in the background, so that no merge or launch uses the checkout meanwhile.
+			docPath, err := r.writeReviewEdits(ctx, job)
+			if err != nil {
+				log.Printf("orchestrate job #%d (%s): %v", job.ID, job.App, err)
+				return r.Client.PostSuggestions(ctx, job.App, model.SuggestionsRequest{JobID: job.ID, Error: err.Error()})
+			}
+			if job.DocumentKind == model.DocumentKindEdits { // that was all of it
+				return r.Client.PostSuggestions(ctx, job.App, model.SuggestionsRequest{JobID: job.ID})
+			}
+			job.DocumentPath = docPath
 			r.orch.Add(1)
 			r.orchN.Add(1)
 			go func() {
