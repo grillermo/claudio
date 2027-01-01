@@ -122,8 +122,8 @@ final class InboxStore {
         loops = []
         loopsUnsupported = false
         loopUpdates = [:]
-        loopsOrder = FetchOrder()
-        loopsChangesDuringFetch = ChangesDuringFetch()
+        // Rejects the loop fetches in flight. A new FetchOrder would reuse their numbers.
+        _ = loopsOrder.accept(loopsOrder.begin())
         loopsState = LoopsListState()
         queuedOrder = nil
         placementOrder = nil
@@ -1010,9 +1010,8 @@ final class InboxStore {
         let orderToken = loopsOrder.begin()
         let changes = loopsChangesDuringFetch.begin()
         let result = await Self.fetchLoops(using: client)
-        // Switching servers reset the order and the changes; these tokens are the old ones.
-        guard server == serverURL else { return }
         let missed = loopsChangesDuringFetch.end(changes)
+        guard server == serverURL else { return }
         if !applyLoopsFetch(result, orderToken: orderToken, missed: missed) {
             scheduleAppSync()
         }
@@ -1056,7 +1055,11 @@ final class InboxStore {
         let server = serverURL
         // Taken before the request: afterwards a new loop may have the slug.
         let existing = loop(slug: slug)
-        try await client.deleteLoop(slug: slug)
+        do {
+            try await client.deleteLoop(slug: slug)
+        } catch let error as APIError where error.statusCode == 404 {
+            // Already deleted on another device.
+        }
         if server == serverURL, let existing { receive(existing, deleted: true) }
     }
 
