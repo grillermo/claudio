@@ -139,6 +139,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/stats/top", s.getStatsTop)
 	mux.HandleFunc("GET /api/stats/tasks", s.getStatsTasks)
 	mux.HandleFunc("GET /api/stats/loops", s.getStatsLoops)
+	mux.HandleFunc("GET /api/stats/loops/{id}/runs", s.getStatsLoopRuns)
 	mux.HandleFunc("POST /api/tasks/{id}/app", s.renameTaskApp)
 	mux.HandleFunc("GET /api/runner/next", s.runnerNext)
 	mux.HandleFunc("GET /api/orchestrate/jobs", s.listOrchestrateJobs)

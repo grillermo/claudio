@@ -278,3 +278,68 @@ type LoopStatsResponse struct {
 	Loops       []LoopStatsRow    `json:"loops"`
 	WeeklyLimit WeeklyLimitStatus `json:"weekly_limit"`
 }
+
+// LoopRef is the loop identity header returned by GET /api/stats/loops/{id}/runs.
+type LoopRef struct {
+	ID      int64  `json:"id"`
+	Slug    string `json:"slug"`
+	Name    string `json:"name"`
+	Enabled bool   `json:"enabled"`
+	Deleted bool   `json:"deleted"`
+}
+
+// LoopPlanningStats summarizes the orchestrator passes belonging to one loop run under the active filter.
+type LoopPlanningStats struct {
+	Passes           int      `json:"passes"`
+	InputTokens      int64    `json:"input_tokens"`
+	OutputTokens     int64    `json:"output_tokens"`
+	CacheReadTokens  int64    `json:"cache_read_tokens"`
+	CacheWriteTokens int64    `json:"cache_write_tokens"`
+	TotalTokens      int64    `json:"total_tokens"`
+	CostUSD          *float64 `json:"cost_usd"`
+	WeeklyPct        *float64 `json:"weekly_pct,omitempty"`
+}
+
+// LoopRunTaskStats is one task's filter-scoped usage inside a loop run.
+type LoopRunTaskStats struct {
+	Task             TaskRef  `json:"task"`
+	LoopPart         string   `json:"loop_part"`
+	InputTokens      int64    `json:"input_tokens"`
+	OutputTokens     int64    `json:"output_tokens"`
+	CacheReadTokens  int64    `json:"cache_read_tokens"`
+	CacheWriteTokens int64    `json:"cache_write_tokens"`
+	TotalTokens      int64    `json:"total_tokens"`
+	CostUSD          *float64 `json:"cost_usd"`
+	WeeklyPct        *float64 `json:"weekly_pct,omitempty"`
+	Agent            string   `json:"agent"`
+	Model            string   `json:"model"`
+	Runs             int      `json:"runs"`
+}
+
+// LoopRunStats is one run row of GET /api/stats/loops/{id}/runs.
+type LoopRunStats struct {
+	ID               int64              `json:"id"`
+	Cause            string             `json:"cause"`
+	Subject          string             `json:"subject,omitempty"`
+	StartedAt        time.Time          `json:"started_at"`
+	TaskID           *int64             `json:"task_id,omitempty"`
+	TasksCount       int                `json:"tasks_count"`
+	TasksWithoutPct  int                `json:"tasks_without_pct"`
+	InputTokens      int64              `json:"input_tokens"`
+	OutputTokens     int64              `json:"output_tokens"`
+	CacheReadTokens  int64              `json:"cache_read_tokens"`
+	CacheWriteTokens int64              `json:"cache_write_tokens"`
+	TotalTokens      int64              `json:"total_tokens"`
+	CostUSD          *float64           `json:"cost_usd"`
+	WeeklyPct        *float64           `json:"weekly_pct,omitempty"`
+	Planning         *LoopPlanningStats `json:"planning,omitempty"`
+	Tasks            []LoopRunTaskStats `json:"tasks"`
+}
+
+// LoopRunsStatsPage is the body of GET /api/stats/loops/{id}/runs. Runs is never null.
+type LoopRunsStatsPage struct {
+	Loop        LoopRef           `json:"loop"`
+	Total       int               `json:"total"`
+	Runs        []LoopRunStats    `json:"runs"`
+	WeeklyLimit WeeklyLimitStatus `json:"weekly_limit"`
+}

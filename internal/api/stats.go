@@ -121,6 +121,41 @@ func (s *Server) getStatsLoops(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, resp)
 }
 
+// getStatsLoopRuns serves GET /api/stats/loops/{id}/runs?limit=50&offset=0 plus the filters of /api/stats.
+func (s *Server) getStatsLoopRuns(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeErr(w, 400, "bad loop id")
+		return
+	}
+	q := r.URL.Query()
+	f, err := statsFilter(q)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	limit, err := intParam(q, "limit", defaultStatsTasks, 1)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	offset, err := intParam(q, "offset", 0, 0)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	page, err := s.Store.StatsLoopRuns(id, f, min(limit, maxStatsTasks), offset)
+	if errors.Is(err, store.ErrNotFound) {
+		writeErr(w, 404, err.Error())
+		return
+	}
+	if err != nil {
+		writeStatsErr(w, err)
+		return
+	}
+	writeJSON(w, 200, page)
+}
+
 // getStatsTop serves GET /api/stats/top?metric=cost|weekly_pct|tokens|output|peak_context|duration&limit=20
 // plus the filters of /api/stats.
 func (s *Server) getStatsTop(w http.ResponseWriter, r *http.Request) {

@@ -78,6 +78,7 @@ func runConds(f model.StatsFilter) (conds []string, args []any, err error) {
 // or an orchestrator pass.
 type statRow struct {
 	taskID                                     int64  // 0 for a pass, which is not a task
+	sessionID, apiCalls                        int64  // of the session; task runs and passes number apart
 	loopID, loopRunID                          int64  // 0 outside any loop
 	part                                       string // model.LoopPart*; "" outside any loop
 	app, agent, model                          string
@@ -109,7 +110,7 @@ func (s *Store) loadStatRows(f model.StatsFilter, includePasses bool) ([]statRow
 		runUsage = " JOIN task_run_usage u ON u.run_id=r.id"
 		passUsage = " JOIN orchestrator_run_usage u ON u.run_id=r.id"
 	}
-	cols := strings.ReplaceAll(`r.agent, #.model, r.started_at, #.input_tokens, #.output_tokens,
+	cols := strings.ReplaceAll(`r.id, r.api_calls, r.agent, #.model, r.started_at, #.input_tokens, #.output_tokens,
 		#.cache_read_tokens, #.cache_write_tokens, #.peak_context_tokens, #.cost_usd,
 		r.cost_usd IS NOT NULL`, "#", c)
 	modelCond := func(conds []string, args []any) ([]string, []any) {
@@ -164,7 +165,8 @@ func (s *Store) queryStatRows(out []statRow, query string, args ...any) ([]statR
 	for rows.Next() {
 		var r statRow
 		var started int64
-		if err := rows.Scan(&r.taskID, &r.loopID, &r.loopRunID, &r.part, &r.app, &r.agent, &r.model, &started, &r.input, &r.output,
+		if err := rows.Scan(&r.taskID, &r.loopID, &r.loopRunID, &r.part, &r.app, &r.sessionID, &r.apiCalls, &r.agent, &r.model,
+			&started, &r.input, &r.output,
 			&r.cacheRead, &r.cacheWrite, &r.peak, &r.cost, &r.priced); err != nil {
 			return nil, err
 		}
