@@ -359,11 +359,24 @@ func (s *Store) wireFinalTask(projectID int64, reasons map[int64]string) (added 
 	return added, cyclic, nil
 }
 
-// canStillJoin reports whether a task can be added to a project: it is not done, and its
-// final task has not started, so that task can still be made to wait for the new one.
+// isLoopRunProject reports whether a loop run's own task is in the project. Such a project is
+// approved and left out of Cards, so it takes no other work: a task added there would run without
+// approval and out of sight.
+func (s *Store) isLoopRunProject(id int64) (bool, error) {
+	var run bool
+	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM loop_runs r JOIN tasks t ON t.id=r.task_id WHERE t.project_id=?)`, id).Scan(&run)
+	return run, err
+}
+
+// canStillJoin reports whether a task can be added to a project: it is not a loop run's, it is
+// not done, and its final task has not started, so that task can still be made to wait for the
+// new one.
 func (s *Store) canStillJoin(projectID int64) (bool, error) {
 	proj, err := s.GetProject(projectID)
 	if err != nil || proj.Status == model.ProjectStatusDone {
+		return false, err
+	}
+	if run, err := s.isLoopRunProject(projectID); err != nil || run {
 		return false, err
 	}
 	final, err := s.finalTask(projectID)

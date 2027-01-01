@@ -52,6 +52,9 @@ type FireOpts struct {
 	// ExpectedRevision is the task's revision the caller acted on; 0 skips the check. A permitted
 	// trigger on a task that has moved past it is refused with ErrStale.
 	ExpectedRevision int64
+	// Deleting is a task being deleted in the same transaction, so a cascaded cancel gives it no
+	// new waiting edges.
+	Deleting int64
 	// Holder names the editor behind a hold, a release, or an approve from an editor that has the
 	// task on hold (one id per open editor). "" is the one holder all older clients share.
 	Holder string
@@ -310,10 +313,10 @@ func (h *fireHooks) OnDone(_ context.Context, commits []string) error {
 // queues the agent's tmux session for a kill when the task was running (what DeleteTask does).
 func (h *fireHooks) OnCancelled(context.Context) error {
 	if !h.opts.NoWire { // a pass hands a replaced task's edges over itself
-		if err := h.tx.cancelIdleLoopDeploy(h.before.ID); err != nil {
+		if err := h.tx.cancelIdleLoopDeploy(h.before.ID, 0); err != nil {
 			return err
 		}
-		if err := h.tx.removeCrossProjectLoopDeps(h.before.ID); err != nil {
+		if err := h.tx.removeCrossProjectLoopDeps(h.before.ID, h.opts.Deleting); err != nil {
 			return err
 		}
 	}

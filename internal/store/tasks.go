@@ -260,6 +260,11 @@ func (s *Store) createTask(req model.CreateTaskRequest, images []model.ReviewIma
 	var task model.Task
 	err := s.inTx(func(tx *Store) error {
 		var err error
+		if req.ProjectID != nil {
+			if req.ProjectID, err = tx.outsideLoopRun(*req.ProjectID, req.App); err != nil {
+				return err
+			}
+		}
 		// A deploy task added to a project is already placed: it needs no orchestrator pass.
 		needsPass := req.Kind != model.TaskKindDeploy || req.ProjectID == nil
 		if task, err = tx.insertTask(req, needsPass); err != nil {
@@ -299,6 +304,24 @@ func (s *Store) createTask(req model.CreateTaskRequest, images []model.ReviewIma
 		return model.Task{}, err
 	}
 	return task, nil
+}
+
+// outsideLoopRun returns the project a client's new task of app goes to when it names project id:
+// id itself, or, when that is a loop run's, a follow-up project linked to it. An unknown project
+// or one of another app is returned as it is, for insertTask to refuse.
+func (s *Store) outsideLoopRun(id int64, app string) (*int64, error) {
+	if run, err := s.isLoopRunProject(id); err != nil || !run {
+		return &id, err
+	}
+	proj, err := s.GetProject(id)
+	if err != nil {
+		return nil, err
+	}
+	if app, err = normalizeApp(app); err != nil || app != proj.App {
+		return &id, err
+	}
+	next, err := s.JoinOrStartFollowUp(proj)
+	return &next, err
 }
 
 // insertTask validates and inserts a draft task. needsOrchestrator is false for a task the
@@ -815,6 +838,12 @@ func (s *Store) deleteTask(task model.Task) ([]model.Question, []int64, error) {
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, nil, err
+	}
+	// A loop update task that never merged takes its idle deploy task with it.
+	if task.Status != model.TaskStatusDone {
+		if err := s.cancelIdleLoopDeploy(id, id); err != nil {
+			return nil, nil, err
+		}
 	}
 	if _, err := s.db.Exec(`DELETE FROM task_dependencies
 		WHERE task_id=?
@@ -1564,6 +1593,9 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 		}
 	}
 	if p.replaced != nil && len(req.NewTasks) > 0 {
+		if err := s.repointLoopTask(p.replaced.ID, p.res.Tasks); err != nil {
+			return p.res, err
+		}
 		for _, t := range p.res.Tasks { // what this pass created in the draft's place
 			if err := s.copyTaskImages(p.replaced.ID, t.ID); err != nil {
 				return p.res, err

@@ -1600,21 +1600,22 @@ func (s *Store) wireOpenLoopSiblings(taskID int64) ([]model.Dependency, error) {
 }
 
 // cancelIdleLoopDeploy cancels the deploy task of a cancelled loop update task when it has not
-// started and its project holds no other work for it to ship. It must run inside inTx.
-func (s *Store) cancelIdleLoopDeploy(cancelledTaskID int64) error {
+// started and its project holds no other work for it to ship. deleting is the update task when it
+// is being deleted instead, else 0. It must run inside inTx.
+func (s *Store) cancelIdleLoopDeploy(updateID, deleting int64) error {
 	var deployID int64
 	err := s.db.QueryRow(`SELECT dt.id FROM loop_tasks lt JOIN tasks dt ON dt.id = lt.deploy_task_id
 		WHERE lt.task_id=? AND dt.status IN ('draft','queued','on_hold') AND dt.started_at IS NULL
 		  AND NOT EXISTS (SELECT 1 FROM tasks w
-		                  WHERE w.project_id=dt.project_id AND w.kind!='deploy' AND w.status!='cancelled')`,
-		cancelledTaskID).Scan(&deployID)
+		                  WHERE w.project_id=dt.project_id AND w.kind!='deploy' AND w.status!='cancelled' AND w.id!=lt.task_id)`,
+		updateID).Scan(&deployID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	_, err = s.fire(deployID, lifecycle.Cancel, FireOpts{Actor: lifecycle.ActorSystem})
+	_, err = s.fire(deployID, lifecycle.Cancel, FireOpts{Actor: lifecycle.ActorSystem, Deleting: deleting})
 	return err
 }
 
@@ -1622,7 +1623,7 @@ func (s *Store) cancelIdleLoopDeploy(cancelledTaskID int64) error {
 // projects' loop tasks so cancelling readitsoon does not leave readitsoon/major blocked
 // forever. When only the deploy task is cancelled and its update task is still open, the
 // waiting tasks wait on the update task instead: both work in the same repo.
-func (s *Store) removeCrossProjectLoopDeps(cancelledTaskID int64) error {
+func (s *Store) removeCrossProjectLoopDeps(cancelledTaskID, deleting int64) error {
 	const edges = `FROM task_dependencies
 		WHERE dep_kind='task' AND dep_id=? AND source=?
 		  AND EXISTS (SELECT 1 FROM loop_tasks WHERE task_id=? OR deploy_task_id=?)
@@ -1632,7 +1633,7 @@ func (s *Store) removeCrossProjectLoopDeps(cancelledTaskID int64) error {
 	args := []any{cancelledTaskID, model.DepSourceOrchestrator, cancelledTaskID, cancelledTaskID, cancelledTaskID}
 	var updateID int64
 	err := s.db.QueryRow(`SELECT t.id FROM loop_tasks lt JOIN tasks t ON t.id = lt.task_id
-		WHERE lt.deploy_task_id=? AND t.status NOT IN ('done','cancelled')`, cancelledTaskID).Scan(&updateID)
+		WHERE lt.deploy_task_id=? AND t.status NOT IN ('done','cancelled') AND t.id!=?`, cancelledTaskID, deleting).Scan(&updateID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
@@ -1675,4 +1676,32 @@ func (s *Store) removeCrossProjectLoopDeps(cancelledTaskID int64) error {
 		s.loopDeps.added = append(s.loopDeps.added, dep)
 	}
 	return nil
+}
+
+// repointLoopTask keeps the subject of a replaced loop update task covered: its loop_tasks row
+// moves to the last task of created that is not a deploy task. It does nothing for other tasks, or
+// when nothing replaces it. It must run inside inTx.
+func (s *Store) repointLoopTask(oldID int64, created []model.Task) error {
+	var next int64
+	for _, t := range created {
+		if t.Kind != model.TaskKindDeploy {
+			next = t.ID
+		}
+	}
+	if next == 0 {
+		return nil
+	}
+	res, err := s.db.Exec(`UPDATE loop_tasks SET task_id=? WHERE task_id=?`, next, oldID)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return err
+	}
+	t, err := s.GetTask(next)
+	if err != nil || t.Status != model.TaskStatusQueued {
+		return err
+	}
+	_, err = s.wireOpenLoopSiblings(next)
+	return err
 }
