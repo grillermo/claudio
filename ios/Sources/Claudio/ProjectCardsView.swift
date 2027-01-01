@@ -124,8 +124,7 @@ struct ProjectCardsView: View {
             )
         }
         .onScrollGeometryChange(for: CardsWindow.Reach.self, of: { [cardsWindow, total = cards.count] geometry in
-            let visible = geometry.visibleRect
-            return cardsWindow.reach(visibleTop: visible.minY, visibleBottom: visible.maxY, total: total)
+            cardsWindow.reach(visibleBottom: geometry.visibleRect.maxY, total: total)
         }) { _, reach in
             if cardsWindow.isNews(reach) { cardsWindow.scrolled(to: reach) }
         }

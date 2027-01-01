@@ -31,7 +31,7 @@ public struct CardsWindow: Equatable, Sendable {
     public struct Reach: Equatable, Sendable {
         /// Cards needed to keep scrolling; 0 while there is no need for more.
         public var needed: Int
-        /// Within the first viewport. The first batch can't be scrolled further than that.
+        /// Near enough to the top for the first batch to be all that is needed.
         public var isAtTop: Bool
     }
 
@@ -49,6 +49,10 @@ public struct CardsWindow: Equatable, Sendable {
     private func cards(toFill height: Double) -> Int {
         guard height > 0, height.isFinite else { return 0 }
         return Int((height / rowPitch).rounded(.up)) * columns
+    }
+
+    private func cards(toScrollFrom visibleBottom: Double) -> Int {
+        cards(toFill: visibleBottom + viewportHeight * Self.growthMargin)
     }
 
     /// Cards to render out of `total`.
@@ -86,10 +90,10 @@ public struct CardsWindow: Equatable, Sendable {
     }
 
     /// Takes the visible area, in content coordinates.
-    public func reach(visibleTop: Double, visibleBottom: Double, total: Int) -> Reach {
+    public func reach(visibleBottom: Double, total: Int) -> Reach {
         Reach(
             needed: shortfall(visibleBottom: visibleBottom, total: total),
-            isAtTop: visibleTop < viewportHeight
+            isAtTop: cards(toScrollFrom: visibleBottom) <= batch
         )
     }
 
@@ -108,7 +112,7 @@ public struct CardsWindow: Equatable, Sendable {
     /// The cards needed when `visibleBottom` is near the last card shown, else 0.
     func shortfall(visibleBottom: Double, total: Int) -> Int {
         guard limit > 0, limit < total else { return 0 }
-        let needed = cards(toFill: visibleBottom + viewportHeight * Self.growthMargin)
+        let needed = cards(toScrollFrom: visibleBottom)
         return needed > limit ? needed : 0
     }
 

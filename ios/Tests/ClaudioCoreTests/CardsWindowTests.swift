@@ -119,7 +119,7 @@ import Testing
     @Test func aResetFarDownWaitsForTheScrollToTheTop() {
         var w = window()
         func scroll(top: Double) {
-            let reach = w.reach(visibleTop: top, visibleBottom: top + 800, total: 500)
+            let reach = w.reach(visibleBottom: top + 800, total: 500)
             if w.isNews(reach) { w.scrolled(to: reach) }
         }
         scroll(top: 300)
@@ -133,12 +133,16 @@ import Testing
         #expect(w.limit == 12)
         scroll(top: 300)
         #expect(w.limit == 24)
+        // The same less than a screen down.
+        w.reset()
+        scroll(top: 310)
+        #expect(w.limit == 12)
     }
 
     @Test func aResetAtTheTopGrowsRightAway() {
         var w = window()
         w.reset()
-        let reach = w.reach(visibleTop: 300, visibleBottom: 1_100, total: 500)
+        let reach = w.reach(visibleBottom: 1_100, total: 500)
         w.scrolled(to: reach)
         #expect(w.limit == 24)
     }
