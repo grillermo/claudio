@@ -95,7 +95,14 @@ type Runner struct {
 	// ClaimRetry are the waits between attempts to claim a launched task while the server cannot
 	// be reached; nil means defaultClaimRetry.
 	ClaimRetry  []time.Duration
-	IdleTimeout time.Duration // idle time after which a session is stuck; <= 0 only flags gone sessions
+	IdleTimeout time.Duration // idle time after which a session is checked; <= 0 only flags gone sessions
+	// IdleJudge tells an idle session that waits for a long job, or asks something in its
+	// terminal, from a stuck one; nil calls every idle session stuck. JudgeTimeout limits one
+	// answer (<= 0 means 90 s). NudgePause is the wait between typing into a session and
+	// reading what came of it (<= 0 means 1 s).
+	IdleJudge    IdleJudge
+	JudgeTimeout time.Duration
+	NudgePause   time.Duration
 	// ClaudeConfigDirs are the Claude Code config dirs (glob patterns allowed) searched for a
 	// merged task's transcript; empty disables usage collection. UsageWait is how long a merge
 	// waits for the session's closing cost-state (0 = 10 s, negative = do not wait).
@@ -129,6 +136,8 @@ type Runner struct {
 	// polled is set once a poll was answered. Until then each poll says the runner has just
 	// started, so the server queues again a pass that died with the last process. Step only.
 	polled bool
+
+	idle map[int64]idleCheck // taskID -> the reaper's last look at its idle session
 
 	modelErrs map[int64]string // taskID -> last live-model error logged; modelLoop only
 }

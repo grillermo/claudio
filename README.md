@@ -211,8 +211,18 @@ any Mac (`--download` installs the published release instead). See the
   review* with the reason.
 - **Auto-merge** into `main`, and cleanup of the worktree, branch and tmux session. A merge
   conflict keeps everything in place for you to look at.
-- **Reaper** for stuck sessions: a task whose tmux session is gone, or idle for 45 minutes
-  without waiting on a question, goes to *needs review* and frees its slot.
+- **Reaper** for stuck sessions: a task whose tmux session is gone goes to *needs review* and
+  frees its slot. One idle for 45 minutes without waiting on a question is looked at by a small
+  Claude model (`-idle-judge-model`, Haiku), which reads the agent's last messages, the end of
+  its terminal and the processes running under it:
+  - a **long job** (a test suite, a build, a deploy) keeps running and keeps its slot. It gets
+    the same check after every further 45 idle minutes, with no time limit;
+  - a **question typed in the terminal** gets the agent told, once, to ask it again with
+    `ask_question` or `create_review`, so that it reaches your inbox. If it still asks there at
+    the next check, or cannot be told, the task goes to *needs review* with the question;
+  - anything else, or a check that fails, goes to *needs review* with the reason.
+
+  No session is killed.
 - **DevLog receiver** for debugging the iOS app: records the app sends (off until you set a
   DevLog URL in its Settings) land in `~/.cache/claudio/devlog.log`. It listens on
   `-devlog-addr` (`:19480`; empty disables), LAN and tailnet peers only (refusing Cloudflare
@@ -495,7 +505,7 @@ the tools with their arguments, example prompts and troubleshooting are in
 | `CLAUDIO_MCP_TOKEN` | `claudio-mcp` | Bearer token the Claude connector sends (32+ characters; required). `./serve` starts `claudio-mcp` only when it is set |
 
 Runner flags worth knowing: `-check-timeout` (10m), `-reap-interval` (5m), `-idle-timeout`
-(45m), `-orchestrator-model` (`sonnet`, the Claude Code alias), `-machine`, `-apps-dir`, `-claude-config-dirs` and
+(45m), `-idle-judge-model` (`haiku`, env `CLAUDIO_IDLE_JUDGE_MODEL`; empty flags every idle session), `-orchestrator-model` (`sonnet`, the Claude Code alias), `-machine`, `-apps-dir`, `-claude-config-dirs` and
 `-agy-dir` (`CLAUDIO_AGY_DIR`, default `~/.gemini/antigravity-cli`, opened read-only: where the runner reads
 token usage for run statistics; a sweep every 10 minutes collects it for finished tasks that have none, the tests, type checks, linters and builds a Claude task ran are read from its transcript too and served by `GET /api/tasks/{id}/checks`, and a check every 30 seconds reports the model each running task is using; an explainer's quota check also reads agy's default model from `settings.json` there), and `-devlog-addr` /
 `-devlog-file` (`CLAUDIO_DEVLOG_ADDR`, `CLAUDIO_DEVLOG_FILE`; see [docs/devlog.md](docs/devlog.md)). Models, effort and the
