@@ -162,3 +162,34 @@ func hasFlagPair(args []string, flag, val string) bool {
 	}
 	return false
 }
+
+// handleRun launches, and claims, with the task's own model and effort, not the settings' ones.
+func TestHandleRunPassesTheTaskModelToTheLaunch(t *testing.T) {
+	bin, repo := t.TempDir(), initTestRepo(t)
+	srv := newStubServer(t, nil, nil)
+	r := &Runner{
+		Client:   NewClient(srv.URL, srv.Client()),
+		Machine:  "pc",
+		AppsDir:  filepath.Dir(repo),
+		AgentCmd: AgentCmdClauto,
+		ClautonBin: writeScript(t, filepath.Join(bin, "clauton"), `printf '%s\0' "$@" > "$(dirname "$0")/args"
+echo claude-task-13
+`),
+		TmuxBin:    fakeAgyTmux(t, bin, "none"),
+		TaskModels: TaskModels{Execute: "opus", ExecuteEffort: "max"},
+	}
+	r.init()
+	task := model.Task{ID: 13, App: filepath.Base(repo), Kind: model.TaskKindExecute, Prompt: "do it", Model: "sonnet", Effort: "low"}
+	if err := r.handleRun(context.Background(), task, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	args := readNUL(t, filepath.Join(bin, "args"))
+	if !hasFlagPair(args, "--model", "sonnet") || !hasFlagPair(args, "--effort", "low") {
+		t.Fatalf("clauton args = %q, want --model sonnet --effort low", args)
+	}
+	reqs := srv.requests()
+	claim := reqs[len(reqs)-1]
+	if claim.Path != "/api/tasks/13/transitions/claim" || claim.Body.Model != "sonnet" || claim.Body.Effort != "low" {
+		t.Fatalf("claim = %+v, want model sonnet, effort low", claim)
+	}
+}

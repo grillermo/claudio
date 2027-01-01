@@ -75,10 +75,12 @@ type AskRequest struct {
 
 // Event is pushed to app clients over the WebSocket.
 type Event struct {
-	Type       string      `json:"type"` // question.{created,updated,deleted}, task.{created,updated}, dependency.{created,deleted}, orchestrate.{queued,updated}, settings.updated, review.{created,updated,deleted}, review.annotation.{created,updated,deleted}, task_views.updated, notification.{created,updated}, notifications.read_all, app.version
+	Type       string      `json:"type"` // question.{created,updated,deleted}, task.{created,updated}, dependency.{created,deleted}, orchestrate.{queued,updated}, settings.updated, review.{created,updated,deleted}, review.annotation.{created,updated,deleted}, task_views.updated, notification.{created,updated}, notifications.read_all, loop.{updated,deleted}, app.version
 	Question   *Question   `json:"question,omitempty"`
 	Task       *Task       `json:"task,omitempty"`
 	Dependency *Dependency `json:"dependency,omitempty"`
+	// Loop is set on loop.updated and loop.deleted.
+	Loop *Loop `json:"loop,omitempty"`
 	// OrchestrateJob is set on orchestrate.queued and orchestrate.updated.
 	OrchestrateJob *OrchestrateJob `json:"orchestrate_job,omitempty"`
 	// Settings is set on settings.updated after PUT /api/settings/models.
@@ -375,6 +377,9 @@ type Task struct {
 	// the runner passed at claim time.
 	Model  string `json:"model,omitempty"`
 	Effort string `json:"effort,omitempty"`
+	// LoopID and LoopSlug are read-only, set when this task IS a loop run's own task.
+	LoopID   *int64 `json:"loop_id,omitempty"`
+	LoopSlug string `json:"loop_slug,omitempty"`
 	// Which agent and model work on the task, for the details of a running one (task #673; no
 	// other run data belongs here, see decision D9 of the run statistics spec). ModelRequested
 	// is the --model the runner passed at claim, often an alias and empty for the agent's
@@ -632,6 +637,8 @@ type Project struct {
 	// approved (queued) as soon as they are placed, instead of waiting as drafts.
 	Approved  bool      `json:"approved"`
 	CreatedAt time.Time `json:"created_at"`
+	// LoopID is read-only, set when this project is a loop run's own project (excluded from Cards).
+	LoopID *int64 `json:"loop_id,omitempty"`
 }
 
 // Dependency is a directed edge (dep_kind, dep_id) -> task_id.
