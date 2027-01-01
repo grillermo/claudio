@@ -58,7 +58,7 @@ Give every task in new_tasks a placement with a one-line reason:
 - dependency: it joins an existing project that is draft or active (set project_id), and some of that project's tasks that have not started (draft or queued) now wait on it: add edges from it into them.
 - follow_up: it waits on some of an existing project's tasks: add edges from those tasks into it. If that project is draft or active, join it with project_id. If it is done, start a new project linked to it: set new_project_title and linked_project_id, not project_id. A new project is linked to at most one finished project; its other tasks may be independent with the same title.
 Never set project_id to a done project.
-A draft task with no project_id was added by the user and still needs a place. The user arranged these drafts in the order to place them, which is not their age: the lowest placement_order comes first, and the Job section names them in that order. Set replace_task_id to the first one (replace_task_id may only name a draft task, never one that is on_hold: the user has it open, and it waits for a later pass) and emit it again in new_tasks with its placement, split into several tasks if it is too big. Any others wait for the next pass. Never name the replaced task in an edge: it is cancelled, so use its replacements.
+A draft task with no project_id was added by the user and still needs a place. The user arranged these drafts in the order to place them, which is not their age: the lowest placement_order comes first, and the Job section names them in that order. Set replace_task_id to the first one (replace_task_id may only name a draft task, never one that is on_hold: the user has it open, and it waits for a later pass) and emit it again in new_tasks with its placement, split into several tasks if it is too big. When the pass also creates tasks of its own, for the attached document or for what the Trigger summary asks, set from_draft to true on the tasks that replace the draft, and on no other. Any others wait for the next pass. Never name the replaced task in an edge: it is cancelled, so use its replacements.
 
 ## When a draft belongs to another app
 The user files drafts by voice and sometimes under the wrong app. Suspect it when a draft that has no project is clearly about another app's code: it names another app in the Job section's Other apps, or a screen, feature or file that this repository does not have and one of those apps plainly does. When it plainly fits this app, do not ask.
@@ -226,6 +226,7 @@ const orchestratorJSONSchema = `{
           "kind": { "type": "string", "enum": ["task", "plan", "execute", "deploy", "explainer"] },
           "plan_path": { "type": "string" },
           "plan_client_id": { "type": "string" },
+          "from_draft": { "type": "boolean" },
           "placement": {
             "type": "object",
             "required": ["mode", "reason"],

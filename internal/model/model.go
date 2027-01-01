@@ -922,6 +922,9 @@ type SuggestedTask struct {
 	PlanPath     string     `json:"plan_path,omitempty"`
 	PlanClientID string     `json:"plan_client_id,omitempty"` // on an execute task: client_id of the task that writes its plan
 	Placement    *Placement `json:"placement,omitempty"`
+	// FromDraft says that the task replaces the draft ReplaceTaskID names, in a pass that also
+	// creates tasks of its own (OrchestrateJob.OnlyPlaces is false). Only the loop run depends on it.
+	FromDraft bool `json:"from_draft,omitempty"`
 }
 
 // Placement says which project a new task belongs to, and why.

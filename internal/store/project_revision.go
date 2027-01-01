@@ -360,6 +360,11 @@ func (s *Store) applyRevision(rev model.ProjectRevision, texts map[int64]taskTex
 		return nil, err
 	}
 	p := newPass(s, proj.App)
+	// Read first: the tasks added below would count in the project's loop run.
+	loopRun, err := s.revisionLoopRun(rev)
+	if err != nil {
+		return nil, err
+	}
 	// Cycles that edges drawn by hand already close through the deploy task are not the revision's.
 	_, oldCycles, err := s.wireFinalTask(proj.ID, nil)
 	if err != nil {
@@ -435,7 +440,7 @@ func (s *Store) applyRevision(rev model.ProjectRevision, texts map[int64]taskTex
 		}
 		run.applied++
 	}
-	if err := p.addRevisionTasks(rev, run); err != nil {
+	if err := p.addRevisionTasks(rev, loopRun, run); err != nil {
 		return nil, err
 	}
 	for _, c := range rev.Cancels { // a cancel that comes with new tasks replaces the old one
@@ -471,7 +476,7 @@ func (s *Store) applyRevision(rev model.ProjectRevision, texts map[int64]taskTex
 		return nil, err
 	}
 	if len(p.res.Tasks) > 0 {
-		final, err := s.ensureFinalTask(proj.ID)
+		final, err := s.ensureFinalTask(proj.ID, loopRun)
 		if err != nil {
 			return nil, err
 		}
@@ -550,7 +555,7 @@ func (s *Store) cancelAndRelease(id int64, why string) error {
 }
 
 // addRevisionTasks creates the revision's new tasks in its project.
-func (p *pass) addRevisionTasks(rev model.ProjectRevision, run *revisionRun) error {
+func (p *pass) addRevisionTasks(rev model.ProjectRevision, loopRun int64, run *revisionRun) error {
 	for _, t := range rev.NewTasks {
 		title := strings.TrimSpace(t.Title)
 		final, err := p.s.finalTask(rev.ProjectID)
@@ -566,7 +571,8 @@ func (p *pass) addRevisionTasks(rev model.ProjectRevision, run *revisionRun) err
 			continue
 		}
 		created, err := p.s.insertTask(model.CreateTaskRequest{App: p.app, ProjectID: &rev.ProjectID,
-			Title: title, Prompt: t.Prompt, Kind: t.Kind, PlanPath: t.PlanPath}, false)
+			Title: title, Prompt: t.Prompt, Kind: t.Kind, PlanPath: t.PlanPath,
+			LoopRunID: loopRun, LoopPart: model.LoopPartFollowUp}, false)
 		if err != nil {
 			return fmt.Errorf("new task %q: %w", t.ClientID, err)
 		}

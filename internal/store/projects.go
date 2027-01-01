@@ -414,21 +414,23 @@ func (s *Store) JoinOrStartFollowUp(p model.Project) (int64, error) {
 type pass struct {
 	s            *Store
 	app          string
-	taskIDs      map[string]int64   // client_id of a suggested task -> its id
-	started      map[string]int64   // title of a project this pass started -> its id
-	links        map[int64]int64    // project this pass started -> linked_project_id, 0 when none
-	specProject  *int64             // the project the request's spec turned into, if it has one
-	replacedOpen bool               // whether the replaced draft's project could still be joined before the draft was cancelled
-	replaced     *model.Task        // the draft that the new tasks replace, if any
-	orphans      []model.Dependency // edges of tasks that waited for a replaced deploy draft
-	joined       []int64            // projects that got a task, in order
-	rewire       []int64            // projects that lost a replaced draft: re-wired, but given no deploy task
-	reasons      map[int64]string   // new task -> why it was placed where it is
+	taskIDs      map[string]int64     // client_id of a suggested task -> its id
+	started      map[string]int64     // title of a project this pass started -> its id
+	links        map[int64]int64      // project this pass started -> linked_project_id, 0 when none
+	specProject  *int64               // the project the request's spec turned into, if it has one
+	replacedOpen bool                 // whether the replaced draft's project could still be joined before the draft was cancelled
+	replaced     *model.Task          // the draft that the new tasks replace, if any
+	orphans      []model.Dependency   // edges of tasks that waited for a replaced deploy draft
+	joined       []int64              // projects that got a task, in order
+	job          model.OrchestrateJob // the pass's job; empty for a revision and for an old runner without job_id
+	loopRuns     map[int64]int64      // project -> loop run of the first task this pass gave it that has one, for its deploy task
+	rewire       []int64              // projects that lost a replaced draft: re-wired, but given no deploy task
+	reasons      map[int64]string     // new task -> why it was placed where it is
 	res          model.SuggestionsResult
 }
 
 func newPass(s *Store, app string) *pass {
-	return &pass{s: s, app: app, taskIDs: map[string]int64{}, started: map[string]int64{}, links: map[int64]int64{}, reasons: map[int64]string{},
+	return &pass{s: s, app: app, taskIDs: map[string]int64{}, started: map[string]int64{}, links: map[int64]int64{}, reasons: map[int64]string{}, loopRuns: map[int64]int64{},
 		res: model.SuggestionsResult{Projects: []model.Project{}, Tasks: []model.Task{}, Dependencies: []model.Dependency{}, SkippedEdges: []model.SkippedEdge{}}}
 }
 
@@ -560,6 +562,19 @@ func (p *pass) loadProjects() error {
 	return nil
 }
 
+// loopRunFor returns the loop run a suggested task joins: that of the draft it replaces, or of
+// the document or request the pass carries. 0 means none.
+func (p *pass) loopRunFor(st model.SuggestedTask) int64 {
+	from := p.job.LoopRunID
+	if p.replaced != nil && (st.FromDraft || p.job.OnlyPlaces()) {
+		from = p.replaced.LoopRunID
+	}
+	if from == nil {
+		return 0
+	}
+	return *from
+}
+
 // addTask creates one suggested task in its project.
 func (p *pass) addTask(st model.SuggestedTask) error {
 	if strings.TrimSpace(st.Prompt) == "" {
@@ -584,8 +599,13 @@ func (p *pass) addTask(st model.SuggestedTask) error {
 			return nil
 		}
 	}
+	loopRun := p.loopRunFor(st)
+	if projectID != nil && p.loopRuns[*projectID] == 0 {
+		p.loopRuns[*projectID] = loopRun
+	}
 	req := model.CreateTaskRequest{
 		App: p.app, ProjectID: projectID, Title: st.Title, Prompt: st.Prompt, Kind: st.Kind, PlanPath: st.PlanPath,
+		LoopRunID: loopRun, LoopPart: model.LoopPartFollowUp,
 	}
 	if p.replaced != nil { // its replacements launch the way the user set it up
 		req.Model, req.Effort = p.replaced.Model, p.replaced.Effort
@@ -871,8 +891,9 @@ func (s *Store) needsFinalTask(projectID int64) (bool, error) {
 }
 
 // ensureFinalTask gives a project its final (deploy) task when it has none and needs one
-// (needsFinalTask). It returns the task it created, or nil.
-func (s *Store) ensureFinalTask(projectID int64) (*model.Task, error) {
+// (needsFinalTask). The new task joins loopRun, the loop run of the work that made it necessary; 0
+// is none. It returns the task it created, or nil.
+func (s *Store) ensureFinalTask(projectID, loopRun int64) (*model.Task, error) {
 	final, err := s.finalTask(projectID)
 	if err != nil || final != nil {
 		return nil, err
@@ -887,6 +908,7 @@ func (s *Store) ensureFinalTask(projectID int64) (*model.Task, error) {
 	}
 	t, err := s.insertTask(model.CreateTaskRequest{
 		App: proj.App, ProjectID: &projectID, Kind: model.TaskKindDeploy, Title: finalTaskTitle, Prompt: finalTaskPrompt(proj),
+		LoopRunID: loopRun, LoopPart: model.LoopPartFollowUp,
 	}, false)
 	if err != nil {
 		return nil, err
@@ -899,7 +921,7 @@ func (s *Store) ensureFinalTask(projectID int64) (*model.Task, error) {
 // for all the others.
 func (p *pass) wireFinalTasks() error {
 	for _, id := range p.joined {
-		t, err := p.s.ensureFinalTask(id)
+		t, err := p.s.ensureFinalTask(id, p.loopRuns[id])
 		if err != nil {
 			return err
 		}
@@ -1238,6 +1260,9 @@ func (p *pass) adoptEdgeProjects() error {
 		}
 		if !slices.Contains(p.joined, *projectID) {
 			p.joined = append(p.joined, *projectID)
+		}
+		if p.loopRuns[*projectID] == 0 && t.LoopRunID != nil {
+			p.loopRuns[*projectID] = *t.LoopRunID
 		}
 		if p.res.Tasks[i], err = p.s.GetTask(t.ID); err != nil {
 			return err

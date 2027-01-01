@@ -19,6 +19,21 @@ func jobLoop(t *testing.T, s *Store, id int64) int64 {
 	return *job.LoopRunID
 }
 
+// placeIn is a placement in a new project called title.
+func placeIn(title string) *model.Placement {
+	return &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: title, Reason: "new work"}
+}
+
+// applyPass applies a pass and fails the test when it is refused.
+func applyPass(t *testing.T, s *Store, req model.SuggestionsRequest) model.SuggestionsResult {
+	t.Helper()
+	res, err := s.ApplySuggestions("claudio", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
 func TestOnlyPlaces(t *testing.T) {
 	for _, c := range []struct {
 		job  model.OrchestrateJob
@@ -104,6 +119,75 @@ func TestProjectFeedbackBelongsToALoopRunOnlyWhenTheWholeProjectDoes(t *testing.
 	if got := feedback(); got != run {
 		t.Errorf("that task cancelled: %d, want %d", got, run)
 	}
+}
+
+func TestAPlacedDraftKeepsItsLoopRun(t *testing.T) {
+	s, _ := newStore(t)
+	_, task := startLoopRun(t, s, "App updates")
+	run := *task.LoopRunID
+	draft := addTask(t, s, model.CreateTaskRequest{SourceTaskID: task.ID})
+	job, err := s.NextOrchestrateJob()
+	if err != nil || job == nil {
+		t.Fatalf("no job: %v", err)
+	}
+	startJob(t, s, job.ID)
+	res := applyPass(t, s, model.SuggestionsRequest{JobID: job.ID, ReplaceTaskID: &draft.ID, NewTasks: []model.SuggestedTask{
+		{ClientID: "a", Title: "A", Prompt: "do a", Placement: placeIn("Widgets")},
+		{ClientID: "b", Title: "B", Prompt: "do b", Placement: placeIn("Widgets")},
+	}})
+	if len(res.Tasks) < 2 {
+		t.Fatalf("tasks: %+v", res.Tasks)
+	}
+	tasks, err := s.ListTasks("", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deploys := 0
+	for _, got := range tasks {
+		if got.ProjectID == nil || got.App != "claudio" {
+			continue
+		}
+		wantLoop(t, s, got.ID, run, model.LoopPartFollowUp)
+		if got.Kind == model.TaskKindDeploy {
+			deploys++
+		}
+	}
+	if deploys != 1 {
+		t.Errorf("%d deploy tasks, want the one the server adds", deploys)
+	}
+}
+
+func TestADocumentPassGivesItsOwnTasksTheDocumentsLoopRun(t *testing.T) {
+	s, _ := newStore(t)
+	_, one := startLoopRun(t, s, "App updates")
+	_, two := startLoopRun(t, s, "Sentry checks")
+	draft := addTask(t, s, model.CreateTaskRequest{SourceTaskID: two.ID})
+	job, err := s.QueueOrchestrate("claudio", model.OrchestrateRequest{DocumentPath: "docs/a.md", SourceTaskID: one.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	startJob(t, s, job.ID)
+	res := applyPass(t, s, model.SuggestionsRequest{JobID: job.ID, ReplaceTaskID: &draft.ID, NewTasks: []model.SuggestedTask{
+		{ClientID: "doc", Title: "From the document", Prompt: "p", Placement: placeIn("Document work")},
+		{ClientID: "draft", Title: "From the draft", Prompt: "p", FromDraft: true, Placement: placeIn("Draft work")},
+	}})
+	wantLoop(t, s, res.Tasks[0].ID, *one.LoopRunID, model.LoopPartFollowUp)
+	wantLoop(t, s, res.Tasks[1].ID, *two.LoopRunID, model.LoopPartFollowUp)
+}
+
+func TestARevisionsNewTasksJoinTheLoopRunOfItsInformation(t *testing.T) {
+	f := newRevisionFixture(t)
+	_, task := startLoopRun(t, f.s, "App updates")
+	if _, err := f.s.db.Exec(`UPDATE tasks SET loop_run_id=?, loop_part=? WHERE id=?`, *task.LoopRunID, model.LoopPartFollowUp, f.info.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.decide(t, f.propose(t), model.ReviewDecisionApproved, "")
+	var id int64
+	if err := f.s.db.QueryRow(`SELECT id FROM tasks WHERE title='Pair the TV'`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	wantLoop(t, f.s, id, *task.LoopRunID, model.LoopPartFollowUp)
+	wantLoop(t, f.s, f.build.ID, 0, "") // an edited task stays what it was
 }
 
 func TestFeedbackOnARevisionKeepsTheLoopRun(t *testing.T) {

@@ -1530,6 +1530,7 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 	if err != nil {
 		return p.res, err
 	}
+	p.job = job
 	// Before the rest: a document's job that runs again must not ask about these drafts again.
 	if err := p.applyMoves(req, job); err != nil {
 		return p.res, err
