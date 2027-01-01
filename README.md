@@ -170,13 +170,18 @@ any Mac (`--download` installs the published release instead). See the
   finished deploys (`project_done`), errors (`needs_review`, `merge_failed`) and what agents
   send with [`claudio notify`](#agent-notifications-claudio-notify). Ordinary task
   completions stay quiet.
+- **Images on a task**: upload each PNG or JPEG with `PUT /api/review-images/{sha256}`, then list
+  the hashes in `images` of `POST /api/tasks`. Every task that replaces the draft keeps them. See
+  [Images of a task](docs/task-lifecycle.md#images-of-a-task).
 - **Async document review**: versioned reviews with annotations, decisions and diffs, served
   as a web page at `/r/{id}`. Old reviews are pruned daily.
 
 ### Runner (`claudio-runner`)
 
 - Polls the server and **launches tasks in git worktrees and tmux sessions**, with the
-  upstream tasks' summaries and answers added to the prompt.
+  upstream tasks' summaries and answers added to the prompt. A task's images are downloaded into
+  the worktree's git dir and the prompt tells the agent to read them first; the orchestrator gets
+  those of the draft it places.
 - **Claude Code or agy** for each task: `-agent-cmd agent` picks the one with the most
   headroom, or you pin everything to one of them. **Explainer tasks** (kind `explainer`) always
   try agy first and run on Claude, with a warning in Settings, when agy cannot run them (not

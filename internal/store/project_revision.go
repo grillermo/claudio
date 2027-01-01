@@ -339,7 +339,7 @@ func (r *revisionRun) skip(format string, a ...any) {
 // applyRevision makes the changes that are still possible and lists the others in skipped. A task
 // that started, that the user has open, or whose text is not the one in texts any more is left
 // alone. The information task is cancelled as absorbed, unless nothing was applied or the user
-// changed it too. In a preview a task on hold counts as the draft or queued task it is. It must
+// changed it too. Its images go to every task that is added or edited. In a preview a task on hold counts as the draft or queued task it is. It must
 // run inside inTx.
 func (s *Store) applyRevision(rev model.ProjectRevision, texts map[int64]taskText, because string, preview bool) (*revisionRun, error) {
 	run := &revisionRun{}
@@ -410,6 +410,9 @@ func (s *Store) applyRevision(rev model.ProjectRevision, texts map[int64]taskTex
 			return nil, err
 		}
 		if _, err := s.updateTask(e.TaskID, req); err != nil {
+			return nil, err
+		}
+		if err := s.copyTaskImages(rev.InfoTaskID, e.TaskID); err != nil {
 			return nil, err
 		}
 		run.applied++
@@ -551,6 +554,9 @@ func (p *pass) addRevisionTasks(rev model.ProjectRevision, run *revisionRun) err
 			Title: title, Prompt: t.Prompt, Kind: t.Kind, PlanPath: t.PlanPath}, false)
 		if err != nil {
 			return fmt.Errorf("new task %q: %w", t.ClientID, err)
+		}
+		if err := p.s.copyTaskImages(rev.InfoTaskID, created.ID); err != nil {
+			return err
 		}
 		p.taskIDs[t.ClientID] = created.ID
 		p.reasons[created.ID] = "Added by a project revision: " + strings.TrimSpace(t.Reason)

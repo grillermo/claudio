@@ -125,6 +125,9 @@ func (s *Store) migrateTasks() error {
 	if _, err := s.db.Exec(holdSchema); err != nil {
 		return fmt.Errorf("hold schema: %w", err)
 	}
+	if _, err := s.db.Exec(taskImageSchema); err != nil {
+		return fmt.Errorf("task image schema: %w", err)
+	}
 	if err := s.addTaskColumns(); err != nil {
 		return err
 	}
@@ -242,12 +245,16 @@ func (s *Store) columns(table string) (map[string]bool, error) {
 // CreateTask adds a draft task and queues an orchestrator pass to place it. A client's request
 // goes through CreateTaskOnce, which holds the task first.
 func (s *Store) CreateTask(req model.CreateTaskRequest) (model.Task, error) {
-	return s.createTask(req, 0)
+	images, err := s.useTaskImages(req.Images)
+	if err != nil {
+		return model.Task{}, err
+	}
+	return s.createTask(req, images, 0)
 }
 
-// createTask is CreateTask, with the task on hold for the first window when it needs a pass: its
+// createTask is CreateTask with the files of req.Images looked up (useTaskImages), and with the task on hold for the first window when it needs a pass: its
 // release then queues the pass (OnReleased).
-func (s *Store) createTask(req model.CreateTaskRequest, window time.Duration) (model.Task, error) {
+func (s *Store) createTask(req model.CreateTaskRequest, images []model.ReviewImage, window time.Duration) (model.Task, error) {
 	var task model.Task
 	err := s.inTx(func(tx *Store) error {
 		var err error
@@ -255,6 +262,14 @@ func (s *Store) createTask(req model.CreateTaskRequest, window time.Duration) (m
 		needsPass := req.Kind != model.TaskKindDeploy || req.ProjectID == nil
 		if task, err = tx.insertTask(req, needsPass); err != nil {
 			return err
+		}
+		if len(images) > 0 {
+			if err := tx.linkTaskImages(task.ID, images); err != nil {
+				return err
+			}
+			if task, err = tx.GetTask(task.ID); err != nil {
+				return err
+			}
 		}
 		switch {
 		case needsPass && window > 0:
@@ -285,7 +300,8 @@ func (s *Store) createTask(req model.CreateTaskRequest, window time.Duration) (m
 }
 
 // insertTask validates and inserts a draft task. needsOrchestrator is false for a task the
-// orchestrator suggested itself: the pass that suggested it also placed it.
+// orchestrator suggested itself: the pass that suggested it also placed it. It does not link
+// req.Images: createTask and copyTaskImages do.
 func (s *Store) insertTask(req model.CreateTaskRequest, needsOrchestrator bool) (model.Task, error) {
 	return s.insertTaskWithStatus(req, needsOrchestrator, "")
 }
@@ -814,6 +830,9 @@ func (s *Store) deleteTask(task model.Task) ([]model.Question, []int64, error) {
 	if _, err := s.db.Exec(`DELETE FROM task_holds WHERE task_id=?`, id); err != nil {
 		return nil, nil, err
 	}
+	if _, err := s.db.Exec(`DELETE FROM task_images WHERE task_id=?`, id); err != nil {
+		return nil, nil, err
+	}
 	if _, err := s.db.Exec(`DELETE FROM notifications WHERE task_id=?`, id); err != nil {
 		return nil, nil, err
 	}
@@ -970,7 +989,7 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 	rows, err := s.db.Query(`SELECT t.id, t.revision, t.app, t.project_id, COALESCE(tp.title, ''), t.kind, t.plan_path, t.title, t.prompt, t.status, t.prev_status, t.hold_until, t.orchestrator_needed, t.app_confirmed,
 		t.orchestrator_error, t.runner_machine, t.worktree_path, t.branch, t.tmux_session,
 		t.summary, t.error, t.created_at, t.started_at, t.completed_at,
-		t.approval_status, t.approval_note, t.approved_at, t.agent, t.model, t.model_observed, t.account, t.priority, t.forced, `+placementOrder+`, `+beingPlaced+`, t.commits,
+		t.approval_status, t.approval_note, t.approved_at, t.agent, t.model, t.model_observed, t.account, t.priority, t.forced, `+placementOrder+`, `+beingPlaced+`, t.commits, `+taskImagesJSON+`,
 		EXISTS(SELECT 1 FROM questions q WHERE q.task_id=t.id AND q.status='open' AND q.deleted_at IS NULL),
 		COALESCE(tp.approved, 0), `+revisionReviewOf("t.id")+`
 		FROM tasks t LEFT JOIN projects tp ON tp.id=t.project_id `+where, args...)
@@ -982,17 +1001,20 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 	for rows.Next() {
 		var t model.Task
 		var created int64
-		var commits string
+		var commits, images string
 		var projectID, started, completed, holdUntil, approved, revisionReview sql.NullInt64
 		var waiting, projectApproved bool
 		if err := rows.Scan(&t.ID, &t.Revision, &t.App, &projectID, &t.ProjectTitle, &t.Kind, &t.PlanPath, &t.Title, &t.Prompt, &t.Status, &t.PrevStatus, &holdUntil, &t.OrchestratorNeeded, &t.AppConfirmed,
 			&t.OrchestratorError, &t.RunnerMachine, &t.WorktreePath, &t.Branch, &t.TmuxSession,
 			&t.Summary, &t.Error, &created, &started, &completed, &t.ApprovalStatus, &t.ApprovalNote, &approved,
-			&t.Agent, &t.ModelRequested, &t.ModelObserved, &t.Account, &t.Priority, &t.Forced, &t.PlacementOrder, &t.BeingPlaced, &commits, &waiting, &projectApproved, &revisionReview); err != nil {
+			&t.Agent, &t.ModelRequested, &t.ModelObserved, &t.Account, &t.Priority, &t.Forced, &t.PlacementOrder, &t.BeingPlaced, &commits, &images, &waiting, &projectApproved, &revisionReview); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(commits), &t.Commits); err != nil {
 			return nil, fmt.Errorf("task %d: bad commits column: %w", t.ID, err)
+		}
+		if t.Images, err = s.decodeTaskImages(images); err != nil {
+			return nil, fmt.Errorf("task %d: images: %w", t.ID, err)
 		}
 		if projectID.Valid {
 			t.ProjectID = &projectID.Int64
@@ -1510,6 +1532,11 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 		}
 	}
 	if p.replaced != nil && len(req.NewTasks) > 0 {
+		for _, t := range p.res.Tasks { // what this pass created in the draft's place
+			if err := s.copyTaskImages(p.replaced.ID, t.ID); err != nil {
+				return p.res, err
+			}
+		}
 		if err := p.handOverEdges(); err != nil {
 			return p.res, err
 		}

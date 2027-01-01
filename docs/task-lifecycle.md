@@ -129,6 +129,41 @@ what they forgot. This holds for every client; none has to ask for it.
 - Tasks the server or a pass creates (deploy tasks, conflict fixes, suggestions) and a deploy task
   added to a project get no window.
 
+### Images of a task
+
+A task can carry up to 10 images (`model.MaxTaskImages`), the ones the user attached to the request.
+They share the files, limits and sweep of document reviews (`internal/store/review_images.go`).
+
+1. Upload each file with `PUT /api/review-images/{sha256}`, the file as the body and its SHA-256 in
+   lowercase hex in the address. PNG or JPEG, 5 MiB and 25 megapixels at most. Repeating it is
+   harmless.
+2. Create the task within a day, with the hashes in paste order:
+
+   ```json
+   {"app": "claudio", "prompt": "Make it look like this", "client_key": "…", "images": ["<sha256>"]}
+   ```
+
+   A hash repeated in the list counts once. One that was never uploaded, or more than 10 different
+   ones, answers 422 and creates nothing. A repeat with the same `client_key` and `images` returns
+   the first task; other `images` under that key answer 409 with code `key_reused`.
+
+Every task in an answer or event then has `images`, in the same order. The field is absent when there
+are none. `url` is relative when the server has no `CLAUDIO_PUBLIC_URL`:
+
+```json
+"images": [{"sha256": "…", "mime": "image/png", "width": 1290, "height": 2796, "url": "https://claudio.example/api/review-images/…"}]
+```
+
+- Every task that replaces a draft (`replace_task_id`) gets the draft's images. So does every task
+  that a project revision adds or edits, from the revision's information task, after the images it
+  already has. These copies are not limited to 10. The deploy task the server adds by itself gets
+  none. Moving a draft to another app keeps its images.
+- Deleting a task removes its links. The daily sweep deletes a file once no task or review links it.
+- The runner downloads the files to `claudio-task-images/` in the worktree's git dir and lists their
+  paths under `## Attached images` in the prompt. An image it cannot download is logged and listed
+  with its URL; the task still runs. A pass gets the images of the draft it places the same way, in
+  a folder that is deleted when it ends.
+
 ### The runner's claim
 
 The runner claims with `expected_revision` set to the revision its prompt was built from. A claim

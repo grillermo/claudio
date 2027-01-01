@@ -18,7 +18,7 @@ import (
 	"claudio/internal/store"
 )
 
-const reviewImagesPath = "/api/review-images/"
+const reviewImagesPath = model.ImagesPath
 
 // maxImageEntries caps the images map of a create request: several references may share a file,
 // so it is well above review.MaxImages.

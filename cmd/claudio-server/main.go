@@ -62,8 +62,9 @@ func main() {
 	if picker.APIKey == "" {
 		log.Printf("app picker disabled (JEV_API_KEY not set); apps from %s", picker.Root)
 	}
+	st.PublicURL = strings.TrimRight(os.Getenv("CLAUDIO_PUBLIC_URL"), "/")
 	srv := &api.Server{Store: st, Hub: hub.New(), Notifier: notifier, MaxWait: 60 * time.Second, MaxAgents: maxAgents, Picker: picker,
-		ReviewBaseURL: strings.TrimRight(os.Getenv("CLAUDIO_PUBLIC_URL"), "/")}
+		ReviewBaseURL: st.PublicURL}
 	if manifestURL := strings.TrimSpace(os.Getenv("CLAUDIO_IOS_MANIFEST_URL")); manifestURL != "" {
 		versions := &iosversion.Poller{URL: manifestURL, OnChange: func(v string) { srv.Hub.Publish(api.AppVersionEvent(v)) }}
 		srv.IOSVersion = versions.Latest

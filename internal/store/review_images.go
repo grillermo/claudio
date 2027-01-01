@@ -12,7 +12,7 @@ import (
 	"claudio/internal/review"
 )
 
-// imageGrace protects a file that was uploaded for a review that has not been created yet.
+// imageGrace protects a file that was uploaded for a review or task that has not been created yet.
 const imageGrace = 24 * time.Hour
 
 var imageHashRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -83,7 +83,7 @@ func (s *Store) HasImage(hash string) bool {
 	return err == nil
 }
 
-// UseImage describes a stored file that a new review is about to link, and renews its time so
+// UseImage describes a stored file that a new review or task is about to link, and renews its time so
 // the sweep leaves it alone meanwhile. ErrNotFound when it was never uploaded. Do not call it
 // inside a transaction: see SweepImages.
 func (s *Store) UseImage(hash string) (model.ReviewImage, error) {
@@ -132,7 +132,7 @@ func (s *Store) listReviewImages(reviewID int64) ([]model.ReviewImage, error) {
 	return out, rows.Err()
 }
 
-// SweepImages deletes every file in ImageDir that no review uses and that is more than
+// SweepImages deletes every file in ImageDir that no review or task uses and that is more than
 // imageGrace old (abandoned temporary files included), and returns how many it removed.
 func (s *Store) SweepImages() (int, error) {
 	entries, err := os.ReadDir(s.ImageDir)
@@ -174,7 +174,8 @@ func (s *Store) sweepImage(name string, cutoff time.Time) (bool, error) {
 		return false, nil
 	}
 	var used bool
-	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM review_images WHERE sha256=?)`, name).Scan(&used); err != nil {
+	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM review_images WHERE sha256=?)
+		OR EXISTS(SELECT 1 FROM task_images WHERE sha256=?)`, name, name).Scan(&used); err != nil {
 		return false, err
 	}
 	if used {

@@ -233,7 +233,7 @@ missing image is an error.
 
 Stored images live in `data/review-images/` next to the database and are **not backed up**; the
 originals are in git. A lost image shows as "Image not available". The daily job that prunes old
-reviews also deletes images more than a day old that no review uses.
+reviews also deletes images more than a day old that no review or task uses.
 
 ## The four decisions
 
