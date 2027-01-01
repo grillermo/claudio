@@ -58,7 +58,7 @@ Give every task in new_tasks a placement with a one-line reason:
 - dependency: it joins an existing project that is draft or active (set project_id), and some of that project's tasks that have not started (draft or queued) now wait on it: add edges from it into them.
 - follow_up: it waits on some of an existing project's tasks: add edges from those tasks into it. If that project is draft or active, join it with project_id. If it is done, start a new project linked to it: set new_project_title and linked_project_id, not project_id. A new project is linked to at most one finished project; its other tasks may be independent with the same title.
 Never set project_id to a done project.
-A draft task with no project_id was added by the user and still needs a place. The user arranged these drafts in the order to place them, which is not their age: the lowest placement_order comes first, and the Job section names them in that order. Set replace_task_id to the first one (replace_task_id may only name a draft task, never one that is on_hold: the user has it open, and it waits for a later pass) and emit it again in new_tasks with its placement, split into several tasks if it is too big. Any others wait for the next pass. Never name the replaced task in an edge: it is cancelled, so use its replacements.
+A draft task with no project_id was added by the user and still needs a place. The user arranged these drafts in the order to place them, which is not their age: the lowest placement_order comes first, and the Job section names them in that order. Set replace_task_id to the first one (replace_task_id may only name a draft task, never one that is on_hold: the user has it open, and it waits for a later pass) and emit it again in new_tasks with its placement, split into several tasks if it is too big. When the pass also creates tasks of its own, for the attached document or for what the Trigger summary asks, set from_draft to true on the tasks that replace the draft, and on no other. Any others wait for the next pass. Never name the replaced task in an edge: it is cancelled, so use its replacements.
 
 ## When a draft belongs to another app
 The user files drafts by voice and sometimes under the wrong app. Suspect it when a draft that has no project is clearly about another app's code: it names another app in the Job section's Other apps, or a screen, feature or file that this repository does not have and one of those apps plainly does. When it plainly fits this app, do not ask.
@@ -226,6 +226,7 @@ const orchestratorJSONSchema = `{
           "kind": { "type": "string", "enum": ["task", "plan", "execute", "deploy", "explainer"] },
           "plan_path": { "type": "string" },
           "plan_client_id": { "type": "string" },
+          "from_draft": { "type": "boolean" },
           "placement": {
             "type": "object",
             "required": ["mode", "reason"],
@@ -301,6 +302,12 @@ type Orchestrator struct {
 	Apps func() ([]string, error)
 	// SaveImages downloads the images of the draft a pass places into a folder. The Runner sets it.
 	SaveImages func(ctx context.Context, dir string, images []model.ReviewImage) []attachedImage
+	// SavePassRuns saves the usage of a pass whose agent has ended, well or badly. The Runner sets it.
+	SavePassRuns func(ctx context.Context, jobID int64, runs []model.TaskRun)
+	// ClaudeConfigDirs and AgyDir are the Runner's, which sets them: where a pass's own usage is
+	// read when the agent did not print it.
+	ClaudeConfigDirs []string
+	AgyDir           string
 }
 
 func (o *Orchestrator) Run(ctx context.Context, repoDir string, graph model.AppGraph, job model.OrchestrateJob) (model.SuggestionsRequest, error) {
@@ -338,10 +345,17 @@ func (o *Orchestrator) Run(ctx context.Context, repoDir string, graph model.AppG
 	taskID, projectID := orchestratorQuestionContext(graph, job, decides)
 	qEnv := orchestratorQuestionEnv(taskID, projectID)
 	var out string
+	var runs []model.TaskRun
 	if o.AgentCmd == AgentCmdAgy {
-		out, err = o.runAgyOrchestrator(ctx, repoDir, strings.Replace(prompt, orchestratorToolsClaude, orchestratorToolsAgy, 1), qEnv)
+		out, runs, err = o.runAgyOrchestrator(ctx, repoDir, strings.Replace(prompt, orchestratorToolsClaude, orchestratorToolsAgy, 1), qEnv)
 	} else {
-		out, err = o.runClauto(ctx, repoDir, prompt, qEnv)
+		out, runs, err = o.runClauto(ctx, repoDir, prompt, qEnv)
+	}
+	switch {
+	case len(runs) == 0:
+		log.Printf("orchestrate %s: the pass of job %d left no usage to save", job.App, job.ID)
+	case o.SavePassRuns != nil:
+		o.SavePassRuns(ctx, job.ID, runs) // before anything below can fail the pass
 	}
 	if err != nil {
 		return model.SuggestionsRequest{}, err
@@ -480,7 +494,7 @@ func (o *Orchestrator) mcpConfigJSON(extraEnv map[string]string) (string, error)
 }
 
 // runClauto runs one orchestrator pass with clauto and returns its stdout.
-func (o *Orchestrator) runClauto(ctx context.Context, repoDir, prompt string, extraEnv map[string]string) (string, error) {
+func (o *Orchestrator) runClauto(ctx context.Context, repoDir, prompt string, extraEnv map[string]string) (string, []model.TaskRun, error) {
 	bin := o.ClautoBin
 	if bin == "" {
 		bin = "clauto"
@@ -491,7 +505,7 @@ func (o *Orchestrator) runClauto(ctx context.Context, repoDir, prompt string, ex
 	}
 	mcpCfg, err := o.mcpConfigJSON(extraEnv)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	cmd := exec.CommandContext(ctx, bin,
 		"--unattended", "-p",
@@ -515,7 +529,10 @@ func (o *Orchestrator) runClauto(ctx context.Context, repoDir, prompt string, ex
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
+	started := time.Now()
+	err = cmd.Run()
+	runs := o.claudePassRuns(stdout.String(), repoDir, prompt, mdl, started, time.Now())
+	if err != nil {
 		detail := strings.TrimSpace(stderr.String())
 		// stderr alone is often just the account picker's banner (task #1025, #1027): claude -p
 		// --output-format json still writes a JSON envelope with the real reason (e.g. "Prompt is
@@ -526,9 +543,9 @@ func (o *Orchestrator) runClauto(ctx context.Context, repoDir, prompt string, ex
 			}
 			detail += result
 		}
-		return "", fmt.Errorf("clauto -p failed: %v (stderr: %s)", err, detail)
+		return "", runs, fmt.Errorf("clauto -p failed: %v (stderr: %s)", err, detail)
 	}
-	return stdout.String(), nil
+	return stdout.String(), runs, nil
 }
 
 // resultFromClaudeOutput pulls the "result" message out of claude -p --output-format json's

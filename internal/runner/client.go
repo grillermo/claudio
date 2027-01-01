@@ -212,6 +212,12 @@ func (c *Client) PutTaskRuns(ctx context.Context, taskID int64, runs []model.Tas
 	return c.doJSON(ctx, http.MethodPut, fmt.Sprintf("/api/tasks/%d/runs", taskID), body, nil)
 }
 
+// PutOrchestratorRuns upserts the agent sessions of a job's pass (PUT /api/orchestrate/jobs/{id}/runs),
+// keyed by (job, source_ref). ErrNotFound means the job is gone or the server is older.
+func (c *Client) PutOrchestratorRuns(ctx context.Context, jobID int64, runs []model.TaskRun) error {
+	return c.doJSON(ctx, http.MethodPut, fmt.Sprintf("/api/orchestrate/jobs/%d/runs", jobID), model.PutRunsRequest{Runs: runs}, nil)
+}
+
 // PutTaskChecks replaces the checks recorded for a task (PUT /api/tasks/{id}/checks).
 func (c *Client) PutTaskChecks(ctx context.Context, taskID int64, checks []model.TaskCheck) error {
 	return c.doJSON(ctx, http.MethodPut, fmt.Sprintf("/api/tasks/%d/checks", taskID), model.PutChecksRequest{Checks: checks}, nil)

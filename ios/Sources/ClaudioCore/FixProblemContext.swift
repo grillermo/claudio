@@ -156,6 +156,6 @@ public enum FixProblemSheetModel {
     public static func request(instructions: String, for task: ClaudioTask) -> CreateTaskRequest? {
         guard let app = app(for: task) else { return nil }
         let prompt = FixProblemContext.compose(userText: trimmedInstructions(instructions), from: task)
-        return CreateTaskRequest(app: app, title: nil, prompt: prompt, fixesTaskId: task.id)
+        return CreateTaskRequest(app: app, title: nil, prompt: prompt, fixesTaskId: task.id, sourceTaskId: task.id)
     }
 }

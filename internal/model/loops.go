@@ -45,6 +45,12 @@ const (
 	LoopTaskOutcomeCreated      = "created"
 	LoopTaskOutcomeAlreadyTried = "already_tried"
 
+	// How a task or an orchestrator pass belongs to its loop run (Task.LoopPart).
+	LoopPartRun      = "run"       // the run's own task
+	LoopPartCreated  = "created"   // made with add_loop_task, its deploy task included
+	LoopPartFollowUp = "follow_up" // later work that came from a task of the run
+	LoopPartPlanning = "planning"  // orchestrator passes only, never a task
+
 	// MaxLoopVarLength caps each event/manual variable value (runes) because it goes into a prompt.
 	MaxLoopVarLength = 200
 
@@ -264,6 +270,27 @@ type AddLoopTaskResponse struct {
 	DeployTaskID *int64 `json:"deploy_task_id,omitempty"`
 	ProjectID    *int64 `json:"project_id,omitempty"`
 	Message      string `json:"message,omitempty"`
+}
+
+// AttachLoopTask is one existing task to add to a loop as a past run.
+type AttachLoopTask struct {
+	TaskID  int64  `json:"task_id"`
+	Subject string `json:"subject,omitempty"` // what the run was about, e.g. the Sentry issue number
+	// EventKey is the key of the event that made the task. Without it, the server uses the
+	// client_key the task, or the draft it replaced, was created with, while it still knows it.
+	EventKey string `json:"event_key,omitempty"`
+}
+
+// AttachLoopTasksRequest is the body of POST /api/loops/{slug}/attach.
+type AttachLoopTasksRequest struct {
+	Tasks []AttachLoopTask `json:"tasks"`
+}
+
+// AttachLoopTasksResponse is its answer: the run of each task, in the order of the request, and how
+// many of them are new. The others were attached before.
+type AttachLoopTasksResponse struct {
+	Attached int       `json:"attached"`
+	Runs     []LoopRun `json:"runs"`
 }
 
 var (

@@ -321,7 +321,7 @@ func (r *Runner) launchAgyWithOverrides(ctx context.Context, worktreePath, branc
 // result, which carries structured_output like Claude's envelope. The prompt goes on stdin
 // as one stream-json event, because the whole graph and spec may be longer than one argv
 // string may be.
-func (o *Orchestrator) runAgyOrchestrator(ctx context.Context, repoDir, prompt string, extraEnv map[string]string) (string, error) {
+func (o *Orchestrator) runAgyOrchestrator(ctx context.Context, repoDir, prompt string, extraEnv map[string]string) (string, []model.TaskRun, error) {
 	bin := o.AgyBin
 	if bin == "" {
 		bin = "agy"
@@ -335,7 +335,7 @@ func (o *Orchestrator) runAgyOrchestrator(ctx context.Context, repoDir, prompt s
 		"message": map[string]string{"role": "user", "content": prompt},
 	})
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	cmd := exec.CommandContext(ctx, bin,
 		"--no-server",
@@ -356,25 +356,27 @@ func (o *Orchestrator) runAgyOrchestrator(ctx context.Context, repoDir, prompt s
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+	started := time.Now()
 	runErr := cmd.Run()
+	runs := o.agyPassRuns(stdout.String(), mdl, started, time.Now())
 	result, perr := agyResult(stdout.String())
 	if runErr != nil {
 		msg := strings.TrimSpace(stderr.String())
 		if perr == nil && result.errText() != "" {
 			msg = result.errText()
 		}
-		return "", fmt.Errorf("agy -p failed: %v (%s)", runErr, msg)
+		return "", runs, fmt.Errorf("agy -p failed: %v (%s)", runErr, msg)
 	}
 	if perr != nil {
-		return "", fmt.Errorf("%w (stderr: %s)", perr, strings.TrimSpace(stderr.String()))
+		return "", runs, fmt.Errorf("%w (stderr: %s)", perr, strings.TrimSpace(stderr.String()))
 	}
 	if result.Status != "SUCCESS" {
-		return "", fmt.Errorf("agy run ended with status %q: %s", result.Status, cmp.Or(result.errText(), strings.TrimSpace(stderr.String())))
+		return "", runs, fmt.Errorf("agy run ended with status %q: %s", result.Status, cmp.Or(result.errText(), strings.TrimSpace(stderr.String())))
 	}
 	if len(result.StructuredOutput) == 0 || string(result.StructuredOutput) == "null" {
-		return "", errors.New("agy returned no structured_output: is finish in the claudio-orchestrator agent's tools?")
+		return "", runs, errors.New("agy returned no structured_output: is finish in the claudio-orchestrator agent's tools?")
 	}
-	return string(result.raw), nil
+	return string(result.raw), runs, nil
 }
 
 type agyRunResult struct {

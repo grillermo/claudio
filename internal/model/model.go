@@ -380,6 +380,11 @@ type Task struct {
 	// LoopID and LoopSlug are read-only, set when this task IS a loop run's own task.
 	LoopID   *int64 `json:"loop_id,omitempty"`
 	LoopSlug string `json:"loop_slug,omitempty"`
+	// LoopRunID is the loop run this task comes from, and LoopPart how (LoopPart*): nil and "" for
+	// a normal task. Read only: the server sets both when it creates the task, whatever app it is in.
+	// Unlike LoopID, they are also set on the tasks a run created and on follow-up work.
+	LoopRunID *int64 `json:"loop_run_id,omitempty"`
+	LoopPart  string `json:"loop_part,omitempty"`
 	// Which agent and model work on the task, for the details of a running one (task #673; no
 	// other run data belongs here, see decision D9 of the run statistics spec). ModelRequested
 	// is the --model the runner passed at claim, often an alias and empty for the agent's
@@ -714,6 +719,14 @@ type CreateTaskRequest struct {
 	// FixesTaskID marks a "Fix this problem" task: refused (409) when that task has nothing left
 	// to fix or a fix for it is still open. Optional.
 	FixesTaskID int64 `json:"fixes_task_id,omitempty"`
+	// SourceTaskID is the task the new work comes from: the one it follows up, or the one whose
+	// session queued it. The new task joins that task's loop run, if it has one. Optional, and
+	// ignored when there is no such task; without it FixesTaskID is the source.
+	SourceTaskID int64 `json:"source_task_id,omitempty"`
+	// LoopRunID and LoopPart are what the server itself decided about the new task's loop run.
+	// They win over SourceTaskID and no client can send them.
+	LoopRunID int64  `json:"-"`
+	LoopPart  string `json:"-"`
 }
 
 // CreateProjectRequest is what the store needs to start a project.
@@ -786,6 +799,10 @@ type RepointDependencyRequest struct {
 type OrchestrateRequest struct {
 	DocumentPath string `json:"document_path,omitempty"`
 	Summary      string `json:"summary,omitempty"`
+	// SourceTaskID is the task whose session asks for the pass. The pass's work joins that task's
+	// loop run, if it has one. Optional, and ignored when there is no such task or when the
+	// request returns a job that is already queued.
+	SourceTaskID int64 `json:"source_task_id,omitempty"`
 }
 
 // ProjectFeedbackRequest is the body of POST /api/projects/{id}/feedback.
@@ -821,6 +838,12 @@ const PlaceTasksSummary = "Place new tasks"
 // has no path, only its review.
 func (j OrchestrateJob) AttachesDocument() bool { return j.DocumentPath != "" || j.ReviewID != nil }
 
+// OnlyPlaces reports whether the pass has no work of its own and only places drafts, as in a job
+// the server queued for them or a plain request for a pass.
+func (j OrchestrateJob) OnlyPlaces() bool {
+	return !j.AttachesDocument() && j.ProjectID == 0 && (j.Summary == "" || j.Summary == PlaceTasksSummary)
+}
+
 // OrchestrateJob is one orchestrator pass in the server's queue, shared by every app.
 type OrchestrateJob struct {
 	ID            int64         `json:"id"`
@@ -851,8 +874,12 @@ type OrchestrateJob struct {
 	RevisionReviewID int64 `json:"revision_review_id,omitempty"`
 	// PlaceTaskID is the draft the pass places: the first in the user's order (PlacementOrder) when
 	// the job was claimed. 0 before that, and when none waited.
-	PlaceTaskID int64     `json:"place_task_id,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
+	PlaceTaskID int64 `json:"place_task_id,omitempty"`
+	// LoopRunID is the loop run of what queued the job: the task that published its document, the
+	// task whose session asked for it, or the follow-up or project its feedback is about. Nil when
+	// that has none. The draft the pass places has its own (Task.LoopRunID).
+	LoopRunID *int64    `json:"loop_run_id,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // AgentLoad is what counts against the server's cap on running agents: every task session
@@ -895,6 +922,9 @@ type SuggestedTask struct {
 	PlanPath     string     `json:"plan_path,omitempty"`
 	PlanClientID string     `json:"plan_client_id,omitempty"` // on an execute task: client_id of the task that writes its plan
 	Placement    *Placement `json:"placement,omitempty"`
+	// FromDraft says that the task replaces the draft ReplaceTaskID names, in a pass that also
+	// creates tasks of its own (OrchestrateJob.OnlyPlaces is false). Only the loop run depends on it.
+	FromDraft bool `json:"from_draft,omitempty"`
 }
 
 // Placement says which project a new task belongs to, and why.

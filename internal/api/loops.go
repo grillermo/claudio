@@ -142,6 +142,37 @@ func (s *Server) runLoopNow(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// attachLoopTasks serves POST /api/loops/{slug}/attach: it adds tasks from before the loop to it as
+// past runs. Doing it again changes nothing.
+func (s *Server) attachLoopTasks(w http.ResponseWriter, r *http.Request) {
+	var req model.AttachLoopTasksRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	slug := r.PathValue("slug")
+	res, err := s.Store.AttachLoopTasks(slug, req)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeErr(w, 404, err.Error())
+	case errors.Is(err, store.ErrTaskInLoop):
+		writeErr(w, 409, err.Error())
+	case errors.Is(err, store.ErrInvalidLoop):
+		writeErr(w, 422, err.Error())
+	case err != nil:
+		writeErr(w, 500, err.Error())
+	default:
+		if res.Attached > 0 {
+			for _, run := range res.Runs {
+				if task, err := s.Store.GetTask(*run.TaskID); err == nil {
+					s.Hub.Publish(model.Event{Type: "task.updated", Task: &task})
+				}
+			}
+			s.publishLoopBySlug(slug)
+		}
+		writeJSON(w, 200, res)
+	}
+}
+
 func (s *Server) postLoopEvent(w http.ResponseWriter, r *http.Request) {
 	var req model.LoopEventRequest
 	if !readJSON(w, r, &req) {
