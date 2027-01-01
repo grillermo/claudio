@@ -111,10 +111,10 @@ func TestStatsIncludesPassesLoopFilterLoopPartAndWeeklyPct(t *testing.T) {
 	// 1. ListTaskRuns attaches weekly_pct beside cost_usd on both run and usage rows.
 	runs, err := s.ListTaskRuns(runTask.ID)
 	if err != nil || len(runs) != 1 || runs[0].CostUSD == nil || *runs[0].CostUSD != 2.0 ||
-		runs[0].WeeklyPct == nil || !nearPct(*runs[0].WeeklyPct, 0.1) {
+		runs[0].WeeklyPct == nil || !isPct(runs[0].WeeklyPct, 0.1) {
 		t.Fatalf("ListTaskRuns: %+v, %v", runs, err)
 	}
-	if runs[0].Usage[0].WeeklyPct == nil || !nearPct(*runs[0].Usage[0].WeeklyPct, 0.075) {
+	if runs[0].Usage[0].WeeklyPct == nil || !isPct(runs[0].Usage[0].WeeklyPct, 0.075) {
 		t.Fatalf("ListTaskRuns usage[0] (opus $1.5 / 2000): %+v", runs[0].Usage[0])
 	}
 
@@ -125,11 +125,11 @@ func TestStatsIncludesPassesLoopFilterLoopPartAndWeeklyPct(t *testing.T) {
 	}
 	// Total cost = 2 + 4 + 6 + 1 (loop pass) + 2 (normal pass) = $15 -> 0.75% of 2000.
 	if all.Totals.Tasks != 4 || all.Totals.TasksWithoutPct != 1 ||
-		all.Totals.CostUSD == nil || !nearPct(*all.Totals.CostUSD, 15.0) ||
-		all.Totals.WeeklyPct == nil || !nearPct(*all.Totals.WeeklyPct, 0.75) {
+		all.Totals.CostUSD == nil || !isPct(all.Totals.CostUSD, 15.0) ||
+		all.Totals.WeeklyPct == nil || !isPct(all.Totals.WeeklyPct, 0.75) {
 		t.Fatalf("all stats totals: %+v", all.Totals)
 	}
-	if !all.WeeklyLimit.Measured || all.WeeklyLimit.TotalWeekSize == nil || !nearPct(*all.WeeklyLimit.TotalWeekSize, 2000) || len(all.WeeklyLimit.Accounts) != 1 {
+	if !all.WeeklyLimit.Measured || all.WeeklyLimit.TotalWeekSize == nil || !isPct(all.WeeklyLimit.TotalWeekSize, 2000) || len(all.WeeklyLimit.Accounts) != 1 {
 		t.Fatalf("weekly_limit: %+v", all.WeeklyLimit)
 	}
 
@@ -142,10 +142,10 @@ func TestStatsIncludesPassesLoopFilterLoopPartAndWeeklyPct(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if loopAny.Totals.Tasks != 3 || !nearPct(*loopAny.Totals.CostUSD, 13.0) || !nearPct(*loopAny.Totals.WeeklyPct, 0.65) {
+	if loopAny.Totals.Tasks != 3 || !isPct(loopAny.Totals.CostUSD, 13.0) || !isPct(loopAny.Totals.WeeklyPct, 0.65) {
 		t.Fatalf("loop=any: %+v", loopAny.Totals)
 	}
-	if loopNone.Totals.Tasks != 1 || loopNone.Totals.TasksWithoutPct != 1 || !nearPct(*loopNone.Totals.CostUSD, 2.0) || !nearPct(*loopNone.Totals.WeeklyPct, 0.1) {
+	if loopNone.Totals.Tasks != 1 || loopNone.Totals.TasksWithoutPct != 1 || !isPct(loopNone.Totals.CostUSD, 2.0) || !isPct(loopNone.Totals.WeeklyPct, 0.1) {
 		t.Fatalf("loop=none: %+v", loopNone.Totals)
 	}
 
@@ -162,12 +162,12 @@ func TestStatsIncludesPassesLoopFilterLoopPartAndWeeklyPct(t *testing.T) {
 			sumPct += *g.WeeklyPct
 		}
 	}
-	if len(parts) != 4 || !nearPct(*parts[model.LoopPartRun].WeeklyPct, 0.1) ||
-		!nearPct(*parts[model.LoopPartCreated].WeeklyPct, 0.2) ||
-		!nearPct(*parts[model.LoopPartFollowUp].WeeklyPct, 0.3) ||
-		!nearPct(*parts[model.LoopPartPlanning].WeeklyPct, 0.05) ||
+	if len(parts) != 4 || !isPct(parts[model.LoopPartRun].WeeklyPct, 0.1) ||
+		!isPct(parts[model.LoopPartCreated].WeeklyPct, 0.2) ||
+		!isPct(parts[model.LoopPartFollowUp].WeeklyPct, 0.3) ||
+		!isPct(parts[model.LoopPartPlanning].WeeklyPct, 0.05) ||
 		parts[model.LoopPartPlanning].Tasks != 0 ||
-		!nearPct(sumPct, *byPart.Totals.WeeklyPct) {
+		!nearPct(sumPct, deref(byPart.Totals.WeeklyPct)) {
 		t.Fatalf("by loop_part: %+v (totals %+v)", parts, byPart.Totals)
 	}
 
@@ -253,7 +253,7 @@ func TestStatsPassesFollowTheSameFiltersAsTaskRuns(t *testing.T) {
 	}
 	var byModel float64
 	for _, g := range stats(model.StatsFilter{GroupBy: model.GroupByModel}).Groups {
-		byModel += *g.WeeklyPct
+		byModel += deref(g.WeeklyPct)
 	}
 	if !nearPct(byModel, 0.15) {
 		t.Errorf("weekly_pct by model adds to %v, want 0.15", byModel)
@@ -308,7 +308,7 @@ func TestStatsSessionWithAnUnpricedModelHasNoWeeklyPctInAnyView(t *testing.T) {
 	}
 	// cost_usd still reports what the priced usage rows add up to.
 	byModel, err := s.Stats(model.StatsFilter{GroupBy: model.GroupByModel})
-	if err != nil || byModel.Totals.CostUSD == nil || !nearPct(*byModel.Totals.CostUSD, 2.5) {
+	if err != nil || byModel.Totals.CostUSD == nil || !isPct(byModel.Totals.CostUSD, 2.5) {
 		t.Errorf("cost_usd by model: %+v, %v", byModel.Totals, err)
 	}
 
@@ -427,7 +427,7 @@ func TestStatsLoopsActivePausedDeletedAgyAndAddingUp(t *testing.T) {
 	}
 	// Sorted largest weekly_pct first, then tokens desc: lp1 (0.35%), lp3 (nil, 300 tokens), paused (nil, 0 tokens).
 	if got.Loops[0].ID != lp1.ID || got.Loops[0].Runs != 2 || got.Loops[0].Tasks != 3 || got.Loops[0].TasksWithoutPct != 1 ||
-		got.Loops[0].WeeklyPct == nil || !nearPct(*got.Loops[0].WeeklyPct, 0.35) {
+		got.Loops[0].WeeklyPct == nil || !isPct(got.Loops[0].WeeklyPct, 0.35) {
 		t.Fatalf("loops[0] (lp1): %+v", got.Loops[0])
 	}
 	if got.Loops[1].ID != lp3.ID || !got.Loops[1].Deleted || got.Loops[1].Runs != 1 ||
@@ -573,6 +573,9 @@ func TestStatsLoopsUnpricedSessionAndAddingUp(t *testing.T) {
 	}
 }
 
+// isPct reports whether p is known and close to want.
+func isPct(p *float64, want float64) bool { return p != nil && nearPct(*p, want) }
+
 func deref(p *float64) float64 {
 	if p == nil {
 		return 0
@@ -688,19 +691,19 @@ func TestStatsLoopRunsPagingTasksPlanningDeletedAndRangeSplitting(t *testing.T) 
 	}
 	// Newest first: Run 2 (day2, subject 1002), then Run 1 (day1, subject 1001).
 	if page.Runs[0].ID != ev2.RunID || page.Runs[0].Subject != "1002" || page.Runs[0].Cause != model.LoopCauseEvent ||
-		page.Runs[0].Planning != nil || len(page.Runs[0].Tasks) != 1 || !nearPct(*page.Runs[0].WeeklyPct, 0.1) {
+		page.Runs[0].Planning != nil || len(page.Runs[0].Tasks) != 1 || !isPct(page.Runs[0].WeeklyPct, 0.1) {
 		t.Fatalf("runs[0]: %+v", page.Runs[0])
 	}
 	r1 := page.Runs[1]
 	if r1.ID != ev1.RunID || r1.Subject != "1001" || r1.TasksCount != 2 || len(r1.Tasks) != 2 ||
 		r1.Tasks[0].LoopPart != model.LoopPartRun || r1.Tasks[1].LoopPart != model.LoopPartFollowUp ||
-		r1.Planning == nil || r1.Planning.Passes != 1 || !nearPct(*r1.Planning.WeeklyPct, 0.05) ||
-		!nearPct(*r1.WeeklyPct, 0.35) {
+		r1.Planning == nil || r1.Planning.Passes != 1 || !isPct(r1.Planning.WeeklyPct, 0.05) ||
+		!isPct(r1.WeeklyPct, 0.35) {
 		t.Fatalf("runs[1]: %+v", r1)
 	}
 	// Run 1 tasks + planning add up to run 1 total.
-	if sum := *r1.Tasks[0].WeeklyPct + *r1.Tasks[1].WeeklyPct + *r1.Planning.WeeklyPct; !nearPct(sum, *r1.WeeklyPct) {
-		t.Fatalf("run 1 parts %.6f != run total %.6f", sum, *r1.WeeklyPct)
+	if sum := deref(r1.Tasks[0].WeeklyPct) + deref(r1.Tasks[1].WeeklyPct) + deref(r1.Planning.WeeklyPct); !nearPct(sum, deref(r1.WeeklyPct)) {
+		t.Fatalf("run 1 parts %.6f != run total %.6f", sum, deref(r1.WeeklyPct))
 	}
 
 	// Paging: limit=1, offset=1 returns Run 1 with Total=2.
@@ -715,7 +718,7 @@ func TestStatsLoopRunsPagingTasksPlanningDeletedAndRangeSplitting(t *testing.T) 
 		t.Fatalf("from day2: %+v, %v", fromDay2, err)
 	}
 	if r1Day2 := fromDay2.Runs[1]; len(r1Day2.Tasks) != 1 || r1Day2.Tasks[0].Task.ID != follow.ID ||
-		r1Day2.Planning == nil || !nearPct(*r1Day2.WeeklyPct, 0.25) {
+		r1Day2.Planning == nil || !isPct(r1Day2.WeeklyPct, 0.25) {
 		t.Fatalf("run 1 under From=day2: %+v", r1Day2)
 	}
 	// Sum of runs under From=day2 equals loop row in StatsLoops under From=day2.
@@ -723,8 +726,8 @@ func TestStatsLoopRunsPagingTasksPlanningDeletedAndRangeSplitting(t *testing.T) 
 	if err != nil || len(lsDay2.Loops) != 1 {
 		t.Fatalf("StatsLoops day2: %+v, %v", lsDay2, err)
 	}
-	if sum := *fromDay2.Runs[0].WeeklyPct + *fromDay2.Runs[1].WeeklyPct; !nearPct(sum, *lsDay2.Loops[0].WeeklyPct) {
-		t.Fatalf("sum of runs %.6f != loop row %.6f", sum, *lsDay2.Loops[0].WeeklyPct)
+	if sum := deref(fromDay2.Runs[0].WeeklyPct) + deref(fromDay2.Runs[1].WeeklyPct); !nearPct(sum, deref(lsDay2.Loops[0].WeeklyPct)) {
+		t.Fatalf("sum of runs %.6f != loop row %.6f", sum, deref(lsDay2.Loops[0].WeeklyPct))
 	}
 
 	// Unknown loop id -> ErrNotFound.
@@ -1028,6 +1031,79 @@ func TestStatsLoopRunsAddingUp(t *testing.T) {
 				}
 			}
 		}
+	}
+
+	// The sums above would agree on nothing too, so pin how many runs some filters leave.
+	for _, tc := range []struct {
+		f    model.StatsFilter
+		want int // of each of the two loops that ran
+	}{
+		{model.StatsFilter{}, 4},
+		{model.StatsFilter{App: "nope"}, 0},
+		{model.StatsFilter{ProjectID: &missing}, 0},
+		{model.StatsFilter{Agent: model.AgentAgy}, 2},
+		{model.StatsFilter{Model: "claude-sonnet-5-6"}, 2},
+		{model.StatsFilter{Model: "claude-unknown-1"}, 2},
+		{model.StatsFilter{From: day.Add(48 * time.Hour), App: "claudio", Model: "claude-sonnet-5-6"}, 2},
+		{model.StatsFilter{ProjectID: &project.ID, Agent: model.AgentClaude, Model: "claude-opus-5-5"}, 3},
+	} {
+		for i, want := range []int{tc.want, tc.want, 0} {
+			page, err := s.StatsLoopRuns(loops[i].ID, tc.f, 100, 0)
+			if err != nil || page.Total != want || len(page.Runs) != want {
+				t.Errorf("%+v loop %s: total %d, %d runs, %v, want %d", tc.f, loops[i].Name, page.Total, len(page.Runs), err, want)
+			}
+		}
+	}
+}
+
+// A run lists the run task, then what it created, then follow-ups, whatever order they were made
+// in, and runs started at the same moment come newest id first.
+func TestStatsLoopRunsTaskOrderAndSameStartRuns(t *testing.T) {
+	s, _ := newStore(t)
+	day := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	use := func(id int64, ref string) {
+		t.Helper()
+		if _, err := s.UpsertTaskRuns(id, []model.TaskRun{claudeRun(ref, day, opusUsage())}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lp, runTask := startLoopRun(t, s, "App updates")
+	// The follow-up is made first, so that it has the lower id.
+	follow := addTask(t, s, model.CreateTaskRequest{Title: "Follow", SourceTaskID: runTask.ID})
+	added, _, err := s.AddLoopTask(model.AddLoopTaskRequest{
+		CallerTaskID: runTask.ID, App: "readitsoon", Title: "Update", Prompt: "p", Subject: "readitsoon", Fingerprint: "a",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	use(runTask.ID, "r1")
+	use(follow.ID, "f1")
+	use(*added.TaskID, "c1")
+	setStatusAt(t, s, runTask.ID, model.TaskStatusDone, day)
+	// The store's clock stands still: the second run starts at the same time as the first.
+	second, err := s.RunLoopNow(lp.Slug, model.RunLoopRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	use(second.Task.ID, "r2")
+
+	page, err := s.StatsLoopRuns(lp.ID, model.StatsFilter{}, 10, 0)
+	if err != nil || len(page.Runs) != 2 {
+		t.Fatalf("page: %+v, %v", page, err)
+	}
+	newer, older := page.Runs[0], page.Runs[1]
+	if !newer.StartedAt.Equal(older.StartedAt) || newer.ID <= older.ID {
+		t.Fatalf("runs %d at %v and %d at %v, want one start time and the higher id first",
+			newer.ID, newer.StartedAt, older.ID, older.StartedAt)
+	}
+	var ids []int64
+	var parts []string
+	for _, task := range older.Tasks {
+		ids, parts = append(ids, task.Task.ID), append(parts, task.LoopPart)
+	}
+	if !slices.Equal(ids, []int64{runTask.ID, *added.TaskID, follow.ID}) ||
+		!slices.Equal(parts, []string{model.LoopPartRun, model.LoopPartCreated, model.LoopPartFollowUp}) {
+		t.Errorf("tasks %v %v", ids, parts)
 	}
 }
 

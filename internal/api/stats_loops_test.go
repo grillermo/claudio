@@ -235,3 +235,245 @@ func TestStatsLoopsRawJSONHasNoNullArraysOrUnmeasuredPct(t *testing.T) {
 	check(runs+"?offset=5", `"runs":[]`, `"total":1`)
 	check(runs+"?loop=bad&limit=1000", `"total":1`)
 }
+
+// Every view of the loop statistics adds up over HTTP across three calendar weeks: one before the
+// first measurement, one measured, and one where a second account doubles the weekly limit.
+func TestStatsLoopsEndToEndInvariantsAcrossWeeksAndFilters(t *testing.T) {
+	s, ts, now := newLoopServer(t)
+	w0 := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC) // before the first measurement: uses w1's 2000
+	w1 := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC) // 1 account: 2000
+	w2 := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC) // 2 accounts: 4000
+	reading := func(account string, at time.Time, pct, weight float64) model.WeeklyLimitReading {
+		return model.WeeklyLimitReading{Account: account, ReadAt: at, Pct: pct, ResetsAt: at.Add(72 * time.Hour), WeightUSD: weight}
+	}
+	put := func(readings ...model.WeeklyLimitReading) {
+		t.Helper()
+		decodeAs[model.WeeklyLimitStatus](t, putJSON(t, ts.URL+"/api/runner/weekly-limits",
+			model.PutWeeklyLimitsRequest{Readings: readings}), 200)
+	}
+	first := reading("a@grillermo.com", w1, 10, 0)
+	second := reading("a@grillermo.com", w1.Add(time.Hour), 20, 200)
+	second.ResetsAt = first.ResetsAt
+	*now = w1.Add(time.Hour)
+	put(first, second)
+	*now = w2.Add(time.Hour)
+	put(reading("a@grillermo.com", w2, 5, 0), reading("b@grillermo.com", w2, 5, 0))
+
+	lp1, err := s.Store.CreateLoop(model.CreateLoopRequest{
+		Name: "App updates", Trigger: model.LoopTriggerSchedule,
+		Schedule: &model.LoopSchedule{Kind: model.ScheduleDaily, Hour: 9}, App: "server", Prompt: "Check",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lp2, err := s.Store.CreateLoop(model.CreateLoopRequest{
+		Name: "Sentry", Trigger: model.LoopTriggerEvent, App: "daisolar-chat", Prompt: "Check {{issue_id}}",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// lp1: a run in w1 ($2, 0.10% of 2000) and its planning pass in w2 ($4, 0.10% of 4000).
+	*now = w1
+	r1, err := s.Store.RunLoopNow(lp1.Slug, model.RunLoopRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decodeRuns(t, putJSON(t, fmt.Sprintf("%s/api/tasks/%d/runs", ts.URL, r1.Task.ID),
+		model.PutRunsRequest{Runs: []model.TaskRun{apiRun("u1", w1)}}))
+	job, err := s.Store.QueueOrchestrate("server", model.OrchestrateRequest{Summary: "Plan", SourceTaskID: r1.Task.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pass := apiRun("p1", w2)
+	pass.Source = model.RunSourceClaudeResult
+	pass.CostUSD, pass.Usage[0].CostUSD = f64(4.0), f64(4.0)
+	decodeAs[[]model.OrchestratorRun](t, putJSON(t, fmt.Sprintf("%s/api/orchestrate/jobs/%d/runs", ts.URL, job.ID),
+		model.PutRunsRequest{Runs: []model.TaskRun{pass}}), 200)
+
+	// lp2: a run in w0 ($2, 0.10% of the first measurement).
+	*now = w0
+	ev, _, err := s.Store.HandleLoopEvent(lp2.Slug, model.LoopEventRequest{
+		Key: "k0", Subject: "900", Vars: map[string]string{"issue_id": "900"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decodeRuns(t, putJSON(t, fmt.Sprintf("%s/api/tasks/%d/runs", ts.URL, *ev.TaskID),
+		model.PutRunsRequest{Runs: []model.TaskRun{apiRun("u0", w0)}}))
+	*now = w2.Add(2 * time.Hour)
+
+	// val reads an optional number; a missing one fails the test where it is required.
+	val := func(what string, p *float64) float64 {
+		t.Helper()
+		if p == nil {
+			t.Errorf("%s is missing", what)
+			return 0
+		}
+		return *p
+	}
+	stats := func(query string) model.StatsResponse {
+		t.Helper()
+		var out model.StatsResponse
+		getJSON(t, ts.URL+"/api/stats?"+query, &out)
+		return out
+	}
+	tokens := func(g model.StatsGroup) int64 {
+		return g.InputTokens + g.OutputTokens + g.CacheReadTokens + g.CacheWriteTokens
+	}
+
+	// Past weeks keep their size: a late reading for w1 that would triple it changes nothing.
+	late := reading("a@grillermo.com", w1.Add(2*time.Hour), 30, 500)
+	late.ResetsAt = first.ResetsAt
+	put(late)
+	byDay := map[string]float64{}
+	for _, g := range stats("loop=any&group_by=day").Groups {
+		byDay[g.Key] = val("day "+g.Key, g.WeeklyPct)
+	}
+	if len(byDay) != 3 || !nearF(byDay["2026-12-16"], 0.1) || !nearF(byDay["2026-12-23"], 0.1) || !nearF(byDay["2026-12-30"], 0.1) {
+		t.Errorf("weekly_pct by day: %v, want 0.1 on each of the three days", byDay)
+	}
+
+	// invariants checks, under one filter, that loops, runs, parts and stacked bars all add up.
+	invariants := func(filter string, wantCost, wantPct float64) {
+		t.Helper()
+		var loops model.LoopStatsResponse
+		getJSON(t, ts.URL+"/api/stats/loops?"+filter, &loops)
+		whole := stats("loop=any&" + filter)
+		cost, pct := val("totals cost_usd", loops.Totals.CostUSD), val("totals weekly_pct", loops.Totals.WeeklyPct)
+		if !nearF(cost, wantCost) || !nearF(pct, wantPct) {
+			t.Errorf("%q: totals cost %v pct %v, want %v %v", filter, cost, pct, wantCost, wantPct)
+		}
+		if !nearF(val("stats cost_usd", whole.Totals.CostUSD), cost) || !nearF(val("stats weekly_pct", whole.Totals.WeeklyPct), pct) ||
+			tokens(whole.Totals) != loops.Totals.TotalTokens || whole.Totals.Tasks != loops.Totals.Tasks {
+			t.Errorf("%q: stats?loop=any %+v != loops totals %+v", filter, whole.Totals, loops.Totals)
+		}
+
+		var sumCost, sumPct float64
+		var sumRuns int
+		var sumTokens int64
+		bars := map[string]map[string]float64{} // group_by -> bucket -> weekly_pct summed over loops
+		for _, lp := range loops.Loops {
+			if lp.Runs == 0 {
+				continue
+			}
+			lpCost, lpPct := val("row cost_usd", lp.CostUSD), val("row weekly_pct", lp.WeeklyPct)
+			sumCost, sumPct, sumRuns, sumTokens = sumCost+lpCost, sumPct+lpPct, sumRuns+lp.Runs, sumTokens+lp.TotalTokens
+
+			for _, by := range []string{model.GroupByHour, model.GroupByDay, model.GroupByWeek} {
+				if bars[by] == nil {
+					bars[by] = map[string]float64{}
+				}
+				for _, g := range stats(fmt.Sprintf("loop=%d&group_by=%s&%s", lp.ID, by, filter)).Groups {
+					bars[by][g.Key] += val("bar weekly_pct", g.WeeklyPct)
+				}
+			}
+
+			var partCost, partPct float64
+			var partTokens int64
+			for _, g := range stats(fmt.Sprintf("loop=%d&group_by=loop_part&%s", lp.ID, filter)).Groups {
+				partCost += val("part cost_usd", g.CostUSD)
+				partPct += val("part weekly_pct", g.WeeklyPct)
+				partTokens += tokens(g)
+			}
+			if !nearF(partCost, lpCost) || !nearF(partPct, lpPct) || partTokens != lp.TotalTokens {
+				t.Errorf("%q loop %d: parts %v %v %d != row %+v", filter, lp.ID, partCost, partPct, partTokens, lp)
+			}
+
+			// One run per page, so that the pages are summed too.
+			var runCost, runPct float64
+			var runTokens int64
+			for offset := range lp.Runs {
+				var page model.LoopRunsStatsPage
+				getJSON(t, fmt.Sprintf("%s/api/stats/loops/%d/runs?limit=1&offset=%d&%s", ts.URL, lp.ID, offset, filter), &page)
+				if page.Total != lp.Runs || len(page.Runs) != 1 {
+					t.Fatalf("%q loop %d: page %+v, row has %d runs", filter, lp.ID, page, lp.Runs)
+				}
+				run := page.Runs[0]
+				runCost += val("run cost_usd", run.CostUSD)
+				runPct += val("run weekly_pct", run.WeeklyPct)
+				runTokens += run.TotalTokens
+				for _, task := range run.Tasks {
+					val("run task cost_usd", task.CostUSD)
+				}
+				if run.Planning != nil {
+					val("planning cost_usd", run.Planning.CostUSD)
+				}
+			}
+			if !nearF(runCost, lpCost) || !nearF(runPct, lpPct) || runTokens != lp.TotalTokens {
+				t.Errorf("%q loop %d: runs %v %v %d != row %+v", filter, lp.ID, runCost, runPct, runTokens, lp)
+			}
+		}
+		if !nearF(sumCost, cost) || !nearF(sumPct, pct) || sumRuns != loops.Totals.Runs || sumTokens != loops.Totals.TotalTokens {
+			t.Errorf("%q: loops %v %v %d %d != totals %+v", filter, sumCost, sumPct, sumRuns, sumTokens, loops.Totals)
+		}
+		for by, sum := range bars {
+			groups := stats("loop=any&group_by=" + by + "&" + filter).Groups
+			if len(groups) != len(sum) {
+				t.Errorf("%q: %d %s bars, loops have %d", filter, len(groups), by, len(sum))
+			}
+			for _, g := range groups {
+				if got := val("bar weekly_pct", g.WeeklyPct); !nearF(sum[g.Key], got) {
+					t.Errorf("%q %s %s: stacked %v != loop=any %v", filter, by, g.Key, sum[g.Key], got)
+				}
+			}
+		}
+	}
+	invariants("", 8, 0.3)
+	invariants("from=2026-12-20", 6, 0.2)
+	invariants("to=2026-12-20", 2, 0.1)
+	invariants("app=server", 6, 0.2) // the pass was queued for server
+	invariants("app=daisolar-chat", 2, 0.1)
+	invariants("agent=claude&model=claude-opus-5-5", 7, 0.25) // by model, the usage rows' cost
+
+	// Older apps read only cost_usd: it is still beside every percentage.
+	var taskRuns []model.TaskRun
+	getJSON(t, fmt.Sprintf("%s/api/tasks/%d/runs", ts.URL, r1.Task.ID), &taskRuns)
+	if len(taskRuns) != 1 || len(taskRuns[0].Usage) != 1 {
+		t.Fatalf("task runs: %+v", taskRuns)
+	}
+	val("task run cost_usd", taskRuns[0].CostUSD)
+	val("usage row cost_usd", taskRuns[0].Usage[0].CostUSD)
+	var top []model.TopTask
+	getJSON(t, ts.URL+"/api/stats/top?loop=any", &top)
+	var page model.StatsTasksPage
+	getJSON(t, ts.URL+"/api/stats/tasks?loop=any&all_statuses=1", &page)
+	if len(top) != 2 || len(page.Tasks) != 2 {
+		t.Fatalf("top %+v, tasks %+v", top, page)
+	}
+	for i := range top {
+		val("top cost_usd", top[i].RunStats.CostUSD)
+		val("tasks cost_usd", page.Tasks[i].RunStats.CostUSD)
+	}
+}
+
+// A page of loop runs holds at most 200, whatever limit asks for.
+func TestGetStatsLoopRunsCapsTheLimit(t *testing.T) {
+	s, ts, _ := newLoopServer(t)
+	lp, err := s.Store.CreateLoop(model.CreateLoopRequest{
+		Name: "App updates", Trigger: model.LoopTriggerSchedule,
+		Schedule: &model.LoopSchedule{Kind: model.ScheduleDaily, Hour: 9}, App: "server", Prompt: "Check",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	day := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	for i := range maxStatsTasks + 1 {
+		run, err := s.Store.RunLoopNow(lp.Slug, model.RunLoopRequest{})
+		if err != nil {
+			t.Fatalf("run %d: %v", i, err)
+		}
+		if _, err := s.Store.UpsertTaskRuns(run.Task.ID, []model.TaskRun{apiRun(fmt.Sprint(i), day)}); err != nil {
+			t.Fatal(err)
+		}
+		// A loop starts its next run only once this one is over: here, in needs_review.
+		if _, err := s.Store.MarkMerged(run.Task.ID, model.MergedRequest{Error: "no session"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var page model.LoopRunsStatsPage
+	getJSON(t, fmt.Sprintf("%s/api/stats/loops/%d/runs?limit=1000", ts.URL, lp.ID), &page)
+	if page.Total != 201 || len(page.Runs) != 200 {
+		t.Fatalf("total %d, %d runs, want 201 and 200", page.Total, len(page.Runs))
+	}
+}
