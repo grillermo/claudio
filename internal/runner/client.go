@@ -195,12 +195,34 @@ func (c *Client) doJSON(ctx context.Context, method, path string, body, out any)
 		return fmt.Errorf("%w: HTTP 404 %s: %s", ErrNotFound, path, strings.TrimSpace(string(data)))
 	}
 	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("HTTP %d %s: %s", resp.StatusCode, path, strings.TrimSpace(string(data)))
+		return &statusError{resp.StatusCode, fmt.Sprintf("HTTP %d %s: %s", resp.StatusCode, path, strings.TrimSpace(string(data)))}
 	}
 	if out != nil && len(data) > 0 {
 		return json.Unmarshal(data, out)
 	}
 	return nil
+}
+
+// statusError is a refused request whose status the caller may want to know.
+type statusError struct {
+	code int
+	msg  string
+}
+
+func (e *statusError) Error() string { return e.msg }
+
+// WeeklyLimitStatus fetches the server's weekly limit status (GET /api/runner/weekly-limits).
+func (c *Client) WeeklyLimitStatus(ctx context.Context) (model.WeeklyLimitStatus, error) {
+	sctx, cancel := context.WithTimeout(ctx, settingsFetchTimeout)
+	defer cancel()
+	var out model.WeeklyLimitStatus
+	err := c.doJSON(sctx, http.MethodGet, "/api/runner/weekly-limits", nil, &out)
+	return out, err
+}
+
+// PutWeeklyLimitReadings posts weekly limit readings (PUT /api/runner/weekly-limits).
+func (c *Client) PutWeeklyLimitReadings(ctx context.Context, readings []model.WeeklyLimitReading) error {
+	return c.doJSON(ctx, http.MethodPut, "/api/runner/weekly-limits", model.PutWeeklyLimitsRequest{Readings: readings}, nil)
 }
 
 // PutTaskRuns upserts a task's agent runs (PUT /api/tasks/{id}/runs). The server keys them by
