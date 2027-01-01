@@ -324,6 +324,14 @@ const (
 var ActiveTaskStatuses = []string{TaskStatusDraft, TaskStatusQueued, TaskStatusRunning,
 	TaskStatusCompleting, TaskStatusNeedsReview, TaskStatusOnHold}
 
+var taskModelPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._\[\]-]*$`)
+
+// ValidModelName reports whether m is empty or a valid CLI model identifier/alias
+// (such as "sonnet", "claude-sonnet-4-6", or "claude-sonnet-4-6[1m]").
+func ValidModelName(m string) bool {
+	return m == "" || taskModelPattern.MatchString(m)
+}
+
 // Task is a queued or running prompt for an app (a repo, ~/c/<app>).
 type Task struct {
 	ID            int64  `json:"id"`
@@ -361,6 +369,12 @@ type Task struct {
 	ApprovalStatus string     `json:"approval_status,omitempty"` // TaskApproval*; set by a review decision
 	ApprovalNote   string     `json:"approval_note,omitempty"`
 	ApprovedAt     *time.Time `json:"approved_at,omitempty"`
+	// Model and Effort are optional per-task overrides configured when the task is created
+	// (for example by a loop run or add_loop_task). A task with Model set always runs on
+	// Claude with that model and never on agy. Distinct from ModelRequested, which is what
+	// the runner passed at claim time.
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
 	// Which agent and model work on the task, for the details of a running one (task #673; no
 	// other run data belongs here, see decision D9 of the run statistics spec). ModelRequested
 	// is the --model the runner passed at claim, often an alias and empty for the agent's
@@ -682,6 +696,8 @@ type CreateTaskRequest struct {
 	ProjectID     *int64 `json:"project_id,omitempty"`
 	Kind          string `json:"kind,omitempty"` // TaskKind*; empty means task
 	PlanPath      string `json:"plan_path,omitempty"`
+	Model         string `json:"model,omitempty"`  // see Task.Model
+	Effort        string `json:"effort,omitempty"` // see Task.Effort
 	// Images are the SHA-256 hashes of files uploaded before with PUT /api/review-images/{sha256},
 	// in paste order. At most MaxTaskImages; a repeated hash counts once.
 	Images []string `json:"images,omitempty"`

@@ -69,13 +69,14 @@ func TestTaskRunJSONNames(t *testing.T) {
 
 // Decision D9: run numbers never ride on the Task that lists and events carry. Task #673 lets
 // only the agent and the requested and observed model through (agent, model_requested,
-// model_observed), for the running task's details, and task #1421 the account.
+// model_observed), for the running task's details, and task #1421 the account. Task.Model and
+// Task.Effort are per-task launch overrides (recurring loops spec section 1), not run numbers.
 func TestTaskHasNoRunFields(t *testing.T) {
 	typ := reflect.TypeOf(Task{})
 	for i := 0; i < typ.NumField(); i++ {
 		name := strings.Split(typ.Field(i).Tag.Get("json"), ",")[0]
 		switch name {
-		case "model", "effort", "effort_requested", "run_stats", "runs", "usage", "cost_usd", "peak_context_tokens", "context_window", "checks":
+		case "effort_requested", "run_stats", "runs", "usage", "cost_usd", "peak_context_tokens", "context_window", "checks":
 			t.Errorf("Task must not carry %q (decision D9)", name)
 		}
 	}

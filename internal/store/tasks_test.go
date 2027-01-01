@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"claudio/internal/lifecycle"
 	"claudio/internal/model"
 )
 
@@ -523,5 +524,47 @@ func TestRecompleteWithoutSummaryKeepsTheSummary(t *testing.T) {
 	}
 	if recomp.Summary != "spec at docs/x.md; open questions: 1, 2" {
 		t.Fatalf("summary = %q, want the original kept", recomp.Summary)
+	}
+}
+
+func TestTaskConfiguredModelAndEffortSurviveClaim(t *testing.T) {
+	s, _ := newStore(t)
+	task, err := s.CreateTask(model.CreateTaskRequest{
+		App:    "claudio",
+		Title:  "Sonnet task",
+		Prompt: "do work",
+		Model:  "sonnet",
+		Effort: "medium",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task.Model != "sonnet" || task.Effort != "medium" {
+		t.Fatalf("got model=%q effort=%q, want sonnet/medium", task.Model, task.Effort)
+	}
+	if _, err := s.Fire(task.ID, lifecycle.Approve, FireOpts{}); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := s.ClaimTask(task.ID, model.ClaimRequest{
+		RunnerMachine: "pc", TmuxSession: "t1", Agent: model.AgentClaude, Model: "opus", Effort: "high",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claimed.Model != "sonnet" || claimed.Effort != "medium" {
+		t.Fatalf("claim overwrote configured model/effort: got %q/%q", claimed.Model, claimed.Effort)
+	}
+	if claimed.ModelRequested != "opus" {
+		t.Fatalf("claim ModelRequested = %q, want opus", claimed.ModelRequested)
+	}
+	if _, err := s.CreateTask(model.CreateTaskRequest{
+		App: "claudio", Prompt: "bad effort", Effort: "extreme",
+	}); !errors.Is(err, ErrInvalidTask) {
+		t.Fatalf("bad effort err = %v, want ErrInvalidTask", err)
+	}
+	if _, err := s.CreateTask(model.CreateTaskRequest{
+		App: "claudio", Prompt: "bad model", Model: "Claude Sonnet",
+	}); !errors.Is(err, ErrInvalidTask) {
+		t.Fatalf("bad model err = %v, want ErrInvalidTask", err)
 	}
 }
