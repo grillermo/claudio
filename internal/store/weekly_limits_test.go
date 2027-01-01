@@ -5,6 +5,7 @@ import (
 	"math"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -358,23 +359,85 @@ func TestWeeklyLimitStaleReadingKeepsNewerAccounts(t *testing.T) {
 	}
 }
 
-// One reading dated far ahead must not freeze every real week.
-func TestWeeklyLimitFutureReadingDoesNotFreeze(t *testing.T) {
+func TestWeeklyLimitRejectsFutureReadings(t *testing.T) {
 	s, now := newStore(t)
-	b := limitStart
-	*now = b
-	bad := reading(b.AddDate(1, 0, 0), 0, 0, 1, 0)
-	bad.Account = "bad@example.com"
-	if _, err := s.RecordWeeklyLimitReadings([]model.WeeklyLimitReading{bad}); err != nil {
+	*now = limitStart
+	day := 24 * 60
+	bad := reading(limitStart, day+1, day+1, 1, 0)
+	if _, err := s.RecordWeeklyLimitReadings([]model.WeeklyLimitReading{bad}); !errors.Is(err, ErrInvalidWeeklyLimit) {
+		t.Fatalf("a day and a minute ahead: err = %v, want ErrInvalidWeeklyLimit", err)
+	}
+	ok := reading(limitStart, day, day, 1, 0) // clock skew of a day is tolerated
+	if _, err := s.RecordWeeklyLimitReadings([]model.WeeklyLimitReading{ok}); err != nil {
 		t.Fatal(err)
 	}
-	record(t, s, now, reading(b, 0, 0, 10, 0), reading(b, 30, 0, 20, 200))
-	sc, err := s.loadWeeklyScale()
+}
+
+// Rows can end up ahead of the clock when the clock is stepped back.
+func TestWeeklyLimitStatusIgnoresRowsAheadOfClock(t *testing.T) {
+	s, now := newStore(t)
+	ahead := limitStart.AddDate(1, 0, 0)
+	record(t, s, now, reading(ahead, 0, 0, 10, 0), reading(ahead, 30, 0, 20, 200))
+	*now = limitStart
+	st, err := s.WeeklyLimitStatus()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(sc.weeks) != 1 {
-		t.Fatalf("weeks = %+v, want one", sc.weeks)
+	if len(st.Accounts) != 0 {
+		t.Fatalf("accounts = %+v, want none", st.Accounts)
+	}
+}
+
+func TestWeeklyLimitRejectsUnusableNumbers(t *testing.T) {
+	s, now := newStore(t)
+	*now = limitStart
+	for name, change := range map[string]func(*model.WeeklyLimitReading){
+		"NaN pct":          func(r *model.WeeklyLimitReading) { r.Pct = math.NaN() },
+		"Inf pct":          func(r *model.WeeklyLimitReading) { r.Pct = math.Inf(1) },
+		"huge pct":         func(r *model.WeeklyLimitReading) { r.Pct = 1000.5 },
+		"NaN weight":       func(r *model.WeeklyLimitReading) { r.WeightUSD = math.NaN() },
+		"Inf weight":       func(r *model.WeeklyLimitReading) { r.WeightUSD = math.Inf(1) },
+		"huge weight":      func(r *model.WeeklyLimitReading) { r.WeightUSD = 1e7 + 1 },
+		"since after read": func(r *model.WeeklyLimitReading) { r.Since = r.ReadAt.Add(time.Millisecond) },
+	} {
+		r := reading(limitStart, 0, 0, 10, 1)
+		change(&r)
+		if _, err := s.RecordWeeklyLimitReadings([]model.WeeklyLimitReading{r}); !errors.Is(err, ErrInvalidWeeklyLimit) {
+			t.Errorf("%s: err = %v, want ErrInvalidWeeklyLimit", name, err)
+		}
+	}
+	record(t, s, now, reading(limitStart, 0, 0, 1000, 1e7))
+}
+
+// The queries across accounts run on the store's only connection, so they must not scan the
+// ever-growing readings table.
+func TestWeeklyLimitReadingQueriesUseTimeIndex(t *testing.T) {
+	s, _ := newStore(t)
+	for name, q := range map[string]struct {
+		sql  string
+		args []any
+	}{
+		"latest": {latestReadAtQuery, []any{1}},
+		"active": {activeAccountsQuery, []any{1, 2}},
+	} {
+		rows, err := s.db.Query("EXPLAIN QUERY PLAN "+q.sql, q.args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var plan []string
+		for rows.Next() {
+			var id, parent, unused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+				t.Fatal(err)
+			}
+			plan = append(plan, detail)
+		}
+		rows.Close()
+		got := strings.Join(plan, "; ")
+		if !strings.Contains(got, "SEARCH") || !strings.Contains(got, "INDEX weekly_limit_readings_time (read_at") {
+			t.Errorf("%s: plan = %s", name, got)
+		}
 	}
 }
 

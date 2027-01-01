@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 	"strings"
 	"time"
@@ -24,6 +23,23 @@ const (
 	// resetJitterGrace tolerates minor clock/API jitter in Anthropic's resetsAt timestamp
 	// within the same weekly cycle; an actual weekly reset shifts resetsAt by ~7 days.
 	resetJitterGrace = time.Hour
+	// maxReadingAhead is the clock skew tolerated in read_at. Anything later is rejected and,
+	// if the clock was stepped back after storing it, ignored.
+	maxReadingAhead = 24 * time.Hour
+	// maxWeeklyPct and maxWeeklyWeightUSD bound a reading, far above any real one, so that no
+	// sum or ratio of them can overflow to +Inf.
+	maxWeeklyPct       = 1000.0
+	maxWeeklyWeightUSD = 1e7
+)
+
+// The queries across accounts name their index: left to itself SQLite walks the (account,
+// read_at) unique index, which reads the whole ever-growing table.
+const (
+	latestReadAtQuery = `SELECT MAX(read_at) FROM weekly_limit_readings
+		INDEXED BY weekly_limit_readings_time WHERE read_at<=?`
+	activeAccountsQuery = `SELECT account, MAX(read_at) FROM weekly_limit_readings
+		INDEXED BY weekly_limit_readings_time
+		WHERE read_at>=? AND read_at<=? GROUP BY account ORDER BY account ASC`
 )
 
 const weeklyLimitSchema = `
@@ -37,7 +53,7 @@ CREATE TABLE IF NOT EXISTS weekly_limit_readings (
 	since_at    INTEGER NOT NULL DEFAULT 0, -- weight_usd covers (since_at, read_at]; 0: from the previous reading
 	UNIQUE(account, read_at)
 );
-CREATE INDEX IF NOT EXISTS weekly_limit_readings_account_time ON weekly_limit_readings(account, read_at);
+CREATE INDEX IF NOT EXISTS weekly_limit_readings_time ON weekly_limit_readings(read_at, account);
 
 CREATE TABLE IF NOT EXISTS weekly_limits (
 	week_start      TEXT NOT NULL,
@@ -49,7 +65,6 @@ CREATE TABLE IF NOT EXISTS weekly_limits (
 	updated_at      INTEGER NOT NULL,
 	PRIMARY KEY (week_start, account)
 );
-CREATE INDEX IF NOT EXISTS weekly_limits_week ON weekly_limits(week_start);
 `
 
 func (s *Store) migrateWeeklyLimits() error {
@@ -59,12 +74,14 @@ func (s *Store) migrateWeeklyLimits() error {
 	return nil
 }
 
-// weekStart returns the Monday UTC YYYY-MM-DD of t's calendar week (matching GroupByWeek).
-func weekStart(t time.Time) string {
+// mondayOf returns t moved back to the Monday of its UTC calendar week, keeping the time of day.
+func mondayOf(t time.Time) time.Time {
 	u := t.UTC()
-	monday := u.AddDate(0, 0, -((int(u.Weekday()) + 6) % 7))
-	return monday.Format("2006-01-02")
+	return u.AddDate(0, 0, -((int(u.Weekday()) + 6) % 7))
 }
+
+// weekStart is the YYYY-MM-DD key of t's calendar week.
+func weekStart(t time.Time) string { return mondayOf(t).Format("2006-01-02") }
 
 // weekStartShift shifts a YYYY-MM-DD Monday key by deltaDays days.
 func weekStartShift(week string, deltaDays int) string {
@@ -75,7 +92,7 @@ func weekStartShift(week string, deltaDays int) string {
 	return t.AddDate(0, 0, deltaDays).Format("2006-01-02")
 }
 
-func validateWeeklyLimitReading(r model.WeeklyLimitReading) (model.WeeklyLimitReading, error) {
+func validateWeeklyLimitReading(r model.WeeklyLimitReading, now time.Time) (model.WeeklyLimitReading, error) {
 	r.Account = strings.TrimSpace(r.Account)
 	if r.Account == "" || len(r.Account) > 320 || strings.ContainsAny(r.Account, " \t\r\n") {
 		return r, fmt.Errorf("%w: account is required", ErrInvalidWeeklyLimit)
@@ -83,11 +100,15 @@ func validateWeeklyLimitReading(r model.WeeklyLimitReading) (model.WeeklyLimitRe
 	if r.ReadAt.IsZero() || r.ResetsAt.IsZero() {
 		return r, fmt.Errorf("%w: read_at and resets_at are required", ErrInvalidWeeklyLimit)
 	}
-	if math.IsNaN(r.Pct) || math.IsInf(r.Pct, 0) || r.Pct < 0 {
-		return r, fmt.Errorf("%w: pct must be >= 0", ErrInvalidWeeklyLimit)
+	if r.ReadAt.After(now.Add(maxReadingAhead)) {
+		return r, fmt.Errorf("%w: read_at is in the future", ErrInvalidWeeklyLimit)
 	}
-	if math.IsNaN(r.WeightUSD) || math.IsInf(r.WeightUSD, 0) || r.WeightUSD < 0 {
-		return r, fmt.Errorf("%w: weight_usd must be >= 0", ErrInvalidWeeklyLimit)
+	// Written so that NaN fails too.
+	if !(r.Pct >= 0 && r.Pct <= maxWeeklyPct) {
+		return r, fmt.Errorf("%w: pct must be between 0 and %g", ErrInvalidWeeklyLimit, maxWeeklyPct)
+	}
+	if !(r.WeightUSD >= 0 && r.WeightUSD <= maxWeeklyWeightUSD) {
+		return r, fmt.Errorf("%w: weight_usd must be between 0 and %g", ErrInvalidWeeklyLimit, maxWeeklyWeightUSD)
 	}
 	if r.Since.After(r.ReadAt) {
 		return r, fmt.Errorf("%w: since must not be after read_at", ErrInvalidWeeklyLimit)
@@ -137,9 +158,10 @@ func (s *Store) RecordWeeklyLimitReadings(readings []model.WeeklyLimitReading) (
 		return model.WeeklyLimitStatus{}, fmt.Errorf("%w: at least one reading required", ErrInvalidWeeklyLimit)
 	}
 	norm := make([]model.WeeklyLimitReading, len(readings))
+	now := s.Now()
 	for i, r := range readings {
 		var err error
-		if norm[i], err = validateWeeklyLimitReading(r); err != nil {
+		if norm[i], err = validateWeeklyLimitReading(r, now); err != nil {
 			return model.WeeklyLimitStatus{}, err
 		}
 	}
@@ -278,26 +300,74 @@ func (s *Store) resolvedAccountSize(account, week string) (float64, bool, error)
 	return 0, false, nil
 }
 
-// latestReadAt is the newest read_at of any account, ignoring readings dated more than a day
-// ahead of both the clock and readAt.
-func (s *Store) latestReadAt(readAt time.Time) (time.Time, error) {
-	limit := s.Now()
-	if readAt.After(limit) {
-		limit = readAt
-	}
+// latestReadAt is the newest read_at of any account, up to maxReadingAhead past the clock.
+func (s *Store) latestReadAt() (time.Time, error) {
 	var ms int64
-	if err := s.db.QueryRow(`SELECT MAX(read_at) FROM weekly_limit_readings WHERE read_at<=?`,
-		limit.Add(24*time.Hour).UnixMilli()).Scan(&ms); err != nil {
-		return time.Time{}, err
+	err := s.db.QueryRow(latestReadAtQuery, s.Now().Add(maxReadingAhead).UnixMilli()).Scan(&ms)
+	return time.UnixMilli(ms), err
+}
+
+type accountWeek struct {
+	account  string
+	lastRead time.Time
+	size     *float64 // nil while no active account has been measured
+	// estimated: size is the average of the other accounts, this one has no measurement yet.
+	estimated bool
+}
+
+// activeAccountWeeks returns the accounts read between from and to, by name, with each one's
+// size for the calendar week `week`. One never measured takes the average of the others.
+func (s *Store) activeAccountWeeks(from, to time.Time, week string) ([]accountWeek, error) {
+	rows, err := s.db.Query(activeAccountsQuery, from.UnixMilli(), to.UnixMilli())
+	if err != nil {
+		return nil, err
 	}
-	return time.UnixMilli(ms), nil
+	var out []accountWeek
+	for rows.Next() {
+		var a accountWeek
+		var ms int64
+		if err := rows.Scan(&a.account, &ms); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		a.lastRead = time.UnixMilli(ms).UTC()
+		out = append(out, a)
+	}
+	rows.Close() // before the next queries: there is only one connection
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	var sum float64
+	var known int
+	for i := range out {
+		size, ok, err := s.resolvedAccountSize(out[i].account, week)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			out[i].size = &size
+			sum += size
+			known++
+		}
+	}
+	if known == 0 {
+		return out, nil
+	}
+	average := sum / float64(known)
+	for i := range out {
+		if out[i].size == nil {
+			out[i].size, out[i].estimated = &average, true
+		}
+	}
+	return out, nil
 }
 
 // updateWeeklyLimitsAt updates the calendar week of account's reading at readAt. Once any
 // account has been read in a later week, that week is past and stays as it is (spec 7.4).
 func (s *Store) updateWeeklyLimitsAt(account string, readAt time.Time) error {
 	w := weekStart(readAt)
-	asOf, err := s.latestReadAt(readAt)
+	asOf, err := s.latestReadAt()
 	if err != nil {
 		return err
 	}
@@ -328,57 +398,18 @@ func (s *Store) updateWeeklyLimitsAt(account string, readAt time.Time) error {
 		}
 	}
 
-	// 2. Find all accounts readable in the 7 days up to the latest reading, not up to readAt:
+	// 2. Size the accounts readable in the 7 days up to the latest reading, not up to readAt:
 	// an account's cached, older reading must not drop the ones read after it.
-	activeSince := asOf.Add(-weeklyActiveWindow).UnixMilli()
-	rows, err := s.db.Query(`SELECT account, MAX(read_at) FROM weekly_limit_readings
-		WHERE read_at>=? AND read_at<=? GROUP BY account ORDER BY account ASC`,
-		activeSince, asOf.UnixMilli())
+	active, err := s.activeAccountWeeks(asOf.Add(-weeklyActiveWindow), asOf, w)
 	if err != nil {
 		return err
 	}
-	type activeAcc struct {
-		account    string
-		lastReadMS int64
-		size       float64
-		hasSize    bool
-	}
-	var active []activeAcc
 	activeSet := map[string]bool{}
-	for rows.Next() {
-		var a activeAcc
-		if err := rows.Scan(&a.account, &a.lastReadMS); err != nil {
-			rows.Close()
-			return err
-		}
-		active = append(active, a)
+	for _, a := range active {
 		activeSet[a.account] = true
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
 
-	// 3. Resolve each active account's size and compute average for active accounts without one yet.
-	var sumKnown float64
-	var countKnown int
-	for i := range active {
-		sz, ok, err := s.resolvedAccountSize(active[i].account, w)
-		if err != nil {
-			return err
-		}
-		active[i].size, active[i].hasSize = sz, ok
-		if ok {
-			sumKnown += sz
-			countKnown++
-		}
-	}
-	var avgKnown float64
-	if countKnown > 0 {
-		avgKnown = sumKnown / float64(countKnown)
-	}
-
-	// 4. Drop carried-over unmeasured accounts in week w that aged past 7 days.
+	// 3. Drop carried-over unmeasured accounts in week w that aged past 7 days.
 	wRows, err := s.db.Query(`SELECT account FROM weekly_limits WHERE week_start=? AND measured_size IS NULL`, w)
 	if err != nil {
 		return err
@@ -404,23 +435,14 @@ func (s *Store) updateWeeklyLimitsAt(account string, readAt time.Time) error {
 		}
 	}
 
-	// 5. Upsert effective_size and estimated flag for every active account in week w.
+	// 4. Upsert effective_size and estimated flag for every active account in week w.
 	for _, a := range active {
-		var eff any
-		estimated := 0
-		switch {
-		case a.hasSize:
-			eff = a.size
-		case countKnown > 0:
-			eff = avgKnown
-			estimated = 1
-		}
 		if _, err := s.db.Exec(`INSERT INTO weekly_limits(week_start, account, measured_size, effective_size, estimated, last_read_at, updated_at)
 			VALUES(?,?,NULL,?,?,?,?)
 			ON CONFLICT(week_start, account) DO UPDATE SET
 				effective_size=excluded.effective_size, estimated=excluded.estimated,
 				last_read_at=MAX(weekly_limits.last_read_at, excluded.last_read_at), updated_at=excluded.updated_at`,
-			w, a.account, eff, estimated, a.lastReadMS, nowMS); err != nil {
+			w, a.account, a.size, a.estimated, a.lastRead.UnixMilli(), nowMS); err != nil {
 			return err
 		}
 	}
@@ -431,69 +453,19 @@ func (s *Store) updateWeeklyLimitsAt(account string, readAt time.Time) error {
 // their latest reading time, their resolved week sizes, and whether a weekly limit is measured.
 func (s *Store) WeeklyLimitStatus() (model.WeeklyLimitStatus, error) {
 	now := s.Now()
-	w := weekStart(now)
-	since := now.Add(-weeklyActiveWindow).UnixMilli()
-	rows, err := s.db.Query(`SELECT account, MAX(read_at) FROM weekly_limit_readings
-		WHERE read_at>=? GROUP BY account ORDER BY account ASC`, since)
+	active, err := s.activeAccountWeeks(now.Add(-weeklyActiveWindow), now.Add(maxReadingAhead), weekStart(now))
 	if err != nil {
 		return model.WeeklyLimitStatus{}, err
 	}
-	type item struct {
-		acc      string
-		lastRead time.Time
-		size     float64
-		hasSize  bool
-	}
-	var items []item
-	for rows.Next() {
-		var it item
-		var ms int64
-		if err := rows.Scan(&it.acc, &ms); err != nil {
-			rows.Close()
-			return model.WeeklyLimitStatus{}, err
-		}
-		it.lastRead = time.UnixMilli(ms).UTC()
-		items = append(items, it)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return model.WeeklyLimitStatus{}, err
-	}
-
-	var sumKnown float64
-	var countKnown int
-	for i := range items {
-		sz, ok, err := s.resolvedAccountSize(items[i].acc, w)
-		if err != nil {
-			return model.WeeklyLimitStatus{}, err
-		}
-		items[i].size, items[i].hasSize = sz, ok
-		if ok {
-			sumKnown += sz
-			countKnown++
-		}
-	}
-	var avgKnown float64
-	if countKnown > 0 {
-		avgKnown = sumKnown / float64(countKnown)
-	}
-
 	status := model.WeeklyLimitStatus{Accounts: []model.WeeklyLimitAccount{}}
 	var total float64
-	for _, it := range items {
-		a := model.WeeklyLimitAccount{Account: it.acc, LastReadAt: it.lastRead}
-		switch {
-		case it.hasSize:
-			v := it.size
-			a.WeekSize = &v
-			total += v
-		case countKnown > 0:
-			v := avgKnown
-			a.WeekSize = &v
-			a.Estimated = true
-			total += v
+	for _, a := range active {
+		if a.size != nil {
+			total += *a.size
 		}
-		status.Accounts = append(status.Accounts, a)
+		status.Accounts = append(status.Accounts, model.WeeklyLimitAccount{
+			Account: a.account, LastReadAt: a.lastRead, WeekSize: a.size, Estimated: a.estimated,
+		})
 	}
 	if total > 0 {
 		status.Measured = true

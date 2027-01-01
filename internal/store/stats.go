@@ -93,8 +93,7 @@ func statKey(groupBy string, r statRow) string {
 	case model.GroupByDay:
 		return r.started.Format("2006-01-02")
 	case model.GroupByWeek:
-		monday := r.started.AddDate(0, 0, -((int(r.started.Weekday()) + 6) % 7))
-		return monday.Format("2006-01-02")
+		return weekStart(r.started)
 	case model.GroupByModel:
 		return r.model
 	case model.GroupByAgent:
