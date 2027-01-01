@@ -130,3 +130,31 @@ func TestTaskJSONAlwaysCarriesDisplayFields(t *testing.T) {
 		t.Errorf("actions must be a JSON array even when empty, got %T (%s)", m["actions"], raw)
 	}
 }
+
+func TestTaskModelAndEffortJSON(t *testing.T) {
+	b, err := json.Marshal(Task{ID: 1, App: "claudio", Model: "sonnet", Effort: "high"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	if m["model"] != "sonnet" || m["effort"] != "high" {
+		t.Fatalf("got model=%v effort=%v in %s", m["model"], m["effort"], b)
+	}
+	empty, err := json.Marshal(Task{ID: 2, App: "claudio"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var em map[string]any
+	if err := json.Unmarshal(empty, &em); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := em["model"]; ok {
+		t.Fatalf("empty model should be omitted: %s", empty)
+	}
+	if _, ok := em["effort"]; ok {
+		t.Fatalf("empty effort should be omitted: %s", empty)
+	}
+}

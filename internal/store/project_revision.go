@@ -181,6 +181,14 @@ func (p *pass) proposeRevision(rev model.ProjectRevision, job model.OrchestrateJ
 		return bad("revision without info_task_id must belong to project %d, not %d", job.ProjectID, rev.ProjectID)
 	}
 
+	if rev.InfoTaskID != 0 || len(rev.NewTasks) > 0 {
+		if run, err := p.s.isLoopRunProject(proj.ID); err != nil {
+			return err
+		} else if run {
+			return bad("project %d is a loop run's: it takes no new tasks", proj.ID)
+		}
+	}
+
 	var infoPtr *model.Task
 	texts := map[int64]taskText{}
 	if rev.InfoTaskID != 0 {
@@ -429,6 +437,13 @@ func (s *Store) applyRevision(rev model.ProjectRevision, texts map[int64]taskTex
 	}
 	if err := p.addRevisionTasks(rev, run); err != nil {
 		return nil, err
+	}
+	for _, c := range rev.Cancels { // a cancel that comes with new tasks replaces the old one
+		if blocked[c.TaskID] == "" {
+			if err := s.repointLoopTask(c.TaskID, p.res.Tasks); err != nil {
+				return nil, err
+			}
+		}
 	}
 	for _, e := range rev.AddEdges {
 		if why := blocked[e.ToID]; e.ToID != 0 && why != "" {

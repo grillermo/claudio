@@ -125,7 +125,7 @@ func TestOrchestratorPromptFollowsUpOtherDocuments(t *testing.T) {
 	if !strings.Contains(orchestratorAgentFile, "For any other approved document decide what comes next") {
 		t.Error("agy orchestrator agent does not say what to do with other documents")
 	}
-	for _, tool := range []string{"create_review", "get_review"} {
+	for _, tool := range []string{"create_review", "get_review", "add_loop_task"} {
 		if !strings.Contains(orchestratorDisallowedMCPTools, "mcp__claudio__"+tool) {
 			t.Errorf("the orchestrator itself may call %s", tool)
 		}

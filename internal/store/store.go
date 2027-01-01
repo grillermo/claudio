@@ -49,6 +49,12 @@ type Store struct {
 	NewTaskHold time.Duration
 	// PublicURL prefixes the addresses of a task's images. Empty gives relative URLs.
 	PublicURL string
+	// OnLoopDeps is told, after the commit, which loop sibling edges a transaction added and
+	// removed on its own (a transition's hooks return no dependencies to the caller). It must
+	// be set before the store is shared between goroutines.
+	OnLoopDeps func(added, removed []model.Dependency)
+	// loopDeps collects those edges in the Store that inTx hands out.
+	loopDeps *loopDepChanges
 	// ImageDir holds the bytes of review and task images, one file per SHA-256, beside the database.
 	ImageDir string
 	// imageMu keeps the sweep from removing a file between another method's write or use of it
@@ -86,11 +92,21 @@ func (s *Store) inTx(fn func(tx *Store) error) error {
 		return err
 	}
 	defer tx.Rollback()
-	if err := fn(&Store{db: tx, Now: s.Now, AppFolders: s.AppFolders, NewTaskHold: s.NewTaskHold, PublicURL: s.PublicURL, ImageDir: s.ImageDir, imageMu: s.imageMu}); err != nil {
+	changes := &loopDepChanges{}
+	if err := fn(&Store{db: tx, loopDeps: changes, Now: s.Now, AppFolders: s.AppFolders, NewTaskHold: s.NewTaskHold, PublicURL: s.PublicURL, ImageDir: s.ImageDir, imageMu: s.imageMu}); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if s.OnLoopDeps != nil && len(changes.added)+len(changes.removed) > 0 {
+		s.OnLoopDeps(changes.added, changes.removed)
+	}
+	return nil
 }
+
+// loopDepChanges are the loop sibling edges one transaction added and removed.
+type loopDepChanges struct{ added, removed []model.Dependency }
 
 const schema = `
 CREATE TABLE IF NOT EXISTS sessions (
@@ -141,6 +157,10 @@ func Open(path string) (*Store, error) {
 		ImageDir: filepath.Join(filepath.Dir(path), "review-images"),
 		imageMu:  &sync.Mutex{}}
 	if err := s.migrateTasks(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := s.migrateLoops(); err != nil {
 		db.Close()
 		return nil, err
 	}

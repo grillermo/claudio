@@ -38,6 +38,10 @@ func (s *Server) publishRevisionPass(res model.SuggestionsResult) {
 func (s *Server) decideRevision(w http.ResponseWriter, before model.Review, d model.ReviewDecision) {
 	var decided model.Review
 	var err error
+	unfinished, uerr := s.Store.UnfinishedTasks(before.App)
+	if uerr != nil {
+		log.Printf("review #%d: list unfinished tasks: %v", before.ID, uerr)
+	}
 	s.publishingChanges(before.App, func() []model.Task {
 		decided, err = s.Store.DecideReview(before.ID, d, nil)
 		return nil
@@ -47,6 +51,12 @@ func (s *Server) decideRevision(w http.ResponseWriter, before model.Review, d mo
 		return
 	}
 	s.publishReview("review.updated", decided)
+	// A revision cancels tasks without a transition request, so the loop hook runs here.
+	for _, old := range unfinished {
+		if t, err := s.Store.GetTask(old.ID); err == nil && t.Status == model.TaskStatusCancelled {
+			s.afterTaskChanged(t)
+		}
+	}
 	if out := decided.Revision; out != nil {
 		for i := range out.Tasks {
 			s.Hub.Publish(model.Event{Type: "task.created", Task: &out.Tasks[i]})

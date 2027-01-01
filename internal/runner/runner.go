@@ -374,7 +374,7 @@ func (r *Runner) handleRun(ctx context.Context, task model.Task, upTasks []model
 	if task.Kind == model.TaskKindExplainer {
 		prompt = r.composeExplainer(ctx, task.ID, prompt)
 	}
-	l, err := r.launchTaskInfo(ctx, wtPath, branch, task.ID, modelKind(task), prompt)
+	l, err := r.launchTaskWithOverrides(ctx, wtPath, branch, task.ID, modelKind(task), task.Model, task.Effort, prompt)
 	if err != nil {
 		return r.failLaunch(ctx, task.ID, err)
 	}
@@ -563,6 +563,13 @@ func (r *Runner) launchTask(ctx context.Context, worktreePath, branch string, ta
 // taskKind picks the model and effort, and sends an explainer to agy past the picker; handleRun
 // passes modelKind(task).
 func (r *Runner) launchTaskInfo(ctx context.Context, worktreePath, branch string, taskID int64, taskKind, prompt string) (launched, error) {
+	return r.launchTaskWithOverrides(ctx, worktreePath, branch, taskID, taskKind, "", "", prompt)
+}
+
+// launchTaskWithOverrides is launchTaskInfo with the task's own model and effort, each "" when
+// the task has none; they win over Settings and flags. A task with its own model always runs on
+// Claude (never agy), whatever AgentCmd, the picker or its kind say.
+func (r *Runner) launchTaskWithOverrides(ctx context.Context, worktreePath, branch string, taskID int64, taskKind, taskModel, taskEffort, prompt string) (launched, error) {
 	var overrides model.ModelSettings
 	if r.Client != nil {
 		s, err := r.Client.ModelSettings(ctx)
@@ -572,15 +579,21 @@ func (r *Runner) launchTaskInfo(ctx context.Context, worktreePath, branch string
 			overrides = s
 		}
 	}
+	taskModel = strings.TrimSpace(taskModel)
+	taskEffort = strings.TrimSpace(taskEffort)
+	if taskModel != "" {
+		log.Printf("task #%d: launching on %s (task model %q)", taskID, AgentCmdClauto, taskModel)
+		return r.launchClautonWithOverrides(ctx, worktreePath, taskID, taskKind, taskModel, taskEffort, prompt, overrides)
+	}
 	if taskKind == model.TaskKindExplainer {
-		return r.launchExplainer(ctx, worktreePath, branch, taskID, prompt, overrides)
+		return r.launchExplainer(ctx, worktreePath, branch, taskID, taskEffort, prompt, overrides)
 	}
 	agent := r.pickAgent(ctx)
 	log.Printf("task #%d: launching on %s", taskID, agent)
 	if agent == AgentCmdAgy {
-		return r.launchAgyWithSettings(ctx, worktreePath, branch, taskID, taskKind, prompt, overrides)
+		return r.launchAgyWithOverrides(ctx, worktreePath, branch, taskID, taskKind, taskEffort, prompt, overrides)
 	}
-	return r.launchClautonWithSettings(ctx, worktreePath, taskID, taskKind, prompt, overrides)
+	return r.launchClautonWithOverrides(ctx, worktreePath, taskID, taskKind, "", taskEffort, prompt, overrides)
 }
 
 func (r *Runner) launchClauton(ctx context.Context, worktreePath string, taskID int64, taskKind, prompt string) (string, error) {
@@ -619,6 +632,11 @@ func stopHookSettings() string {
 }
 
 func (r *Runner) launchClautonWithSettings(ctx context.Context, worktreePath string, taskID int64, taskKind, prompt string, overrides model.ModelSettings) (launched, error) {
+	return r.launchClautonWithOverrides(ctx, worktreePath, taskID, taskKind, "", "", prompt, overrides)
+}
+
+// launchClautonWithOverrides is launchClautonWithSettings with the task's own model and effort.
+func (r *Runner) launchClautonWithOverrides(ctx context.Context, worktreePath string, taskID int64, taskKind, taskModel, taskEffort, prompt string, overrides model.ModelSettings) (launched, error) {
 	arg, err := launchPrompt(ctx, worktreePath, taskID, prompt)
 	if err != nil {
 		return launched{}, err
@@ -638,6 +656,8 @@ func (r *Runner) launchClautonWithSettings(ctx context.Context, worktreePath str
 	effective := mergeTaskModels(r.TaskModels, overrides)
 	mdl, effort := claudeConfigForKind(taskKind, effective)
 	flagModel, _ := claudeConfigForKind(taskKind, r.TaskModels)
+	mdl = cmp.Or(taskModel, mdl)
+	effort = cmp.Or(taskEffort, effort)
 	mdl = r.vetModel(ctx, model.AgentClaude, taskID, mdl, flagModel)
 	stdout, stderr, err := r.runClauton(ctx, worktreePath, args, mdl, effort, arg)
 	if err != nil && mdl != "" && IsModelRejection(stderr+stdout) {

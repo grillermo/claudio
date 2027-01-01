@@ -52,6 +52,9 @@ type FireOpts struct {
 	// ExpectedRevision is the task's revision the caller acted on; 0 skips the check. A permitted
 	// trigger on a task that has moved past it is refused with ErrStale.
 	ExpectedRevision int64
+	// Deleting is a task being deleted in the same transaction, so a cascaded cancel gives it no
+	// new waiting edges.
+	Deleting int64
 	// Holder names the editor behind a hold, a release, or an approve from an editor that has the
 	// task on hold (one id per open editor). "" is the one holder all older clients share.
 	Holder string
@@ -152,6 +155,18 @@ func (s *Store) fireCollect(id int64, t lifecycle.Trigger, o FireOpts) (model.Ta
 	after, err := s.GetTask(id)
 	if err != nil {
 		return model.Task{}, nil, err
+	}
+	if (t == lifecycle.Approve || t == lifecycle.Release) && after.Status == model.TaskStatusQueued {
+		deps, err := s.wireOpenLoopSiblings(id)
+		if err != nil {
+			return model.Task{}, nil, err
+		}
+		if len(deps) > 0 { // the new edges raised its revision
+			s.loopDeps.added = append(s.loopDeps.added, deps...)
+			if after, err = s.GetTask(id); err != nil {
+				return model.Task{}, nil, err
+			}
+		}
 	}
 	return after, h.created, nil
 }
@@ -297,6 +312,14 @@ func (h *fireHooks) OnDone(_ context.Context, commits []string) error {
 // OnCancelled re-wires the project's final task (it waits for everything not cancelled), and
 // queues the agent's tmux session for a kill when the task was running (what DeleteTask does).
 func (h *fireHooks) OnCancelled(context.Context) error {
+	if !h.opts.NoWire { // a pass hands a replaced task's edges over itself
+		if err := h.tx.cancelIdleLoopDeploy(h.before.ID, 0); err != nil {
+			return err
+		}
+		if err := h.tx.removeCrossProjectLoopDeps(h.before.ID, h.opts.Deleting); err != nil {
+			return err
+		}
+	}
 	if h.before.ProjectID != nil && !h.opts.NoWire {
 		// Edges that would close a cycle are dropped silently: edges added by hand are not
 		// guarded (a known limit).

@@ -174,6 +174,8 @@ func (s *Store) addTaskColumns() error {
 		{"forced", "INTEGER NOT NULL DEFAULT 0"},       // model.Task.Forced
 		{"placement_order", "INTEGER"},                 // model.Task.PlacementOrder; see placement_order.go
 		{"commits", "TEXT NOT NULL DEFAULT '[]'"},      // JSON []string; model.Task.Commits, set by OnDone
+		{"task_model", "TEXT NOT NULL DEFAULT ''"},     // model.Task.Model: configured per-task Claude model override
+		{"task_effort", "TEXT NOT NULL DEFAULT ''"},    // model.Task.Effort: configured per-task effort override
 	} {
 		if cols[c.name] {
 			continue
@@ -258,6 +260,11 @@ func (s *Store) createTask(req model.CreateTaskRequest, images []model.ReviewIma
 	var task model.Task
 	err := s.inTx(func(tx *Store) error {
 		var err error
+		if req.ProjectID != nil {
+			if req.ProjectID, err = tx.outsideLoopRun(*req.ProjectID, req.App); err != nil {
+				return err
+			}
+		}
 		// A deploy task added to a project is already placed: it needs no orchestrator pass.
 		needsPass := req.Kind != model.TaskKindDeploy || req.ProjectID == nil
 		if task, err = tx.insertTask(req, needsPass); err != nil {
@@ -299,6 +306,24 @@ func (s *Store) createTask(req model.CreateTaskRequest, images []model.ReviewIma
 	return task, nil
 }
 
+// outsideLoopRun returns the project a client's new task of app goes to when it names project id:
+// id itself, or, when that is a loop run's, a follow-up project linked to it. An unknown project
+// or one of another app is returned as it is, for insertTask to refuse.
+func (s *Store) outsideLoopRun(id int64, app string) (*int64, error) {
+	if run, err := s.isLoopRunProject(id); err != nil || !run {
+		return &id, err
+	}
+	proj, err := s.GetProject(id)
+	if err != nil {
+		return nil, err
+	}
+	if app, err = normalizeApp(app); err != nil || app != proj.App {
+		return &id, err
+	}
+	next, err := s.JoinOrStartFollowUp(proj)
+	return &next, err
+}
+
 // insertTask validates and inserts a draft task. needsOrchestrator is false for a task the
 // orchestrator suggested itself: the pass that suggested it also placed it. It does not link
 // req.Images: createTask and copyTaskImages do.
@@ -313,6 +338,14 @@ func (s *Store) insertTaskWithStatus(req model.CreateTaskRequest, needsOrchestra
 	req.Prompt = strings.TrimSpace(req.Prompt)
 	req.Title = strings.TrimSpace(req.Title)
 	req.PlanPath = strings.TrimSpace(req.PlanPath)
+	req.Model = strings.TrimSpace(req.Model)
+	req.Effort = strings.TrimSpace(req.Effort)
+	if !model.ValidModelName(req.Model) {
+		return model.Task{}, fmt.Errorf("%w: invalid model %q", ErrInvalidTask, req.Model)
+	}
+	if !isValidEffort(req.Effort) {
+		return model.Task{}, fmt.Errorf("%w: effort must be empty or one of none, low, medium, high, xhigh, max (got %q)", ErrInvalidTask, req.Effort)
+	}
 	if req.App == "" || req.Prompt == "" {
 		return model.Task{}, fmt.Errorf("%w: app and prompt required", ErrInvalidTask)
 	}
@@ -364,8 +397,8 @@ func (s *Store) insertTaskWithStatus(req model.CreateTaskRequest, needsOrchestra
 		status = first
 	}
 	now := s.Now().UnixMilli()
-	res, err := s.db.Exec(`INSERT INTO tasks(app, project_id, kind, plan_path, title, prompt, status, orchestrator_needed, created_at)
-		VALUES(?,?,?,?,?,?,?,?,?)`, req.App, req.ProjectID, req.Kind, req.PlanPath, req.Title, req.Prompt, status, needsOrchestrator, now)
+	res, err := s.db.Exec(`INSERT INTO tasks(app, project_id, kind, plan_path, title, prompt, status, orchestrator_needed, task_model, task_effort, created_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?)`, req.App, req.ProjectID, req.Kind, req.PlanPath, req.Title, req.Prompt, status, needsOrchestrator, req.Model, req.Effort, now)
 	if err != nil {
 		return model.Task{}, err
 	}
@@ -806,6 +839,12 @@ func (s *Store) deleteTask(task model.Task) ([]model.Question, []int64, error) {
 	if err := rows.Err(); err != nil {
 		return nil, nil, err
 	}
+	// A loop update task that never merged takes its idle deploy task with it.
+	if task.Status != model.TaskStatusDone {
+		if err := s.cancelIdleLoopDeploy(id, id); err != nil {
+			return nil, nil, err
+		}
+	}
 	if _, err := s.db.Exec(`DELETE FROM task_dependencies
 		WHERE task_id=?
 		   OR (dep_kind='task' AND dep_id=?)
@@ -835,6 +874,17 @@ func (s *Store) deleteTask(task model.Task) ([]model.Question, []int64, error) {
 	}
 	if _, err := s.db.Exec(`DELETE FROM notifications WHERE task_id=?`, id); err != nil {
 		return nil, nil, err
+	}
+	// The loop run outlives its tasks; only the references to this one go.
+	for _, q := range []string{
+		`UPDATE loop_runs SET task_id=NULL WHERE task_id=?`,
+		`UPDATE loop_tasks SET deploy_task_id=NULL WHERE deploy_task_id=?`,
+		`UPDATE loop_tasks SET prior_task_id=NULL WHERE prior_task_id=?`,
+		`DELETE FROM loop_tasks WHERE task_id=?`,
+	} {
+		if _, err := s.db.Exec(q, id); err != nil {
+			return nil, nil, err
+		}
 	}
 	if _, err := s.db.Exec(`DELETE FROM tasks WHERE id=?`, id); err != nil {
 		return nil, nil, err
@@ -997,9 +1047,11 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 	rows, err := s.db.Query(`SELECT t.id, t.revision, t.app, t.project_id, COALESCE(tp.title, ''), t.kind, t.plan_path, t.title, t.prompt, t.status, t.prev_status, t.hold_until, t.orchestrator_needed, t.app_confirmed,
 		t.orchestrator_error, t.runner_machine, t.worktree_path, t.branch, t.tmux_session,
 		t.summary, t.error, t.created_at, t.started_at, t.completed_at,
-		t.approval_status, t.approval_note, t.approved_at, t.agent, t.model, t.model_observed, t.account, t.priority, t.forced, `+placementOrder+`, `+beingPlaced+`, t.commits, `+taskImagesJSON+`,
+		t.approval_status, t.approval_note, t.approved_at, t.task_model, t.task_effort, t.agent, t.model, t.model_observed, t.account, t.priority, t.forced, `+placementOrder+`, `+beingPlaced+`, t.commits, `+taskImagesJSON+`,
 		EXISTS(SELECT 1 FROM questions q WHERE q.task_id=t.id AND q.status='open' AND q.deleted_at IS NULL),
-		COALESCE(tp.approved, 0), `+revisionReviewOf("t.id")+`
+		COALESCE(tp.approved, 0), `+revisionReviewOf("t.id")+`,
+		(SELECT lr.loop_id FROM loop_runs lr WHERE lr.task_id=t.id),
+		COALESCE((SELECT lp.slug FROM loop_runs lr JOIN loops lp ON lp.id=lr.loop_id WHERE lr.task_id=t.id), '')
 		FROM tasks t LEFT JOIN projects tp ON tp.id=t.project_id `+where, args...)
 	if err != nil {
 		return nil, err
@@ -1010,12 +1062,12 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 		var t model.Task
 		var created int64
 		var commits, images string
-		var projectID, started, completed, holdUntil, approved, revisionReview sql.NullInt64
+		var projectID, started, completed, holdUntil, approved, revisionReview, loopID sql.NullInt64
 		var waiting, projectApproved bool
 		if err := rows.Scan(&t.ID, &t.Revision, &t.App, &projectID, &t.ProjectTitle, &t.Kind, &t.PlanPath, &t.Title, &t.Prompt, &t.Status, &t.PrevStatus, &holdUntil, &t.OrchestratorNeeded, &t.AppConfirmed,
 			&t.OrchestratorError, &t.RunnerMachine, &t.WorktreePath, &t.Branch, &t.TmuxSession,
 			&t.Summary, &t.Error, &created, &started, &completed, &t.ApprovalStatus, &t.ApprovalNote, &approved,
-			&t.Agent, &t.ModelRequested, &t.ModelObserved, &t.Account, &t.Priority, &t.Forced, &t.PlacementOrder, &t.BeingPlaced, &commits, &images, &waiting, &projectApproved, &revisionReview); err != nil {
+			&t.Model, &t.Effort, &t.Agent, &t.ModelRequested, &t.ModelObserved, &t.Account, &t.Priority, &t.Forced, &t.PlacementOrder, &t.BeingPlaced, &commits, &images, &waiting, &projectApproved, &revisionReview, &loopID, &t.LoopSlug); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(commits), &t.Commits); err != nil {
@@ -1027,6 +1079,7 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 		if projectID.Valid {
 			t.ProjectID = &projectID.Int64
 		}
+		t.LoopID = nullPtr(loopID)
 		t.CreatedAt = time.UnixMilli(created)
 		t.HoldUntil = millis(holdUntil)
 		t.ApprovedAt = millis(approved)
@@ -1540,6 +1593,9 @@ func (s *Store) applyPass(app string, req model.SuggestionsRequest) (model.Sugge
 		}
 	}
 	if p.replaced != nil && len(req.NewTasks) > 0 {
+		if err := s.repointLoopTask(p.replaced.ID, p.res.Tasks); err != nil {
+			return p.res, err
+		}
 		for _, t := range p.res.Tasks { // what this pass created in the draft's place
 			if err := s.copyTaskImages(p.replaced.ID, t.ID); err != nil {
 				return p.res, err

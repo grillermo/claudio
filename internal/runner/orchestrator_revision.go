@@ -23,7 +23,7 @@ type followUp struct {
 	projects        []int64 // the projects of those tasks: one, unless the info task could join none
 	feedback        bool    // the user asked for changes to the revision that an earlier pass proposed
 	projectFeedback bool    // the user gave feedback on a whole project (job.ProjectID != 0, no info task)
-	projectClosed   bool    // projectFeedback on a project that can no longer change (done or deploy started)
+	projectClosed   bool    // projectFeedback on a project that can no longer change (see projectClosed)
 }
 
 func graphProject(graph model.AppGraph, id int64) (model.Project, bool) {
@@ -35,10 +35,10 @@ func graphProject(graph model.AppGraph, id int64) (model.Project, bool) {
 	return model.Project{}, false
 }
 
-// projectClosed reports whether a project can no longer change: it is done, or its live deploy task
-// has started.
+// projectClosed reports whether a project can no longer change: it is a loop run's own (the server
+// gives it no new tasks), it is done, or its live deploy task has started.
 func projectClosed(p model.Project, tasks map[int64]model.Task) bool {
-	if p.Status == model.ProjectStatusDone {
+	if p.LoopID != nil || p.Status == model.ProjectStatusDone {
 		return true
 	}
 	for _, t := range tasks {
@@ -194,7 +194,10 @@ func unstartedOrigins(t model.Task, graph model.AppGraph, tasks map[int64]model.
 	var out []model.Task
 	for _, id := range ids {
 		o, ok := tasks[id]
-		if ok && o.ProjectID != nil && unstarted(o) && (t.ProjectID == nil || *t.ProjectID == *o.ProjectID) {
+		if !ok || o.ProjectID == nil || !unstarted(o) || (t.ProjectID != nil && *t.ProjectID != *o.ProjectID) {
+			continue
+		}
+		if p, _ := graphProject(graph, *o.ProjectID); p.LoopID == nil { // a loop run's project takes no revision
 			out = append(out, o)
 		}
 	}
@@ -298,7 +301,7 @@ func (f *followUp) instruction(job model.OrchestrateJob) string {
 	}
 	if f.projectFeedback {
 		if f.projectClosed {
-			return fmt.Sprintf("The user gave feedback on project %d (see Project Context below and User Request at the end), which can no longer change (the project is done or its deploy task has started). Do not return a revision. Create the new work as follow-up tasks under the placement rules (mode \"follow_up\" with linked_project_id %d and a new_project_title, and edges from the relevant tasks of project %d), or create nothing if no work is needed. Leave every unrelated draft for a later pass.",
+			return fmt.Sprintf("The user gave feedback on project %d (see Project Context below and User Request at the end), which can no longer change (the project is done, its deploy task has started, or it is a loop run's). Do not return a revision. Create the new work as follow-up tasks under the placement rules (mode \"follow_up\" with linked_project_id %d and a new_project_title, and edges from the relevant tasks of project %d), or create nothing if no work is needed. Leave every unrelated draft for a later pass.",
 				f.projects[0], f.projects[0], f.projects[0])
 		}
 		if f.feedback {
@@ -479,6 +482,8 @@ func checkRevision(req model.SuggestionsRequest, graph model.AppGraph, tasks map
 		fail("project %d is not one of this app's projects", rev.ProjectID)
 	} else if proj.Status == model.ProjectStatusDone {
 		fail("project %d is done: the project can no longer change", rev.ProjectID)
+	} else if proj.LoopID != nil && (rev.InfoTaskID != 0 || len(rev.NewTasks) > 0) {
+		fail("project %d is a loop run's: it takes no new tasks", rev.ProjectID)
 	}
 	inProject := func(t model.Task) bool { return t.ProjectID != nil && *t.ProjectID == rev.ProjectID }
 

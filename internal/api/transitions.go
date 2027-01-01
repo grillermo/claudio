@@ -121,6 +121,7 @@ func (s *Server) fireTask(id int64, t lifecycle.Trigger, o store.FireOpts) (mode
 		s.Hub.Publish(model.Event{Type: "task.created", Task: &created[i]})
 	}
 	s.notifyTrigger(t, task)
+	s.afterTaskChanged(task)
 	return task, nil
 }
 

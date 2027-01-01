@@ -314,7 +314,8 @@ reason.
 Here open means anything but done or cancelled, so a task in *needs review* does block a duplicate.
 `already_tried` stops a rolled-back or cancelled update from coming back every day. It returns when
 the target version changes, or when you tap **Create anyway** on the run. So cancelling a task is
-also how you say "not this version".
+also how you say "not this version". Cancelling an update task also cancels its deploy task
+if that has not started and the project has no other work for it to ship.
 
 If a started `readitsoon` task is open when `readitsoon/major` is approved, the second waits for the
 first.

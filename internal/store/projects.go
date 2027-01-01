@@ -260,7 +260,8 @@ func (s *Store) queryProjectsOrdered(where, order string, args ...any) ([]model.
 		COUNT(CASE WHEN t.status='draft' OR (t.status='on_hold' AND t.prev_status='draft') THEN 1 END),
 		COUNT(CASE WHEN t.kind!='deploy' THEN 1 END),
 		COUNT(CASE WHEN t.kind!='deploy' AND t.status='done' THEN 1 END),
-		COUNT(CASE WHEN t.kind='deploy' AND t.status='done' THEN 1 END)
+		COUNT(CASE WHEN t.kind='deploy' AND t.status='done' THEN 1 END),
+		(SELECT lr.loop_id FROM loop_runs lr JOIN tasks lt ON lt.id=lr.task_id WHERE lt.project_id=p.id LIMIT 1)
 		FROM projects p LEFT JOIN tasks t ON t.project_id=p.id AND t.status!='cancelled'
 		`+where+` GROUP BY p.id ORDER BY `+order, args...)
 	if err != nil {
@@ -270,16 +271,17 @@ func (s *Store) queryProjectsOrdered(where, order string, args ...any) ([]model.
 	out := []model.Project{}
 	for rows.Next() {
 		var p model.Project
-		var linked sql.NullInt64
+		var linked, loopID sql.NullInt64
 		var created int64
 		var n projectTaskCounts
 		if err := rows.Scan(&p.ID, &p.App, &p.Title, &p.SpecPath, &p.Status, &linked, &p.Approved, &created,
-			&n.live, &n.draft, &n.work, &n.workDone, &n.deployDone); err != nil {
+			&n.live, &n.draft, &n.work, &n.workDone, &n.deployDone, &loopID); err != nil {
 			return nil, err
 		}
 		if linked.Valid {
 			p.LinkedProjectID = &linked.Int64
 		}
+		p.LoopID = nullPtr(loopID)
 		p.CreatedAt = time.UnixMilli(created)
 		if status, ok := projectStatus(n); ok {
 			p.Status = status
@@ -357,11 +359,24 @@ func (s *Store) wireFinalTask(projectID int64, reasons map[int64]string) (added 
 	return added, cyclic, nil
 }
 
-// canStillJoin reports whether a task can be added to a project: it is not done, and its
-// final task has not started, so that task can still be made to wait for the new one.
+// isLoopRunProject reports whether a loop run's own task is in the project. Such a project is
+// approved and left out of Cards, so it takes no other work: a task added there would run without
+// approval and out of sight.
+func (s *Store) isLoopRunProject(id int64) (bool, error) {
+	var run bool
+	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM loop_runs r JOIN tasks t ON t.id=r.task_id WHERE t.project_id=?)`, id).Scan(&run)
+	return run, err
+}
+
+// canStillJoin reports whether a task can be added to a project: it is not a loop run's, it is
+// not done, and its final task has not started, so that task can still be made to wait for the
+// new one.
 func (s *Store) canStillJoin(projectID int64) (bool, error) {
 	proj, err := s.GetProject(projectID)
 	if err != nil || proj.Status == model.ProjectStatusDone {
+		return false, err
+	}
+	if run, err := s.isLoopRunProject(projectID); err != nil || run {
 		return false, err
 	}
 	final, err := s.finalTask(projectID)
@@ -569,9 +584,13 @@ func (p *pass) addTask(st model.SuggestedTask) error {
 			return nil
 		}
 	}
-	t, err := p.s.insertTask(model.CreateTaskRequest{
+	req := model.CreateTaskRequest{
 		App: p.app, ProjectID: projectID, Title: st.Title, Prompt: st.Prompt, Kind: st.Kind, PlanPath: st.PlanPath,
-	}, false)
+	}
+	if p.replaced != nil { // its replacements launch the way the user set it up
+		req.Model, req.Effort = p.replaced.Model, p.replaced.Effort
+	}
+	t, err := p.s.insertTask(req, false)
 	if err != nil {
 		return fmt.Errorf("new task %q: %w", st.ClientID, err)
 	}
