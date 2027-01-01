@@ -569,9 +569,13 @@ func (p *pass) addTask(st model.SuggestedTask) error {
 			return nil
 		}
 	}
-	t, err := p.s.insertTask(model.CreateTaskRequest{
+	req := model.CreateTaskRequest{
 		App: p.app, ProjectID: projectID, Title: st.Title, Prompt: st.Prompt, Kind: st.Kind, PlanPath: st.PlanPath,
-	}, false)
+	}
+	if p.replaced != nil { // its replacements launch the way the user set it up
+		req.Model, req.Effort = p.replaced.Model, p.replaced.Effort
+	}
+	t, err := p.s.insertTask(req, false)
 	if err != nil {
 		return fmt.Errorf("new task %q: %w", st.ClientID, err)
 	}

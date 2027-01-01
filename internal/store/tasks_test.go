@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"claudio/internal/lifecycle"
 	"claudio/internal/model"
@@ -566,5 +567,54 @@ func TestTaskConfiguredModelAndEffortSurviveClaim(t *testing.T) {
 		App: "claudio", Prompt: "bad model", Model: "Claude Sonnet",
 	}); !errors.Is(err, ErrInvalidTask) {
 		t.Fatalf("bad model err = %v, want ErrInvalidTask", err)
+	}
+}
+
+func TestTaskModelNameLimits(t *testing.T) {
+	s, _ := newStore(t)
+	create := func(m string) error {
+		_, err := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "do work", Model: m})
+		return err
+	}
+	for _, m := range []string{"claude-sonnet-4-6[1m]", strings.Repeat("a", 128)} {
+		if err := create(m); err != nil {
+			t.Errorf("model %q: %v", m, err)
+		}
+	}
+	for _, m := range []string{"--dangerously-skip-permissions", "-m", strings.Repeat("a", 129)} {
+		if err := create(m); !errors.Is(err, ErrInvalidTask) {
+			t.Errorf("model %q err = %v, want ErrInvalidTask", m, err)
+		}
+	}
+}
+
+func TestReplacementTasksKeepModelAndEffort(t *testing.T) {
+	s, now := newStore(t)
+	draft := addTask(t, s, model.CreateTaskRequest{Prompt: "two things", Model: "sonnet", Effort: "high"})
+	job, err := s.NextOrchestrateJob()
+	if err != nil || job == nil {
+		t.Fatalf("job: %+v, %v", job, err)
+	}
+	*now = now.Add(time.Second)
+	startJob(t, s, job.ID)
+	*now = now.Add(time.Second)
+	res, err := s.ApplySuggestions("claudio", model.SuggestionsRequest{
+		JobID:         job.ID,
+		ReplaceTaskID: &draft.ID,
+		NewTasks: []model.SuggestedTask{
+			{ClientID: "a", Title: "A", Prompt: "part a", Placement: &model.Placement{Mode: model.PlacementIndependent, NewProjectTitle: "P", Reason: "r"}},
+			{ClientID: "b", Title: "B", Prompt: "part b"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Tasks) != 2 {
+		t.Fatalf("got %d replacement tasks, want 2: %+v", len(res.Tasks), res.Tasks)
+	}
+	for _, task := range res.Tasks {
+		if task.Model != "sonnet" || task.Effort != "high" {
+			t.Errorf("task %q: model=%q effort=%q, want sonnet/high", task.Title, task.Model, task.Effort)
+		}
 	}
 }

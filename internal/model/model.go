@@ -324,10 +324,10 @@ const (
 var ActiveTaskStatuses = []string{TaskStatusDraft, TaskStatusQueued, TaskStatusRunning,
 	TaskStatusCompleting, TaskStatusNeedsReview, TaskStatusOnHold}
 
-var taskModelPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._\[\]-]*$`)
+var taskModelPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,127}$`)
 
 // ValidModelName reports whether m is empty or a valid CLI model identifier/alias
-// (such as "sonnet", "claude-sonnet-4-6", or "claude-sonnet-4-6[1m]").
+// (such as "sonnet", "claude-sonnet-4-6", or "claude-sonnet-4-6[1m]"), at most 128 characters.
 func ValidModelName(m string) bool {
 	return m == "" || taskModelPattern.MatchString(m)
 }
