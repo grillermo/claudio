@@ -64,7 +64,9 @@ func main() {
 	agyModel := flag.String("orchestrator-agy-model", runner.DefaultAgyModel, "model passed to agy -p for the orchestrator (an id from `agy models`)")
 	checkTimeout := flag.Duration("check-timeout", 10*time.Minute, "limit for an app's .claudio/check before a merge")
 	reapInterval := flag.Duration("reap-interval", 5*time.Minute, "how often to look for stuck task sessions (0 = never)")
-	idleTimeout := flag.Duration("idle-timeout", 45*time.Minute, "flag a task needs_review after its tmux session is idle this long (0 = only when it is gone)")
+	idleTimeout := flag.Duration("idle-timeout", 45*time.Minute, "check on a task after its tmux session is idle this long, and again every time this much passes: one waiting for a long job keeps running with no limit, one that asked in its terminal is told to use the inbox, any other is flagged needs_review (0 = flag it only when the session is gone)")
+	idleJudgeModel := flag.String("idle-judge-model", envDefault("CLAUDIO_IDLE_JUDGE_MODEL", runner.DefaultIdleJudgeModel),
+		"Claude --model, run through clauto -p, that tells what an idle session is doing (empty = flag every idle session needs_review); env CLAUDIO_IDLE_JUDGE_MODEL")
 	devlogAddr := flag.String("devlog-addr", envDefault("CLAUDIO_DEVLOG_ADDR", devlog.DefaultAddr),
 		"listen address for the iOS app's DevLog records (LAN only, unauthenticated debugging; empty disables); env CLAUDIO_DEVLOG_ADDR")
 	devlogFile := flag.String("devlog-file", cmp.Or(os.Getenv("CLAUDIO_DEVLOG_FILE"), devlog.DefaultFile(home)),
@@ -144,6 +146,9 @@ func main() {
 		AgyDir:           *agyDir,
 		AgyConfigDir:     *geminiConfig,
 	}
+	if *idleJudgeModel != "" {
+		r.IdleJudge = runner.ClaudeIdleJudge(*clautoBin, *idleJudgeModel)
+	}
 	// Re-exec a rebuilt binary on its own (./activate replaces it), so a deploy of the
 	// orchestrator prompt or its checks takes effect even when the runner was busy then.
 	exe, exeErr := os.Executable()
@@ -154,8 +159,8 @@ func main() {
 			log.Printf("not watching %s for upgrades: %v", exe, err)
 		}
 	}
-	log.Printf("claudio-runner starting: machine=%s agent=%s slots=%d apps=%s server=%s check-timeout=%s reap-interval=%s idle-timeout=%s claude-config-dirs=%v",
-		*machine, agent, *slots, *appsDir, *serverURL, *checkTimeout, *reapInterval, *idleTimeout, r.ClaudeConfigDirs)
+	log.Printf("claudio-runner starting: machine=%s agent=%s slots=%d apps=%s server=%s check-timeout=%s reap-interval=%s idle-timeout=%s idle-judge-model=%s claude-config-dirs=%v",
+		*machine, agent, *slots, *appsDir, *serverURL, *checkTimeout, *reapInterval, *idleTimeout, *idleJudgeModel, r.ClaudeConfigDirs)
 	err = r.Run(ctx)
 	if errors.Is(err, runner.ErrBinaryReplaced) {
 		stop()
