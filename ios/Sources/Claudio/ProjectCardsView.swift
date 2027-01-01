@@ -74,7 +74,7 @@ struct ProjectCardsView: View {
                     ContentUnavailableView(
                         "No projects yet",
                         systemImage: "square.grid.2x2",
-                        description: Text("Project clusters and standalone tasks appear here newest first.")
+                        description: Text("Project clusters and standalone tasks appear here.")
                     )
                     .frame(maxWidth: .infinity)
                     .padding(.top, 48)

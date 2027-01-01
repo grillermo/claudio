@@ -4,7 +4,7 @@ import Foundation
 /// Orchestrator Queue are fixed rows (⌘1–⌘5); every app from GET /api/apps follows, opening its graph.
 public enum SidebarItem: Hashable, Sendable, Identifiable {
     case inbox, queued, completed
-    /// Project cards grid across all apps, newest first.
+    /// Project cards grid across all apps (ordered by `ProjectCard.pinned`).
     case cards
     /// The Orchestrator Queue: the orchestrator's jobs, not the queued tasks.
     case queue
