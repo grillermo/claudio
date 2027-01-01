@@ -67,7 +67,7 @@ const (
 // launchExplainer starts an explainer task on agy whatever -agent-cmd says. When agy cannot run
 // it (not installed, not set up, signed out, out of quota, or failing as it starts), the task
 // runs on Claude instead and the reason is recorded as a model warning.
-func (r *Runner) launchExplainer(ctx context.Context, worktreePath, branch string, taskID int64, prompt string, overrides model.ModelSettings) (launched, error) {
+func (r *Runner) launchExplainer(ctx context.Context, worktreePath, branch string, taskID int64, taskEffort, prompt string, overrides model.ModelSettings) (launched, error) {
 	fallback, cfg := mergeAgyConfig(r.AgyTaskModel, r.AgyTaskModels, overrides)
 	mdl, _ := agyConfigForKind(model.TaskKindExplainer, fallback, cfg)
 	// The quota that counts is that of the model agy will get; the launch records a rejection.
@@ -77,7 +77,7 @@ func (r *Runner) launchExplainer(ctx context.Context, worktreePath, branch strin
 	why := r.agyUnavailable(ctx, mdl)
 	if why == "" {
 		log.Printf("task #%d: launching on agy (explainer)", taskID)
-		l, err := r.launchAgyWithSettings(ctx, worktreePath, branch, taskID, model.TaskKindExplainer, prompt, overrides)
+		l, err := r.launchAgyWithOverrides(ctx, worktreePath, branch, taskID, model.TaskKindExplainer, taskEffort, prompt, overrides)
 		if err != nil {
 			why = err.Error()
 		} else if why = r.agyStartFailure(ctx, l.Session, prompt); why == "" {
@@ -94,7 +94,7 @@ func (r *Runner) launchExplainer(ctx context.Context, worktreePath, branch strin
 	r.recordModelWarning(ctx, model.ModelWarning{
 		Agent: model.AgentAgy, Model: cmp.Or(mdl, "default"), Fallback: "Claude", TaskID: taskID, Message: msg,
 	})
-	return r.launchClautonWithSettings(ctx, worktreePath, taskID, model.TaskKindExplainer, prompt, overrides)
+	return r.launchClautonWithOverrides(ctx, worktreePath, taskID, model.TaskKindExplainer, "", taskEffort, prompt, overrides)
 }
 
 // agyUnavailable says why agy cannot run a task on model mdl now, or returns "". Only a definite

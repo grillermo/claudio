@@ -259,6 +259,12 @@ func (r *Runner) launchAgy(ctx context.Context, worktreePath, branch string, tas
 }
 
 func (r *Runner) launchAgyWithSettings(ctx context.Context, worktreePath, branch string, taskID int64, taskKind, prompt string, overrides model.ModelSettings) (launched, error) {
+	return r.launchAgyWithOverrides(ctx, worktreePath, branch, taskID, taskKind, "", prompt, overrides)
+}
+
+// launchAgyWithOverrides is launchAgyWithSettings with the task's own effort. There is no model
+// override: a task with its own model never runs on agy.
+func (r *Runner) launchAgyWithOverrides(ctx context.Context, worktreePath, branch string, taskID int64, taskKind, taskEffort, prompt string, overrides model.ModelSettings) (launched, error) {
 	bin, err := exec.LookPath(r.AgyBin)
 	if err != nil {
 		return launched{}, fmt.Errorf("agy not found (%s): %w", r.AgyBin, err)
@@ -291,6 +297,7 @@ func (r *Runner) launchAgyWithSettings(ctx context.Context, worktreePath, branch
 	}
 	fallback, effective := mergeAgyConfig(r.AgyTaskModel, r.AgyTaskModels, overrides)
 	mdl, effort := agyConfigForKind(taskKind, fallback, effective)
+	effort = cmp.Or(taskEffort, effort)
 	flagModel, _ := agyConfigForKind(taskKind, r.AgyTaskModel, r.AgyTaskModels)
 	mdl = r.vetModel(ctx, model.AgentAgy, taskID, mdl, flagModel)
 	if mdl != "" {
