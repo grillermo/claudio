@@ -19,7 +19,7 @@ struct StatisticsView: View {
                 Section {
                     Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
                 }
-                content
+                if model.hasLoadedOnce { content }
             case .loading:
                 if model.hasLoadedOnce { content } else { Section { ProgressView() } }
             case .loaded:
@@ -40,17 +40,18 @@ struct StatisticsView: View {
 
     @ViewBuilder private var content: some View {
         Section { StatisticsFilterBar(model: model) }
-        Section { StatisticsKPIGrid(tiles: model.kpis) }
+        Section {
+            StatisticsKPIGrid(tiles: model.kpis)
+            if model.unit == .measuring, let limit = model.weeklyLimit { MeasuringLimitRow(limit: limit) }
+        }
         UsageChartSection(model: model)
+        if let loops = model.loopStats { LoopsStatsSection(model: model, stats: loops) }
         AgentSplitSection(shares: model.agentShares)
-        ModelTableSection(rows: model.modelRows, filters: model.loadedFilters, now: model.loadedNow)
+        ModelTableSection(rows: model.modelRows, filters: model.loadedFilters, now: model.loadedNow, unit: model.unit)
         ContextHistogramSection(bins: model.bins, rule: model.windowRule, window: model.commonWindow,
                                 sampled: model.peaks.count, total: model.peaksTotal)
         LeaderboardSection(model: model)
         TaskSearchSection(model: model)
-        Section {
-            Text("Costs are API-equivalent estimates, not a bill: the agents run on subscription logins.")
-                .font(.caption).foregroundStyle(.secondary)
-        }
+        EstimateNoteSection(unit: model.unit, limit: model.weeklyLimit, tasksWithoutPct: model.totals.tasksWithoutPct)
     }
 }

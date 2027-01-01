@@ -39,6 +39,23 @@ extension APIRoutes {
         return withQuery(base.appending(path: "api/stats/tasks"), items)
     }
 
+    /// GET: `StatsLoopsResponse`, the totals of every loop that passes the filters.
+    public static func statsLoops(_ base: URL, filters: StatsFilters, now: Date = Date()) -> URL {
+        withQuery(base.appending(path: "api/stats/loops"), filters.queryItems(now: now))
+    }
+
+    /// GET: a `StatsLoopRunsPage` of one loop, newest first. The path already names the loop, so
+    /// the loop filter is left out.
+    public static func statsLoopRuns(_ base: URL, loopID: Int64, filters: StatsFilters, limit: Int, offset: Int,
+                                     now: Date = Date()) -> URL {
+        var filters = filters
+        filters.loop = nil
+        var items = filters.queryItems(now: now)
+        items.append(URLQueryItem(name: "limit", value: String(limit)))
+        items.append(URLQueryItem(name: "offset", value: String(offset)))
+        return withQuery(base.appending(path: "api/stats/loops/\(loopID)/runs"), items)
+    }
+
     /// Appends `items` with every character but `A-Za-z0-9-._~` percent-encoded, so `+`, `&`
     /// and spaces in an app name or search text reach a Go server intact.
     static func withQuery(_ url: URL, _ items: [URLQueryItem]) -> URL {

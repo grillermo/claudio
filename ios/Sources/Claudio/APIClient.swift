@@ -423,6 +423,18 @@ struct APIClient: Sendable {
                                                                         allStatuses: allStatuses, now: now))
     }
 
+    /// What each loop used, or nil on an older server.
+    func statsLoops(_ filters: StatsFilters, now: Date = Date()) async throws -> StatsLoopsResponse? {
+        try await getOptional(StatsLoopsResponse.self, APIRoutes.statsLoops(baseURL, filters: filters, now: now))
+    }
+
+    /// One page of a loop's runs with their usage; nil when the loop or the route does not exist.
+    func statsLoopRuns(_ loopID: Int64, filters: StatsFilters, limit: Int, offset: Int,
+                       now: Date = Date()) async throws -> StatsLoopRunsPage? {
+        try await getOptional(StatsLoopRunsPage.self, APIRoutes.statsLoopRuns(baseURL, loopID: loopID, filters: filters,
+                                                                              limit: limit, offset: offset, now: now))
+    }
+
     /// One page of bell notifications, newest first, or nil on an older server (404).
     func bellNotificationsPage(limit: Int, before: String? = nil) async throws -> BellNotificationPage? {
         try await getOptional(BellNotificationPage.self, APIRoutes.bellNotifications(baseURL, limit: limit, before: before))

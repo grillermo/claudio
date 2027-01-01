@@ -41,6 +41,14 @@ public enum StatsFormat {
         return String(format: "$%.2f", usd)
     }
 
+    /// Percentage points of the weekly limit: 0%, <0.01%, 0.45%, 3.7%, 142%.
+    public static func percent(_ points: Double) -> String {
+        if points <= 0 { return "0%" }
+        if points < 0.01 { return "<0.01%" }
+        if points < 0.995 { return String(format: "%.2f%%", points) }
+        return points < 99.95 ? String(format: "%.1f%%", points) : String(format: "%.0f%%", points)
+    }
+
     /// 42 s, 7 m 32 s, 1 h 5 m.
     public static func duration(milliseconds: Int64) -> String {
         let total = max(0, milliseconds) / 1000

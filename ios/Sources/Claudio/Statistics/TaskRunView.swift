@@ -6,6 +6,7 @@ import ClaudioCore
 struct TaskRunView: View {
     @Environment(InboxStore.self) private var store
     var task: StatsTaskRef
+    var unit: StatsUnit
 
     @State private var runs: [TaskRun]?
     @State private var errorText: String?
@@ -15,7 +16,7 @@ struct TaskRunView: View {
             if let errorText {
                 Label(errorText, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
             } else if let runs {
-                TaskRunsContent(runs: runs)
+                TaskRunsContent(runs: runs, unit: unit)
             } else {
                 ProgressView()
             }
@@ -39,6 +40,7 @@ struct TaskRunView: View {
 /// The sections for each run; split out so a preview can feed it fixture data.
 struct TaskRunsContent: View {
     var runs: [TaskRun]
+    var unit: StatsUnit
 
     var body: some View {
         if runs.isEmpty {
@@ -67,7 +69,7 @@ struct TaskRunsContent: View {
                     }
                 }
                 labeled("Tokens", "\(StatsFormat.tokens(run.outputTokens)) out · \(StatsFormat.tokens(run.inputTokens)) in · \(StatsFormat.tokens(run.cacheReadTokens)) cache read · \(StatsFormat.tokens(run.cacheWriteTokens)) cache write")
-                labeled("Cost", run.costUsd == nil ? "cost unknown" : "\(StatsFormat.cost(run.costUsd)) (API-equivalent)")
+                labeled(unit.runLabel, unit.runValue(run))
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Context").font(.caption).foregroundStyle(.secondary)
                     ContextBar(peak: run.peakContextTokens, window: run.contextWindow)
@@ -79,7 +81,8 @@ struct TaskRunsContent: View {
                         ForEach(run.usage) { usage in
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(usage.model).font(.caption)
-                                Text("\(StatsFormat.tokens(usage.outputTokens)) out · \(StatsFormat.tokens(usage.totalTokens)) total · \(StatsFormat.cost(usage.costUsd))")
+                                Text(["\(StatsFormat.tokens(usage.outputTokens)) out", "\(StatsFormat.tokens(usage.totalTokens)) total", unit.caption(usage)]
+                                    .compactMap { $0 }.joined(separator: " · "))
                                     .font(.caption2).foregroundStyle(.secondary).monospacedDigit()
                             }
                         }
@@ -115,13 +118,13 @@ private extension View {
         TaskRunsContent(runs: [
             TaskRun(id: 1, taskId: 521, agent: "claude", modelRequested: "opus", model: "claude-opus-5-5", effort: "medium",
                     inputTokens: 56, outputTokens: 15_598, cacheReadTokens: 1_686_771, cacheWriteTokens: 72_708,
-                    apiCalls: 27, subagents: 3, peakContextTokens: 85_128, contextWindow: 1_000_000, costUsd: 1.2312,
+                    apiCalls: 27, subagents: 3, peakContextTokens: 85_128, contextWindow: 1_000_000, costUsd: 1.2312, weeklyPct: 0.06,
                     startedAt: start, endedAt: start.addingTimeInterval(452),
-                    usage: [RunUsage(model: "claude-opus-5-5", outputTokens: 15_598, costUsd: 1.2312),
+                    usage: [RunUsage(model: "claude-opus-5-5", outputTokens: 15_598, costUsd: 1.2312, weeklyPct: 0.06),
                             RunUsage(model: "claude-sonnet-5-5", outputTokens: 23_878)]),
             TaskRun(id: 2, taskId: 197, attempt: 2, agent: "agy", model: "gemini-4-neon", inputTokens: 91_988,
                     outputTokens: 18_162, cacheReadTokens: 904_206, apiCalls: 18, peakContextTokens: 87_160,
                     contextWindow: 512_000, startedAt: start, endedAt: start.addingTimeInterval(90), complete: false),
-        ])
+        ], unit: .weeklyLimit)
     }
 }

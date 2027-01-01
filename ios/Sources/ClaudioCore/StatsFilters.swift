@@ -65,6 +65,15 @@ public enum StatsRange: String, CaseIterable, Hashable, Sendable {
         }
     }
 
+    /// "Last 7 days", under a loop's title.
+    public var longTitle: String {
+        switch span {
+        case .hours(let n): "Last \(n) hours"
+        case .days(let n): "Last \(n) days"
+        case .open: "All time"
+        }
+    }
+
     /// The `from` value: the exact UTC time that many hours before `now`, or the UTC day that many
     /// days before it; nil for All.
     public func from(now: Date) -> String? {
@@ -109,16 +118,44 @@ public enum StatsRange: String, CaseIterable, Hashable, Sendable {
 /// `group_by` of `GET /api/stats`.
 public enum StatsGroupBy: String, Hashable, Sendable {
     case hour, day, week, model, agent, app
+    case loopPart = "loop_part"
+}
+
+/// The Loop chip: work of any loop, work of none, or one loop.
+public enum StatsLoopFilter: Hashable, Sendable {
+    case anyLoop, noLoop
+    case loop(Int64)
+
+    /// The `loop` query value.
+    public var queryValue: String {
+        switch self {
+        case .anyLoop: "any"
+        case .noLoop: "none"
+        case .loop(let id): String(id)
+        }
+    }
+
+    public init?(queryValue: String) {
+        switch queryValue {
+        case "any": self = .anyLoop
+        case "none": self = .noLoop
+        default:
+            guard let id = Int64(queryValue) else { return nil }
+            self = .loop(id)
+        }
+    }
 }
 
 /// `metric` of `GET /api/stats/top`.
 public enum StatsTopMetric: String, CaseIterable, Hashable, Sendable {
+    case weeklyPct = "weekly_pct"
     case cost, tokens, output
     case peakContext = "peak_context"
     case duration
 
     public var title: String {
         switch self {
+        case .weeklyPct: "Weekly limit"
         case .cost: "Cost"
         case .tokens: "Tokens"
         case .output: "Output tokens"
@@ -130,6 +167,7 @@ public enum StatsTopMetric: String, CaseIterable, Hashable, Sendable {
     /// The leaderboard's section title.
     public var leaderboardTitle: String {
         switch self {
+        case .weeklyPct: "Most of your weekly limit"
         case .cost: "Most expensive tasks"
         case .tokens: "Most tokens"
         case .output: "Most output tokens"
@@ -141,9 +179,33 @@ public enum StatsTopMetric: String, CaseIterable, Hashable, Sendable {
 
 /// What the stacked chart plots per bar.
 public enum StatsMetric: String, CaseIterable, Hashable, Sendable {
-    case tokens, cost
+    case tokens, weeklyLimit, cost
 
-    public var title: String { self == .tokens ? "Tokens" : "Cost" }
+    public var title: String {
+        switch self {
+        case .tokens: "Tokens"
+        case .weeklyLimit: "Weekly limit"
+        case .cost: "Cost"
+        }
+    }
+
+    /// The chart's title: "Weekly limit used per day".
+    public func chartTitle(per unitName: String) -> String {
+        switch self {
+        case .tokens: "Tokens per \(unitName)"
+        case .weeklyLimit: "Weekly limit used per \(unitName)"
+        case .cost: "API-equivalent cost per \(unitName)"
+        }
+    }
+
+    /// A value on the chart's vertical axis.
+    public func axisLabel(_ value: Double) -> String {
+        switch self {
+        case .tokens: StatsFormat.tokens(Int64(value))
+        case .weeklyLimit: StatsFormat.percent(value)
+        case .cost: StatsFormat.cost(value)
+        }
+    }
 }
 
 /// The range and the chips of the Statistics screen: the query every stats request shares.
@@ -154,17 +216,19 @@ public struct StatsFilters: Hashable, Sendable {
     /// "claude" or "agy".
     public var agent: String?
     public var model: String?
+    public var loop: StatsLoopFilter?
 
     /// The agents a chip can pick.
     public static let agents = ["claude", "agy"]
 
     public init(range: StatsRange = .week, app: String? = nil, projectID: Int64? = nil,
-                agent: String? = nil, model: String? = nil) {
+                agent: String? = nil, model: String? = nil, loop: StatsLoopFilter? = nil) {
         self.range = range
         self.app = app
         self.projectID = projectID
         self.agent = agent
         self.model = model
+        self.loop = loop
     }
 
     /// Picking another app drops the project (a project belongs to one app).
@@ -174,19 +238,26 @@ public struct StatsFilters: Hashable, Sendable {
     }
 
     /// True when any chip is set (the range does not count).
-    public var hasFilters: Bool { app != nil || projectID != nil || agent != nil || model != nil }
+    public var hasFilters: Bool { app != nil || projectID != nil || agent != nil || model != nil || loop != nil }
 
     /// The same range with every chip cleared.
     public func cleared() -> StatsFilters { StatsFilters(range: range) }
 
-    /// The same range, app, project and agent filters, narrowed to one model.
+    /// The same filters, narrowed to one model.
     public func forModel(_ model: String) -> StatsFilters {
         var copy = self
         copy.model = model
         return copy
     }
 
-    /// `from`, `app`, `project_id`, `agent`, `model` for the ones that are set.
+    /// The same filters, narrowed to one loop.
+    public func forLoop(_ id: Int64) -> StatsFilters {
+        var copy = self
+        copy.loop = .loop(id)
+        return copy
+    }
+
+    /// `from`, `app`, `project_id`, `agent`, `model`, `loop` for the ones that are set.
     public func queryItems(now: Date) -> [URLQueryItem] {
         var items: [URLQueryItem] = []
         if let from = range.from(now: now) { items.append(URLQueryItem(name: "from", value: from)) }
@@ -194,6 +265,7 @@ public struct StatsFilters: Hashable, Sendable {
         if let projectID { items.append(URLQueryItem(name: "project_id", value: String(projectID))) }
         if let agent { items.append(URLQueryItem(name: "agent", value: agent)) }
         if let model { items.append(URLQueryItem(name: "model", value: model)) }
+        if let loop { items.append(URLQueryItem(name: "loop", value: loop.queryValue)) }
         return items
     }
 }

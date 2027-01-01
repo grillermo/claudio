@@ -1607,6 +1607,15 @@ final class InboxStore {
         try await client.statsTasks(filters, search: search, limit: limit, offset: offset, allStatuses: allStatuses, now: now)
     }
 
+    func statsLoops(_ filters: StatsFilters, now: Date = Date()) async throws -> StatsLoopsResponse? {
+        try await client.statsLoops(filters, now: now)
+    }
+
+    func statsLoopRuns(_ loopID: Int64, filters: StatsFilters, limit: Int, offset: Int,
+                       now: Date = Date()) async throws -> StatsLoopRunsPage? {
+        try await client.statsLoopRuns(loopID, filters: filters, limit: limit, offset: offset, now: now)
+    }
+
     /// What agents notified about one task.
     func taskNotifications(_ id: Int64) async throws -> [TaskNotification] {
         try await client.taskNotifications(id)

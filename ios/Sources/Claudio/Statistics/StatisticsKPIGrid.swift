@@ -1,7 +1,7 @@
 import SwiftUI
 import ClaudioCore
 
-/// Tasks run, output tokens, total tokens, API-equivalent cost, median peak context.
+/// The headline numbers as tiles, for the whole screen or for one loop.
 struct StatisticsKPIGrid: View {
     var tiles: [KPITile]
 
@@ -30,6 +30,7 @@ struct StatisticsKPIGrid: View {
 #Preview {
     StatisticsKPIGrid(tiles: StatsAggregation.kpiTiles(totals: StatsGroup(
         tasks: 243, inputTokens: 40_000, outputTokens: 3_475_607, cacheReadTokens: 90_000_000,
-        cacheWriteTokens: 4_000_000, costUsd: 334.13, medianPeakContext: 68_046, maxPeakContext: 262_012)))
+        cacheWriteTokens: 4_000_000, costUsd: 334.13, weeklyPct: 7.1, medianPeakContext: 68_046, maxPeakContext: 262_012),
+        unit: .weeklyLimit))
         .padding()
 }
