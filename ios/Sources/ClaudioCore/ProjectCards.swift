@@ -738,7 +738,14 @@ public enum ProjectCardBuilder {
         }.first ?? "Project #\(id)"
         let status = derivedProjectStatus(for: sorted)
         let createdAt = sorted.map(\.createdAt).min() ?? .distantPast
-        return Project(id: id, app: app, title: resolvedTitle, status: status, createdAt: createdAt)
+        return Project(
+            id: id,
+            app: app,
+            title: resolvedTitle,
+            status: status,
+            createdAt: createdAt,
+            loopId: sorted.compactMap(\.loopId).first
+        )
     }
 
     private static func derivedProjectStatus(for tasks: [ClaudioTask]) -> String {
@@ -869,6 +876,16 @@ extension ProjectCardBuilder {
                 }
             }
             let clusterReviews = reviewsByProject[pid] ?? []
+            // A loop run's own project leaves Cards once it finishes with nothing left for the
+            // user. The tasks it created are in projects of their own, which have no loop id.
+            let isLoopRunProject = project.loopId != nil || clusterTasks.contains(where: \.isLoopRun)
+            let isQuietFinishedLoopProject = isLoopRunProject
+                && !clusterTasks.isEmpty
+                && clusterTasks.allSatisfy { $0.displayStatus == "done" }
+                && clusterQuestions.isEmpty
+                && clusterProjectQuestions.isEmpty
+                && clusterReviews.isEmpty
+            if isQuietFinishedLoopProject { continue }
             if let card = buildProjectCard(
                 project: project,
                 tasks: clusterTasks,

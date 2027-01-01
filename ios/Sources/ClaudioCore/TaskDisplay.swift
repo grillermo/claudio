@@ -110,6 +110,8 @@ public enum TaskDisplay {
 
     /// The tag on a queued or running task that was forced.
     public static let forcedText = "Forced"
+    /// The tag on a recurring loop run's own task in Tasks.
+    public static let loopTagText = "Loop"
 
     /// The first meaningful line of the summary when the task is done (cut to its first
     /// sentence and about 120 characters), otherwise of the prompt, skipping the "Final task of
