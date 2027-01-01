@@ -40,6 +40,15 @@ type claudeUsage struct {
 	} `json:"cache_creation"`
 }
 
+// cacheWrites splits the cache writes by how long they live; unsplit writes are priced as
+// 5 minute writes.
+func (u claudeUsage) cacheWrites() (w5, w1 int64) {
+	if u.CacheSplit.M5+u.CacheSplit.H1 == 0 {
+		return u.CacheCreation, 0
+	}
+	return u.CacheSplit.M5, u.CacheSplit.H1
+}
+
 type claudeMessage struct {
 	ID    string       `json:"id"`
 	Model string       `json:"model"`
@@ -78,6 +87,8 @@ type claudeLine struct {
 }
 
 type claudeCall struct {
+	id    string    // message id, "" when the line has none
+	at    time.Time // the earliest line of the call
 	model string
 	usage claudeUsage
 	main  bool // counts in the run's headline (main thread of the main file)
@@ -92,6 +103,20 @@ type claudeFile struct {
 	effort      string       // effort of the last main-thread api-request
 	first, last time.Time
 	costState   *costState // the last cost-state line
+}
+
+// mergeChunks joins two lines of one API call: the usage of the one that wrote the most
+// output, at the earliest time of both.
+func mergeChunks(a, b claudeCall) claudeCall {
+	at := a.at
+	if at.IsZero() || (!b.at.IsZero() && b.at.Before(at)) {
+		at = b.at
+	}
+	if b.usage.OutputTokens > a.usage.OutputTokens {
+		a = b
+	}
+	a.at = at
+	return a
 }
 
 // readClaudeFile streams one JSONL transcript. A line that does not parse (a session still
@@ -124,7 +149,8 @@ func (f *claudeFile) addLine(line []byte, main bool, byID map[string]int) {
 	if json.Unmarshal(line, &l) != nil {
 		return
 	}
-	if t, err := time.Parse(time.RFC3339Nano, l.Timestamp); err == nil {
+	t, err := time.Parse(time.RFC3339Nano, l.Timestamp)
+	if err == nil {
 		if f.first.IsZero() || t.Before(f.first) {
 			f.first = t
 		}
@@ -138,15 +164,13 @@ func (f *claudeFile) addLine(line []byte, main bool, byID map[string]int) {
 		if json.Unmarshal(l.Message, &m) != nil || m.Usage == nil || m.Model == "" || m.Model == "<synthetic>" {
 			return
 		}
-		call := claudeCall{model: m.Model, usage: *m.Usage, main: main && !l.IsSidechain}
+		call := claudeCall{id: m.ID, at: t, model: m.Model, usage: *m.Usage, main: main && !l.IsSidechain}
 		if m.ID == "" {
 			f.calls = append(f.calls, call)
 			return
 		}
 		if i, seen := byID[m.ID]; seen {
-			if call.usage.OutputTokens > f.calls[i].usage.OutputTokens {
-				f.calls[i] = call
-			}
+			f.calls[i] = mergeChunks(f.calls[i], call)
 			return
 		}
 		byID[m.ID] = len(f.calls)
@@ -218,10 +242,7 @@ func ParseClaudeSession(path string) (model.TaskRun, error) {
 			a = &modelAcc{}
 			accs[c.model] = a
 		}
-		w5, w1 := c.usage.CacheSplit.M5, c.usage.CacheSplit.H1
-		if w5+w1 == 0 {
-			w5 = c.usage.CacheCreation // unsplit writes are priced as 5 minute writes
-		}
+		w5, w1 := c.usage.cacheWrites()
 		a.in += c.usage.InputTokens
 		a.out += c.usage.OutputTokens
 		a.think += c.usage.OutputDetails.Thinking
