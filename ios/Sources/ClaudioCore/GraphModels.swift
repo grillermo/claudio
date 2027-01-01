@@ -505,6 +505,15 @@ public struct AddDependencyRequest: Codable, Hashable, Sendable {
     }
 }
 
+/// Body of PATCH api/dependencies/{id}: `taskId` waits on the edge's upstream node instead.
+public struct RepointDependencyRequest: Codable, Hashable, Sendable {
+    public var taskId: Int64
+
+    public init(taskId: Int64) {
+        self.taskId = taskId
+    }
+}
+
 extension Sequence where Element == ClaudioTask {
     /// Ids of a project's draft tasks in this list, as AppGraph.draftTaskIDs(inProject:).
     public func draftTaskIDs(inProject projectID: Int64) -> [Int64] {

@@ -268,7 +268,8 @@ Run on immunemac before each Mac release (none of it is covered by automated tes
    app dropdown, Fix this problem, Follow-up task (⇧⌘N), Show
    in app graph (⌘G), Depends on…, Copy session, Open in VVTerm, Copy attach command, Delete.
 4. **Graph:** pan (drag, two-finger scroll), pinch, ⌘-scroll zoom, ⌘0/⌘=/⌘-, layout,
-   direction, Show done, Show all after Show in app graph, Approve N, edge Remove, Connect, drag from a card's anchor to another card, re-run orchestrator, right-click
+   direction, Show done, Show all after Show in app graph, Approve N, edge Remove, Connect, drag from a card's anchor to another card, drag an arrow's tip to
+   another card and to empty space, re-run orchestrator, right-click
    Open Details.
 5. **Review:** comments, delete a section, diff, each of the four decisions closes the screen.
 6. **New Task:** the ⌘N sheet and the ⌃⌥Space panel from another app (field focused, Cancel

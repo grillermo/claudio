@@ -228,3 +228,72 @@ func TestDeletingATaskAnnouncesTheTaskOfAnotherAppThatWaited(t *testing.T) {
 		t.Fatalf("after deleting: %v", got)
 	}
 }
+
+// Moving an edge to another waiting task announces both edges and each changed task once; a
+// refusal or a move to the same task announces nothing.
+func TestRepointingADependencyAnnouncesBothEnds(t *testing.T) {
+	srv, st, h := newCappedServer(t, 4)
+	up, from, to := readyTask(t, st, "claudio"), readyTask(t, st, "claudio"), readyTask(t, st, "claudio")
+	edge, err := st.AddDependency(from.ID, model.AddDependencyRequest{DepKind: model.DepKindTask, DepID: up.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, stop := h.Subscribe()
+	defer stop()
+	repoint := func(id, taskID int64) (int, model.Dependency) {
+		t.Helper()
+		resp := doReq(t, http.MethodPatch, srv.URL+"/api/dependencies/"+itoa(id), model.RepointDependencyRequest{TaskID: taskID})
+		defer resp.Body.Close()
+		var dep model.Dependency
+		if resp.StatusCode == 200 {
+			if err := json.NewDecoder(resp.Body).Decode(&dep); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return resp.StatusCode, dep
+	}
+	drain := func() (types map[string]int64, updated map[int64]int) {
+		types, updated = map[string]int64{}, map[int64]int{}
+		for {
+			select {
+			case e := <-events:
+				if e.Dependency != nil {
+					types[e.Type] = e.Dependency.TaskID
+				} else if e.Type == "task.updated" {
+					updated[e.Task.ID]++
+				}
+			case <-time.After(50 * time.Millisecond):
+				return types, updated
+			}
+		}
+	}
+
+	for name, c := range map[string]struct {
+		id, task int64
+		code     int
+	}{
+		"same task":    {edge.ID, from.ID, 200},
+		"itself":       {edge.ID, up.ID, 422},
+		"missing task": {edge.ID, 9999, 404},
+		"missing edge": {9999, to.ID, 404},
+	} {
+		if code, _ := repoint(c.id, c.task); code != c.code {
+			t.Fatalf("%s: want %d, got %d", name, c.code, code)
+		}
+		if types, updated := drain(); len(types) != 0 || len(updated) != 0 {
+			t.Fatalf("%s announced %v, %v", name, types, updated)
+		}
+	}
+
+	code, dep := repoint(edge.ID, to.ID)
+	if code != 200 || dep.TaskID != to.ID || dep.DepID != up.ID || dep.ID == edge.ID {
+		t.Fatalf("%d, %+v", code, dep)
+	}
+	types, updated := drain()
+	if len(types) != 2 || types["dependency.deleted"] != from.ID || types["dependency.created"] != to.ID {
+		t.Fatalf("edge events: %v", types)
+	}
+	if len(updated) != 2 || updated[from.ID] != 1 || updated[to.ID] != 1 {
+		t.Fatalf("task events: %v", updated)
+	}
+}

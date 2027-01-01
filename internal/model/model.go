@@ -749,6 +749,12 @@ type AddDependencyRequest struct {
 	Reason  string `json:"reason,omitempty"`
 }
 
+// RepointDependencyRequest is the body of PATCH /api/dependencies/{id}: the task that waits on
+// the same upstream task or question from now on.
+type RepointDependencyRequest struct {
+	TaskID int64 `json:"task_id"`
+}
+
 // OrchestrateRequest is the body of POST /api/apps/{app}/orchestrate.
 type OrchestrateRequest struct {
 	DocumentPath string `json:"document_path,omitempty"`

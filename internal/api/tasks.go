@@ -354,6 +354,15 @@ func (s *Server) addDependency(w http.ResponseWriter, r *http.Request) {
 	} else {
 		add()
 	}
+	if err != nil {
+		writeAddDependencyErr(w, err)
+		return
+	}
+	s.publishAddedDependency(dep, joined)
+	writeJSON(w, 200, dep)
+}
+
+func writeAddDependencyErr(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, 404, err.Error())
@@ -361,15 +370,59 @@ func (s *Server) addDependency(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 422, err.Error())
 	case transitionErrCode(err) != 0:
 		writeErr(w, transitionErrCode(err), err.Error())
-	case err != nil:
-		writeErr(w, 500, err.Error())
 	default:
-		s.Hub.Publish(model.Event{Type: "dependency.created", Dependency: &dep})
-		for i := range joined {
-			s.Hub.Publish(model.Event{Type: "task.updated", Task: &joined[i]})
-		}
-		writeJSON(w, 200, dep)
+		writeErr(w, 500, err.Error())
 	}
+}
+
+// publishAddedDependency announces a new edge and the tasks that joined a project through it.
+func (s *Server) publishAddedDependency(dep model.Dependency, joined []model.Task) {
+	s.Hub.Publish(model.Event{Type: "dependency.created", Dependency: &dep})
+	for i := range joined {
+		s.Hub.Publish(model.Event{Type: "task.updated", Task: &joined[i]})
+	}
+}
+
+// publishDeletedDependency announces a removed edge and the task that waited on it, whose
+// revision the removal raised.
+func (s *Server) publishDeletedDependency(dep model.Dependency) {
+	s.Hub.Publish(model.Event{Type: "dependency.deleted", Dependency: &dep})
+	s.publishUpdated([]int64{dep.TaskID})
+}
+
+// repointDependency serves PATCH /api/dependencies/{id}: another task waits on the edge's
+// upstream instead. It answers with the edge that replaced the old one, which has a new id.
+func (s *Server) repointDependency(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, 400, "bad id")
+		return
+	}
+	var req model.RepointDependencyRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	var old, dep model.Dependency
+	var joined []model.Task
+	repoint := func() []model.Task {
+		old, dep, joined, err = s.Store.RepointUserDependency(id, req.TaskID)
+		return append([]model.Task{{ID: old.TaskID}}, joined...) // published below
+	}
+	// The edge changes the new waiting task, and may rewire a project's deploy task.
+	if cur, gerr := s.Store.GetTask(req.TaskID); gerr == nil {
+		s.publishingChanges(cur.App, repoint)
+	} else {
+		repoint()
+	}
+	if err != nil {
+		writeAddDependencyErr(w, err)
+		return
+	}
+	if dep.ID != old.ID {
+		s.publishDeletedDependency(old)
+		s.publishAddedDependency(dep, joined)
+	}
+	writeJSON(w, 200, dep)
 }
 
 func (s *Server) deleteDependency(w http.ResponseWriter, r *http.Request) {
@@ -385,10 +438,7 @@ func (s *Server) deleteDependency(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		writeErr(w, 500, err.Error())
 	default:
-		s.Hub.Publish(model.Event{Type: "dependency.deleted", Dependency: &dep})
-		if t, err := s.Store.GetTask(dep.TaskID); err == nil { // the edge raised its revision
-			s.Hub.Publish(model.Event{Type: "task.updated", Task: &t})
-		}
+		s.publishDeletedDependency(dep)
 		w.WriteHeader(204)
 	}
 }

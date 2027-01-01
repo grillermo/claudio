@@ -6,13 +6,32 @@ struct GraphView: View {
         let id: Int64
     }
 
-    /// A new dependency being dragged out of a card's anchor. It keeps the pointer in viewport
-    /// coordinates, so the canvas can pan under it.
+    /// An arrow being dragged: a new one out of a card's anchor, or the tip of an existing one.
+    /// It keeps the pointer in viewport coordinates, so the canvas can pan under it.
     private struct ConnectDrag {
+        enum Source {
+            case anchor(nodeKey: String, side: GraphAnchorSide)
+            /// `grabbedAt` is where the drag started, in layout coordinates.
+            case tip(edgeKey: String, grabbedAt: GraphPoint)
+        }
+
         let id = UUID()
-        let nodeKey: String
-        let side: GraphAnchorSide
+        let source: Source
         var pointer: CGPoint
+    }
+
+    /// What letting go of a ConnectDrag does.
+    private enum ConnectDrop {
+        case connect(GraphConnection, targetKey: String)
+        case moveTip(GraphTipDrop)
+
+        /// The card that takes the drop.
+        var targetKey: String? {
+            switch self {
+            case .connect(_, let key), .moveTip(.repoint(_, _, let key)): key
+            case .moveTip(.detach): nil
+            }
+        }
     }
 
     /// What the one-finger (or mouse) drag in progress does, decided where it starts.
@@ -24,10 +43,10 @@ struct GraphView: View {
     }
 
     #if os(iOS)
-    /// Half the side of an anchor's touch target, in screen points.
-    private static let anchorReach: CGFloat = 22
+    /// Half the side of an anchor's or arrow tip's touch target, in screen points.
+    private static let handleReach: CGFloat = 22
     #else
-    private static let anchorReach: CGFloat = 14
+    private static let handleReach: CGFloat = 14
     #endif
 
     @Environment(InboxStore.self) private var store
@@ -347,13 +366,16 @@ struct GraphView: View {
         let currentLayout = cachedLayout
         let contentWidth = max(CGFloat(currentLayout.size.width), 1)
         let contentHeight = max(CGFloat(currentLayout.size.height), 1)
-        let dropKey = connectDrag.flatMap { connectDrop(for: $0) }?.targetKey
+        let drop = connectDrag.flatMap { connectDrop(for: $0) }
+        let dropKey = drop?.targetKey
+        // The live arrow stands in for an edge whose tip is being dragged.
+        let drawnEdges = currentLayout.edges.filter { $0.edge.edgeKey != draggedEdgeKey }
 
         return GeometryReader { proxy in
             ZStack(alignment: .topLeading) {
                 Canvas { context, _ in
                     drawClusters(in: &context, clusters: currentLayout.clusters)
-                    drawEdges(in: &context, edges: currentLayout.edges)
+                    drawEdges(in: &context, edges: drawnEdges)
                 }
                 .frame(width: contentWidth, height: contentHeight)
                 .contentShape(Rectangle())
@@ -409,7 +431,7 @@ struct GraphView: View {
             .scaleEffect(scale, anchor: .topLeading)
             .offset(offset)
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
-            .overlay { connectorOverlay(hasTarget: dropKey != nil) }
+            .overlay { connectorOverlay(drop: drop) }
             .contentShape(Rectangle())
             .clipped()
             .gesture(dragGesture)
@@ -525,8 +547,9 @@ struct GraphView: View {
         ]) { a, _ in a })
     }
 
-    /// Pans the canvas, or connects two cards when it starts on an anchor. One gesture decides
-    /// for both, so they never compete, and taps near an anchor still reach the card or edge.
+    /// Pans the canvas, connects two cards when it starts on an anchor, or moves an edge when it
+    /// starts on an arrow tip. One gesture decides for all, so they never compete, and taps near
+    /// an anchor or tip still reach the card or edge.
     private var dragGesture: some Gesture {
         DragGesture(minimumDistance: 6)
             .updating($isDragging) { _, dragging, _ in dragging = true }
@@ -548,7 +571,11 @@ struct GraphView: View {
             .onEnded { value in
                 if case .connect(var drag) = canvasDrag {
                     drag.pointer = value.location
-                    if let connection = connectDrop(for: drag)?.connection { connect(connection) }
+                    switch connectDrop(for: drag) {
+                    case .connect(let connection, _): connect(connection)
+                    case .moveTip(let tipDrop): moveTip(tipDrop)
+                    case nil: break
+                    }
                 }
                 canvasDrag = nil
                 lastOffset = offset
@@ -556,10 +583,16 @@ struct GraphView: View {
     }
 
     private func startDrag(at location: CGPoint) -> CanvasDrag {
+        let point = layoutPoint(at: location)
         guard connectingForTaskID == nil,
-              let anchor = cachedLayout.anchor(near: layoutPoint(at: location), reach: Double(Self.anchorReach / scale))
+              let handle = cachedLayout.dragHandle(near: point, reach: Double(Self.handleReach / scale))
         else { return .pan }
-        return .connect(ConnectDrag(nodeKey: anchor.nodeKey, side: anchor.side, pointer: location))
+        switch handle {
+        case .anchor(let anchor):
+            return .connect(ConnectDrag(source: .anchor(nodeKey: anchor.nodeKey, side: anchor.side), pointer: location))
+        case .tip(let edge):
+            return .connect(ConnectDrag(source: .tip(edgeKey: edge.edge.edgeKey, grabbedAt: point), pointer: location))
+        }
     }
 
     /// Ends a drag the system cancelled. Runs after onEnded, which has already cleared a drag
@@ -576,7 +609,14 @@ struct GraphView: View {
     }
 
     private func isDragSource(_ anchor: GraphAnchor) -> Bool {
-        connectDrag.map { $0.nodeKey == anchor.nodeKey && $0.side == anchor.side } ?? false
+        guard case .anchor(let nodeKey, let side) = connectDrag?.source else { return false }
+        return nodeKey == anchor.nodeKey && side == anchor.side
+    }
+
+    /// The edge whose tip is being dragged.
+    private var draggedEdgeKey: String? {
+        if case .tip(let edgeKey, _) = connectDrag?.source { return edgeKey }
+        return nil
     }
 
     private var canvasOffset: GraphPoint {
@@ -591,13 +631,26 @@ struct GraphView: View {
         )
     }
 
-    /// The card under the drag and the dependency a drop there creates; nil when there is no
-    /// card or it is not a valid target.
-    private func connectDrop(for drag: ConnectDrag) -> (targetKey: String, connection: GraphConnection)? {
-        guard let target = cachedLayout.node(at: layoutPoint(at: drag.pointer))?.node.nodeKey,
-              let connection = graph.connection(fromNode: drag.nodeKey, side: drag.side, to: target)
-        else { return nil }
-        return (target, connection)
+    /// What a drop of the drag would do where it is now; nil when it would change nothing.
+    private func connectDrop(for drag: ConnectDrag) -> ConnectDrop? {
+        let point = layoutPoint(at: drag.pointer)
+        switch drag.source {
+        case .anchor(let nodeKey, let side):
+            guard let target = cachedLayout.node(at: point)?.node.nodeKey,
+                  let connection = graph.connection(fromNode: nodeKey, side: side, to: target)
+            else { return nil }
+            return .connect(connection, targetKey: target)
+        case .tip(let edgeKey, let grabbedAt):
+            // Let go over the bars around the canvas: nothing was aimed at, so keep the edge.
+            guard CGRect(origin: .zero, size: viewportSize).contains(drag.pointer) else { return nil }
+            return cachedLayout.tipDrop(
+                ofEdge: edgeKey,
+                grabbedAt: grabbedAt,
+                at: point,
+                reach: Double(Self.handleReach / scale),
+                in: graph
+            ).map { .moveTip($0) }
+        }
     }
 
     /// Pans up or down while a connect drag is held near the top or bottom of the viewport.
@@ -625,22 +678,39 @@ struct GraphView: View {
         }
     }
 
-    /// The live arrow of a connect drag, in viewport coordinates so it can leave the layout's
-    /// bounds. Solid over a valid target, dashed elsewhere. It points at the task that waits.
+    /// The ends of a drag's live arrow in viewport coordinates, the waiting task's last; nil once
+    /// what it was dragged from is gone.
+    private func connectorPoints(for drag: ConnectDrag) -> [CGPoint]? {
+        func onScreen(_ point: GraphPoint) -> CGPoint {
+            let p = GraphViewport.viewportPoint(of: point, scale: Double(scale), offset: canvasOffset)
+            return CGPoint(x: p.x, y: p.y)
+        }
+        switch drag.source {
+        case .anchor(let nodeKey, let side):
+            guard let anchor = cachedLayout.anchor(ofNode: nodeKey, side: side) else { return nil }
+            let start = onScreen(anchor.position)
+            return side == .upstream ? [start, drag.pointer] : [drag.pointer, start]
+        case .tip(let edgeKey, _):
+            guard let start = cachedLayout.edges.first(where: { $0.edge.edgeKey == edgeKey })?.points.first else { return nil }
+            return [onScreen(start), drag.pointer]
+        }
+    }
+
+    /// The live arrow of a connect drag, drawn over the viewport so it can leave the layout's
+    /// bounds. Solid over a valid target, dashed elsewhere, and red where letting go deletes the
+    /// edge. It points at the task that waits.
     @ViewBuilder
-    private func connectorOverlay(hasTarget: Bool) -> some View {
-        if let drag = connectDrag, let anchor = cachedLayout.anchor(ofNode: drag.nodeKey, side: drag.side) {
-            let start = GraphViewport.viewportPoint(of: anchor.position, scale: Double(scale), offset: canvasOffset)
-            let anchorPoint = CGPoint(x: start.x, y: start.y)
-            let points = drag.side == .upstream ? [anchorPoint, drag.pointer] : [drag.pointer, anchorPoint]
+    private func connectorOverlay(drop: ConnectDrop?) -> some View {
+        if let drag = connectDrag, let points = connectorPoints(for: drag) {
+            let color: Color = if case .moveTip(.detach) = drop { .red } else { .accentColor }
             Canvas { context, _ in
                 var line = Path()
                 line.addLines(points)
-                context.stroke(line, with: .color(.accentColor), style: StrokeStyle(
-                    lineWidth: 2.5, lineCap: .round, dash: hasTarget ? [] : [6, 5]
+                context.stroke(line, with: .color(color), style: StrokeStyle(
+                    lineWidth: 2.5, lineCap: .round, dash: drop?.targetKey != nil ? [] : [6, 5]
                 ))
                 if let arrow = arrowheadPath(points: points, length: 12) {
-                    context.fill(arrow, with: .color(.accentColor))
+                    context.fill(arrow, with: .color(color))
                 }
             }
             .allowsHitTesting(false)
@@ -812,6 +882,21 @@ struct GraphView: View {
                     depKind: connection.depKind,
                     depId: connection.depID
                 )
+            } catch {
+                errorAlert = error.localizedDescription
+            }
+        }
+    }
+
+    private func moveTip(_ drop: GraphTipDrop) {
+        Task {
+            do {
+                switch drop {
+                case .repoint(let id, let taskID, _):
+                    try await store.repointDependency(id, to: taskID, app: app)
+                case .detach(let id):
+                    try await store.deleteDependency(id, app: app)
+                }
             } catch {
                 errorAlert = error.localizedDescription
             }

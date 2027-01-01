@@ -966,8 +966,7 @@ func (s *Store) NextSessionKill(runner string) (*model.SessionKill, error) {
 	return &k, nil
 }
 
-// DeleteDependency removes one edge by id and returns it.
-func (s *Store) DeleteDependency(id int64) (model.Dependency, error) {
+func (s *Store) getDependency(id int64) (model.Dependency, error) {
 	var d model.Dependency
 	var created int64
 	err := s.db.QueryRow(`SELECT id, task_id, dep_kind, dep_id, source, reason, created_at FROM task_dependencies WHERE id=?`, id).
@@ -979,6 +978,15 @@ func (s *Store) DeleteDependency(id int64) (model.Dependency, error) {
 		return model.Dependency{}, err
 	}
 	d.CreatedAt = time.UnixMilli(created)
+	return d, nil
+}
+
+// DeleteDependency removes one edge by id and returns it.
+func (s *Store) DeleteDependency(id int64) (model.Dependency, error) {
+	d, err := s.getDependency(id)
+	if err != nil {
+		return model.Dependency{}, err
+	}
 	if _, err := s.db.Exec(`DELETE FROM task_dependencies WHERE id=?`, id); err != nil {
 		return model.Dependency{}, err
 	}

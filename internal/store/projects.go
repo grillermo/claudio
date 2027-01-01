@@ -1159,6 +1159,49 @@ func (s *Store) AddUserDependency(taskID int64, req model.AddDependencyRequest) 
 	return dep, joined, nil
 }
 
+// RepointUserDependency makes taskID wait on what edge id waits on, instead of the task that did:
+// it replaces the edge in one transaction, so a refusal leaves the old one in place. The old edge
+// does not count for the cycle check. The new one is the user's, without the old reason, and
+// joins loose tasks to a project like AddUserDependency. It refuses a task that has started or
+// already waits on that upstream. Naming the same waiting task changes nothing: dep is then old.
+func (s *Store) RepointUserDependency(id, taskID int64) (old, dep model.Dependency, joined []model.Task, err error) {
+	err = s.inTx(func(tx *Store) error {
+		var err error
+		if old, err = tx.getDependency(id); err != nil {
+			return err
+		}
+		if old.TaskID == taskID {
+			dep = old
+			return nil
+		}
+		t, err := tx.GetTask(taskID)
+		if err != nil {
+			return err
+		}
+		if !canStillWait(t) {
+			return fmt.Errorf("%w: task #%d has already started", ErrInvalidTask, taskID)
+		}
+		edges, err := tx.edgesOf(taskID)
+		if err != nil {
+			return err
+		}
+		if slices.ContainsFunc(edges, func(d model.Dependency) bool {
+			return d.TaskID == taskID && d.DepKind == old.DepKind && d.DepID == old.DepID
+		}) {
+			return fmt.Errorf("%w: task #%d already waits on %s #%d", ErrInvalidTask, taskID, old.DepKind, old.DepID)
+		}
+		if _, err := tx.DeleteDependency(id); err != nil {
+			return err
+		}
+		dep, joined, err = tx.AddUserDependency(taskID, model.AddDependencyRequest{DepKind: old.DepKind, DepID: old.DepID})
+		return err
+	})
+	if err != nil {
+		return model.Dependency{}, model.Dependency{}, nil, err
+	}
+	return old, dep, joined, nil
+}
+
 // adoptEdgeProjects gives each task of the pass that ended up with no project the project of
 // the tasks it is wired to, when exactly one is involved. It runs after the pass's edges are
 // added and before the projects it joined are wired.

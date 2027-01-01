@@ -11,6 +11,10 @@ extension GraphLayout {
     static let columnEdgeBow: Double = 22
     static let columnEdgeBowStep: Double = 12
     static let columnEdgeBowMaxSteps = 10
+    /// Space between the arrow tips of bowed edges that enter the same card, so each can be
+    /// grabbed, and the most of the card's side they may take up together.
+    static let columnTipGap: Double = 16
+    static let columnTipSpan: Double = 64
 
     /// Every task and question in one column: the same center x for all, y growing down the
     /// list. A node comes below the nodes it depends on, and a project's tasks sit together so
@@ -66,6 +70,7 @@ extension GraphLayout {
             positioned.enumerated().map { ($1.node.nodeKey, $0) },
             uniquingKeysWith: { first, _ in first }
         )
+        let tipOffsets = bowedTipOffsets(edges: validEdges, indexByKey: indexByKey)
         let columnRight = centerX + columnWidth / 2
         var maxX = columnRight + margin
         var positionedEdges: [PositionedEdge] = []
@@ -82,11 +87,12 @@ extension GraphLayout {
             } else {
                 let skipped = min(max(abs(toIndex - fromIndex) - 1, 0), columnEdgeBowMaxSteps)
                 let bowX = columnRight + columnEdgeBow + Double(skipped) * columnEdgeBowStep
+                let tipY = to.midY + (tipOffsets[edge.edgeKey] ?? 0)
                 points = [
                     GraphPoint(x: from.maxX, y: from.midY),
                     GraphPoint(x: bowX, y: from.midY),
-                    GraphPoint(x: bowX, y: to.midY),
-                    GraphPoint(x: to.maxX, y: to.midY),
+                    GraphPoint(x: bowX, y: tipY),
+                    GraphPoint(x: to.maxX, y: tipY),
                 ]
                 maxX = max(maxX, bowX + margin)
             }
@@ -103,6 +109,30 @@ extension GraphLayout {
             edges: positionedEdges,
             clusters: projectClusters(projects: graph.projects, nodes: positioned)
         )
+    }
+
+    /// How far above or below the middle of its card each bowed edge ends, by edge key. A lone
+    /// one ends in the middle. Edges from above come first, the nearest source on top, then the
+    /// ones from below, the nearest source last: that way they do not cross on the way in.
+    private static func bowedTipOffsets(edges: [GraphEdge], indexByKey: [String: Int]) -> [String: Double] {
+        var incoming: [Int: [(key: String, from: Int)]] = [:]
+        for edge in edges {
+            guard let from = indexByKey[edge.fromKey], let to = indexByKey[edge.toKey], abs(to - from) != 1 else { continue }
+            incoming[to, default: []].append((edge.edgeKey, from))
+        }
+        var offsets: [String: Double] = [:]
+        for (to, tips) in incoming where tips.count > 1 {
+            let sorted = tips.sorted { a, b in
+                let aAbove = a.from < to, bAbove = b.from < to
+                if aAbove != bAbove { return aAbove }
+                return a.from != b.from ? a.from > b.from : a.key < b.key
+            }
+            let gap = min(columnTipGap, columnTipSpan / Double(sorted.count - 1))
+            for (index, tip) in sorted.enumerated() {
+                offsets[tip.key] = (Double(index) - Double(sorted.count - 1) / 2) * gap
+            }
+        }
+        return offsets
     }
 
     /// Node key to project id, for tasks whose project the graph lists. A task naming an

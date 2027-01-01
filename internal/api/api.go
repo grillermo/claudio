@@ -109,6 +109,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/tasks/{id}/transitions/{trigger}", s.transition)
 	mux.HandleFunc("DELETE /api/tasks/{id}", s.deleteTask)
 	mux.HandleFunc("POST /api/tasks/{id}/dependencies", s.addDependency)
+	mux.HandleFunc("PATCH /api/dependencies/{id}", s.repointDependency)
 	mux.HandleFunc("DELETE /api/dependencies/{id}", s.deleteDependency)
 	mux.HandleFunc("POST /api/tasks/{id}/claim", s.claimTask)
 	mux.HandleFunc("POST /api/tasks/{id}/complete", s.completeTask)
