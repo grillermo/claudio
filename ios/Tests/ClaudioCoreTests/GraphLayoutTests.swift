@@ -23,27 +23,8 @@ private func sampleGraph() -> AppGraph {
     )
 }
 
-@Test func topBottomLayoutPlacesUpstreamAboveDownstream() throws {
-    let layout = try GraphLayout.compute(for: sampleGraph(), direction: .topBottom)
-    let n1 = try #require(layout.node(forKey: "task:1"))
-    let n2 = try #require(layout.node(forKey: "task:2"))
-    let q5 = try #require(layout.node(forKey: "question:5"))
-    #expect(n1.center.y < n2.center.y)
-    #expect(q5.center.y < n2.center.y)
-    #expect(layout.size.width > 0 && layout.size.height > 0)
-    #expect(layout.edges.count == 2)
-    #expect(layout.edges.allSatisfy { $0.points.count >= 2 })
-}
-
-@Test func leftRightLayoutPlacesUpstreamLeftOfDownstream() throws {
-    let layout = try GraphLayout.compute(for: sampleGraph(), direction: .leftRight)
-    let n1 = try #require(layout.node(forKey: "task:1"))
-    let n2 = try #require(layout.node(forKey: "task:2"))
-    #expect(n1.center.x < n2.center.x)
-}
-
 @Test func computesEdgeSatisfactionAndHitTestsEdge() throws {
-    let layout = try GraphLayout.compute(for: sampleGraph(), direction: .topBottom)
+    let layout = GraphLayout.column(for: sampleGraph())
     let eTask = try #require(layout.edges.first { $0.edge.id == 10 })
     let eQuestion = try #require(layout.edges.first { $0.edge.id == 11 })
     #expect(eTask.satisfied == true)      // task 1 is "done"
@@ -56,12 +37,6 @@ private func sampleGraph() -> AppGraph {
     )
     let hit = layout.edge(near: mid, maxDistance: 12)
     #expect(hit?.edge.id == 10)
-}
-
-@Test func emptyGraphProducesEmptyLayout() throws {
-    let layout = try GraphLayout.compute(for: AppGraph(app: "empty"))
-    #expect(layout.nodes.isEmpty && layout.edges.isEmpty)
-    #expect(layout.size == GraphSize(width: 0, height: 0))
 }
 
 @Test func askedByEdgesAreSatisfiedAndSkippedByHitTest() throws {
@@ -85,7 +60,7 @@ private func sampleGraph() -> AppGraph {
         ]
     )
 
-    let layout = try GraphLayout.compute(for: graph, direction: .topBottom)
+    let layout = GraphLayout.column(for: graph)
     #expect(layout.edges.count == 2)
 
     let askedBy = try #require(layout.edges.first { $0.edge.isAskedBy })
@@ -97,24 +72,11 @@ private func sampleGraph() -> AppGraph {
         x: (askedBy.points[0].x + askedBy.points[1].x) / 2,
         y: (askedBy.points[0].y + askedBy.points[1].y) / 2
     )
-    let hit = layout.edge(near: askedMid, maxDistance: 12)
-    #expect(hit?.edge.isAskedBy != true)
-}
-
-@Test func layoutIsDeterministicAcrossInputOrderings() throws {
-    let original = sampleGraph()
-    let reversed = AppGraph(
-        app: original.app,
-        nodes: original.nodes.reversed(),
-        edges: original.edges.reversed()
-    )
-    let a = try GraphLayout.compute(for: original, direction: .topBottom)
-    let b = try GraphLayout.compute(for: reversed, direction: .topBottom)
-    #expect(a == b)
+    #expect(layout.edge(near: askedMid, maxDistance: 12) == nil)
 }
 
 @Test func hitTestReturnsNilWhenFarAndPicksNearestEdge() throws {
-    let layout = try GraphLayout.compute(for: sampleGraph(), direction: .topBottom)
+    let layout = GraphLayout.column(for: sampleGraph())
 
     let farAway = GraphPoint(x: layout.size.width + 500, y: layout.size.height + 500)
     #expect(layout.edge(near: farAway, maxDistance: 18) == nil)
@@ -146,7 +108,7 @@ private func sampleGraph() -> AppGraph {
         edges: [dupEdge, dupEdgeLatest, backEdge, selfLoop]
     )
 
-    let layout = try GraphLayout.compute(for: graph, direction: .topBottom)
+    let layout = GraphLayout.column(for: graph)
     #expect(layout.nodes.count == 2)
     #expect(layout.edges.count == 3)
     #expect(Set(layout.edges.map(\.id)).count == 3)
@@ -198,7 +160,7 @@ private func projectGraph() -> AppGraph {
 }
 
 @Test func oneClusterPerProjectWithTasksOnTheGraph() throws {
-    let layout = try GraphLayout.compute(for: projectGraph())
+    let layout = GraphLayout.column(for: projectGraph())
     #expect(layout.clusters.map(\.project.id) == [3, 4])
     #expect(layout.clusters[0].memberKeys == ["task:1", "task:2"])
     #expect(layout.clusters[1].memberKeys == ["task:3"])
@@ -208,40 +170,36 @@ private func projectGraph() -> AppGraph {
 }
 
 @Test func clusterFrameWrapsItsTasksWithATitleBandOnTop() throws {
-    for direction in GraphDirection.allCases {
-        let layout = try GraphLayout.compute(for: projectGraph(), direction: direction)
-        for cluster in layout.clusters {
-            let pad = GraphLayout.clusterPadding
-            let frames = try cluster.memberKeys.map { try #require(layout.node(forKey: $0)).frame }
-            for f in frames {
-                #expect(f.minX - cluster.frame.minX >= pad - 0.001)
-                #expect(cluster.frame.maxX - f.maxX >= pad - 0.001)
-                #expect(cluster.frame.maxY - f.maxY >= pad - 0.001)
-                #expect(f.minY - cluster.titleFrame.maxY >= pad - 0.001)
-            }
-            #expect(cluster.titleFrame.minY == cluster.frame.minY)
-            #expect(cluster.titleFrame.minX == cluster.frame.minX)
-            #expect(cluster.titleFrame.width == cluster.frame.width)
-            #expect(cluster.titleFrame.height == GraphLayout.clusterTitleHeight)
+    let layout = GraphLayout.column(for: projectGraph())
+    for cluster in layout.clusters {
+        let pad = GraphLayout.clusterPadding
+        let frames = try cluster.memberKeys.map { try #require(layout.node(forKey: $0)).frame }
+        for f in frames {
+            #expect(f.minX - cluster.frame.minX >= pad - 0.001)
+            #expect(cluster.frame.maxX - f.maxX >= pad - 0.001)
+            #expect(cluster.frame.maxY - f.maxY >= pad - 0.001)
+            #expect(f.minY - cluster.titleFrame.maxY >= pad - 0.001)
         }
+        #expect(cluster.titleFrame.minY == cluster.frame.minY)
+        #expect(cluster.titleFrame.minX == cluster.frame.minX)
+        #expect(cluster.titleFrame.width == cluster.frame.width)
+        #expect(cluster.titleFrame.height == GraphLayout.clusterTitleHeight)
     }
 }
 
 @Test func clustersStayInsideTheLayout() throws {
-    for direction in GraphDirection.allCases {
-        let layout = try GraphLayout.compute(for: projectGraph(), direction: direction)
-        for cluster in layout.clusters {
-            #expect(cluster.frame.minX >= 0 && cluster.frame.minY >= 0)
-            #expect(cluster.frame.maxX <= layout.size.width && cluster.frame.maxY <= layout.size.height)
-        }
+    let layout = GraphLayout.column(for: projectGraph())
+    for cluster in layout.clusters {
+        #expect(cluster.frame.minX >= 0 && cluster.frame.minY >= 0)
+        #expect(cluster.frame.maxX <= layout.size.width && cluster.frame.maxY <= layout.size.height)
     }
 }
 
 @Test func graphWithoutProjectTasksHasNoClustersAndKeepsItsMargin() throws {
     var graph = sampleGraph()
     graph.projects = [Project(id: 1, app: "claudio", title: "Unused")]
-    let layout = try GraphLayout.compute(for: graph)
-    let plain = try GraphLayout.compute(for: sampleGraph())
+    let layout = GraphLayout.column(for: graph)
+    let plain = GraphLayout.column(for: sampleGraph())
     #expect(layout.clusters.isEmpty)
     #expect(layout.size == plain.size)
     #expect(layout.nodes.map(\.frame) == plain.nodes.map(\.frame))
@@ -255,11 +213,10 @@ private func projectGraph() -> AppGraph {
         nodes: original.nodes.reversed(),
         edges: original.edges.reversed()
     )
-    #expect(try GraphLayout.compute(for: original) == GraphLayout.compute(for: reversed))
+    #expect(GraphLayout.column(for: original) == GraphLayout.column(for: reversed))
 }
 
-/// Project 3 owns tasks 1, 2 and 5 (1 -> 2); task 4 has no project. Without compound layout,
-/// dagre put task 4 between tasks 1 and 5 in the top rank, inside project 3's cluster.
+/// Project 3 owns tasks 1, 2 and 5 (1 -> 2); task 4 has no project and sits between them by id.
 private func looseTaskBesideProjectGraph() -> AppGraph {
     let task = { (id: Int64, project: Int64?) in
         GraphNode(kind: "task", id: id, task: ClaudioTask(
@@ -273,9 +230,9 @@ private func looseTaskBesideProjectGraph() -> AppGraph {
     )
 }
 
-/// Projects 10 (tasks 1 -> 2) and 20 (tasks 3 -> 4) share both ranks; loose task 5 feeds tasks
-/// 2 and 4, loose task 6 hangs off task 1, and question 7 feeds task 4.
-private func twoProjectsSharingRanksGraph() -> AppGraph {
+/// Projects 10 (tasks 1 -> 2) and 20 (tasks 3 -> 4); loose task 5 feeds tasks 2 and 4,
+/// loose task 6 hangs off task 1, and question 7 feeds task 4.
+private func twoProjectsGraph() -> AppGraph {
     let task = { (id: Int64, project: Int64?) in
         GraphNode(kind: "task", id: id, task: ClaudioTask(
             id: id, app: "claudio", projectId: project, title: "T\(id)", prompt: "p", status: "draft"))
@@ -306,56 +263,42 @@ private func intersects(_ a: GraphRect, _ b: GraphRect) -> Bool {
     a.minX < b.maxX && b.minX < a.maxX && a.minY < b.maxY && b.minY < a.maxY
 }
 
-/// Spacings to lay each graph out with: the defaults, and spacings too tight for the cluster
-/// padding and title band, which compute raises.
-private let clusterSpacings: [(nodeSep: Double, rankSep: Double)] = [(36, 64), (4, 4)]
-
-/// Compound layout keeps other nodes beside a project's tasks within each rank, so in these
-/// graphs, where no project skips a rank, nothing else lands in a cluster's frame.
-@Test func outsideNodesMissClustersWhenNoProjectSkipsARank() throws {
-    let graphs = [looseTaskBesideProjectGraph(), projectGraph(), twoProjectsSharingRanksGraph()]
+/// The column keeps a project's tasks together when it can, so in these graphs nothing else
+/// lands in a cluster's frame.
+@Test func outsideNodesMissClustersWhenNoProjectSplits() throws {
+    let graphs = [looseTaskBesideProjectGraph(), projectGraph(), twoProjectsGraph()]
     for graph in graphs {
-        for direction in GraphDirection.allCases {
-            for (nodeSep, rankSep) in clusterSpacings {
-                let layout = try GraphLayout.compute(
-                    for: graph, direction: direction, nodeSep: nodeSep, rankSep: rankSep)
-                #expect(!layout.clusters.isEmpty)
-                #expect(layout.nodes.count == graph.nodes.count)
-                #expect(layout.edges.count == graph.edges.count)
-                for cluster in layout.clusters {
-                    let members = Set(cluster.memberKeys)
-                    for node in layout.nodes where !members.contains(node.id) {
-                        #expect(!intersects(node.frame, cluster.frame),
-                                "\(node.id) lies in project \(cluster.project.id)'s cluster (\(direction), \(nodeSep))")
-                    }
-                }
+        let layout = GraphLayout.column(for: graph)
+        #expect(!layout.clusters.isEmpty)
+        #expect(layout.nodes.count == graph.nodes.count)
+        #expect(layout.edges.count == graph.edges.count)
+        for cluster in layout.clusters {
+            let members = Set(cluster.memberKeys)
+            for node in layout.nodes where !members.contains(node.id) {
+                #expect(!intersects(node.frame, cluster.frame),
+                        "\(node.id) lies in project \(cluster.project.id)'s cluster")
             }
         }
     }
 }
 
-@Test func clustersMissEachOtherWhenNoProjectSkipsARank() throws {
-    for graph in [projectGraph(), twoProjectsSharingRanksGraph()] {
-        for direction in GraphDirection.allCases {
-            for (nodeSep, rankSep) in clusterSpacings {
-                let layout = try GraphLayout.compute(
-                    for: graph, direction: direction, nodeSep: nodeSep, rankSep: rankSep)
-                #expect(layout.clusters.count == 2)
-                for (i, a) in layout.clusters.enumerated() {
-                    for b in layout.clusters[(i + 1)...] {
-                        #expect(!intersects(a.frame, b.frame),
-                                "projects \(a.project.id) and \(b.project.id) overlap (\(direction), \(nodeSep))")
-                    }
-                }
+@Test func clustersMissEachOtherWhenNoProjectSplits() throws {
+    for graph in [projectGraph(), twoProjectsGraph()] {
+        let layout = GraphLayout.column(for: graph)
+        #expect(layout.clusters.count == 2)
+        for (i, a) in layout.clusters.enumerated() {
+            for b in layout.clusters[(i + 1)...] {
+                #expect(!intersects(a.frame, b.frame),
+                        "projects \(a.project.id) and \(b.project.id) overlap")
             }
         }
     }
 }
 
-/// Project 2 owns tasks 1, 4 and 5 and project 1 owns task 2; task 3 has none. Project 2 skips a
-/// rank: task 1 feeds tasks 2 and 3, which both feed tasks 4 and 5. Found by a one-off
-/// randomized check.
-private func projectSkippingARankGraph() -> AppGraph {
+/// Project 2 owns tasks 1, 4 and 5 and project 1 owns task 2; task 3 has none. Project 2 depends
+/// on itself through outside tasks: task 1 feeds tasks 2 and 3, which both feed
+/// tasks 4 and 5.
+private func splitProjectGraph() -> AppGraph {
     let task = { (id: Int64, project: Int64?) in
         GraphNode(kind: "task", id: id, task: ClaudioTask(
             id: id, app: "claudio", projectId: project, title: "T\(id)", prompt: "p", status: "draft"))
@@ -382,21 +325,18 @@ private func projectSkippingARankGraph() -> AppGraph {
     )
 }
 
-/// The known limit of clusters. Compound layout keeps outsiders beside a project's tasks only
-/// within each rank, and the project's border columns bend between ranks. Project 2 has no task
-/// in the middle rank, so its members' box spans that whole rank and covers task 3 there (top to
-/// bottom). The no-intrusion check is therefore not asserted here; the layout must still be
-/// complete and the clusters must still list the right tasks.
-@Test func projectSkippingARankStillLaysOutEverything() throws {
-    let graph = projectSkippingARankGraph()
-    for direction in GraphDirection.allCases {
-        let layout = try GraphLayout.compute(for: graph, direction: direction)
-        #expect(Set(layout.nodes.map(\.id)) == Set(graph.nodes.map(\.nodeKey)))
-        #expect(layout.edges.count == graph.edges.count)
-        #expect(layout.edges.allSatisfy { $0.points.count >= 2 })
-        #expect(layout.clusters.map(\.project.id) == [1, 2])
-        #expect(layout.clusters.map(\.memberKeys) == [["task:2"], ["task:1", "task:4", "task:5"]])
-    }
+/// The known limit of clusters: project 2's tasks 4 and 5 wait on tasks 2 and 3, which wait on its
+/// task 1, so the column has to split it and its box covers the nodes in between. The
+/// no-intrusion check is therefore not asserted here; the layout must still be complete and the
+/// clusters must still list the right tasks.
+@Test func splitProjectStillLaysOutEverything() throws {
+    let graph = splitProjectGraph()
+    let layout = GraphLayout.column(for: graph)
+    #expect(Set(layout.nodes.map(\.id)) == Set(graph.nodes.map(\.nodeKey)))
+    #expect(layout.edges.count == graph.edges.count)
+    #expect(layout.edges.allSatisfy { $0.points.count >= 2 })
+    #expect(layout.clusters.map(\.project.id) == [1, 2])
+    #expect(layout.clusters.map(\.memberKeys) == [["task:2"], ["task:1", "task:4", "task:5"]])
 }
 
 @Test func taskOfAnUnlistedProjectDrawsNoClusterAndKeepsTheMargin() throws {
@@ -404,8 +344,8 @@ private func projectSkippingARankGraph() -> AppGraph {
         AppGraph(app: "claudio", nodes: [GraphNode(kind: "task", id: 1, task: ClaudioTask(
             id: 1, app: "claudio", projectId: project, title: "T1", prompt: "p", status: "draft"))])
     }
-    let unlisted = try GraphLayout.compute(for: plainTask(99))
-    let plain = try GraphLayout.compute(for: plainTask(nil))
+    let unlisted = GraphLayout.column(for: plainTask(99))
+    let plain = GraphLayout.column(for: plainTask(nil))
     #expect(unlisted.clusters.isEmpty)
     #expect(unlisted.size == plain.size)
     #expect(unlisted.nodes.map(\.frame) == plain.nodes.map(\.frame))

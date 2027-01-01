@@ -163,6 +163,23 @@ struct ProjectClusterHeader: View {
     }
 }
 
+/// The dot on a card's edge where a drag-to-connect starts. Only a picture: GraphView's drag
+/// gesture does the hit testing, and VoiceOver has tap-to-connect in the task details.
+struct GraphAnchorDot: View {
+    /// The drag in progress started here.
+    var isActive: Bool = false
+
+    var body: some View {
+        Circle()
+            .fill(isActive ? Color.accentColor : nodeCardBackground)
+            .strokeBorder(Color.accentColor.opacity(isActive ? 1 : 0.7), lineWidth: 2)
+            .frame(width: 11, height: 11)
+            .scaleEffect(isActive ? 1.4 : 1)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
 struct TaskNodeCard: View {
     var task: ClaudioTask
     var isSelected: Bool = false

@@ -1,7 +1,7 @@
 #if os(macOS)
 import SwiftUI
 
-/// The Graph menu: zoom and the graph toolbar's filter and direction, for the app graph on
+/// The Graph menu: zoom and the graph toolbar's filter, for the app graph on
 /// screen (`focusedGraph`, published by GraphView).
 struct MacGraphCommands: Commands {
     @FocusedValue(\.focusedGraph) private var graph
@@ -22,8 +22,6 @@ struct MacGraphCommands: Commands {
                 graph?.toggleShowDone?()
             }
             .disabled(graph?.toggleShowDone == nil)
-            Button("Switch Direction") { graph?.toggleDirection?() }
-                .disabled(graph?.toggleDirection == nil)
         }
     }
 }
