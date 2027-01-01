@@ -333,6 +333,9 @@ func (s *Store) loadRuns(where string, args ...any) ([]model.TaskRun, error) {
 	for i := range out {
 		run := &out[i]
 		run.WeeklyPct = scale.pct(run.CostUSD, run.StartedAt)
+		if run.CostUSD == nil {
+			continue // one unpriced model leaves the whole session without a percentage
+		}
 		for j := range run.Usage {
 			run.Usage[j].WeeklyPct = scale.pct(run.Usage[j].CostUSD, run.StartedAt)
 		}

@@ -83,6 +83,9 @@ type statRow struct {
 	started                                    time.Time
 	input, output, cacheRead, cacheWrite, peak int64
 	cost                                       sql.NullFloat64
+	// priced: the session itself has a cost. One unpriced model leaves the whole session without
+	// one, and then without a percentage, even on its priced usage rows.
+	priced bool
 }
 
 // loadStatRows reads the rows Stats aggregates: usage rows when the filter or the grouping is
@@ -102,7 +105,8 @@ func (s *Store) loadStatRows(f model.StatsFilter, includePasses bool) ([]statRow
 		passUsage = " JOIN orchestrator_run_usage u ON u.run_id=r.id"
 	}
 	cols := strings.ReplaceAll(`r.agent, #.model, r.started_at, #.input_tokens, #.output_tokens,
-		#.cache_read_tokens, #.cache_write_tokens, #.peak_context_tokens, #.cost_usd`, "#", c)
+		#.cache_read_tokens, #.cache_write_tokens, #.peak_context_tokens, #.cost_usd,
+		r.cost_usd IS NOT NULL`, "#", c)
 	modelCond := func(conds []string, args []any) ([]string, []any) {
 		if f.Model != "" {
 			conds, args = append(conds, "u.model=?"), append(args, f.Model)
@@ -137,7 +141,7 @@ func (s *Store) queryStatRows(out []statRow, query string, args ...any) ([]statR
 		var r statRow
 		var started int64
 		if err := rows.Scan(&r.taskID, &r.part, &r.app, &r.agent, &r.model, &started, &r.input, &r.output,
-			&r.cacheRead, &r.cacheWrite, &r.peak, &r.cost); err != nil {
+			&r.cacheRead, &r.cacheWrite, &r.peak, &r.cost, &r.priced); err != nil {
 			return nil, err
 		}
 		r.started = time.UnixMilli(started).UTC()
@@ -183,7 +187,7 @@ func aggregate(key string, rows []statRow, scale weeklyScale) model.StatsGroup {
 	known, pctKnown := false, false
 	for _, r := range rows {
 		if r.taskID != 0 {
-			priced[r.taskID] = priced[r.taskID] || r.cost.Valid
+			priced[r.taskID] = priced[r.taskID] || (r.priced && r.cost.Valid)
 			peaks = append(peaks, r.peak)
 		}
 		g.InputTokens += r.input
@@ -193,6 +197,8 @@ func aggregate(key string, rows []statRow, scale weeklyScale) model.StatsGroup {
 		if r.cost.Valid {
 			cost += r.cost.Float64
 			known = true
+		}
+		if r.priced && r.cost.Valid {
 			if p := scale.pct(&r.cost.Float64, r.started); p != nil {
 				pct += *p
 				pctKnown = true

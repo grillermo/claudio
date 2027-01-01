@@ -369,7 +369,8 @@ which share this screen.
 **Filters.** The range and the App, Project, Agent and Model chips also apply here. App means the app a
 task worked in, so App updates filtered by `readitsoon` shows what updating that app used. A new
 **Loop** chip (all, any loop, no loop, or one loop) filters the whole screen, including the existing
-charts and the task ranking.
+charts and the task ranking. The Project filter leaves out orchestrator passes (planning), because a pass
+has no project.
 
 **Numbers add up.** As today, a session counts on the day it started. A run shows only what falls in the
 range and filters, so the runs add up to the loop and the loops to the total. Runs that started no task

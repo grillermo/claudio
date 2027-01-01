@@ -265,3 +265,63 @@ func TestStatsPassesFollowTheSameFiltersAsTaskRuns(t *testing.T) {
 	cost(model.StatsFilter{Loop: fmt.Sprint(lp.ID)}, 3, 1)
 	cost(model.StatsFilter{Loop: model.LoopFilterAny}, 3, 1)
 }
+
+// A session with one unpriced model has no cost of its own but keeps priced usage rows. It has no
+// percentage in any view, so that the totals don't change with the grouping.
+func TestStatsSessionWithAnUnpricedModelHasNoWeeklyPctInAnyView(t *testing.T) {
+	s, now := newStore(t)
+	day := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	seedWeeklyLimit(t, s, now, day, "claude@grillermo.com", 2000)
+
+	unpriced := model.TaskRunUsage{Model: "claude-unknown-1", InputTokens: 7}
+	task := queuedTask(t, s, "claudio")
+	run := claudeRun("r1", day, opusUsage(), unpriced)
+	run.CostUSD = nil
+	if _, err := s.UpsertTaskRuns(task.ID, []model.TaskRun{run}); err != nil {
+		t.Fatal(err)
+	}
+	job, err := s.QueueOrchestrate("claudio", model.OrchestrateRequest{Summary: "Plan"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pass := pricedPassRun("p1", day, 1.0)
+	pass.CostUSD = nil
+	pass.Usage = append(pass.Usage, unpriced)
+	if _, err := s.UpsertOrchestratorRuns(job.ID, []model.TaskRun{pass}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, f := range []model.StatsFilter{
+		{}, {GroupBy: model.GroupByApp}, {GroupBy: model.GroupByModel}, {GroupBy: model.GroupByLoopPart},
+		{Model: "claude-opus-5-5"}, {Model: "claude-sonnet-5-6"},
+	} {
+		resp, err := s.Stats(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, g := range append(resp.Groups, resp.Totals) {
+			if g.WeeklyPct != nil || g.TasksWithoutPct != g.Tasks {
+				t.Errorf("%+v group %q: weekly_pct %v, %d of %d tasks without one", f, g.Key, g.WeeklyPct, g.TasksWithoutPct, g.Tasks)
+			}
+		}
+	}
+	// cost_usd still reports what the priced usage rows add up to.
+	byModel, err := s.Stats(model.StatsFilter{GroupBy: model.GroupByModel})
+	if err != nil || byModel.Totals.CostUSD == nil || !nearPct(*byModel.Totals.CostUSD, 2.5) {
+		t.Errorf("cost_usd by model: %+v, %v", byModel.Totals, err)
+	}
+
+	runs, err := s.ListTaskRuns(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range runs[0].Usage {
+		if u.WeeklyPct != nil {
+			t.Errorf("usage row %s has weekly_pct %v", u.Model, *u.WeeklyPct)
+		}
+	}
+	top, err := s.TopTasks(model.StatsFilter{Model: "claude-opus-5-5"}, model.MetricWeeklyPct, 10)
+	if err != nil || len(top) != 1 || top[0].RunStats.WeeklyPct != nil {
+		t.Errorf("top: %+v, %v", top, err)
+	}
+}
