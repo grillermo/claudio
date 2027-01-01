@@ -1309,6 +1309,12 @@ final class InboxStore {
         }
     }
 
+    /// Makes `taskId` wait on what dependency `id` waits on, instead of the task that did.
+    func repointDependency(_ id: Int64, to taskId: Int64, app: String) async throws {
+        _ = try await client.repointDependency(id, RepointDependencyRequest(taskId: taskId))
+        await refreshApp(app)
+    }
+
     func deleteDependency(_ id: Int64, app: String) async throws {
         try await client.deleteDependency(id)
         await refreshApp(app)

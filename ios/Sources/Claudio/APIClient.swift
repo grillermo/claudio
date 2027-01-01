@@ -223,6 +223,11 @@ struct APIClient: Sendable {
         try await sendJSON(method: "POST", path: "api/tasks/\(taskId)/dependencies", body: body)
     }
 
+    /// Replaces the edge with one that `body.taskId` waits on, in one step on the server.
+    func repointDependency(_ id: Int64, _ body: RepointDependencyRequest) async throws -> TaskDependency {
+        try await sendJSON(method: "PATCH", path: "api/dependencies/\(id)", body: body)
+    }
+
     func deleteDependency(_ id: Int64) async throws {
         var req = URLRequest(url: baseURL.appending(path: "api/dependencies/\(id)"))
         req.httpMethod = "DELETE"

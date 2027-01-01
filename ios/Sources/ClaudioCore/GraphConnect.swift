@@ -79,16 +79,14 @@ extension GraphLayout {
     /// The closest anchor whose square touch target, `reach` to each side, holds the point.
     public func anchor(near point: GraphPoint, reach: Double) -> GraphAnchor? {
         anchors
-            .filter { abs($0.position.x - point.x) <= reach && abs($0.position.y - point.y) <= reach }
-            .min { distance($0.position, point) < distance($1.position, point) }
+            .filter { $0.position.isWithin(reach, of: point) }
+            .min { $0.position.distance(to: point) < $1.position.distance(to: point) }
     }
 
     /// The node whose card is under the point.
     public func node(at point: GraphPoint) -> PositionedNode? {
         nodes.last { $0.frame.contains(point) }
     }
-
-    private func distance(_ a: GraphPoint, _ b: GraphPoint) -> Double { hypot(a.x - b.x, a.y - b.y) }
 }
 
 extension AppGraph {
