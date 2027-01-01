@@ -87,3 +87,54 @@ func TestAttachLoopTasksRefuses(t *testing.T) {
 	}
 	wantLoop(t, s, free.ID, 0, "") // every refusal left the other task alone
 }
+
+// Keys are unique in a loop: a task whose key a run already holds is attached without one.
+func TestAttachLoopTasksWithAHeldKey(t *testing.T) {
+	s, _ := newStore(t)
+	lp := sentryLoop(t, s)
+	attach := func(tasks ...model.AttachLoopTask) []model.LoopRun {
+		t.Helper()
+		res, err := s.AttachLoopTasks(lp.Slug, model.AttachLoopTasksRequest{Tasks: tasks})
+		if err != nil || res.Attached != len(tasks) {
+			t.Fatalf("attach: %+v, %v", res, err)
+		}
+		return res.Runs
+	}
+	task := func() int64 { return addTask(t, s, model.CreateTaskRequest{}).ID }
+
+	first := attach(model.AttachLoopTask{TaskID: task(), EventKey: "own"})[0]
+	if _, err := s.db.Exec(`UPDATE loop_runs SET joined_keys_json='["joined"]' WHERE id=?`, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	runs := attach(
+		model.AttachLoopTask{TaskID: task(), EventKey: "own"},
+		model.AttachLoopTask{TaskID: task(), EventKey: "joined"},
+		model.AttachLoopTask{TaskID: task(), EventKey: "twice"},
+		model.AttachLoopTask{TaskID: task(), EventKey: "twice"})
+	for i, want := range []string{"", "", "twice", ""} {
+		if runs[i].EventKey != want || runs[i].Cause != model.LoopCauseEvent {
+			t.Errorf("run %d: %+v, want key %q", i, runs[i], want)
+		}
+	}
+}
+
+// Only an event loop has causes and keys of events.
+func TestAttachLoopTasksToAScheduleLoop(t *testing.T) {
+	s, _ := newStore(t)
+	lp := newDailyLoop(t, s, "Daily")
+	given := addTask(t, s, model.CreateTaskRequest{})
+	keyed, _, err := s.CreateTaskOnce(model.CreateTaskRequest{App: "claudio", Prompt: "p", ClientKey: "k:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.AttachLoopTasks(lp.Slug, model.AttachLoopTasksRequest{Tasks: []model.AttachLoopTask{
+		{TaskID: given.ID, EventKey: "given"}, {TaskID: keyed.ID}}})
+	if err != nil || res.Attached != 2 {
+		t.Fatalf("attach: %+v, %v", res, err)
+	}
+	for _, run := range res.Runs {
+		if run.Cause != model.LoopCauseManual || run.EventKey != "" {
+			t.Errorf("%+v, want a manual run without a key", run)
+		}
+	}
+}
