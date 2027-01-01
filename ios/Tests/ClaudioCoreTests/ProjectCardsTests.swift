@@ -186,6 +186,9 @@ import ClaudioCore
     private func makeCard(
         _ id: String,
         at seconds: Double = 10,
+        sortID: Int64 = 1,
+        waiting: Double? = nil,
+        active: Double? = nil,
         pages: [(stage: ProjectCardStage, cta: ProjectCardCTA)]
     ) -> ProjectCard {
         ProjectCard(
@@ -197,7 +200,9 @@ import ClaudioCore
                     cta: page.cta, route: .taskDetail(1)
                 )
             },
-            lastActivityAt: Date(timeIntervalSince1970: seconds), sortID: 1
+            lastActivityAt: Date(timeIntervalSince1970: seconds), sortID: sortID,
+            waitingSince: waiting.map { Date(timeIntervalSince1970: $0) },
+            activeSince: active.map { Date(timeIntervalSince1970: $0) }
         )
     }
 
@@ -239,25 +244,29 @@ import ClaudioCore
         #expect(!empty.isActive)
     }
 
-    @Test func pinnedPutsNeedsMeThenActiveThenOthersKeepingOrderInsideEachGroup() {
+    @Test func pinnedPutsNeedsMeThenActiveOldestFirstThenOthersNewestFirst() {
         let open = ProjectCardCTA.openTask(taskID: 1)
-        let newestFirst = [
-            makeCard("done-new", at: 90, pages: [(.done, .followUp(taskID: 1))]),
-            makeCard("running-new", at: 80, pages: [(.running, open)]),
-            makeCard("review", at: 70, pages: [(.review, .openReview(reviewID: 1))]),
-            makeCard("draft-blocked", at: 60, pages: [(.draft, open)]),
-            makeCard("placing", at: 50, pages: [(.placing, open)]),
-            makeCard("question-and-running", at: 40, pages: [(.question, .answerTask(taskID: 1, questionIDs: [1])), (.running, open)]),
-            makeCard("deploying-old", at: 30, pages: [(.deploying, open)]),
+        let cards = [
             makeCard("done-old", at: 20, pages: [(.done, .followUp(taskID: 1))]),
+            makeCard("running-new", at: 30, active: 8, pages: [(.running, open)]),
+            makeCard("review", at: 70, waiting: 7, pages: [(.review, .openReview(reviewID: 1))]),
+            makeCard("draft-blocked", at: 60, active: 1, pages: [(.draft, open)]),
+            makeCard("tie-high", at: 50, sortID: 9, active: 5, pages: [(.placing, open)]),
+            makeCard("tie-low", at: 40, sortID: 2, active: 5, pages: [(.queued, open)]),
+            // Both needs the user and is active: appears once, in the first group.
+            makeCard("question-and-running", at: 90, waiting: 6, active: 9, pages: [(.question, open), (.running, open)]),
+            makeCard("deploying-old", at: 80, active: 3, pages: [(.deploying, open)]),
+            makeCard("done-new", at: 90, pages: [(.done, .followUp(taskID: 1))]),
+        ]
+        let expected = [
+            "question-and-running", "review",
+            "deploying-old", "tie-low", "tie-high", "running-new",
+            "done-new", "draft-blocked", "done-old",
         ]
 
-        // A card that both needs the user and is active appears once, in the first group.
-        #expect(ProjectCard.pinned(newestFirst).map(\.id) == [
-            "review", "question-and-running",
-            "running-new", "placing", "deploying-old",
-            "done-new", "draft-blocked", "done-old",
-        ])
+        // The result does not depend on the input order.
+        #expect(ProjectCard.pinned(cards).map(\.id) == expected)
+        #expect(ProjectCard.pinned(cards.reversed()).map(\.id) == expected)
         #expect(ProjectCard.pinned([]).isEmpty)
     }
 
@@ -279,10 +288,13 @@ import ClaudioCore
         }
 
         let before = build(questions: [])
-        #expect(before.map(\.id) == ["project:2", "project:3", "project:1", "task:5", "task:6"])
+        #expect(before.map(\.id) == ["project:1", "project:2", "project:3", "task:5", "task:6"])
 
-        // A question on project 1 lifts it over newer active and done cards; the page the user
+        // A question on project 3 lifts it over the other active cards; the page the user
         // had swiped to stays selected.
+        let lifted = build(questions: [makeQuestion(8, taskId: 4, created: 35)])
+        #expect(lifted.map(\.id) == ["project:3", "project:1", "project:2", "task:5", "task:6"])
+
         let after = build(questions: [makeQuestion(7, taskId: 1, created: 35)])
         #expect(after.map(\.id) == ["project:1", "project:2", "project:3", "task:5", "task:6"])
         #expect(ProjectCard.reconcileSelections(["project:1": "task:2"], from: before, to: after) == ["project:1": "task:2"])
@@ -717,7 +729,7 @@ import ClaudioCore
         )
 
         // The placing task is newer than project 10, but project 10 waits on the user.
-        #expect(cards.map(\.id) == ["question:21", "review:32", "project:10", "task:5"])
+        #expect(cards.map(\.id) == ["project:10", "review:32", "question:21", "task:5"])
 
         // Standalone placing card checks.
         let placingCard = try #require(cards.first { $0.id == "task:5" })
@@ -901,34 +913,91 @@ import ClaudioCore
         #expect(noDeployCards[0].pages[0].cta == .followUp(taskID: 6))
     }
 
-    @Test func cardsSortNewestFirstByLastActivityAtWithHigherIDTieBreaker() {
-        let pOld = Project(id: 1, app: "claudio", title: "Old", status: "active", createdAt: Date(timeIntervalSince1970: 100))
-        let pTieLow = Project(id: 2, app: "claudio", title: "Tie Low", status: "active", createdAt: Date(timeIntervalSince1970: 200))
-        let pTieHigh = Project(id: 5, app: "claudio", title: "Tie High", status: "active", createdAt: Date(timeIntervalSince1970: 200))
-        let pBumpedByReview = Project(id: 3, app: "claudio", title: "Bumped", status: "active", createdAt: Date(timeIntervalSince1970: 50))
-
-        let tasks = [
+    @Test func unpinnedCardsSortNewestFirstByLastActivityAtWithHigherIDTieBreaker() {
+        let cards = buildCards([
             makeTask(10, projectId: 1, status: "done", created: 100, completed: 150),
-            makeTask(11, projectId: 2, status: "running", created: 100, started: 200),
-            makeTask(12, projectId: 5, status: "running", created: 100, started: 200),
-            makeTask(13, projectId: 3, status: "running", created: 50, started: 60),
-        ]
-        let reviews = [
-            makeReview(90, taskId: 13, status: .open, created: 500),
-        ]
-
-        let cards = ProjectCardBuilder.build(
-            projects: [pOld, pTieLow, pTieHigh, pBumpedByReview],
-            tasks: tasks,
-            openQuestions: [],
-            reviews: reviews
-        )
+            makeTask(11, projectId: 2, status: "done", created: 90, completed: 200),
+            makeTask(12, projectId: 5, status: "done", created: 80, completed: 200),
+            makeTask(13, projectId: 3, status: "done", created: 50, completed: 500),
+        ])
 
         #expect(cards.map(\.id) == ["project:3", "project:5", "project:2", "project:1"])
-        #expect(cards[0].lastActivityAt == Date(timeIntervalSince1970: 500))
-        #expect(cards[1].lastActivityAt == Date(timeIntervalSince1970: 200))
-        #expect(cards[2].lastActivityAt == Date(timeIntervalSince1970: 200))
-        #expect(cards[3].lastActivityAt == Date(timeIntervalSince1970: 150))
+        #expect(cards.map(\.lastActivityAt.timeIntervalSince1970) == [500, 200, 200, 150])
+    }
+
+    // MARK: - Stable Pinned Order
+
+    @Test func newerItemsNeverMoveTheCardsAlreadyWaitingOnTheUser() {
+        let approve = [TaskAction(trigger: "approve")]
+        let tasks = [
+            makeTask(1, projectId: 1, status: "running", created: 5, started: 6),
+            makeTask(2, status: "needs_review", created: 1, started: 120),
+            makeTask(3, projectId: 3, status: "draft", created: 130, actions: approve),
+            makeTask(4, status: "draft", created: 140, actions: approve),
+            // An old project that only works for now.
+            makeTask(5, projectId: 5, status: "running", created: 2, started: 3),
+        ]
+        let questions = [
+            makeQuestion(10, taskId: 1, created: 100),
+            makeQuestion(11, sessionId: "s", created: 110),
+            makeQuestion(12, taskId: 999, created: 150),
+        ]
+        let reviews = [makeReview(20, created: 160)]
+        let waiting = ["project:1", "question:11", "task:2", "project:3", "task:4", "question-task:999", "review:20"]
+        #expect(buildCards(tasks, questions: questions, reviews: reviews).map(\.id) == waiting + ["project:5"])
+
+        // More questions, reviews and tasks on the same cards, and the old project's first
+        // question: nobody already waiting moves, and the newcomers go last.
+        let after = buildCards(
+            tasks + [
+                makeTask(6, projectId: 1, status: "needs_review", created: 200, started: 210),
+                makeTask(7, projectId: 3, status: "draft", created: 220, actions: approve),
+            ],
+            questions: questions + [
+                makeQuestion(30, taskId: 1, created: 300),
+                makeQuestion(31, sessionId: "s", created: 310),
+                makeQuestion(32, taskId: 999, created: 320),
+                makeQuestion(33, taskId: 5, created: 330),
+                makeQuestion(34, created: 340),
+            ],
+            reviews: reviews + [makeReview(21, taskId: 4, created: 350)]
+        )
+        #expect(after.map(\.id) == waiting.map { $0 == "question:11" ? "question-session:s" : $0 } + ["project:5", "question:34"])
+    }
+
+    @Test func waitingTiesBreakByTheOldestQuestionID() {
+        let two = [makeQuestion(1, sessionId: "a"), makeQuestion(2, sessionId: "b")]
+        #expect(buildCards([], questions: two).map(\.id) == ["question:1", "question:2"])
+        #expect(buildCards([], questions: two + [makeQuestion(3, sessionId: "a")]).map(\.id) == ["question-session:a", "question:2"])
+    }
+
+    @Test func activeCardsKeepTheirPlaceWhileTheirTasksStartFinishOrGrow() {
+        let other = makeTask(20, projectId: 2, status: "running", created: 50, started: 51)
+        let before = buildCards([
+            makeTask(10, projectId: 1, status: "running", created: 10, started: 11),
+            makeTask(11, projectId: 1, status: "queued", created: 60),
+            other,
+        ])
+        #expect(before.map(\.id) == ["project:1", "project:2"])
+
+        // Its oldest task finishes, the next one starts, a third is added and a new card appears.
+        let after = buildCards([
+            makeTask(10, projectId: 1, status: "done", created: 10, started: 11, completed: 100),
+            makeTask(11, projectId: 1, status: "running", created: 60, started: 101),
+            makeTask(12, projectId: 1, status: "queued", created: 110),
+            other,
+            makeTask(30, status: "queued", created: 120),
+        ])
+        #expect(after.map(\.id) == ["project:1", "project:2", "task:30"])
+    }
+
+    @Test func finishedProjectWithANewTaskJoinsTheActiveGroupLast() {
+        let cards = buildCards([
+            makeTask(1, projectId: 1, status: "done", created: 10, started: 11, completed: 20),
+            makeTask(2, projectId: 1, status: "running", created: 90, started: 91),
+            makeTask(3, projectId: 2, status: "running", created: 50, started: 51),
+        ])
+        #expect(cards.map(\.id) == ["project:2", "project:1"])
     }
 
     @Test func standaloneRunningTaskWithOpenReviewHasTwoPagesInPriorityOrder() {
@@ -974,9 +1043,9 @@ import ClaudioCore
 
     @Test func filterSearchMatchesAppProjectTaskQuestionAndReviewCaseInsensitively() {
         let cards = makeFilterFixture()
-        // Baseline order: needsMe (review:31, review:30 on project:2, question:21, question-task:10 on project:1),
-        // then done (task:13, project:3).
-        #expect(cards.map(\.id) == ["review:31", "project:2", "question:21", "project:1", "task:13", "project:3"])
+        // Baseline order: needsMe oldest first (question:20 on project:1, question:21, review:30 on project:2,
+        // review:31), then done newest first (task:13, project:3).
+        #expect(cards.map(\.id) == ["project:1", "question:21", "project:2", "review:31", "task:13", "project:3"])
 
         // Blank or whitespace-only query returns all cards in original order.
         #expect(ProjectCard.filter(cards, query: "   \n ").map(\.id) == cards.map(\.id))
@@ -1003,7 +1072,7 @@ import ClaudioCore
         #expect(ProjectCard.filter(cards, query: "claudio dropdown").map(\.id) == ["project:1"])
     }
 
-    @Test func filterByAppAloneKeepsPinnedAndNewestFirstOrder() {
+    @Test func filterByAppAloneKeepsTheDisplayOrder() {
         let cards = makeFilterFixture()
 
         #expect(ProjectCard.availableApps(in: cards) == ["claudio", "mema", "patatatube", "vvterm"])
@@ -1127,10 +1196,10 @@ import ClaudioCore
         )
 
         #expect(cards.map(\.id) == [
-            "question-session:sess-a",
-            "question:303",
-            "question:304",
             "question:305",
+            "question:304",
+            "question:303",
+            "question-session:sess-a",
         ])
 
         let grouped = try #require(cards.first { $0.id == "question-session:sess-a" })

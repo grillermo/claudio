@@ -452,7 +452,7 @@ final class InboxStore {
     }
 
     /// Project and standalone cards across all apps for the Cards view: what needs the user first,
-    /// then active work, then the rest, each newest first.
+    /// then active work (both oldest first), then the rest, newest first.
     /// Built again only when its inputs change (`ProjectCardsCache`).
     var projectCards: [ProjectCard] {
         projectCardsCache.build(

@@ -359,10 +359,17 @@ public struct ProjectCard: Identifiable, Hashable, Sendable {
     public var projectTitle: String?
     /// Carousel pages ordered deterministically from highest user urgency (index 0) to lowest.
     public var pages: [ProjectCardPage]
-    /// Latest timestamp among project, tasks, open questions, and open reviews for newest-first sorting.
+    /// Latest timestamp among project, tasks, open questions, and open reviews. Sorts the unpinned
+    /// cards newest-first; pinned cards never use it, so new activity does not move them.
     public var lastActivityAt: Date
-    /// Numeric tie-breaker ID (higher first) when `lastActivityAt` matches.
+    /// Numeric tie-breaker ID when dates match: lower first among pinned cards, higher first among the rest.
     public var sortID: Int64
+    /// Since when the card waits on the user: the timestamp of its oldest waiting item. Orders the
+    /// needs-me group oldest-first. Nil when nothing waits.
+    public var waitingSince: Date?
+    /// When the card's current stretch of work began. Orders the active group oldest-first.
+    /// Nil for cards without tasks.
+    public var activeSince: Date?
 
     public init(
         id: String,
@@ -372,7 +379,9 @@ public struct ProjectCard: Identifiable, Hashable, Sendable {
         projectTitle: String?,
         pages: [ProjectCardPage],
         lastActivityAt: Date,
-        sortID: Int64
+        sortID: Int64,
+        waitingSince: Date? = nil,
+        activeSince: Date? = nil
     ) {
         self.id = id
         self.appName = appName
@@ -382,6 +391,8 @@ public struct ProjectCard: Identifiable, Hashable, Sendable {
         self.pages = pages
         self.lastActivityAt = lastActivityAt
         self.sortID = sortID
+        self.waitingSince = waitingSince
+        self.activeSince = activeSince
     }
 
     public var isStandalone: Bool { projectId == nil }
@@ -395,8 +406,9 @@ public struct ProjectCard: Identifiable, Hashable, Sendable {
     /// right after the ones that need the user.
     public var isActive: Bool { pages.contains { $0.stage.isActive } }
 
-    /// Pins the cards that need the user to the top, then the other active cards, then the rest.
-    /// Each group keeps the order `cards` came in.
+    /// Display order: the cards that need the user (oldest `waitingSince` first), then the other
+    /// active cards (oldest `activeSince` first), then the rest (newest `lastActivityAt` first).
+    /// Pinned cards therefore keep their place when something newer happens: new entries go after them.
     public static func pinned(_ cards: [ProjectCard]) -> [ProjectCard] {
         var needsMe: [ProjectCard] = []
         var active: [ProjectCard] = []
@@ -410,7 +422,24 @@ public struct ProjectCard: Identifiable, Hashable, Sendable {
                 others.append(card)
             }
         }
-        return needsMe + active + others
+        return oldestFirst(needsMe, by: \.waitingSince)
+            + oldestFirst(active, by: \.activeSince)
+            + others.sorted { lhs, rhs in
+                if lhs.lastActivityAt != rhs.lastActivityAt { return lhs.lastActivityAt > rhs.lastActivityAt }
+                if lhs.sortID != rhs.sortID { return lhs.sortID > rhs.sortID }
+                return lhs.id < rhs.id
+            }
+    }
+
+    /// Sorts by `date` ascending (a missing date goes last), then by ID ascending.
+    private static func oldestFirst(_ cards: [ProjectCard], by date: (ProjectCard) -> Date?) -> [ProjectCard] {
+        cards.sorted { lhs, rhs in
+            let lDate = date(lhs) ?? .distantFuture
+            let rDate = date(rhs) ?? .distantFuture
+            if lDate != rDate { return lDate < rDate }
+            if lhs.sortID != rhs.sortID { return lhs.sortID < rhs.sortID }
+            return lhs.id < rhs.id
+        }
     }
 
     /// Keeps `selectedPageID` if that page still exists on this card after a live update;
@@ -490,7 +519,7 @@ public struct ProjectCard: Identifiable, Hashable, Sendable {
     }
 
     /// Filters `cards` by an optional `app` (`appName`) and free-text `query`, keeping the input
-    /// order (pinned groups, newest-first). If `app` no longer matches any card in `cards`, it
+    /// order (see `pinned`). If `app` no longer matches any card in `cards`, it
     /// falls back to "All apps".
     public static func filter(
         _ cards: [ProjectCard],
@@ -729,9 +758,8 @@ public enum ProjectCardBuilder {
 }
 
 extension ProjectCardBuilder {
-    /// Builds all project and standalone cards across all apps in display order: pinned groups
-    /// first (`ProjectCard.pinned`), and inside each group newest-first by `lastActivityAt` with
-    /// higher numeric ID as tie-breaker.
+    /// Builds all project and standalone cards across all apps in display order
+    /// (`ProjectCard.pinned`): needs-me and active cards oldest-first, then the rest newest-first.
     public static func build(
         projects: [Project],
         tasks: [ClaudioTask],
@@ -883,7 +911,8 @@ extension ProjectCardBuilder {
                 projectTitle: nil,
                 pages: [page],
                 lastActivityAt: lastActivity,
-                sortID: tid
+                sortID: tid,
+                waitingSince: waitingSince(questions: qs)
             ))
         }
 
@@ -917,7 +946,8 @@ extension ProjectCardBuilder {
                     projectTitle: nil,
                     pages: [page],
                     lastActivityAt: q.createdAt,
-                    sortID: q.id
+                    sortID: q.id,
+                    waitingSince: waitingSince(questions: qs)
                 ))
             } else {
                 let app = qs[0].app
@@ -945,7 +975,9 @@ extension ProjectCardBuilder {
                     projectTitle: nil,
                     pages: [page],
                     lastActivityAt: qs.map(\.createdAt).max() ?? .distantPast,
-                    sortID: qs.map(\.id).max() ?? qs[0].id
+                    // The oldest question's ID (`qs` is sorted), so one more question keeps it.
+                    sortID: qs[0].id,
+                    waitingSince: waitingSince(questions: qs)
                 ))
             }
         }
@@ -969,20 +1001,12 @@ extension ProjectCardBuilder {
                 projectTitle: nil,
                 pages: [page],
                 lastActivityAt: review.createdAt,
-                sortID: review.id
+                sortID: review.id,
+                waitingSince: waitingSince(reviews: [review])
             ))
         }
 
-        let newestFirst = cards.sorted { lhs, rhs in
-            if lhs.lastActivityAt != rhs.lastActivityAt {
-                return lhs.lastActivityAt > rhs.lastActivityAt
-            }
-            if lhs.sortID != rhs.sortID {
-                return lhs.sortID > rhs.sortID
-            }
-            return lhs.id < rhs.id
-        }
-        return ProjectCard.pinned(newestFirst)
+        return ProjectCard.pinned(cards)
     }
 
     // MARK: - Project Cluster Card
@@ -1169,10 +1193,11 @@ extension ProjectCardBuilder {
             }
         }
 
+        let questions = Array(questionsByTask.values.joined()) + projectQuestions
         let lastActivity = latestActivity(
             projectCreatedAt: project.createdAt,
             tasks: tasks,
-            questions: Array(questionsByTask.values.joined()) + projectQuestions,
+            questions: questions,
             reviews: reviews
         )
 
@@ -1184,7 +1209,9 @@ extension ProjectCardBuilder {
             projectTitle: resolvedTitle,
             pages: pages,
             lastActivityAt: lastActivity,
-            sortID: project.id
+            sortID: project.id,
+            waitingSince: waitingSince(tasks: tasks, questions: questions, reviews: reviews),
+            activeSince: activeSince(tasks: tasks)
         )
     }
 
@@ -1261,7 +1288,9 @@ extension ProjectCardBuilder {
             projectTitle: nil,
             pages: pages,
             lastActivityAt: lastActivity,
-            sortID: task.id
+            sortID: task.id,
+            waitingSince: waitingSince(tasks: [task], questions: questions, reviews: reviews),
+            activeSince: activeSince(tasks: [task])
         )
     }
 
@@ -1328,6 +1357,38 @@ extension ProjectCardBuilder {
             latest = max(latest, r.createdAt)
         }
         return latest
+    }
+
+    /// The timestamp of the oldest item that waits on the user now: an open question's, open
+    /// review's or approvable draft's creation, or a stuck task's start (its creation if it never
+    /// started), the closest the server sends to when it got stuck.
+    private static func waitingSince(
+        tasks: [ClaudioTask] = [],
+        questions: [Question] = [],
+        reviews: [Review] = []
+    ) -> Date? {
+        let taskDates = tasks.compactMap { task -> Date? in
+            switch stage(for: task) {
+            case .needsReview: task.startedAt ?? task.createdAt
+            case .draft where cta(for: task, stage: .draft).isApprove: task.createdAt
+            default: nil
+            }
+        }
+        return (taskDates + questions.map(\.createdAt) + reviews.map(\.createdAt)).min()
+    }
+
+    /// When the current unbroken stretch of work began: the creation of its first task, where a
+    /// stretch lasts while any task is unfinished. Adding or finishing a task never changes it,
+    /// and a finished project that gets a new task starts a new stretch, so it goes last.
+    private static func activeSince(tasks: [ClaudioTask]) -> Date? {
+        var start: Date?
+        var busyUntil = Date.distantPast
+        for task in tasks.sorted(by: oldestCreated) {
+            if start == nil || task.createdAt > busyUntil { start = task.createdAt }
+            let end = task.displayStatus == "done" ? task.completedAt ?? task.createdAt : .distantFuture
+            busyUntil = max(busyUntil, end)
+        }
+        return start
     }
 
     private static func oldestCreated(_ lhs: ClaudioTask, _ rhs: ClaudioTask) -> Bool {
