@@ -7,7 +7,9 @@ import Foundation
 /// Common usage totals carried by every statistics row (tokens, dollars, weekly-limit share).
 public protocol StatsUsage {
     var totalTokens: Int64 { get }
+    /// nil = unknown.
     var costUsd: Double? { get }
+    /// Share of the combined weekly limit; `0.5` is `0.5 %`. nil = unknown or unmeasured.
     var weeklyPct: Double? { get }
 }
 
@@ -145,6 +147,7 @@ public struct RunStats: Codable, Hashable, Sendable, StatsUsage {
     /// 0 = unknown.
     public var contextWindow: Int64
     public var costUsd: Double?
+    /// Share of the combined weekly limit (`0.5` = `0.5 %`); nil when unknown or unmeasured.
     public var weeklyPct: Double?
     public var durationMs: Int64
     public var runs: Int
@@ -170,13 +173,15 @@ public struct RunStats: Codable, Hashable, Sendable, StatsUsage {
 public struct StatsGroup: Codable, Hashable, Sendable, Identifiable, StatsUsage {
     public var key: String?
     public var tasks: Int
-    public var tasksWithoutPct: Int?
     public var inputTokens: Int64
     public var outputTokens: Int64
     public var cacheReadTokens: Int64
     public var cacheWriteTokens: Int64
     public var costUsd: Double?
+    /// Share of the combined weekly limit (`0.5` = `0.5 %`); nil when unknown or unmeasured.
     public var weeklyPct: Double?
+    /// Number of tasks in this group missing a weekly-limit percentage; nil on older servers.
+    public var tasksWithoutPct: Int?
     public var medianPeakContext: Int64
     public var maxPeakContext: Int64
 
@@ -185,19 +190,19 @@ public struct StatsGroup: Codable, Hashable, Sendable, Identifiable, StatsUsage 
 
     public static let empty = StatsGroup()
 
-    public init(key: String? = nil, tasks: Int = 0, tasksWithoutPct: Int? = nil, inputTokens: Int64 = 0,
-                outputTokens: Int64 = 0, cacheReadTokens: Int64 = 0, cacheWriteTokens: Int64 = 0,
-                costUsd: Double? = nil, weeklyPct: Double? = nil, medianPeakContext: Int64 = 0,
-                maxPeakContext: Int64 = 0) {
+    public init(key: String? = nil, tasks: Int = 0, inputTokens: Int64 = 0, outputTokens: Int64 = 0,
+                cacheReadTokens: Int64 = 0, cacheWriteTokens: Int64 = 0, costUsd: Double? = nil,
+                weeklyPct: Double? = nil, tasksWithoutPct: Int? = nil,
+                medianPeakContext: Int64 = 0, maxPeakContext: Int64 = 0) {
         self.key = key
         self.tasks = tasks
-        self.tasksWithoutPct = tasksWithoutPct
         self.inputTokens = inputTokens
         self.outputTokens = outputTokens
         self.cacheReadTokens = cacheReadTokens
         self.cacheWriteTokens = cacheWriteTokens
         self.costUsd = costUsd
         self.weeklyPct = weeklyPct
+        self.tasksWithoutPct = tasksWithoutPct
         self.medianPeakContext = medianPeakContext
         self.maxPeakContext = maxPeakContext
     }
@@ -207,6 +212,7 @@ public struct StatsGroup: Codable, Hashable, Sendable, Identifiable, StatsUsage 
 public struct StatsResponse: Codable, Hashable, Sendable {
     public var totals: StatsGroup
     public var groups: [StatsGroup]
+    /// Accounts contributing to 100 % and whether the weekly limit is measured; nil on older servers.
     public var weeklyLimit: WeeklyLimitStatus?
 
     public init(totals: StatsGroup = .empty, groups: [StatsGroup] = [], weeklyLimit: WeeklyLimitStatus? = nil) {
