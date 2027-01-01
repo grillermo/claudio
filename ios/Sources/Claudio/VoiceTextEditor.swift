@@ -22,6 +22,10 @@ final class VoiceTextEditorController: NSObject, UITextViewDelegate {
     var onReturnPressed: (() -> Bool)?
     var onCommandReturn: (() -> Void)?
     var onSkillKey: ((SkillKey) -> Bool)?
+    /// Whether a pasted image can be attached now, and the paste itself: false leaves it to the
+    /// text view.
+    var canPasteImages: (() -> Bool)?
+    var onPasteImages: (() -> Bool)?
     var onLog: ((String, [String: String]) -> Void)?
 
     private var isApplyingProgrammaticEdit = false
@@ -45,6 +49,8 @@ final class VoiceTextEditorController: NSObject, UITextViewDelegate {
         tv.onHardwareKey = { [weak self] key in
             self?.handleHardwareKey(key) ?? false
         }
+        tv.canPasteImages = { [weak self] in self?.canPasteImages?() ?? false }
+        tv.onPasteImages = { [weak self] in self?.onPasteImages?() ?? false }
         if tv.text != document.text {
             setFullTextOnView(document.text)
         }
@@ -377,6 +383,8 @@ final class VoiceKeyTextView: UITextView {
     }
 
     var onHardwareKey: ((HardwareKey) -> Bool)?
+    var canPasteImages: (() -> Bool)?
+    var onPasteImages: (() -> Bool)?
 
     private let placeholderLabel: UILabel = {
         let label = UILabel()
@@ -428,6 +436,17 @@ final class VoiceKeyTextView: UITextView {
 
     func updatePlaceholderVisibility() {
         placeholderLabel.isHidden = !(text ?? "").isEmpty
+    }
+
+    /// A plain text view offers no Paste for an image, in the edit menu or for Cmd+V.
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(paste(_:)), canPasteImages?() == true { return true }
+        return super.canPerformAction(action, withSender: sender)
+    }
+
+    override func paste(_ sender: Any?) {
+        if onPasteImages?() == true { return }
+        super.paste(sender)
     }
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {

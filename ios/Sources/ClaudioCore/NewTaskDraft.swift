@@ -33,6 +33,36 @@ public enum NewTaskDraft {
         store.removeObject(forKey: storageKey)
     }
 
+    /// The `KeyValueStore` key of the draft's image list; their bytes are in `TaskImageFiles`.
+    public static let imagesKey = "newTaskDraftImages"
+
+    /// The draft's images in paste order, without any whose file is gone.
+    public static func restoreImages(from store: KeyValueStore, files: TaskImageFiles) -> [AttachedTaskImage] {
+        guard let data = store.object(forKey: imagesKey) as? Data,
+              let images = try? JSONDecoder().decode([TaskImage].self, from: data) else { return [] }
+        return images.compactMap { image in
+            (try? files.data(of: image, for: .draft)).map { AttachedTaskImage(image: image, data: $0) }
+        }
+    }
+
+    /// Keeps exactly `images` with the draft. Unlike text it is never throttled: it changes once
+    /// per paste or removal.
+    public static func writeImages(
+        _ images: [AttachedTaskImage], to store: KeyValueStore, files: TaskImageFiles
+    ) throws {
+        guard !images.isEmpty else {
+            clearImages(in: store, files: files)
+            return
+        }
+        try files.keep(images, for: .draft)
+        store.set(try JSONEncoder().encode(images.map(\.image)), forKey: imagesKey)
+    }
+
+    public static func clearImages(in store: KeyValueStore, files: TaskImageFiles) {
+        store.removeObject(forKey: imagesKey)
+        files.remove(.draft)
+    }
+
     /// Coalesces a burst of `note`d text into one write. `note` never writes by itself; it
     /// records the latest text and reports whether the caller should schedule a flush (nothing
     /// was already pending). `flush` (via `takePending`) always takes the latest text noted,

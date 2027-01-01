@@ -20,6 +20,9 @@ public struct PendingTaskSend: Codable, Equatable, Identifiable, Sendable {
     /// When this is whole-project feedback, the project target and `client_key`-stamped request.
     /// Nil for New Task and Follow-up sends (backward-compatible with older persisted queues).
     public var projectFeedback: ProjectFeedbackSend?
+    /// The attached images, whose files are in `TaskImageFiles` under this send's id. Nil when
+    /// there are none, and in queues kept by versions from before images.
+    public var images: [TaskImage]?
     public var state: State
 
     public init(
@@ -28,6 +31,7 @@ public struct PendingTaskSend: Codable, Equatable, Identifiable, Sendable {
         userText: String,
         followUpEdge: FollowUpEdge? = nil,
         projectFeedback: ProjectFeedbackSend? = nil,
+        images: [TaskImage]? = nil,
         state: State = .sending
     ) {
         self.id = id
@@ -35,6 +39,7 @@ public struct PendingTaskSend: Codable, Equatable, Identifiable, Sendable {
         self.userText = userText
         self.followUpEdge = followUpEdge
         self.projectFeedback = projectFeedback
+        self.images = images
         self.state = state
     }
 
@@ -47,6 +52,12 @@ public struct PendingTaskSend: Codable, Equatable, Identifiable, Sendable {
             return "Couldn't send feedback for \(feedback.projectTitle)"
         }
         return "Couldn't queue task in \(app)"
+    }
+
+    /// "2 images", or nil when there are none.
+    public var imagesLabel: String? {
+        guard let count = images?.count, count > 0 else { return nil }
+        return count == 1 ? "1 image" : "\(count) images"
     }
 
     public var copyItemName: String {
@@ -100,16 +111,19 @@ public struct PendingTaskSends: Codable, Equatable, Sendable {
         app: String,
         prompt: String,
         userText: String,
+        images: [TaskImage] = [],
         followUpEdge: FollowUpEdge? = nil,
         id: UUID = UUID()
     ) -> PendingTaskSend {
         var once = CreateOnce()
-        let stamped = once.stamp(CreateTaskRequest(app: app, prompt: prompt))
+        let stamped = once.stamp(CreateTaskRequest(
+            app: app, prompt: prompt, images: images.isEmpty ? nil : images.map(\.sha256)))
         let send = PendingTaskSend(
             id: id,
             request: stamped,
             userText: userText,
             followUpEdge: followUpEdge,
+            images: images.isEmpty ? nil : images,
             state: .sending
         )
         items.append(send)

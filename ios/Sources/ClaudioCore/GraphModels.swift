@@ -427,12 +427,17 @@ public struct CreateTaskRequest: Codable, Hashable, Sendable {
     public var clientKey: String?
     /// The task this one fixes: 409 when it has an open fix task or nothing left to fix.
     public var fixesTaskId: Int64?
+    /// SHA-256 of the attached images, each uploaded before this request; nil when there are none.
+    public var images: [String]?
 
-    public init(app: String, title: String? = nil, prompt: String, fixesTaskId: Int64? = nil) {
+    public init(
+        app: String, title: String? = nil, prompt: String, fixesTaskId: Int64? = nil, images: [String]? = nil
+    ) {
         self.app = app
         self.title = title
         self.prompt = prompt
         self.fixesTaskId = fixesTaskId
+        self.images = images
     }
 }
 
