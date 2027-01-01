@@ -139,7 +139,29 @@ struct APIClient: Sendable {
     }
 
     func createTask(_ body: CreateTaskRequest) async throws -> ClaudioTask {
-        try await sendJSON(method: "POST", path: "api/tasks", body: body)
+        var req = URLRequest(url: baseURL.appending(path: "api/tasks"))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSON.encoder.encode(body)
+        let (data, response) = try await send(req)
+        try check(response, data)
+        if let message = TaskImageSend.droppedImagesError(sent: body.images ?? [], reply: data) {
+            throw APIError(message: message)
+        }
+        return try JSON.decoder.decode(ClaudioTask.self, from: data)
+    }
+
+    /// Stores an image for a task about to be created. Repeating it is harmless.
+    func uploadTaskImage(_ image: TaskImage, data: Data) async throws {
+        var req = URLRequest(url: APIRoutes.taskImage(baseURL, sha256: image.sha256))
+        req.httpMethod = "PUT"
+        req.setValue(image.format.mime, forHTTPHeaderField: "Content-Type")
+        req.httpBody = data
+        let (body, response) = try await send(req)
+        guard let http = response as? HTTPURLResponse else { throw APIError(message: "no HTTP response") }
+        if let message = TaskImageSend.uploadError(statusCode: http.statusCode, body: body) {
+            throw APIError(message: message, statusCode: http.statusCode)
+        }
     }
 
     func updateTask(_ id: Int64, _ body: UpdateTaskRequest) async throws -> ClaudioTask {

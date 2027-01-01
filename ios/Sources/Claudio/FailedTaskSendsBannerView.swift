@@ -69,6 +69,11 @@ private struct FailedTaskSendRow: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
                     }
+                    if let images = send.imagesLabel {
+                        Label(images, systemImage: "photo")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 Spacer(minLength: 4)
                 Button(action: onDismiss) {

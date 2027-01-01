@@ -71,6 +71,8 @@ struct VoiceTaskSheet: View {
     /// lose it (NewTaskDraft). A class so noting text on every dictation update mutates only
     /// this instance, never the view's own state.
     @State private var draft = NewTaskDraftBox()
+    /// Pasted images, sent with the task. Project feedback takes none (`takesImages`).
+    @State private var images = TaskImageAttachments()
     #if os(iOS)
     /// Single native UITextView controller and mirrored prompt text on iOS.
     @State private var iosEditor = VoiceTextEditorController()
@@ -101,6 +103,7 @@ struct VoiceTaskSheet: View {
     #endif
     @State private var apps: [String] = []
     @State private var filter = ""
+    @FocusState private var filterFocused: Bool
     /// The App dropdown is open.
     @State private var appPickerOpen = false
     /// Prevents a double-tap or rapid shortcut from enqueueing the same sheet twice.
@@ -129,6 +132,7 @@ struct VoiceTaskSheet: View {
                 // The editor takes all the height the rest leaves; skill suggestions sit directly
                 // below it so they never cover the text being typed.
                 editor
+                TaskImageStrip(images: images, isDisabled: isBusy)
                 skillSuggestions
                 content
                 bottom
@@ -140,6 +144,11 @@ struct VoiceTaskSheet: View {
             .background {
                 commandReturnShortcut
                 unfocusedReturnShortcut
+                #if os(macOS)
+                PasteKeyMonitor(onPaste: pasteImages)
+                #else
+                unfocusedPasteShortcut
+                #endif
             }
             #if os(macOS)
             .onExitCommand {
@@ -306,6 +315,8 @@ struct VoiceTaskSheet: View {
         iosEditor.onCommandReturn = {
             commandReturn()
         }
+        iosEditor.canPasteImages = { takesImages && !isBusy && Pasteboard.hasImage }
+        iosEditor.onPasteImages = { pasteImages() }
         iosEditor.onSkillKey = { key in
             guard skillSuggestionsOpen else { return false }
             switch key {
@@ -819,7 +830,15 @@ struct VoiceTaskSheet: View {
         if app == nil { scheduleAutoPick() } else { autoPickWait?.cancel() }
         // Already asked "Which app?": the dropdown answers it like the list does.
         if case .chooseApp = phase, let app {
-            enqueueAndClose(app: app)
+            guard images.isConverting else {
+                enqueueAndClose(app: app)
+                return
+            }
+            phase = .picking
+            sending = Task {
+                guard await imagesSettled() else { return }
+                enqueueAndClose(app: app)
+            }
         }
     }
 
@@ -919,6 +938,30 @@ struct VoiceTaskSheet: View {
             .accessibilityHidden(true)
     }
 
+    private var takesImages: Bool { origin?.projectFeedbackTarget == nil }
+
+    /// Attaches the clipboard's images without touching the text, the focus or the dictation.
+    /// False when the paste is not an image's, so whoever asked pastes as usual.
+    private func pasteImages() -> Bool {
+        guard takesImages, !isBusy, !submitted, let pasted = Pasteboard.imagesToAttach() else { return false }
+        log("images.paste", ["count": String(pasted.count)])
+        images.add(pasted)
+        return true
+    }
+
+    #if os(iOS)
+    /// Cmd+V with no field focused (the sheet opens recording, with no caret). Off whenever a
+    /// field has the caret, so the paste reaches it; the prompt's own attaches images too.
+    private var unfocusedPasteShortcut: some View {
+        Button("Paste Image") { _ = pasteImages() }
+            .keyboardShortcut("v", modifiers: .command)
+            .disabled(!takesImages || isBusy || isEditorFocused || filterFocused || appPickerOpen)
+            .opacity(0)
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+    }
+    #endif
+
     @ViewBuilder
     private var content: some View {
         switch phase {
@@ -987,6 +1030,7 @@ struct VoiceTaskSheet: View {
         return VStack(alignment: .leading, spacing: 8) {
             Text("Which app? (\(reason))").font(.subheadline).foregroundStyle(.secondary)
             TextField("Filter apps", text: $filter)
+                .focused($filterFocused)
                 .textFieldStyle(.roundedBorder)
                 .autocorrectionDisabled()
                 #if os(iOS)
@@ -1089,6 +1133,7 @@ struct VoiceTaskSheet: View {
     }
 
     private func cancel() {
+        images.close()
         clearDraftIfNeeded()
         sending?.cancel()
         dictation.cancel()
@@ -1156,6 +1201,8 @@ struct VoiceTaskSheet: View {
     /// recording starts: `startRecording` begins dictation at the end of whatever text is already
     /// there, so new speech is added below it instead of overwriting it.
     private func restoreDraftIfNeeded() {
+        images.save = { [draft] in try draft.saveImages($0) }
+        images.restore(draft.restoreImages())
         let saved = draft.restore()
         guard !saved.isEmpty else { return }
         resetPrompt(to: saved)
@@ -1200,6 +1247,7 @@ struct VoiceTaskSheet: View {
             enqueueProjectFeedbackAndClose(target: target, userText: prompt)
             return
         }
+        guard await imagesSettled() else { return }
         if let app = selectedApp {
             enqueueAndClose(app: app, userText: prompt)
             return
@@ -1213,6 +1261,16 @@ struct VoiceTaskSheet: View {
             if apps.isEmpty { apps = await store.appFolders() }
             phase = .chooseApp(reason: pick.reason ?? "no app matched")
         }
+    }
+
+    /// Waits for images still being converted, so a quick Send takes them along. False when the
+    /// sheet was cancelled meanwhile, or when one was unreadable: the sheet then stays, paused,
+    /// with the reason under the thumbnails.
+    private func imagesSettled() async -> Bool {
+        let allReadable = await images.settle()
+        guard !Task.isCancelled else { return false }
+        if !allReadable { phase = .paused }
+        return allReadable
     }
 
     /// Hands validated project feedback off to the store's background queue, clears the project's
@@ -1248,7 +1306,16 @@ struct VoiceTaskSheet: View {
         } else {
             nil
         }
-        store.enqueueNewTask(app: app, prompt: fullPrompt, userText: validated, followUpEdge: edge)
+        do {
+            try store.enqueueNewTask(
+                app: app, prompt: fullPrompt, userText: validated, images: images.ready, followUpEdge: edge)
+        } catch {
+            submitted = false
+            images.report("Couldn't save the images on this device: \(error.localizedDescription)")
+            phase = .paused
+            return
+        }
+        images.close()
         clearDraftIfNeeded()
         sending?.cancel()
         dictation.cancel()
