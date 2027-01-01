@@ -503,7 +503,7 @@ public enum TasksSubtabSwipe {
 /// `newTask` is an action item, not a real tab: tapping it opens the New Task sheet and the
 /// tab that was selected stays selected (see `selecting(_:from:)`).
 public enum AppTab: Hashable, Sendable, CaseIterable {
-    case newTask, cards, tasks, apps
+    case newTask, cards, tasks, apps, loops
 
     /// Whether tapping this item runs an action instead of showing a tab's content.
     public var isAction: Bool { self == .newTask }

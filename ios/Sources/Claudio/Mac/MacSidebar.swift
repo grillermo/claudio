@@ -3,7 +3,7 @@ import ClaudioCore
 import SwiftUI
 
 /// The window's first column: the Tasks group (Inbox, Queued, Completed), Cards, the Orchestrator
-/// Queue, then every app.
+/// Queue, Loops, then every app.
 struct MacSidebar: View {
     @Environment(InboxStore.self) private var store
     @Binding var selection: SidebarItem
@@ -32,6 +32,8 @@ struct MacSidebar: View {
                     .tag(SidebarItem.cards)
                 Label("Orchestrator Queue", systemImage: "list.bullet.rectangle")
                     .tag(SidebarItem.queue)
+                Label("Loops", systemImage: "repeat")
+                    .tag(SidebarItem.loops)
             }
             Section("Apps") {
                 ForEach(store.apps) { summary in

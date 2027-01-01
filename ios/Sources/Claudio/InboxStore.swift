@@ -59,6 +59,16 @@ final class InboxStore {
     /// Project titles by id, from loaded graphs, GET /api/projects and GET /api/apps/{app}/projects.
     /// Task rows use them to name a project's deploy task.
     var projectTitles: [Int64: String] = [:]
+    /// Active recurring loops, oldest first, kept current by `loop.updated` / `loop.deleted`.
+    var loops: [ClaudioLoop] = []
+    /// True once `GET /api/loops` answered 404 on the current server; cleared on reconnect/switch.
+    private(set) var loopsUnsupported = false
+    /// True once the current server's loop list arrived; until then an empty `loops` says nothing.
+    private(set) var loopsLoaded = false
+    /// The last loop list fetch failed and none has arrived yet.
+    private(set) var loopsLoadFailed = false
+    /// Bumped per slug by every change to a loop or its run tasks, so an open loop screen reloads.
+    private(set) var loopUpdates: [String: Int] = [:]
     /// task.updated events seen per task. The server sends one when a task gains a notification,
     /// which leaves the task itself unchanged, so an open details screen watches this.
     private(set) var taskUpdates: [Int64: Int] = [:]
@@ -113,6 +123,14 @@ final class InboxStore {
         projects = []
         projectsUnsupported = false
         projectsGen &+= 1
+        loops = []
+        loopsUnsupported = false
+        loopsLoaded = false
+        loopsLoadFailed = false
+        loopUpdates = [:]
+        // Rejects the loop fetches in flight. A new FetchOrder would reuse their numbers.
+        _ = loopsOrder.accept(loopsOrder.begin())
+        loopsState = LoopsListState()
         queuedOrder = nil
         placementOrder = nil
         inboxExpansion.resetReveal()
@@ -165,6 +183,10 @@ final class InboxStore {
     @ObservationIgnored private var projectsGen: UInt64 = 0
     /// True once GET /api/projects answered 404 on the current server; cleared on reconnect/switch.
     @ObservationIgnored private var projectsUnsupported = false
+    @ObservationIgnored private var loopsOrder = FetchOrder()
+    @ObservationIgnored private var loopsChangesDuringFetch = ChangesDuringFetch<(loop: ClaudioLoop, deleted: Bool)>()
+    /// Remembers deleted loops, so that a stale update does not bring one back.
+    @ObservationIgnored private var loopsState = LoopsListState()
     /// Bumped by a first-page reload, so a page that was in flight is dropped.
     @ObservationIgnored private var completedGen: UInt64 = 0
     /// Bumped by a bell reload/switch, so a stale bell page in flight is dropped.
@@ -711,12 +733,15 @@ final class InboxStore {
         appSyncTask?.cancel()
         let cardsFetch = cardsOrder.begin()
         let fetch = changesDuringFetch.begin()
+        let loopsFetch = loopsOrder.begin()
+        let loopsChanges = loopsChangesDuringFetch.begin()
         var ended = false
         // A refresh that threw or was cancelled brings nothing, so it gives back the background
         // sync it cancelled above. The next refresh cancels that again.
         defer {
             if !ended {
                 _ = changesDuringFetch.end(fetch)
+                _ = loopsChangesDuringFetch.end(loopsChanges)
                 scheduleAppSync()
             }
         }
@@ -736,8 +761,11 @@ final class InboxStore {
         let bGen = nextBellGen()
         let bellWasLoaded = bell.loaded
         async let fetchedBell = Self.fetchBellPage(using: client, limit: bellWasLoaded ? BellPaging.pageSize : 1)
+        // Optional too, like the projects.
+        async let fetchedLoops = Self.fetchLoops(using: client)
         let (openList, answeredList, appList) = try await (o, a, fetchedApps)
         let (taskList, projectsResult, reviewList, bellResult) = await (fetchedTasks, fetchedProjects, fetchedReviews, fetchedBell)
+        let loopsResult = await fetchedLoops
         try Task.checkCancellation()
         // The old server's lists: its cards are not this one's, and its backlog is not news.
         guard server == serverURL else { throw CancellationError() }
@@ -753,6 +781,10 @@ final class InboxStore {
         }
         ended = true
         let missed = changesDuringFetch.end(fetch)
+        let missedLoops = loopsChangesDuringFetch.end(loopsChanges)
+        if !applyLoopsFetch(loopsResult, orderToken: loopsFetch, missed: missedLoops) {
+            scheduleAppSync()
+        }
         let known = knownCards // before the lists are replaced
         var newQuestions = false, newReviews = false // whether what they add is news
         let showCards = cardsOrder.accept(cardsFetch) // else newer lists are on screen
@@ -901,7 +933,12 @@ final class InboxStore {
         }
         if let v = event.taskViews { merge(v) }
         bell = BellPaging.apply(event: event, to: bell)
+        if let loop = event.loop {
+            receive(loop, deleted: LoopsListState.isDeletion(event))
+            if !loopsState.isDeleted(loop.id) { loopUpdates[loop.slug, default: 0] += 1 }
+        }
         if let t = event.task {
+            if let slug = t.loopSlug, !slug.isEmpty { loopUpdates[slug, default: 0] += 1 }
             if event.type == "task.updated" { taskUpdates[t.id, default: 0] += 1 }
             if loadedTasks[t.id] != nil { loadedTasks[t.id] = event.type == "task.deleted" ? nil : t }
             completed = CompletedPaging.apply(event: t, deleted: event.type == "task.deleted", to: completed)
@@ -916,6 +953,143 @@ final class InboxStore {
         if queueWatchers > 0, event.orchestrateJob != nil || event.task != nil {
             scheduleQueueSync()
         }
+    }
+
+    private enum LoopsFetch: Sendable {
+        case loaded([ClaudioLoop])
+        case unsupported
+        case failed
+    }
+
+    nonisolated private static func fetchLoops(using c: APIClient) async -> LoopsFetch {
+        do {
+            if let list = try await c.loops() {
+                return .loaded(list)
+            }
+            return .unsupported
+        } catch {
+            return .failed
+        }
+    }
+
+    /// False when the fetch failed and should be retried.
+    private func applyLoopsFetch(
+        _ result: LoopsFetch,
+        orderToken: Int,
+        missed: [(loop: ClaudioLoop, deleted: Bool)]
+    ) -> Bool {
+        switch result {
+        case .loaded(let list):
+            guard loopsOrder.accept(orderToken) else { return true }
+            loopsUnsupported = false
+            loopsLoaded = true
+            loopsLoadFailed = false
+            var merged = loopsState.excludingDeleted(list)
+            for change in missed {
+                merged = loopsState.merging(change.loop, deleted: change.deleted, into: merged)
+            }
+            if loops != merged { loops = merged }
+            return true
+        case .unsupported:
+            guard loopsOrder.accept(orderToken) else { return true }
+            loopsUnsupported = true
+            loops = []
+            return true
+        case .failed:
+            loopsOrder.fail(orderToken)
+            if !loopsLoaded { loopsLoadFailed = true }
+            return false
+        }
+    }
+
+    /// Records a loop changed by an event or by this app's own request for a list fetch in
+    /// flight, then shows it.
+    private func receive(_ loop: ClaudioLoop, deleted: Bool) {
+        loopsChangesDuringFetch.record((loop: loop, deleted: deleted))
+        loops = loopsState.merging(loop, deleted: deleted, into: loops)
+    }
+
+    func loop(slug: String) -> ClaudioLoop? {
+        loops.first { $0.slug == slug }
+    }
+
+    /// Pull-to-refresh or explicit reload of `GET /api/loops`.
+    func reloadLoops() async {
+        let server = serverURL
+        let orderToken = loopsOrder.begin()
+        let changes = loopsChangesDuringFetch.begin()
+        let result = await Self.fetchLoops(using: client)
+        let missed = loopsChangesDuringFetch.end(changes)
+        guard server == serverURL else { return }
+        if !applyLoopsFetch(result, orderToken: orderToken, missed: missed) {
+            scheduleAppSync()
+        }
+    }
+
+    func loadLoopDetail(slug: String, limit: Int? = nil) async throws -> LoopDetail {
+        let server = serverURL
+        let updates = loopUpdates[slug]
+        let detail = try await client.loop(slug: slug, limit: limit)
+        // A change during the fetch may be newer than the answer.
+        if server == serverURL, updates == loopUpdates[slug] {
+            receive(detail.loop, deleted: detail.loop.isDeleted)
+        }
+        return detail
+    }
+
+    @discardableResult
+    func createLoop(_ request: CreateLoopRequest) async throws -> ClaudioLoop {
+        let server = serverURL
+        let created = try await client.createLoop(request)
+        if server == serverURL { receive(created, deleted: false) }
+        return created
+    }
+
+    @discardableResult
+    func updateLoop(slug: String, _ request: UpdateLoopRequest) async throws -> ClaudioLoop {
+        let server = serverURL
+        let updated = try await client.updateLoop(slug: slug, request)
+        if server == serverURL {
+            receive(updated, deleted: false)
+            loopUpdates[slug, default: 0] += 1
+        }
+        return updated
+    }
+
+    func toggleLoopEnabled(_ loop: ClaudioLoop, enabled: Bool) async throws {
+        try await updateLoop(slug: loop.slug, UpdateLoopRequest(enabled: enabled))
+    }
+
+    func deleteLoop(slug: String) async throws {
+        let server = serverURL
+        // Taken before the request: afterwards a new loop may have the slug.
+        let existing = loop(slug: slug)
+        do {
+            try await client.deleteLoop(slug: slug)
+        } catch let error as APIError where error.statusCode == 404 {
+            // Already deleted on another device.
+        }
+        if server == serverURL, let existing { receive(existing, deleted: true) }
+    }
+
+    func runLoopNow(slug: String, request: RunLoopRequest = RunLoopRequest()) async throws -> RunLoopResult {
+        let server = serverURL
+        let result = try await client.runLoop(slug: slug, request)
+        if server == serverURL {
+            loopUpdates[slug, default: 0] += 1
+            scheduleAppSync()
+        }
+        return result
+    }
+
+    func createLoopTaskAnyway(slug: String, skippedID: Int64) async throws -> AddLoopTaskResponse {
+        let server = serverURL
+        let response = try await client.createLoopTaskAnyway(slug: slug, id: skippedID)
+        if server == serverURL {
+            loopUpdates[slug, default: 0] += 1
+            scheduleAppSync()
+        }
+        return response
     }
 
     func loadGraph(app: String) async throws {
@@ -1498,6 +1672,9 @@ final class InboxStore {
         let pGen: UInt64? = probeProjects ? nextProjectsGen() : nil
         let retry = reviewsOrder.needsRetry
             ? (reviews: reviewsOrder.begin(), changes: changesDuringFetch.begin()) : nil
+        let retryLoops = loopsOrder.needsRetry
+            ? (order: loopsOrder.begin(), changes: loopsChangesDuringFetch.begin()) : nil
+        async let refreshedLoops: LoopsFetch? = retryLoops == nil ? nil : Self.fetchLoops(using: c)
         async let refreshedReviews: [Review]? = retry == nil ? nil : try? c.reviews()
         async let refreshedApps: [AppSummary]? = try? c.apps()
         async let refreshedTasks: [ClaudioTask]? = try? c.tasks()
@@ -1507,6 +1684,8 @@ final class InboxStore {
         let projectsResult = await refreshedProjects
         let reviewList = await refreshedReviews
         let missed = retry.map { changesDuringFetch.end($0.changes) } ?? []
+        let loopsResult = await refreshedLoops
+        let missedLoops = retryLoops.map { loopsChangesDuringFetch.end($0.changes) } ?? []
         guard !Task.isCancelled, server == serverURL else { return true }
         if let retry {
             if let reviewList {
@@ -1534,7 +1713,13 @@ final class InboxStore {
         } else {
             gotProjects = true
         }
-        return list != nil && taskList != nil && gotProjects && gotGraphs && !reviewsOrder.needsRetry
+        let gotLoops: Bool
+        if let retryLoops, let loopsResult {
+            gotLoops = applyLoopsFetch(loopsResult, orderToken: retryLoops.order, missed: missedLoops)
+        } else {
+            gotLoops = !loopsOrder.needsRetry
+        }
+        return list != nil && taskList != nil && gotProjects && gotGraphs && !reviewsOrder.needsRetry && gotLoops
     }
 
     /// The cards the app has, by what a notification about them would open.
@@ -1597,7 +1782,8 @@ final class InboxStore {
         } else {
             gotProjects = true
         }
-        if list == nil || !gotGraphs || taskList == nil || !gotProjects || reviewsOrder.needsRetry { scheduleAppSync() }
+        if list == nil || !gotGraphs || taskList == nil || !gotProjects || reviewsOrder.needsRetry
+            || loopsOrder.needsRetry { scheduleAppSync() }
     }
 
     private func setApps(_ list: [AppSummary], generation: UInt64) {

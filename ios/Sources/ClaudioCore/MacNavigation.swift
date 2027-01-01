@@ -1,13 +1,15 @@
 import Foundation
 
-/// A row in the Mac window's sidebar. The Tasks group (Inbox, Queued, Completed), Cards, and the
-/// Orchestrator Queue are fixed rows (⌘1–⌘5); every app from GET /api/apps follows, opening its graph.
+/// A row in the Mac window's sidebar. The Tasks group (Inbox, Queued, Completed), Cards, the
+/// Orchestrator Queue and Loops are fixed rows (⌘1–⌘6); every app from GET /api/apps follows, opening its graph.
 public enum SidebarItem: Hashable, Sendable, Identifiable {
     case inbox, queued, completed
     /// Project cards grid across all apps (ordered by `ProjectCard.pinned`).
     case cards
     /// The Orchestrator Queue: the orchestrator's jobs, not the queued tasks.
     case queue
+    /// Recurring loops: list and one loop's detail.
+    case loops
     case app(String)
 
     public var id: String {
@@ -17,6 +19,7 @@ public enum SidebarItem: Hashable, Sendable, Identifiable {
         case .completed: "completed"
         case .cards: "cards"
         case .queue: "queue"
+        case .loops: "loops"
         case .app(let name): "app:\(name)"
         }
     }
@@ -30,22 +33,22 @@ public enum SidebarItem: Hashable, Sendable, Identifiable {
         }
     }
 
-    public static let fixed: [SidebarItem] = TasksSubtab.allCases.map { SidebarItem($0) } + [.cards, .queue]
+    public static let fixed: [SidebarItem] = TasksSubtab.allCases.map { SidebarItem($0) } + [.cards, .queue, .loops]
 
     public static func rows(apps: [String]) -> [SidebarItem] {
         fixed + apps.map(SidebarItem.app)
     }
 
-    /// ⌘1 to ⌘5 (Inbox, Queued, Completed, Cards, Orchestrator Queue).
+    /// ⌘1 to ⌘6 (Inbox, Queued, Completed, Cards, Orchestrator Queue, Loops).
     public static func forShortcut(_ digit: Int) -> SidebarItem? {
         (1...fixed.count).contains(digit) ? fixed[digit - 1] : nil
     }
 
-    /// The Tasks lists show sidebar · list · detail; Cards, the queue and an app graph take the
+    /// The Tasks lists and Loops show sidebar · list · detail; Cards, the queue and an app graph take the
     /// list and detail columns together.
     public var hasListColumn: Bool {
         switch self {
-        case .inbox, .queued, .completed: true
+        case .inbox, .queued, .completed, .loops: true
         case .cards, .queue, .app: false
         }
     }
@@ -59,6 +62,8 @@ public struct MacWindowState: Hashable, Sendable {
     public var inboxSelection: InboxRoute?
     public var queuedSelection: InboxRoute?
     public var completedSelection: InboxRoute?
+    /// The slug of the loop shown in the detail column.
+    public var loopSelection: String?
     /// How many times something was opened into the Inbox, so that opening the item that is
     /// already selected opens its app group again. Row clicks do not count.
     public private(set) var inboxOpenRequests = 0
@@ -114,6 +119,15 @@ public struct MacWindowState: Hashable, Sendable {
             sidebar = .completed
             completedSelection = path.first
         }
+    }
+
+    public mutating func openLoop(_ slug: String) {
+        sidebar = .loops
+        loopSelection = slug
+    }
+
+    public mutating func loopDeleted(_ slug: String) {
+        if loopSelection == slug { loopSelection = nil }
     }
 
     public mutating func showGraph(app: String) {

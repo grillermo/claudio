@@ -16,6 +16,7 @@ public struct InboxTag: Identifiable, Hashable, Sendable {
         case revising
         case header
         case sessionGone
+        case loop
     }
 
     /// Visual emphasis tone for the tag pill.
@@ -100,6 +101,14 @@ public enum InboxTags {
                 text: TaskDisplay.forcedText,
                 tone: .orange,
                 icon: .symbol("bolt.fill")
+            ))
+        }
+        if task.isLoopRun {
+            tags.append(InboxTag(
+                kind: .loop,
+                text: TaskDisplay.loopTagText,
+                tone: .gray,
+                icon: .symbol("repeat")
             ))
         }
         return tags

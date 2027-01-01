@@ -7,6 +7,12 @@ enum AnswerResult: Sendable {
     case alreadyAnswered(Question)
 }
 
+enum RunLoopResult: Sendable {
+    case started(RunLoopResponse)
+    /// Another run of this loop is already open (HTTP 409).
+    case alreadyOpen(LoopOpenConflict)
+}
+
 struct APIError: LocalizedError {
     var message: String
     /// The HTTP status when the server answered with an error status.
@@ -440,6 +446,67 @@ struct APIClient: Sendable {
         if let http = response as? HTTPURLResponse, http.statusCode == 404 { return nil }
         try check(response, data)
         return try JSON.decoder.decode(BellNotificationsReadAllResponse.self, from: data)
+    }
+
+    /// Active recurring loops, oldest first; nil when an older server answers 404.
+    func loops() async throws -> [ClaudioLoop]? {
+        try await getOptional([ClaudioLoop].self, APIRoutes.loops(baseURL))
+    }
+
+    /// One loop with its recent runs (newest first).
+    func loop(slug: String, limit: Int? = nil) async throws -> LoopDetail {
+        let (data, response) = try await URLSession.shared.data(from: APIRoutes.loop(baseURL, slug: slug, limit: limit))
+        try check(response, data)
+        return try JSON.decoder.decode(LoopDetail.self, from: data)
+    }
+
+    func createLoop(_ body: CreateLoopRequest) async throws -> ClaudioLoop {
+        var req = URLRequest(url: APIRoutes.loops(baseURL))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSON.encoder.encode(body)
+        let (data, response) = try await send(req)
+        try check(response, data)
+        return try JSON.decoder.decode(ClaudioLoop.self, from: data)
+    }
+
+    func updateLoop(slug: String, _ body: UpdateLoopRequest) async throws -> ClaudioLoop {
+        var req = URLRequest(url: APIRoutes.loop(baseURL, slug: slug))
+        req.httpMethod = "PATCH"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSON.encoder.encode(body)
+        let (data, response) = try await send(req)
+        try check(response, data)
+        return try JSON.decoder.decode(ClaudioLoop.self, from: data)
+    }
+
+    func deleteLoop(slug: String) async throws {
+        var req = URLRequest(url: APIRoutes.loop(baseURL, slug: slug))
+        req.httpMethod = "DELETE"
+        let (data, response) = try await send(req)
+        try check(response, data)
+    }
+
+    func runLoop(slug: String, _ body: RunLoopRequest = RunLoopRequest()) async throws -> RunLoopResult {
+        var req = URLRequest(url: APIRoutes.runLoop(baseURL, slug: slug))
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSON.encoder.encode(body)
+        let (data, response) = try await send(req)
+        if (response as? HTTPURLResponse)?.statusCode == 409,
+           let conflict = try? JSON.decoder.decode(LoopOpenConflict.self, from: data) {
+            return .alreadyOpen(conflict)
+        }
+        try check(response, data)
+        return .started(try JSON.decoder.decode(RunLoopResponse.self, from: data))
+    }
+
+    func createLoopTaskAnyway(slug: String, id: Int64) async throws -> AddLoopTaskResponse {
+        var req = URLRequest(url: APIRoutes.createLoopTaskAnyway(baseURL, slug: slug, id: id))
+        req.httpMethod = "POST"
+        let (data, response) = try await send(req)
+        try check(response, data)
+        return try JSON.decoder.decode(AddLoopTaskResponse.self, from: data)
     }
 
     /// GET and decode; nil on a 404 (the server does not have the route yet).

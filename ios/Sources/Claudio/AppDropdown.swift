@@ -23,7 +23,7 @@ struct AppDropdown: View {
             isOpen = true
         } label: {
             HStack(spacing: 4) {
-                Text(selected ?? "Automatic").lineLimit(1)
+                Text(selected ?? (offersAutomatic ? "Automatic" : "Choose app")).lineLimit(1)
                 Image(systemName: "chevron.up.chevron.down").font(.caption)
             }
         }

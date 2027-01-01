@@ -2,7 +2,7 @@
 import ClaudioCore
 import SwiftUI
 
-/// The Mac window: sidebar · list · detail for the Tasks lists; sidebar · content for the
+/// The Mac window: sidebar · list · detail for the Tasks lists and Loops; sidebar · content for the
 /// Cards screen, the Orchestrator Queue and an app's graph, which need the full width (SidebarItem.hasListColumn).
 struct MacRootView: View {
     @Environment(InboxStore.self) private var store
@@ -124,7 +124,8 @@ struct MacRootView: View {
                 listColumn
                     .navigationSplitViewColumnWidth(min: 300, ideal: 380)
                     // ⌫ on the selected task's row: the same confirmation as Task › Delete Task….
-                    .onDeleteCommand(perform: focusedTask?.delete)
+                    // Not in Loops: the selected row there is a loop, not the task on screen.
+                    .onDeleteCommand(perform: window.state.sidebar == .loops ? nil : focusedTask?.delete)
             } detail: {
                 MacDetailView(window: window)
             }
@@ -147,7 +148,7 @@ struct MacRootView: View {
             .navigationSplitViewColumnWidth(min: 190, ideal: 220)
     }
 
-    /// The Inbox, Queued and Completed lists; their rows set the selection MacDetailView shows.
+    /// The Inbox, Queued, Completed and Loops lists; their rows set the selection MacDetailView shows.
     @ViewBuilder private var listColumn: some View {
         switch window.state.sidebar {
         case .inbox:
@@ -164,6 +165,8 @@ struct MacRootView: View {
         case .completed:
             CompletedTasksView(selection: $window.state.completedSelection)
                 .navigationTitle("Completed")
+        case .loops:
+            LoopsListView(selection: $window.state.loopSelection)
         case .cards, .queue, .app:
             EmptyView()
         }
@@ -186,7 +189,7 @@ struct MacRootView: View {
             GraphView(app: name, onCreated: { window.showCreated($0, store: store) })
                 .navigationTitle(name)
                 .id(name)
-        case .inbox, .queued, .completed:
+        case .inbox, .queued, .completed, .loops:
             EmptyView()
         }
     }
@@ -262,6 +265,7 @@ struct MacRootView: View {
         case .completed: window.state.sidebar = .completed
         case .cards: window.state.sidebar = .cards
         case .queue: window.state.sidebar = .queue
+        case .loops: window.state.sidebar = .loops
         case .settings: openSettings()
         case .refresh: Task { try? await store.refresh() }
         }
