@@ -15,6 +15,7 @@ final class LoopStatsModel {
     let now: Date
 
     private(set) var phase: Phase = .loading
+    private(set) var hasLoadedOnce = false
     private(set) var loop: StatsLoop
     private(set) var unit: StatsUnit
     private(set) var parts: [StatsLoopPartRow] = []
@@ -36,6 +37,7 @@ final class LoopStatsModel {
     func reload(_ store: InboxStore) async {
         generation += 1
         let gen = generation
+        if !hasLoadedOnce { phase = .loading }
         do {
             async let loopsAnswer = store.statsLoops(filters, now: now)
             async let partsAnswer = store.stats(filters, groupBy: .loopPart, now: now)
@@ -54,6 +56,7 @@ final class LoopStatsModel {
             runs = page.runs
             total = page.total
             phase = .loaded
+            hasLoadedOnce = true
         } catch is CancellationError {
             return
         } catch let urlError as URLError where urlError.code == .cancelled {

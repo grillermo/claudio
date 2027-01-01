@@ -15,6 +15,9 @@ struct LoopRunStatsView: View {
                 if let note = unit.missingNote(run.tasksWithoutPct) { Text(note) }
             }
             Section("Tasks") {
+                if run.tasks.isEmpty && run.planning == nil {
+                    Text("No tasks in this run.").foregroundStyle(.secondary)
+                }
                 ForEach(run.tasks) { item in
                     NavigationLink {
                         TaskRunView(task: item.task, unit: unit)

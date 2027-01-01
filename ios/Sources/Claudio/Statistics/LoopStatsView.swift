@@ -41,7 +41,7 @@ struct LoopStatsView: View {
                     }
                 }
             }
-            if model.phase != .loading { runsSection }
+            if model.hasLoadedOnce { runsSection }
         }
         .navigationTitle(model.loop.name)
         .task { await model.reload(store) }
