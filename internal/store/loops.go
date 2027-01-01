@@ -1352,11 +1352,6 @@ func (s *Store) addLoopTaskInTx(lp model.Loop, runID int64, req model.AddLoopTas
 
 	if hasOpen {
 		// Open, unstarted, different fingerprint -> update prompt & fingerprint in place.
-		// The work is now this run's.
-		if _, err := s.db.Exec(`UPDATE tasks SET loop_run_id=?, loop_part=? WHERE id IN (?, ?)`,
-			runID, model.LoopPartCreated, mainTask.ID, openDeployID); err != nil {
-			return model.AddLoopTaskResponse{}, err
-		}
 		if err := s.updateLoopTask(lp, runID, req, mainTask, &deployPtr, fx); err != nil {
 			return model.AddLoopTaskResponse{}, err
 		}
@@ -1485,6 +1480,11 @@ func (s *Store) updateLoopTask(lp model.Loop, runID int64, req model.AddLoopTask
 			return err
 		}
 	}
+	// takeOver makes a task this update changes the work of run runID.
+	takeOver := func(id int64) error {
+		_, err := s.db.Exec(`UPDATE tasks SET loop_run_id=?, loop_part=? WHERE id=?`, runID, model.LoopPartCreated, id)
+		return err
+	}
 	// replace writes the new text, bumping the revision so an editor with the old one is
 	// refused, and moves the task to the status the new proposal asks for.
 	replace := func(t model.Task, title, prompt string) error {
@@ -1500,6 +1500,9 @@ func (s *Store) updateLoopTask(lp model.Loop, runID int64, req model.AddLoopTask
 		}
 		return err
 	}
+	if err := takeOver(main.ID); err != nil {
+		return err
+	}
 	if err := replace(main, req.Title, formatLoopTaskPrompt(req.Prompt, req.NeedsApproval, req.ApprovalReason)); err != nil {
 		return err
 	}
@@ -1512,6 +1515,9 @@ func (s *Store) updateLoopTask(lp model.Loop, runID int64, req model.AddLoopTask
 		}
 		if dt.StartedAt != nil || (dt.Status != model.TaskStatusDraft && dt.Status != model.TaskStatusQueued) {
 			break
+		}
+		if err := takeOver(dt.ID); err != nil {
+			return err
 		}
 		if req.DeployPrompt != "" {
 			err = replace(dt, dt.Title, req.DeployPrompt)

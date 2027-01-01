@@ -80,6 +80,38 @@ func TestRunTasksAndCreatedTasksCarryTheirLoopRun(t *testing.T) {
 	wantLoop(t, s, task.ID, run1, model.LoopPartRun)
 }
 
+// An update leaves a deploy task that is not an unstarted draft or queued task alone, so it stays
+// with the run that made it.
+func TestUpdateKeepsTheLoopRunOfADeployTaskItLeavesAlone(t *testing.T) {
+	for _, status := range []string{model.TaskStatusRunning, model.TaskStatusDone, model.TaskStatusCancelled, model.TaskStatusOnHold} {
+		t.Run(status, func(t *testing.T) {
+			s, now := newStore(t)
+			lp, task := startLoopRun(t, s, "App updates")
+			req := model.AddLoopTaskRequest{CallerTaskID: task.ID, App: "readitsoon", Title: "Update readitsoon",
+				Prompt: "Update it", DeployPrompt: "Deploy it", Subject: "readitsoon", Fingerprint: "rails@8.1.1"}
+			first, _, err := s.AddLoopTask(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			setStatus(t, s, *first.DeployTaskID, status)
+			setStatus(t, s, task.ID, model.TaskStatusDone)
+			*now = now.Add(time.Hour)
+			second, err := s.RunLoopNow(lp.Slug, model.RunLoopRequest{})
+			if err != nil {
+				t.Fatalf("second run: %+v, %v", second, err)
+			}
+			setStatus(t, s, second.Task.ID, model.TaskStatusRunning)
+			req.CallerTaskID, req.Fingerprint = second.Task.ID, "rails@8.1.2"
+			res, _, err := s.AddLoopTask(req)
+			if err != nil || res.Result != model.AddLoopTaskUpdated {
+				t.Fatalf("updated: %+v, %v", res, err)
+			}
+			wantLoop(t, s, *res.TaskID, *second.Task.LoopRunID, model.LoopPartCreated)
+			wantLoop(t, s, *first.DeployTaskID, *task.LoopRunID, model.LoopPartCreated)
+		})
+	}
+}
+
 // A deploy task that a later run's update adds to the open task is that run's too.
 func TestDeployTaskAddedByAnUpdateCarriesItsLoopRun(t *testing.T) {
 	s, now := newStore(t)
@@ -139,8 +171,13 @@ func TestScheduledEventAndDrainedRunsMarkTheirTask(t *testing.T) {
 		t.Fatalf("after the drain: %+v, %v", tasks, err)
 	}
 	for i, want := range []int64{sched.ID, ev.ID, ev.ID} {
-		if tasks[i].LoopRunID == nil || tasks[i].LoopPart != model.LoopPartRun || *tasks[i].LoopID != want {
-			t.Errorf("task %d: %+v", tasks[i].ID, tasks[i])
+		var run int64
+		if err := s.db.QueryRow(`SELECT id FROM loop_runs WHERE task_id=?`, tasks[i].ID).Scan(&run); err != nil {
+			t.Fatal(err)
+		}
+		wantLoop(t, s, tasks[i].ID, run, model.LoopPartRun)
+		if tasks[i].LoopID == nil || *tasks[i].LoopID != want {
+			t.Errorf("task %d: loop %v, want %d", tasks[i].ID, tasks[i].LoopID, want)
 		}
 	}
 }
