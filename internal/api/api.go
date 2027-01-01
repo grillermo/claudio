@@ -157,6 +157,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PATCH /api/loops/{slug}", s.updateLoop)
 	mux.HandleFunc("DELETE /api/loops/{slug}", s.deleteLoop)
 	mux.HandleFunc("POST /api/loops/{slug}/run", s.runLoopNow)
+	mux.HandleFunc("POST /api/loops/{slug}/attach", s.attachLoopTasks)
 	mux.HandleFunc("POST /api/loops/{slug}/events", s.postLoopEvent)
 	mux.HandleFunc("POST /api/loops/{slug}/tasks/{id}/create-anyway", s.createLoopTaskAnyway)
 	mux.HandleFunc("GET /api/wait", s.wait)

@@ -89,3 +89,46 @@ func TestPutOrchestratorRuns(t *testing.T) {
 		}
 	}
 }
+
+func TestAttachLoopTasksRoute(t *testing.T) {
+	s, ts, _ := newLoopServer(t)
+	lp, err := s.Store.CreateLoop(model.CreateLoopRequest{Name: "Sentry", Trigger: model.LoopTriggerEvent, App: "chat", Prompt: "Look"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.Store.CreateLoop(model.CreateLoopRequest{Name: "Other", Trigger: model.LoopTriggerEvent, App: "chat", Prompt: "Look"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := s.Store.CreateTask(model.CreateTaskRequest{App: "chat", Prompt: "Investigate"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, cancel := s.Hub.Subscribe()
+	defer cancel()
+	body := model.AttachLoopTasksRequest{Tasks: []model.AttachLoopTask{{TaskID: task.ID, Subject: "77"}}}
+	got := decodeAs[model.AttachLoopTasksResponse](t, post(t, ts.URL+"/api/loops/"+lp.Slug+"/attach", body), 200)
+	if got.Attached != 1 || len(got.Runs) != 1 || got.Runs[0].Subject != "77" {
+		t.Fatalf("attach: %+v", got)
+	}
+	for _, want := range []string{"task.updated", "loop.updated"} {
+		if ev := <-events; ev.Type != want {
+			t.Errorf("event %q, want %q", ev.Type, want)
+		}
+	}
+	if got = decodeAs[model.AttachLoopTasksResponse](t, post(t, ts.URL+"/api/loops/"+lp.Slug+"/attach", body), 200); got.Attached != 0 || len(got.Runs) != 1 {
+		t.Errorf("again: %+v", got)
+	}
+	for path, status := range map[string]int{other.Slug: 409, "nope": 404} {
+		resp := post(t, ts.URL+"/api/loops/"+path+"/attach", body)
+		resp.Body.Close()
+		if resp.StatusCode != status {
+			t.Errorf("%s: %d, want %d", path, resp.StatusCode, status)
+		}
+	}
+	resp := post(t, ts.URL+"/api/loops/"+lp.Slug+"/attach", model.AttachLoopTasksRequest{})
+	resp.Body.Close()
+	if resp.StatusCode != 422 {
+		t.Errorf("no tasks: %d, want 422", resp.StatusCode)
+	}
+}

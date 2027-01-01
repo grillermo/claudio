@@ -272,6 +272,27 @@ type AddLoopTaskResponse struct {
 	Message      string `json:"message,omitempty"`
 }
 
+// AttachLoopTask is one existing task to add to a loop as a past run.
+type AttachLoopTask struct {
+	TaskID  int64  `json:"task_id"`
+	Subject string `json:"subject,omitempty"` // what the run was about, e.g. the Sentry issue number
+	// EventKey is the key of the event that made the task. Without it, the server uses the
+	// client_key the task, or the draft it replaced, was created with, while it still knows it.
+	EventKey string `json:"event_key,omitempty"`
+}
+
+// AttachLoopTasksRequest is the body of POST /api/loops/{slug}/attach.
+type AttachLoopTasksRequest struct {
+	Tasks []AttachLoopTask `json:"tasks"`
+}
+
+// AttachLoopTasksResponse is its answer: the run of each task, in the order of the request, and how
+// many of them are new. The others were attached before.
+type AttachLoopTasksResponse struct {
+	Attached int       `json:"attached"`
+	Runs     []LoopRun `json:"runs"`
+}
+
 var (
 	loopSlugPattern        = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 	loopNonSlugChars       = regexp.MustCompile(`[^a-z0-9]+`)
