@@ -277,6 +277,13 @@ private let embeddedJSON = #"""
   },
   {
     "platform": "macos",
+    "version": "0.13.9",
+    "build": "49",
+    "date": "2026-12-31",
+    "notes": "Open in Herdr works again\n\n• Open in Herdr opens the task in a new tab of one Herdr space named claudio\n• Tabs are named with the app, task number and title\n• Herdr starts by itself when it is closed, and a failed connection stays on screen so you can read why"
+  },
+  {
+    "platform": "macos",
     "version": "0.13.8",
     "build": "48",
     "date": "2026-12-31",
