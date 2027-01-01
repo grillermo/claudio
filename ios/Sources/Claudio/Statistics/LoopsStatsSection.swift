@@ -29,6 +29,8 @@ struct LoopsStatsSection: View {
                         UsageBarChart(points: model.loopChartPoints, metric: model.metric, range: model.chartRange,
                                       domain: model.chartDomain, seriesName: "Loop", labels: model.loopChartLabels)
                     }
+                } else if model.metric == .weeklyLimit && stats.totals.totalTokens > 0 {
+                    Text("Nothing in this range has a percentage.").foregroundStyle(.secondary)
                 }
             }
             ForEach(stats.loops) { loop in

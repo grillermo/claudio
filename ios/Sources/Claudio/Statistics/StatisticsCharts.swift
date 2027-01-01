@@ -59,10 +59,15 @@ struct UsageBarChart: View {
     }
 
     @ViewBuilder private var colouredBars: some View {
-        if labels.isEmpty {
+        let present = Set(points.map(\.label))
+        let scale = labels.enumerated().filter { present.contains($0.element) }
+        if scale.isEmpty {
             bars
         } else {
-            bars.chartForegroundStyleScale(domain: labels, range: labels.indices.map { Self.palette[$0 % Self.palette.count] })
+            bars.chartForegroundStyleScale(
+                domain: scale.map(\.element),
+                range: scale.map { Self.palette[$0.offset % Self.palette.count] }
+            )
         }
     }
 
