@@ -33,6 +33,9 @@ final class StatisticsModel {
     private(set) var agentShares: [AgentShare] = []
     private(set) var modelRows: [StatsGroup] = []
     private(set) var series: [StatsSeries] = []
+    /// What the loops used; nil hides the Loops section.
+    private(set) var loopStats: StatsLoopsResponse?
+    private(set) var loopSeries: [StatsSeries] = []
     /// The range `series` was fetched for; `filters.range` is already the new one during a reload.
     private(set) var chartRange = StatsFilters().range
     /// The filters of the loaded reload, so model drill-down matches the rows on screen.
@@ -49,6 +52,8 @@ final class StatisticsModel {
     private(set) var projects: [Project] = []
     /// Every model seen so far, so the model chip keeps its options while one model is selected.
     private(set) var knownModels: [String] = []
+    /// Every loop seen so far, by name, so the loop chip keeps its options while one is selected.
+    private(set) var knownLoops: [StatsLoop] = []
 
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var topGeneration = 0
@@ -61,6 +66,7 @@ final class StatisticsModel {
 
     /// Chart segments for the chosen metric.
     var chartPoints: [StatsChartPoint] { StatsAggregation.stackedPoints(series: series, metric: metric) }
+    var loopChartPoints: [StatsChartPoint] { StatsAggregation.stackedPoints(series: loopSeries, metric: metric) }
     var chartDomain: ClosedRange<Date>? { chartRange.chartDomain(now: loadedNow) }
     var bins: [ContextBin] { StatsAggregation.contextBins(peaks: peaks) }
     var windowRule: Int64? { StatsAggregation.windowRule(window: commonWindow, bins: bins) }
@@ -84,24 +90,23 @@ final class StatisticsModel {
                 return
             }
             let unit = StatsUnit(byAgent.weeklyLimit)
+            if unit == .apiCost, filters.loop != nil {
+                // An older server ignores the loop filter and has no chip to clear it with. Dropping
+                // it changes `filters`, which starts the right reload.
+                if gen == generation { self.filters.loop = nil }
+                return
+            }
             let topMetric = unit.resolve(self.topMetric)
             let chartGroupBy = filters.range.chartGroupBy
-            let perModel = try await withThrowingTaskGroup(of: (Int, StatsSeries?).self) { group in
-                for (index, row) in byModel.groups.enumerated() {
-                    guard let key = row.key else { continue }
-                    var f = filters
-                    f.model = key
-                    group.addTask {
-                        let days = try await store.stats(f, groupBy: chartGroupBy, now: now)
-                        return (index, days.map { StatsSeries(label: key, groups: $0.groups) })
-                    }
-                }
-                var found: [(Int, StatsSeries)] = []
-                for try await (index, item) in group {
-                    if let item { found.append((index, item)) }
-                }
-                return found.sorted { $0.0 < $1.0 }.map(\.1)
-            }
+            let perModel = try await Self.fetchSeries(store, byModel.groups.compactMap(\.key).map {
+                (label: $0, filters: filters.forModel($0))
+            }, groupBy: chartGroupBy, now: now)
+            let loopsAnswer = unit == .apiCost ? nil : try await store.statsLoops(filters, now: now)
+            let loops = loopsAnswer?.loops ?? []
+            let loopLabels = StatsLoopDisplay.labels(loops)
+            let perLoop = try await Self.fetchSeries(store, StatsLoopDisplay.charted(loops).map {
+                (label: loopLabels[$0.id] ?? $0.name, filters: filters.forLoop($0.id))
+            }, groupBy: chartGroupBy, now: now)
             async let topRows = store.statsTop(filters, metric: topMetric, limit: 20, now: now)
             async let sample = store.statsTasks(filters, search: nil, limit: Self.histogramSample, offset: 0, now: now)
             async let page = store.statsTasks(filters, search: search, limit: Self.pageSize, offset: 0, now: now)
@@ -124,6 +129,9 @@ final class StatisticsModel {
             modelRows = StatsAggregation.modelRows(byModel.groups)
             knownModels = Array(Set(knownModels).union(byModel.groups.compactMap(\.key))).sorted()
             series = perModel
+            loopStats = StatsLoopDisplay.section(loopsAnswer, unit: unit)
+            loopSeries = perLoop
+            knownLoops = StatsLoopDisplay.known(knownLoops, adding: loopsAnswer, unit: unit)
             chartRange = filters.range
             loadedFilters = filters
             loadedNow = now
@@ -156,6 +164,24 @@ final class StatisticsModel {
             cancelled(gen)
         } catch {
             if gen == generation { phase = .failed(error.localizedDescription) }
+        }
+    }
+
+    /// The bars of each model or loop, one request each, in the order given.
+    private static func fetchSeries(_ store: InboxStore, _ requests: [(label: String, filters: StatsFilters)],
+                                    groupBy: StatsGroupBy, now: Date) async throws -> [StatsSeries] {
+        try await withThrowingTaskGroup(of: (Int, StatsSeries?).self) { group in
+            for (index, request) in requests.enumerated() {
+                group.addTask {
+                    let bars = try await store.stats(request.filters, groupBy: groupBy, now: now)
+                    return (index, bars.map { StatsSeries(label: request.label, groups: $0.groups) })
+                }
+            }
+            var found: [(Int, StatsSeries)] = []
+            for try await (index, item) in group {
+                if let item { found.append((index, item)) }
+            }
+            return found.sorted { $0.0 < $1.0 }.map(\.1)
         }
     }
 

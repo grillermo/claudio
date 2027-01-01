@@ -18,17 +18,32 @@ struct UsageChartSection: View {
                 Text(model.metric == .weeklyLimit && model.totals.totalTokens > 0 ? "Nothing in this range has a percentage." : "No runs in this range.")
                     .foregroundStyle(.secondary)
             } else {
-                chart
+                UsageBarChart(points: model.chartPoints, metric: model.metric, range: model.chartRange,
+                              domain: model.chartDomain, seriesName: "Model")
             }
         } header: {
             Text(model.metric.chartTitle(per: model.chartRange.chartUnitName))
         }
     }
+}
+
+/// The stacked bars of the usage chart and of the Loops section: one colour per model or loop.
+struct UsageBarChart: View {
+    var points: [StatsChartPoint]
+    var metric: StatsMetric
+    var range: StatsRange
+    var domain: ClosedRange<Date>?
+    /// What the colours stand for, read by VoiceOver.
+    var seriesName: String
+    /// Fixes each label's colour by its place here; empty lets the chart choose.
+    var labels: [String] = []
+
+    private static let palette: [Color] = [.blue, .orange, .purple, .green, .pink, .teal]
 
     /// The hour ranges show their whole window with local hour labels; the others fit the data.
-    @ViewBuilder private var chart: some View {
-        if let domain = model.chartDomain {
-            bars
+    var body: some View {
+        if let domain {
+            colouredBars
                 .chartXScale(domain: domain)
                 .chartXAxis {
                     // Every second hour, so the labels fit a narrow iPhone.
@@ -39,29 +54,36 @@ struct UsageChartSection: View {
                     }
                 }
         } else {
+            colouredBars
+        }
+    }
+
+    @ViewBuilder private var colouredBars: some View {
+        if labels.isEmpty {
             bars
+        } else {
+            bars.chartForegroundStyleScale(domain: labels, range: labels.indices.map { Self.palette[$0 % Self.palette.count] })
         }
     }
 
     private var bars: some View {
-        Chart(model.chartPoints) { point in
+        Chart(points) { point in
             BarMark(
-                x: .value(model.chartRange.chartUnitName.capitalized, point.day, unit: model.chartRange.chartUnit),
-                y: .value(model.metric.title, point.value)
+                x: .value(range.chartUnitName.capitalized, point.day, unit: range.chartUnit),
+                y: .value(metric.title, point.value)
             )
-            .foregroundStyle(by: .value("Model", point.label))
+            .foregroundStyle(by: .value(seriesName, point.label))
         }
         .chartYAxis {
             AxisMarks { value in
                 AxisGridLine()
                 AxisValueLabel {
-                    if let v = value.as(Double.self) {
-                        Text(model.metric.axisLabel(v))
-                    }
+                    if let v = value.as(Double.self) { Text(metric.axisLabel(v)) }
                 }
             }
         }
-        .frame(height: 200)
+        .chartYScale(domain: .automatic(includesZero: true))
+        .frame(height: 220)
     }
 }
 

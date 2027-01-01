@@ -45,6 +45,7 @@ struct StatisticsView: View {
             if model.unit == .measuring, let limit = model.weeklyLimit { MeasuringLimitRow(limit: limit) }
         }
         UsageChartSection(model: model)
+        if let loops = model.loopStats { LoopsStatsSection(model: model, stats: loops) }
         AgentSplitSection(shares: model.agentShares)
         ModelTableSection(rows: model.modelRows, filters: model.loadedFilters, now: model.loadedNow, unit: model.unit)
         ContextHistogramSection(bins: model.bins, rule: model.windowRule, window: model.commonWindow,
