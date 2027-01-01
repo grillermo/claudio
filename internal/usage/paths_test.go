@@ -116,3 +116,38 @@ func TestFindClaudeSessionsPrefersTitleOverWindow(t *testing.T) {
 		t.Fatalf("got %q, want only the titled session %q", got, titled)
 	}
 }
+
+func TestFindClaudePromptMatchesTheWholeFirstPrompt(t *testing.T) {
+	const repo = "/home/u/c/app"
+	cfg := t.TempDir()
+	dir := filepath.Join(cfg, "projects", ClaudeProjectKey(repo))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	write := func(name, content string, at time.Time) string {
+		t.Helper()
+		p := filepath.Join(dir, name+".jsonl")
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, at, at); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	const user = `{"type":"user","message":{"role":"user","content":"Place the draft"}}` + "\n"
+	text := write("a", `{"type":"queue-operation"}`+"\n"+user, now)
+	blocks := write("b", `{"type":"user","message":{"content":[{"type":"text","text":"Place the draft"}]}}`+"\n", now)
+	write("longer", `{"type":"user","message":{"content":"Place the draft, and more"}}`+"\n", now)
+	write("later", `{"type":"user","message":{"content":"Hello"}}`+"\n"+user, now)
+	write("old", user, now.Add(-time.Hour))
+
+	got := FindClaudePrompt([]string{cfg}, repo, "Place the draft\n", now)
+	if !slices.Equal(got, []string{text, blocks}) {
+		t.Fatalf("got %q, want %q", got, []string{text, blocks})
+	}
+	if got := FindClaudePrompt([]string{cfg}, repo, " ", now); got != nil {
+		t.Errorf("an empty prompt matches nothing, got %q", got)
+	}
+}

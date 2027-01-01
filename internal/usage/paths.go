@@ -119,6 +119,70 @@ func sessionHead(path string) (title string, first time.Time) {
 	return title, first
 }
 
+// FindClaudePrompt lists the transcripts of sessions that ran in cwd and whose first prompt is
+// exactly prompt, among those written since the given time. It finds a claude -p session that ended
+// without printing its id: no other session in the folder starts with the same text. The result is
+// sorted.
+func FindClaudePrompt(configDirs []string, cwd, prompt string, since time.Time) []string {
+	prompt = strings.TrimSpace(prompt)
+	if prompt == "" {
+		return nil
+	}
+	var out []string
+	for _, dir := range configDirs {
+		paths, _ := filepath.Glob(filepath.Join(dir, "projects", ClaudeProjectKey(cwd), "*.jsonl"))
+		for _, path := range paths {
+			fi, err := os.Stat(path)
+			// A file system may round the time down.
+			if err != nil || fi.IsDir() || fi.ModTime().Before(since.Add(-time.Second)) {
+				continue
+			}
+			if strings.TrimSpace(firstPrompt(path)) == prompt {
+				out = append(out, path)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// firstPrompt returns the text of a transcript's first user message, "" when the first
+// headLines lines have none.
+func firstPrompt(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	r := bufio.NewReaderSize(f, 1<<20)
+	for range headLines {
+		line, err := r.ReadBytes('\n')
+		var l struct {
+			Type    string `json:"type"`
+			Message struct {
+				Content json.RawMessage `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(line, &l) == nil && l.Type == "user" {
+			var text string
+			if json.Unmarshal(l.Message.Content, &text) == nil {
+				return text
+			}
+			var blocks []struct {
+				Text string `json:"text"`
+			}
+			if json.Unmarshal(l.Message.Content, &blocks) == nil && len(blocks) > 0 {
+				return blocks[0].Text
+			}
+			return ""
+		}
+		if err != nil {
+			return ""
+		}
+	}
+	return ""
+}
+
 // FindClaudeSessions lists the session transcripts of a task, across every config dir
 // (claude-swap keeps one per account, so a task can span several). A session belongs to the
 // task when its title equals the task's tmux session. If none does, sessions with no title

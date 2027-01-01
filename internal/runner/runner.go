@@ -172,6 +172,15 @@ func (r *Runner) init() {
 	if r.Orchestrator.SaveImages == nil && r.Client != nil {
 		r.Orchestrator.SaveImages = r.Client.saveImages
 	}
+	if r.Orchestrator.SavePassRuns == nil && r.Client != nil {
+		r.Orchestrator.SavePassRuns = r.savePassRuns
+	}
+	if r.Orchestrator.ClaudeConfigDirs == nil {
+		r.Orchestrator.ClaudeConfigDirs = r.ClaudeConfigDirs
+	}
+	if r.Orchestrator.AgyDir == "" {
+		r.Orchestrator.AgyDir = r.AgyDir
+	}
 	if r.Orchestrator.Apps == nil && r.AppsDir != "" {
 		r.Orchestrator.Apps = (&apppicker.Picker{Root: r.AppsDir}).Folders
 	}
