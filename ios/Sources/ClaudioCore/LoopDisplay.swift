@@ -76,29 +76,33 @@ public enum LoopDisplay {
 
     /// Relative date + 24-hour time label: `"Today 9:00"`, `"Yesterday 9:00"`, `"Tomorrow 9:00"`,
     /// `"Dec 30, 8:33"`, or `"Dec 30, 2026, 8:33"` across years.
+    /// Only `calendar`'s time zone is used: the month names are English Gregorian, so the
+    /// numbers must be Gregorian too.
     public static func dateTimeLabel(
         _ date: Date,
         now: Date = .now,
         calendar: Calendar = .current,
         lowercaseRelativeDay: Bool = false
     ) -> String {
-        let comps = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = calendar.timeZone
+        let comps = gregorian.dateComponents([.year, .month, .day, .hour, .minute], from: date)
         let time = timeLabel(hour: comps.hour ?? 0, minute: comps.minute ?? 0)
-        if calendar.isDate(date, inSameDayAs: now) {
+        if gregorian.isDate(date, inSameDayAs: now) {
             return "\(lowercaseRelativeDay ? "today" : "Today") \(time)"
         }
-        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
-           calendar.isDate(date, inSameDayAs: yesterday) {
+        if let yesterday = gregorian.date(byAdding: .day, value: -1, to: now),
+           gregorian.isDate(date, inSameDayAs: yesterday) {
             return "\(lowercaseRelativeDay ? "yesterday" : "Yesterday") \(time)"
         }
-        if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now),
-           calendar.isDate(date, inSameDayAs: tomorrow) {
+        if let tomorrow = gregorian.date(byAdding: .day, value: 1, to: now),
+           gregorian.isDate(date, inSameDayAs: tomorrow) {
             return "\(lowercaseRelativeDay ? "tomorrow" : "Tomorrow") \(time)"
         }
         let monthIndex = max(1, min(12, comps.month ?? 1)) - 1
         let day = comps.day ?? 1
         let year = comps.year ?? 0
-        let nowYear = calendar.component(.year, from: now)
+        let nowYear = gregorian.component(.year, from: now)
         if year == nowYear {
             return "\(monthNames[monthIndex]) \(day), \(time)"
         }
@@ -337,7 +341,7 @@ public enum LoopsListState {
         deleted: Bool,
         to loops: [ClaudioLoop]
     ) -> [ClaudioLoop] {
-        var next = loops.filter { $0.id != loop.id && $0.slug != loop.slug }
+        var next = loops.filter { $0.id != loop.id }
         if !deleted && !loop.isDeleted {
             next.append(loop)
         }

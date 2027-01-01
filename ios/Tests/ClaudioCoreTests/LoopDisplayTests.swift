@@ -60,6 +60,27 @@ import ClaudioCore
         #expect(LoopDisplay.dateTimeLabel(date(2026, 12, 30, 8, 33), now: now, calendar: calendar) == "Dec 30, 2026, 8:33")
     }
 
+    @Test func dateTimeLabelIsGregorianWhateverTheCallersCalendar() {
+        var buddhist = Calendar(identifier: .buddhist)
+        buddhist.timeZone = calendar.timeZone
+        let now = date(2027, 1, 2, 12, 0)
+        #expect(LoopDisplay.dateTimeLabel(date(2026, 12, 30, 8, 33), now: now, calendar: buddhist) == "Dec 30, 2026, 8:33")
+
+        var islamic = Calendar(identifier: .islamicUmmAlQura)
+        islamic.timeZone = calendar.timeZone
+        #expect(LoopDisplay.dateTimeLabel(date(2027, 1, 15, 8, 33), now: now, calendar: islamic) == "Jan 15, 8:33")
+    }
+
+    @Test func liveListStateKeepsALoopThatReusesADeletedLoopsSlug() {
+        let old = ClaudioLoop(id: 1, slug: "a", name: "Old", trigger: .event, app: "x", prompt: "p", createdAt: Date(timeIntervalSince1970: 100))
+        let reused = ClaudioLoop(id: 2, slug: "a", name: "New", trigger: .event, app: "x", prompt: "p", createdAt: Date(timeIntervalSince1970: 200))
+        var oldDeleted = old
+        oldDeleted.deletedAt = Date(timeIntervalSince1970: 150)
+
+        let list = LoopsListState.applying(oldDeleted, deleted: true, to: [reused])
+        #expect(list.map(\.id) == [2])
+    }
+
     @Test func listLastRunLineAndBadgesReflectLoopState() {
         let now = date(2027, 1, 1, 11, 0)
         let running = ClaudioLoop(
