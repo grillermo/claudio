@@ -12,6 +12,15 @@ import (
 // came from, which is said when the work is created (a source task, a document's publisher, the
 // draft a pass places). Waiting for a loop task, or sharing its project, is not belonging.
 
+// loopRunOfTask is the SQL for the loop run of the task whose id is its one argument; NULL when
+// there is no such task or it has none.
+const loopRunOfTask = `(SELECT loop_run_id FROM tasks WHERE id=?)`
+
+// loopRunOfProject is the SQL for the one loop run that every live task of the project whose id is
+// its one argument comes from; NULL when they have none, or not all the same.
+const loopRunOfProject = `(SELECT CASE WHEN COUNT(loop_run_id)=COUNT(*) AND COUNT(DISTINCT loop_run_id)=1 THEN MIN(loop_run_id) END
+	FROM tasks WHERE project_id=? AND status!='cancelled')`
+
 // nullID stores a zero id as NULL.
 func nullID(id int64) any {
 	if id == 0 {
@@ -47,6 +56,17 @@ func (s *Store) loopOfNewTask(req model.CreateTaskRequest) (run any, part string
 		part = ""
 	}
 	return nullID(id), part, nil
+}
+
+// revisionLoopRun returns the loop run of the work that led to a project revision: the follow-up
+// whose information it carries or, for feedback on the whole project, the project's.
+func (s *Store) revisionLoopRun(rev model.ProjectRevision) (int64, error) {
+	if rev.InfoTaskID != 0 {
+		return s.taskLoopRun(rev.InfoTaskID)
+	}
+	var run sql.NullInt64
+	err := s.db.QueryRow(`SELECT `+loopRunOfProject, rev.ProjectID).Scan(&run)
+	return run.Int64, err
 }
 
 // linkRunTask marks task id as the own task of the loop run that names it.

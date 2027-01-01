@@ -799,6 +799,10 @@ type RepointDependencyRequest struct {
 type OrchestrateRequest struct {
 	DocumentPath string `json:"document_path,omitempty"`
 	Summary      string `json:"summary,omitempty"`
+	// SourceTaskID is the task whose session asks for the pass. The pass's work joins that task's
+	// loop run, if it has one. Optional, and ignored when there is no such task or when the
+	// request returns a job that is already queued.
+	SourceTaskID int64 `json:"source_task_id,omitempty"`
 }
 
 // ProjectFeedbackRequest is the body of POST /api/projects/{id}/feedback.
@@ -834,6 +838,12 @@ const PlaceTasksSummary = "Place new tasks"
 // has no path, only its review.
 func (j OrchestrateJob) AttachesDocument() bool { return j.DocumentPath != "" || j.ReviewID != nil }
 
+// OnlyPlaces reports whether the pass has no work of its own and only places drafts, as in a job
+// the server queued for them or a plain request for a pass.
+func (j OrchestrateJob) OnlyPlaces() bool {
+	return !j.AttachesDocument() && j.ProjectID == 0 && (j.Summary == "" || j.Summary == PlaceTasksSummary)
+}
+
 // OrchestrateJob is one orchestrator pass in the server's queue, shared by every app.
 type OrchestrateJob struct {
 	ID            int64         `json:"id"`
@@ -864,8 +874,12 @@ type OrchestrateJob struct {
 	RevisionReviewID int64 `json:"revision_review_id,omitempty"`
 	// PlaceTaskID is the draft the pass places: the first in the user's order (PlacementOrder) when
 	// the job was claimed. 0 before that, and when none waited.
-	PlaceTaskID int64     `json:"place_task_id,omitempty"`
-	CreatedAt   time.Time `json:"created_at"`
+	PlaceTaskID int64 `json:"place_task_id,omitempty"`
+	// LoopRunID is the loop run of what queued the job: the task that published its document, the
+	// task whose session asked for it, or the follow-up or project its feedback is about. Nil when
+	// that has none. The draft the pass places has its own (Task.LoopRunID).
+	LoopRunID *int64    `json:"loop_run_id,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // AgentLoad is what counts against the server's cap on running agents: every task session

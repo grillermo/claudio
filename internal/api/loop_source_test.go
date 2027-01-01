@@ -45,4 +45,9 @@ func TestTheSourceTaskIsReadFromTheRequests(t *testing.T) {
 	if task = decodeAs[model.Task](t, post(t, ts.URL+"/api/tasks", body), 200); task.LoopRunID != nil || task.LoopPart != "" {
 		t.Errorf("without a source: %+v", task)
 	}
+	job := decodeAs[model.OrchestrateJob](t, post(t, ts.URL+"/api/apps/claudio/orchestrate",
+		map[string]any{"summary": "Plan it", "source_task_id": run.Task.ID}), 200)
+	if job.LoopRunID == nil || *job.LoopRunID != want {
+		t.Errorf("job: %+v", job)
+	}
 }

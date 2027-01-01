@@ -711,8 +711,12 @@ The user's feedback:
 The proposal it is about:
 %s`, rev.ProjectID, r.ID, r.Title, rev.ProjectID, strings.TrimSpace(note), previous)
 	}
-	res, err := s.db.Exec(`INSERT INTO orchestrate_jobs(app, summary, status, created_at, project_id) VALUES(?,?,'queued',?,?)`,
-		r.App, summary, s.Now().UnixMilli(), projectID)
+	loopRun, err := s.revisionLoopRun(rev)
+	if err != nil {
+		return 0, err
+	}
+	res, err := s.db.Exec(`INSERT INTO orchestrate_jobs(app, summary, status, created_at, project_id, loop_run_id) VALUES(?,?,'queued',?,?,?)`,
+		r.App, summary, s.Now().UnixMilli(), projectID, nullID(loopRun))
 	if err != nil {
 		return 0, err
 	}
