@@ -115,11 +115,7 @@ struct ModelTableSection: View {
                         HStack {
                             rowSummary(name: modelName, row: row)
                             Spacer(minLength: 8)
-                            #if os(macOS)
-                            Image(systemName: "chevron.right")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.tertiary)
-                            #endif
+                            MacRowChevron()
                         }
                         .contentShape(Rectangle())
                     }
