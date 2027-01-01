@@ -719,8 +719,12 @@ type CreateTaskRequest struct {
 	// FixesTaskID marks a "Fix this problem" task: refused (409) when that task has nothing left
 	// to fix or a fix for it is still open. Optional.
 	FixesTaskID int64 `json:"fixes_task_id,omitempty"`
+	// SourceTaskID is the task the new work comes from: the one it follows up, or the one whose
+	// session queued it. The new task joins that task's loop run, if it has one. Optional, and
+	// ignored when there is no such task; without it FixesTaskID is the source.
+	SourceTaskID int64 `json:"source_task_id,omitempty"`
 	// LoopRunID and LoopPart are what the server itself decided about the new task's loop run.
-	// No client can send them.
+	// They win over SourceTaskID and no client can send them.
 	LoopRunID int64  `json:"-"`
 	LoopPart  string `json:"-"`
 }

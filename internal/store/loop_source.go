@@ -1,6 +1,8 @@
 package store
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 
 	"claudio/internal/model"
@@ -10,12 +12,41 @@ import (
 // came from, which is said when the work is created (a source task, a document's publisher, the
 // draft a pass places). Waiting for a loop task, or sharing its project, is not belonging.
 
+// nullID stores a zero id as NULL.
+func nullID(id int64) any {
+	if id == 0 {
+		return nil
+	}
+	return id
+}
+
+// taskLoopRun returns the loop run task id belongs to, 0 when it has none or is gone.
+func (s *Store) taskLoopRun(id int64) (int64, error) {
+	var run sql.NullInt64
+	err := s.db.QueryRow(`SELECT loop_run_id FROM tasks WHERE id=?`, id).Scan(&run)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	return run.Int64, nil
+}
+
 // loopOfNewTask returns the loop_run_id and loop_part that a new task is stored with.
 func (s *Store) loopOfNewTask(req model.CreateTaskRequest) (run any, part string, err error) {
-	if req.LoopRunID == 0 {
-		return nil, "", nil
+	id, part := req.LoopRunID, req.LoopPart
+	if id == 0 {
+		source := req.SourceTaskID
+		if source == 0 {
+			source = req.FixesTaskID
+		}
+		if id, err = s.taskLoopRun(source); err != nil {
+			return nil, "", err
+		}
+		part = model.LoopPartFollowUp
 	}
-	return req.LoopRunID, req.LoopPart, nil
+	if id == 0 {
+		part = ""
+	}
+	return nullID(id), part, nil
 }
 
 // linkRunTask marks task id as the own task of the loop run that names it.

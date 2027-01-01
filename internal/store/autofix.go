@@ -194,6 +194,8 @@ func (s *Store) createConflictFix(orig model.Task, strict bool) (*model.Task, st
 		App:    orig.App,
 		Title:  fmt.Sprintf("Fix merge conflict blocking task #%d", orig.ID),
 		Prompt: conflictFixPrompt(orig),
+
+		SourceTaskID: orig.ID,
 	}, false, model.TaskStatusQueued)
 	if err != nil {
 		return nil, "", err

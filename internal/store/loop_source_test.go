@@ -204,3 +204,69 @@ func TestBackfillMarksTheTasksOfOldRuns(t *testing.T) {
 		wantLoop(t, s, other.ID, 0, "")
 	}
 }
+
+func TestASourceTaskPassesItsLoopRunOn(t *testing.T) {
+	s, _ := newStore(t)
+	_, task := startLoopRun(t, s, "App updates")
+	run := *task.LoopRunID
+	plain := addTask(t, s, model.CreateTaskRequest{})
+
+	// Another app's task belongs to the run too.
+	follow := addTask(t, s, model.CreateTaskRequest{App: "claudio", SourceTaskID: task.ID})
+	wantLoop(t, s, follow.ID, run, model.LoopPartFollowUp)
+	wantLoop(t, s, addTask(t, s, model.CreateTaskRequest{SourceTaskID: follow.ID}).ID, run, model.LoopPartFollowUp)
+	wantLoop(t, s, addTask(t, s, model.CreateTaskRequest{SourceTaskID: plain.ID}).ID, 0, "")
+	wantLoop(t, s, addTask(t, s, model.CreateTaskRequest{SourceTaskID: 9999}).ID, 0, "")
+
+	// Waiting for a loop task is not coming from it.
+	waiting := addTask(t, s, model.CreateTaskRequest{})
+	if _, _, err := s.AddUserDependency(waiting.ID, model.AddDependencyRequest{DepKind: model.DepKindTask, DepID: task.ID}); err != nil {
+		t.Fatal(err)
+	}
+	wantLoop(t, s, waiting.ID, 0, "")
+}
+
+func TestFixTasksJoinTheLoopRunOfWhatTheyFix(t *testing.T) {
+	s, _ := newStore(t)
+	_, task := startLoopRun(t, s, "App updates")
+	run := *task.LoopRunID
+
+	// By hand, from an app that does not send source_task_id yet.
+	failed := addTask(t, s, model.CreateTaskRequest{SourceTaskID: task.ID})
+	setStatus(t, s, failed.ID, model.TaskStatusNeedsReview)
+	if _, err := s.db.Exec(`UPDATE tasks SET error='boom' WHERE id=?`, failed.ID); err != nil {
+		t.Fatal(err)
+	}
+	fix, _, err := s.CreateTaskOnce(model.CreateTaskRequest{App: "claudio", Prompt: "fix", FixesTaskID: failed.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantLoop(t, s, fix.ID, run, model.LoopPartFollowUp)
+
+	// By the server, after a merge conflict.
+	orig := completingTask(t, s, "Add widgets")
+	if _, err := s.db.Exec(`UPDATE tasks SET loop_run_id=?, loop_part=? WHERE id=?`, run, model.LoopPartCreated, orig.ID); err != nil {
+		t.Fatal(err)
+	}
+	created := mergeFailed(t, s, orig.ID, conflictErr)
+	if len(created) != 1 {
+		t.Fatalf("created %d tasks", len(created))
+	}
+	wantLoop(t, s, created[0].ID, run, model.LoopPartFollowUp)
+}
+
+func TestReviewRevisionTasksJoinTheLoopRunOfThePublisher(t *testing.T) {
+	s, _ := newStore(t)
+	_, task := startLoopRun(t, s, "App updates")
+	r, publisher := reviewWithTask(t, s, model.TaskStatusDone)
+	if _, err := s.db.Exec(`UPDATE tasks SET loop_run_id=?, loop_part=? WHERE id=?`, *task.LoopRunID, model.LoopPartCreated, publisher.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.DecideReview(r.ID, decide(model.ReviewDecisionChangesRequested, "shorter"), func(model.Review) (model.CreateTaskRequest, error) {
+		return model.CreateTaskRequest{App: "claudio", Title: "Revise a.md", Prompt: "Revise it"}, nil
+	})
+	if err != nil || got.RevisionTaskID == nil {
+		t.Fatalf("decide: %+v, %v", got, err)
+	}
+	wantLoop(t, s, *got.RevisionTaskID, *task.LoopRunID, model.LoopPartFollowUp)
+}
