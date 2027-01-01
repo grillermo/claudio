@@ -1,80 +1,112 @@
 #if os(macOS)
-import Foundation
+import AppKit
+import ClaudioCore
 
-/// Talks to the `herdr` CLI's socket API to open a new tab and type a command into it: how the
-/// Mac build opens a task's tmux session in Herdr (see HerdrLink for the command itself).
+/// Runs `herdr-app`, Herdr.app's CLI, which drives its open window (see HerdrLink for what it is
+/// asked to do). Not Homebrew's `herdr`: that is the separate terminal version, with a server of
+/// its own that isn't running when the user works in Herdr.app.
 enum HerdrCLI {
     enum Failure: LocalizedError {
         case notInstalled
         case commandFailed(String)
-        case unexpectedOutput
+        case windowDidNotOpen
 
         var errorDescription: String? {
             switch self {
-            case .notInstalled: "Herdr isn't installed (checked Homebrew and ~/.local/bin)."
+            case .notInstalled: "Herdr's herdr-app command isn't installed (checked ~/.local/bin, Homebrew and PATH)."
             case .commandFailed(let message): message
-            case .unexpectedOutput: "Herdr's response didn't include a new pane."
+            case .windowDidNotOpen: "Herdr was started, but its window didn't open in time. Try again."
             }
         }
     }
 
-    /// Creates a new tab (`--cwd` when given) and types `command` into its pane.
-    static func openTab(label: String, cwd: String?, command: String) throws {
-        var createArgs = ["tab", "create", "--label", label, "--focus"]
-        if let cwd { createArgs += ["--cwd", cwd] }
-        let created = try run(createArgs)
-        guard let paneID = paneID(fromTabCreateOutput: created) else { throw Failure.unexpectedOutput }
-        _ = try run(["pane", "run", paneID, command])
+    private static let bundleID = "dev.herdr.app"
+
+    /// Opens the task's tab and brings Herdr to the front, starting Herdr first if it is closed.
+    static func openTab(for task: ClaudioTask) async throws {
+        let listing = try await listSpaces()
+        let here = hostName()
+        guard let arguments = try HerdrLink.openArguments(
+            for: task, listing: listing, folder: folder(for: task, thisMachine: here), thisMachine: here
+        ) else { return }
+        _ = try await run(arguments)
+        try? await activate()
     }
 
-    private static func paneID(fromTabCreateOutput output: Data) -> String? {
-        guard let json = try? JSONSerialization.jsonObject(with: output) as? [String: Any],
-              let result = json["result"] as? [String: Any],
-              let rootPane = result["root_pane"] as? [String: Any],
-              let paneID = rootPane["pane_id"] as? String
-        else { return nil }
-        return paneID
+    /// The worktree if it is on this Mac and still there (Herdr refuses a missing folder), else home.
+    private static func folder(for task: ClaudioTask, thisMachine: String) -> String {
+        var isDirectory: ObjCBool = false
+        if let worktree = HerdrLink.localWorktree(for: task, thisMachine: thisMachine),
+           FileManager.default.fileExists(atPath: worktree, isDirectory: &isDirectory), isDirectory.boolValue {
+            return worktree
+        }
+        return NSHomeDirectory()
     }
 
-    /// Mirrors how VVTerm's `hc` probe finds its own CLI: PATH, then the install locations a
-    /// GUI app's inherited PATH usually misses.
-    private static let candidatePaths = [
-        "/opt/homebrew/bin/herdr",
-        "/usr/local/bin/herdr",
-        NSHomeDirectory() + "/.local/bin/herdr",
-    ]
+    /// What the runner calls this Mac, since it uses the same host name. Not
+    /// ProcessInfo.hostName, which can wait on DNS.
+    private static func hostName() -> String {
+        var buffer = [CChar](repeating: 0, count: 256)
+        guard gethostname(&buffer, buffer.count - 1) == 0 else { return "" }
+        return String(decoding: buffer.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self)
+    }
 
+    private static func listSpaces() async throws -> Data {
+        do {
+            return try await run(["ls"])
+        } catch Failure.commandFailed(let message) {
+            guard message.contains("no Herdr window") else { throw Failure.commandFailed(message) }
+        }
+        try await activate()
+        for _ in 0..<40 {
+            try await Task.sleep(for: .milliseconds(250))
+            if let listing = try? await run(["ls"]) { return listing }
+        }
+        throw Failure.windowDidNotOpen
+    }
+
+    /// Opens Herdr, or brings it to the front when it is already open.
+    @MainActor
+    private static func activate() async throws {
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+            throw Failure.notInstalled
+        }
+        _ = try await NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    /// The usual install locations first: a GUI app's PATH usually misses them.
     private static func executableURL() throws -> URL {
-        if let onPath = ProcessInfo.processInfo.environment["PATH"]?
-            .split(separator: ":")
-            .map({ "\($0)/herdr" })
-            .first(where: { FileManager.default.isExecutableFile(atPath: $0) }) {
-            return URL(fileURLWithPath: onPath)
-        }
-        for path in candidatePaths where FileManager.default.isExecutableFile(atPath: path) {
-            return URL(fileURLWithPath: path)
-        }
-        throw Failure.notInstalled
+        let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
+        let folders = [NSHomeDirectory() + "/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"]
+            + path.split(separator: ":").map(String.init)
+        guard let found = folders.map({ $0 + "/herdr-app" })
+            .first(where: { FileManager.default.isExecutableFile(atPath: $0) })
+        else { throw Failure.notInstalled }
+        return URL(fileURLWithPath: found)
     }
 
-    @discardableResult
-    private static func run(_ arguments: [String]) throws -> Data {
-        let p = Process()
-        p.executableURL = try executableURL()
-        p.arguments = arguments
-        let stdout = Pipe()
-        let stderr = Pipe()
-        p.standardOutput = stdout
-        p.standardError = stderr
-        try p.run()
-        let output = stdout.fileHandleForReading.readDataToEndOfFile()
-        let errorOutput = stderr.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
-        guard p.terminationStatus == 0 else {
-            let message = String(decoding: errorOutput, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            throw Failure.commandFailed(message.isEmpty ? "herdr exited with status \(p.terminationStatus)" : message)
-        }
-        return output
+    /// Off the main actor, since it waits for the command to exit.
+    private static func run(_ arguments: [String]) async throws -> Data {
+        try await Task.detached {
+            let p = Process()
+            p.executableURL = try executableURL()
+            p.arguments = arguments
+            let stdout = Pipe()
+            let stderr = Pipe()
+            p.standardOutput = stdout
+            p.standardError = stderr
+            try p.run()
+            let output = stdout.fileHandleForReading.readDataToEndOfFile()
+            let errorOutput = stderr.fileHandleForReading.readDataToEndOfFile()
+            p.waitUntilExit()
+            guard p.terminationStatus == 0 else {
+                // `do` prints its error as JSON on stdout, the rest goes to stderr.
+                let message = String(decoding: errorOutput.isEmpty ? output : errorOutput, as: UTF8.self)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                throw Failure.commandFailed(message.isEmpty ? "herdr-app exited with status \(p.terminationStatus)" : message)
+            }
+            return output
+        }.value
     }
 }
 #endif

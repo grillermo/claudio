@@ -958,18 +958,29 @@ final class InboxStore {
     }
 
     /// Queues a New Task or Follow-up send in the background so the sheet can close at once.
-    /// Persists the stamped request before returning so closing or killing the app never loses it.
+    /// Persists the stamped request and the images before returning so closing or killing the app
+    /// never loses them. Throws, queueing nothing, when the images can't be written.
     func enqueueNewTask(
         app: String,
         prompt: String,
         userText: String,
+        images: [AttachedTaskImage] = [],
         followUpEdge: FollowUpEdge? = nil
-    ) {
+    ) throws {
+        let id = UUID()
+        do {
+            try TaskImageFiles.app.keep(images, for: .send(id))
+        } catch {
+            TaskImageFiles.app.remove(.send(id))
+            throw error
+        }
         let send = pendingTaskSends.enqueue(
             app: app,
             prompt: prompt,
             userText: userText,
-            followUpEdge: followUpEdge
+            images: images.map(\.image),
+            followUpEdge: followUpEdge,
+            id: id
         )
         pendingTaskSends.save(for: serverURL, to: UserDefaults.standard)
         startPendingTaskSend(send, server: serverURL)
@@ -996,6 +1007,7 @@ final class InboxStore {
         guard sendTasks[id] == nil else { return }
         pendingTaskSends.remove(id: id)
         pendingTaskSends.save(for: serverURL, to: UserDefaults.standard)
+        TaskImageFiles.app.remove(.send(id))
     }
 
     private func loadPendingTaskSends() {
@@ -1025,7 +1037,11 @@ final class InboxStore {
                         if self.queueWatchers > 0 { self.scheduleQueueSync() }
                     }
                 } else {
-                    let task = try await sendClient.createTask(send.request)
+                    let task = try await TaskImageSend.run(
+                        send, files: .app,
+                        upload: { try await sendClient.uploadTaskImage($0, data: $1) },
+                        create: { try await sendClient.createTask($0) }
+                    )
                     guard let self else { return }
                     self.sendTasks.removeValue(forKey: send.id)
                     self.finishPendingTaskSend(send.id, server: server)
@@ -1059,6 +1075,7 @@ final class InboxStore {
             stored.remove(id: id)
             stored.save(for: server, to: UserDefaults.standard)
         }
+        TaskImageFiles.app.remove(.send(id))
     }
 
     private func failPendingTaskSend(_ id: UUID, server: URL, error: String) {

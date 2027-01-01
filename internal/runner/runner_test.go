@@ -36,7 +36,7 @@ func TestComposeTaskPromptIncludesUpstreamContext(t *testing.T) {
 		ID: 9, Header: "Theme", Question: "Light or dark?",
 		Answer: &model.Answer{Selected: []string{"Dark"}, Note: "OLED"},
 	}}
-	p := ComposeTaskPrompt(task, upTasks, upQs)
+	p := ComposeTaskPrompt(task, nil, upTasks, upQs)
 	for _, want := range []string{"Build the view.", "Upstream Context", "Backend", "Added /api/apps", "Light or dark?", "Dark", "OLED"} {
 		if !strings.Contains(p, want) {
 			t.Fatalf("missing %q in prompt:\n%s", want, p)
@@ -46,7 +46,7 @@ func TestComposeTaskPromptIncludesUpstreamContext(t *testing.T) {
 
 func TestComposeTaskPromptNeverWaitsOnATypedReply(t *testing.T) {
 	task := model.Task{ID: 5, Title: "Frontend", Prompt: "Build the view."}
-	p := ComposeTaskPrompt(task, nil, nil)
+	p := ComposeTaskPrompt(task, nil, nil, nil)
 	for _, want := range []string{
 		"never assume the user is in front of the terminal",
 		"Never use AskUserQuestion",

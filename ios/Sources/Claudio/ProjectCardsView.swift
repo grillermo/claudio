@@ -470,7 +470,7 @@ struct ProjectCardsView: View {
             onNavigate(.taskDetail(task.id))
             return
         }
-        terminalProblem = HerdrOpener.open(task)
+        Task { terminalProblem = await HerdrOpener.open(task) }
         #else
         if !VVTermOpener.open(task, using: openURL, onProblem: { terminalProblem = $0 }) {
             onNavigate(.taskDetail(task.id))

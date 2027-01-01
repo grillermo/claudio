@@ -30,6 +30,11 @@ public enum APIRoutes {
         return components.url!
     }
 
+    /// PUT: stores a task's image, the file as the body. The same store as document reviews use.
+    public static func taskImage(_ base: URL, sha256: String) -> URL {
+        base.appending(path: "api/review-images/\(sha256)")
+    }
+
     /// GET: one AppSummary per app.
     public static func apps(_ base: URL) -> URL {
         base.appending(path: "api/apps")

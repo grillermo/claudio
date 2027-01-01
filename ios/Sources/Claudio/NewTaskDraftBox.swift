@@ -41,6 +41,17 @@ final class NewTaskDraftBox {
         }
     }
 
+    /// The draft's images; only a plain New Task keeps any.
+    func restoreImages() -> [AttachedTaskImage] {
+        guard target == .newTask else { return [] }
+        return NewTaskDraft.restoreImages(from: UserDefaults.standard, files: .app)
+    }
+
+    func saveImages(_ images: [AttachedTaskImage]) throws {
+        guard target == .newTask else { return }
+        try NewTaskDraft.writeImages(images, to: UserDefaults.standard, files: .app)
+    }
+
     /// Notes `text` as the latest to save; schedules a flush after `NewTaskDraft.throttle` only
     /// when none is already pending (a burst of updates shares one timer).
     func note(_ text: String) {
@@ -75,6 +86,7 @@ final class NewTaskDraftBox {
         switch target {
         case .newTask:
             NewTaskDraft.clear(in: UserDefaults.standard)
+            NewTaskDraft.clearImages(in: UserDefaults.standard, files: .app)
         case .projectFeedback(let projectID):
             ProjectFeedbackDraft.clear(for: projectID, in: UserDefaults.standard)
         }

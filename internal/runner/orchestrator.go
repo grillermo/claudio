@@ -299,6 +299,8 @@ type Orchestrator struct {
 	Task func(ctx context.Context, id int64) (model.Task, error)
 	// Apps lists the apps a misfiled draft can move to. The Runner sets it.
 	Apps func() ([]string, error)
+	// SaveImages downloads the images of the draft a pass places into a folder. The Runner sets it.
+	SaveImages func(ctx context.Context, dir string, images []model.ReviewImage) []attachedImage
 }
 
 func (o *Orchestrator) Run(ctx context.Context, repoDir string, graph model.AppGraph, job model.OrchestrateJob) (model.SuggestionsRequest, error) {
@@ -330,6 +332,9 @@ func (o *Orchestrator) Run(ctx context.Context, repoDir string, graph model.AppG
 	if err != nil {
 		return model.SuggestionsRequest{}, err
 	}
+	images, cleanup := o.draftImagesSection(ctx, repoDir, graph, job, decides)
+	defer cleanup()
+	prompt += images
 	taskID, projectID := orchestratorQuestionContext(graph, job, decides)
 	qEnv := orchestratorQuestionEnv(taskID, projectID)
 	var out string

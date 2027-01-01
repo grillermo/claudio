@@ -53,6 +53,22 @@ any part can be copied by hand) paired with a single `CopyableSectionHeader` or 
 `CopyButton` that copies the whole text. Never put more than one copy button on the same text, and
 never put a copy button inside another button. See `docs/copy-audit.md`.
 
+## Images on a new task
+
+Cmd+V in New Task or Follow-up attaches the clipboard's image, with or without a caret in the text;
+on iOS so does Paste in the edit menu. Project feedback takes none.
+
+- **What counts as an image paste** is `TaskImagePaste`: text on the clipboard wins, unless it is
+  only the image's address. The Mac catches the key in `PasteKeyMonitor`, which also works in the
+  floating panel. iOS uses `VoiceKeyTextView.paste`, and a hidden shortcut when no field has focus.
+- **Conversion** is `TaskImageEncoding` (limits and attempts, tested) run by `TaskImageCodec`
+  (ImageIO): PNG or JPEG, at most 5 MiB and 25 megapixels.
+- **Files** are in Application Support, `Claudio/TaskImages` (`TaskImageFiles`): `draft/` for the
+  unsent New Task and `sends/<id>/` for each queued send. UserDefaults holds only their names. A
+  follow-up has no draft, so closing its sheet drops its images along with its text.
+- **Sending** (`TaskImageSend`) uploads every image, then creates the task. Retry does both again
+  with the same `client_key`. A server that can't store or attach images fails the send.
+
 ## Markdown text
 
 - `SelectableMarkdownView`: agent Markdown across questions, task summary/prompt, notifications

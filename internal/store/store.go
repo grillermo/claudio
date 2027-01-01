@@ -47,7 +47,9 @@ type Store struct {
 	AppFolders func() ([]string, error)
 	// NewTaskHold is how long CreateTaskOnce keeps a new task on hold; 0 is not at all.
 	NewTaskHold time.Duration
-	// ImageDir holds the bytes of review images, one file per SHA-256, beside the database.
+	// PublicURL prefixes the addresses of a task's images. Empty gives relative URLs.
+	PublicURL string
+	// ImageDir holds the bytes of review and task images, one file per SHA-256, beside the database.
 	ImageDir string
 	// imageMu keeps the sweep from removing a file between another method's write or use of it
 	// and the renewal of its time. It is shared with the Stores inTx hands out.
@@ -84,7 +86,7 @@ func (s *Store) inTx(fn func(tx *Store) error) error {
 		return err
 	}
 	defer tx.Rollback()
-	if err := fn(&Store{db: tx, Now: s.Now, AppFolders: s.AppFolders, NewTaskHold: s.NewTaskHold, ImageDir: s.ImageDir, imageMu: s.imageMu}); err != nil {
+	if err := fn(&Store{db: tx, Now: s.Now, AppFolders: s.AppFolders, NewTaskHold: s.NewTaskHold, PublicURL: s.PublicURL, ImageDir: s.ImageDir, imageMu: s.imageMu}); err != nil {
 		return err
 	}
 	return tx.Commit()
