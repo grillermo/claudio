@@ -116,7 +116,9 @@ func validateWeeklyLimitReading(r model.WeeklyLimitReading, now time.Time) (mode
 	return r, nil
 }
 
-// insertReading stores one reading, replacing an earlier delivery of it. The runner keeps its
+// insertReading stores one reading, replacing an earlier delivery of it; one with an empty window
+// (a runner that lost its place, sending cswap's cached reading again) keeps the stored weight
+// and window. The runner keeps its
 // place when a PUT fails, even if the server did store the readings, so a later window can cover
 // an earlier one again: the covered reading's weight is set to 0, whichever of the two arrives
 // first, and no usage is counted twice.
@@ -139,7 +141,9 @@ func (s *Store) insertReading(r model.WeeklyLimitReading) error {
 	if _, err := s.db.Exec(`INSERT INTO weekly_limit_readings(account, read_at, pct, resets_at, weight_usd, since_at)
 		VALUES(?,?,?,?,?,?)
 		ON CONFLICT(account, read_at) DO UPDATE SET
-			pct=excluded.pct, resets_at=excluded.resets_at, weight_usd=excluded.weight_usd, since_at=excluded.since_at`,
+			pct=excluded.pct, resets_at=excluded.resets_at,
+			weight_usd=CASE WHEN excluded.since_at=excluded.read_at THEN weight_usd ELSE excluded.weight_usd END,
+			since_at=CASE WHEN excluded.since_at=excluded.read_at THEN since_at ELSE excluded.since_at END`,
 		r.Account, readMS, r.Pct, r.ResetsAt.UnixMilli(), weight, sinceMS); err != nil {
 		return err
 	}

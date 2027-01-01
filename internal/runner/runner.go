@@ -139,6 +139,7 @@ type Runner struct {
 	// lowercased), and whether the server has been asked for them.
 	weeklyLimitLastRead map[string]time.Time
 	weeklyLimitSeeded   bool
+	cswapTimeout        time.Duration // <= 0 means 30 s; shortened in tests
 
 	mu     sync.Mutex
 	active map[int64]string // taskID -> tmux_session, of the tasks that take a slot (see occupy)

@@ -464,3 +464,23 @@ func TestWeeklyLimitSurvivesReopen(t *testing.T) {
 	}
 	wantTotal(t, st, 2000)
 }
+
+// A runner that restarts and cannot read its place sends the reading it already sent, from
+// cswap's cache, with an empty window. The stored weight and window must stay.
+func TestWeeklyLimitEmptyWindowKeepsStoredWeight(t *testing.T) {
+	s, now := newStore(t)
+	b := limitStart
+	record(t, s, now, reading(b, 0, 0, 10, 0))
+	record(t, s, now, reading(b, 30, 0, 20, 200))
+	st := record(t, s, now, reading(b, 30, 30, 20, 0))
+	wantTotal(t, st, 2000)
+	var weight float64
+	var since int64
+	if err := s.db.QueryRow(`SELECT weight_usd, since_at FROM weekly_limit_readings WHERE read_at=?`,
+		b.Add(30*time.Minute).UnixMilli()).Scan(&weight, &since); err != nil {
+		t.Fatal(err)
+	}
+	if weight != 200 || since != b.UnixMilli() {
+		t.Fatalf("weight=%v since=%v, want 200 and %v", weight, since, b.UnixMilli())
+	}
+}

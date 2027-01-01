@@ -9,7 +9,9 @@ import (
 	"log"
 	"net/http"
 	"os/exec"
+	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"claudio/internal/model"
@@ -18,7 +20,7 @@ import (
 
 const (
 	defaultWeeklyLimitInterval = 30 * time.Minute
-	cswapTimeout               = 30 * time.Second
+	defaultCswapTimeout        = 30 * time.Second
 )
 
 // The server refuses a whole batch for one reading past these bounds, so such a reading is never
@@ -30,7 +32,8 @@ const (
 )
 
 // cswapList is the part of `cswap list --json` the runner reads. An account that cannot be read
-// has a null usage and a usageStatus other than "ok".
+// has a null usage and a usageStatus other than "ok". Accounts and Pct tell a missing field from
+// an empty list or a zero, which is how a changed output shape is noticed.
 type cswapList struct {
 	Accounts []struct {
 		Email          string `json:"email"`
@@ -38,8 +41,8 @@ type cswapList struct {
 		UsageFetchedAt string `json:"usageFetchedAt"`
 		Usage          *struct {
 			SevenDay *struct {
-				Pct      float64 `json:"pct"`
-				ResetsAt string  `json:"resetsAt"`
+				Pct      *float64 `json:"pct"`
+				ResetsAt string   `json:"resetsAt"`
 			} `json:"sevenDay"`
 		} `json:"usage"`
 	} `json:"accounts"`
@@ -74,18 +77,25 @@ func (r *Runner) PollWeeklyLimits(ctx context.Context) error {
 	var readings []model.WeeklyLimitReading
 	var errs []error
 	seen := map[string]bool{}
+	unusable := map[string]int{} // why -> how many accounts
 	for _, a := range list.Accounts {
 		email := strings.TrimSpace(a.Email)
 		key := strings.ToLower(email)
 		if email == "" || len(email) > maxReadingAccount || strings.ContainsAny(email, " \t\r\n") || seen[key] {
 			continue
 		}
-		if a.UsageStatus != "ok" || a.Usage == nil || a.Usage.SevenDay == nil {
+		if a.UsageStatus != "ok" {
+			unusable[a.UsageStatus]++
 			continue
 		}
-		pct := a.Usage.SevenDay.Pct
+		if a.Usage == nil || a.Usage.SevenDay == nil || a.Usage.SevenDay.Pct == nil {
+			unusable["ok but unreadable"]++
+			continue
+		}
+		pct := *a.Usage.SevenDay.Pct
 		resetsAt, err := time.Parse(time.RFC3339Nano, a.Usage.SevenDay.ResetsAt)
 		if err != nil || resetsAt.IsZero() || !(pct >= 0 && pct <= maxReadingPct) {
+			unusable["ok but unreadable"]++
 			continue
 		}
 		seen[key] = true
@@ -111,6 +121,19 @@ func (r *Runner) PollWeeklyLimits(ctx context.Context) error {
 			}
 		}
 		readings = append(readings, reading)
+	}
+
+	if len(seen) == 0 {
+		if list.Accounts == nil {
+			errs = append(errs, errors.New("cswap output not understood: no accounts field"))
+		} else if len(unusable) > 0 {
+			var why []string
+			for reason, n := range unusable {
+				why = append(why, fmt.Sprintf("%s: %d", reason, n))
+			}
+			slices.Sort(why) // the same failure must read the same, to be logged once
+			errs = append(errs, fmt.Errorf("cswap lists no account with a readable weekly percentage (%s)", strings.Join(why, ", ")))
+		}
 	}
 
 	if len(readings) > 0 {
@@ -153,16 +176,25 @@ func (r *Runner) seedWeeklyLimits(ctx context.Context) {
 }
 
 // cswapList runs cswap. Cancelling ctx does not kill it: it may be saving a refreshed login
-// token, which would be lost. cswapTimeout still bounds it.
+// token, which would be lost. For the same reason it gets its own process group, out of reach of
+// a Ctrl-C or a closed pane. The timeout still bounds it, killing that whole group.
 func (r *Runner) cswapList(ctx context.Context) (cswapList, error) {
 	var out cswapList
-	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cswapTimeout)
+	timeout := r.cswapTimeout
+	if timeout <= 0 {
+		timeout = defaultCswapTimeout
+	}
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, r.CswapBin, "list", "--json")
 	cmd.WaitDelay = time.Second // a child of cswap holding the pipes must not hang the poll
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	// ErrWaitDelay means cswap exited well and only the pipes stayed open: its reply is whole,
+	// and the parse below would catch one that is not.
+	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		return out, fmt.Errorf("cswap list --json: %w (stderr: %s)", err, tail(stderr.Bytes(), 200))
 	}
 	if err := json.Unmarshal(stdout.Bytes(), &out); err != nil {

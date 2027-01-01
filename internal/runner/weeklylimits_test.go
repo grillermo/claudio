@@ -3,14 +3,17 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -94,6 +97,9 @@ func newWLFixture(t *testing.T) *wlFixture {
 				f.lastRead = rd.ReadAt
 			}
 			_ = json.NewEncoder(w).Encode(model.WeeklyLimitStatus{Accounts: []model.WeeklyLimitAccount{}})
+		case r.URL.Path == "/api/runner/next":
+			time.Sleep(10 * time.Millisecond)
+			_ = json.NewEncoder(w).Encode(model.RunnerWork{Kind: "none"})
 		default:
 			http.NotFound(w, r)
 		}
@@ -340,4 +346,119 @@ func TestWeeklyLimitsAreOffWithoutCswap(t *testing.T) {
 		t.Fatalf("err=%v posted=%+v", err, f.posted)
 	}
 	r.startWeeklyLimits(context.Background())()
+}
+
+// script replaces the fixture's cswap with body.
+func (f *wlFixture) script(body string) string {
+	f.t.Helper()
+	return writeScript(f.t, filepath.Join(f.t.TempDir(), "cswap"), body)
+}
+
+// waitPID waits for a script to write a process id to path.
+func waitPID(t *testing.T, path string) int {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		b, err := os.ReadFile(path)
+		if pid, perr := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && perr == nil {
+			return pid
+		}
+	}
+	t.Fatalf("no pid in %s", path)
+	return 0
+}
+
+// A signal to the runner's process group (Ctrl-C, a closed tmux pane) must not reach cswap.
+func TestCswapRunsInItsOwnProcessGroup(t *testing.T) {
+	f := newWLFixture(t)
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	r := f.runner()
+	r.CswapBin = f.script("echo $$ > " + pidFile + "\nsleep 0.5\necho '{\"accounts\":[]}'\n")
+	done := make(chan error, 1)
+	go func() { done <- r.PollWeeklyLimits(context.Background()) }()
+	pid := waitPID(t, pidFile)
+	pgid, err := syscall.Getpgid(pid)
+	if err != nil || pgid != pid {
+		t.Errorf("cswap %d is in process group %d (err %v), want its own", pid, pgid, err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCswapTimeoutKillsItsWholeGroup(t *testing.T) {
+	f := newWLFixture(t)
+	pidFile := filepath.Join(t.TempDir(), "child")
+	r := f.runner()
+	r.cswapTimeout = 300 * time.Millisecond
+	r.CswapBin = f.script("sleep 20 &\necho $! > " + pidFile + "\nwait\n")
+	if err := r.PollWeeklyLimits(context.Background()); err == nil {
+		t.Fatal("expected the timeout to be reported")
+	}
+	pid := waitPID(t, pidFile)
+	for deadline := time.Now().Add(5 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+			t.Fatal("cswap's child outlived the timeout")
+		}
+	}
+}
+
+// A child that keeps cswap's output open does not spoil the complete reply.
+func TestPollWeeklyLimitsKeepsTheOutputWhenAChildHoldsThePipes(t *testing.T) {
+	f := newWLFixture(t)
+	f.writeCswap(wlT1, 10)
+	r := f.runner()
+	r.CswapBin = f.script("sleep 3 &\ncat " + f.cswapOut + "\n")
+	wantReading(t, f.poll(r), wlT1, wlT1, 10, 0)
+}
+
+func TestPollWeeklyLimitsReportsWhenNoListedAccountIsUsable(t *testing.T) {
+	relogin := map[string]any{"email": "a@x.com", "usageStatus": "relogin_required", "usage": nil}
+	renamedWindow := wlAccount("b@x.com", "", 10)
+	renamedWindow["usage"] = map[string]any{"weekly": map[string]any{"pct": 10}}
+	renamedPct := wlAccount("c@x.com", "", 10)
+	renamedPct["usage"] = map[string]any{"sevenDay": map[string]any{"percent": 10, "resetsAt": "2027-01-07T20:00:00Z"}}
+	for name, c := range map[string]struct {
+		out  any
+		want string // "": no error
+	}{
+		"all logged out":    {map[string]any{"accounts": []any{relogin, relogin}}, "relogin_required: 2"},
+		"no sevenDay":       {map[string]any{"accounts": []any{relogin, renamedWindow}}, "ok but unreadable: 1"},
+		"no pct":            {map[string]any{"accounts": []any{renamedPct}}, "ok but unreadable: 1"},
+		"no accounts field": {map[string]any{"profiles": []any{}}, "no accounts field"},
+		"no accounts":       {map[string]any{"accounts": []any{}}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newWLFixture(t)
+			f.writeJSON(c.out)
+			err := f.runner().PollWeeklyLimits(context.Background())
+			if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+				t.Fatalf("err = %v, want %q", err, c.want)
+			}
+			if len(f.posted) != 0 {
+				t.Fatalf("posted %+v", f.posted)
+			}
+		})
+	}
+}
+
+// Run starts the poller and, returning for a new binary (its context still live), waits for it.
+func TestRunStartsAndStopsTheWeeklyLimitPoller(t *testing.T) {
+	f := newWLFixture(t)
+	dir := t.TempDir()
+	started, done := filepath.Join(dir, "started"), filepath.Join(dir, "done")
+	r := f.runner()
+	r.CswapBin = f.script("touch " + started + "\nsleep 0.3\ntouch " + done + "\necho '{\"accounts\":[]}'\n")
+	r.BinaryReplaced = func() bool {
+		_, err := os.Stat(started)
+		return err == nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := r.Run(ctx); !errors.Is(err, ErrBinaryReplaced) {
+		t.Fatalf("Run = %v", err)
+	}
+	if _, err := os.Stat(done); err != nil {
+		t.Fatal("Run returned before the poll in flight finished")
+	}
 }
