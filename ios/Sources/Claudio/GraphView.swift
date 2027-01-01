@@ -6,6 +6,30 @@ struct GraphView: View {
         let id: Int64
     }
 
+    /// A new dependency being dragged out of a card's anchor. It keeps the pointer in viewport
+    /// coordinates, so the canvas can pan under it.
+    private struct ConnectDrag {
+        let id = UUID()
+        let nodeKey: String
+        let side: GraphAnchorSide
+        var pointer: CGPoint
+    }
+
+    /// What the one-finger (or mouse) drag in progress does, decided where it starts.
+    private enum CanvasDrag {
+        case pan
+        case connect(ConnectDrag)
+        /// A connect that a pinch interrupted: the rest of the drag does nothing.
+        case abandoned
+    }
+
+    #if os(iOS)
+    /// Half the side of an anchor's touch target, in screen points.
+    private static let anchorReach: CGFloat = 22
+    #else
+    private static let anchorReach: CGFloat = 14
+    #endif
+
     @Environment(InboxStore.self) private var store
 
     var app: String
@@ -23,6 +47,9 @@ struct GraphView: View {
     @State private var lastScale: CGFloat = 1.0
     @State private var offset: CGSize = .zero
     @State private var lastOffset: CGSize = .zero
+    @State private var canvasDrag: CanvasDrag?
+    /// Goes back to false also when the system cancels the drag, which never calls onEnded.
+    @GestureState private var isDragging = false
     /// The canvas's on-screen size, for centering a node.
     @State private var viewportSize: CGSize = .zero
     /// A focus taken from the store once the graph is refreshed, waiting for the canvas to
@@ -218,6 +245,7 @@ struct GraphView: View {
         }
         .onChange(of: app) {
             isolation = nil
+            canvasDrag = nil
         }
         .onChange(of: showDoneTasks) {
             recomputeLayout()
@@ -319,6 +347,7 @@ struct GraphView: View {
         let currentLayout = cachedLayout
         let contentWidth = max(CGFloat(currentLayout.size.width), 1)
         let contentHeight = max(CGFloat(currentLayout.size.height), 1)
+        let dropKey = connectDrag.flatMap { connectDrop(for: $0) }?.targetKey
 
         return GeometryReader { proxy in
             ZStack(alignment: .topLeading) {
@@ -361,20 +390,29 @@ struct GraphView: View {
                 }
 
                 ForEach(currentLayout.nodes) { positionedNode in
-                    nodeCard(for: positionedNode)
+                    nodeCard(for: positionedNode, isDropTarget: positionedNode.node.nodeKey == dropKey)
                         .position(
                             x: CGFloat(positionedNode.center.x),
                             y: CGFloat(positionedNode.center.y)
                         )
+                }
+
+                // Tap-to-connect takes taps on whole cards; no anchors meanwhile.
+                if connectingForTaskID == nil {
+                    ForEach(currentLayout.anchors) { anchor in
+                        GraphAnchorDot(isActive: isDragSource(anchor))
+                            .position(x: CGFloat(anchor.position.x), y: CGFloat(anchor.position.y))
+                    }
                 }
             }
             .frame(width: contentWidth, height: contentHeight, alignment: .topLeading)
             .scaleEffect(scale, anchor: .topLeading)
             .offset(offset)
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+            .overlay { connectorOverlay(hasTarget: dropKey != nil) }
             .contentShape(Rectangle())
             .clipped()
-            .gesture(panGesture)
+            .gesture(dragGesture)
             .simultaneousGesture(zoomGesture(viewportSize: proxy.size))
             #if os(macOS)
             .onScrollPan(scrolled)
@@ -382,6 +420,10 @@ struct GraphView: View {
             .onGeometryChange(for: CGSize.self, of: { $0.size }) { size in
                 viewportSize = size
             }
+            .onChange(of: isDragging) { _, dragging in
+                if !dragging { Task { clearCancelledDrag() } }
+            }
+            .task(id: connectDrag?.id) { await autoPanWhileConnecting() }
         }
     }
 
@@ -483,22 +525,137 @@ struct GraphView: View {
         ]) { a, _ in a })
     }
 
-    private var panGesture: some Gesture {
+    /// Pans the canvas, or connects two cards when it starts on an anchor. One gesture decides
+    /// for both, so they never compete, and taps near an anchor still reach the card or edge.
+    private var dragGesture: some Gesture {
         DragGesture(minimumDistance: 6)
+            .updating($isDragging) { _, dragging, _ in dragging = true }
             .onChanged { value in
-                offset = CGSize(
-                    width: lastOffset.width + value.translation.width,
-                    height: lastOffset.height + value.translation.height
-                )
+                switch canvasDrag ?? startDrag(at: value.startLocation) {
+                case .pan:
+                    canvasDrag = .pan
+                    offset = CGSize(
+                        width: lastOffset.width + value.translation.width,
+                        height: lastOffset.height + value.translation.height
+                    )
+                case .connect(var drag):
+                    drag.pointer = value.location
+                    canvasDrag = .connect(drag)
+                case .abandoned:
+                    break
+                }
             }
-            .onEnded { _ in
+            .onEnded { value in
+                if case .connect(var drag) = canvasDrag {
+                    drag.pointer = value.location
+                    if let connection = connectDrop(for: drag)?.connection { connect(connection) }
+                }
+                canvasDrag = nil
                 lastOffset = offset
             }
+    }
+
+    private func startDrag(at location: CGPoint) -> CanvasDrag {
+        guard connectingForTaskID == nil,
+              let anchor = cachedLayout.anchor(near: layoutPoint(at: location), reach: Double(Self.anchorReach / scale))
+        else { return .pan }
+        return .connect(ConnectDrag(nodeKey: anchor.nodeKey, side: anchor.side, pointer: location))
+    }
+
+    /// Ends a drag the system cancelled. Runs after onEnded, which has already cleared a drag
+    /// that ended normally.
+    private func clearCancelledDrag() {
+        guard !isDragging, canvasDrag != nil else { return }
+        canvasDrag = nil
+        lastOffset = offset
+    }
+
+    private var connectDrag: ConnectDrag? {
+        if case .connect(let drag) = canvasDrag { return drag }
+        return nil
+    }
+
+    private func isDragSource(_ anchor: GraphAnchor) -> Bool {
+        connectDrag.map { $0.nodeKey == anchor.nodeKey && $0.side == anchor.side } ?? false
+    }
+
+    private var canvasOffset: GraphPoint {
+        GraphPoint(x: Double(offset.width), y: Double(offset.height))
+    }
+
+    private func layoutPoint(at location: CGPoint) -> GraphPoint {
+        GraphViewport.layoutPoint(
+            at: GraphPoint(x: Double(location.x), y: Double(location.y)),
+            scale: Double(scale),
+            offset: canvasOffset
+        )
+    }
+
+    /// The card under the drag and the dependency a drop there creates; nil when there is no
+    /// card or it is not a valid target.
+    private func connectDrop(for drag: ConnectDrag) -> (targetKey: String, connection: GraphConnection)? {
+        guard let target = cachedLayout.node(at: layoutPoint(at: drag.pointer))?.node.nodeKey,
+              let connection = graph.connection(fromNode: drag.nodeKey, side: drag.side, to: target)
+        else { return nil }
+        return (target, connection)
+    }
+
+    /// Pans up or down while a connect drag is held near the top or bottom of the viewport.
+    private func autoPanWhileConnecting() async {
+        guard connectDrag != nil else { return }
+        let clock = ContinuousClock()
+        var last = clock.now
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(16))
+            guard !Task.isCancelled, let drag = connectDrag else { return }
+            let now = clock.now
+            let elapsed = (now - last) / .seconds(1)
+            last = now
+            let y = CGFloat(GraphViewport.autoPannedOffsetY(
+                Double(offset.height),
+                pointerY: Double(drag.pointer.y),
+                viewportHeight: Double(viewportSize.height),
+                contentHeight: cachedLayout.size.height,
+                scale: Double(scale),
+                elapsed: elapsed
+            ))
+            guard y != offset.height else { continue }
+            offset.height = y
+            lastOffset = offset
+        }
+    }
+
+    /// The live arrow of a connect drag, in viewport coordinates so it can leave the layout's
+    /// bounds. Solid over a valid target, dashed elsewhere. It points at the task that waits.
+    @ViewBuilder
+    private func connectorOverlay(hasTarget: Bool) -> some View {
+        if let drag = connectDrag, let anchor = cachedLayout.anchor(ofNode: drag.nodeKey, side: drag.side) {
+            let start = GraphViewport.viewportPoint(of: anchor.position, scale: Double(scale), offset: canvasOffset)
+            let anchorPoint = CGPoint(x: start.x, y: start.y)
+            let points = drag.side == .upstream ? [anchorPoint, drag.pointer] : [drag.pointer, anchorPoint]
+            Canvas { context, _ in
+                var line = Path()
+                line.addLines(points)
+                context.stroke(line, with: .color(.accentColor), style: StrokeStyle(
+                    lineWidth: 2.5, lineCap: .round, dash: hasTarget ? [] : [6, 5]
+                ))
+                if let arrow = arrowheadPath(points: points, length: 12) {
+                    context.fill(arrow, with: .color(.accentColor))
+                }
+            }
+            .allowsHitTesting(false)
+        }
     }
 
     private func zoomGesture(viewportSize: CGSize) -> some Gesture {
         MagnifyGesture()
             .onChanged { value in
+                if connectDrag != nil {
+                    // A second finger came down: this is a pinch, not a connect. Auto-pan may
+                    // have moved the canvas since the last gesture ended.
+                    canvasDrag = .abandoned
+                    lastOffset = offset
+                }
                 let zoomed = GraphViewport.zoomed(
                     scale: Double(lastScale),
                     offset: GraphPoint(x: Double(lastOffset.width), y: Double(lastOffset.height)),
@@ -544,13 +701,13 @@ struct GraphView: View {
     }
 
     @ViewBuilder
-    private func nodeCard(for positionedNode: PositionedNode) -> some View {
+    private func nodeCard(for positionedNode: PositionedNode, isDropTarget: Bool) -> some View {
         switch (positionedNode.node.kind, positionedNode.node.task, positionedNode.node.question) {
         case ("task", let task?, _):
             TaskNodeCard(
                 task: task,
                 isSelected: selectedTask?.id == task.id || connectingForTaskID == task.id,
-                isConnectTarget: connectingForTaskID != nil && connectingForTaskID != task.id,
+                isConnectTarget: isDropTarget || (connectingForTaskID != nil && connectingForTaskID != task.id),
                 isHighlighted: highlightedTaskID == task.id,
                 onApprove: approveHandler(for: task)
             )
@@ -576,7 +733,7 @@ struct GraphView: View {
             QuestionNodeCard(
                 question: question,
                 isSelected: selectedQuestion?.id == question.id,
-                isConnectTarget: connectingForTaskID != nil
+                isConnectTarget: isDropTarget || connectingForTaskID != nil
             )
             .onTapGesture {
                 handleNodeTap(kind: "question", id: question.id, question: question)
@@ -635,18 +792,7 @@ struct GraphView: View {
         if let targetTaskID = connectingForTaskID {
             guard !(kind == "task" && id == targetTaskID) else { return }
             connectingForTaskID = nil
-            Task {
-                do {
-                    try await store.addDependency(
-                        taskId: targetTaskID,
-                        app: app,
-                        depKind: kind,
-                        depId: id
-                    )
-                } catch {
-                    errorAlert = error.localizedDescription
-                }
-            }
+            connect(GraphConnection(taskID: targetTaskID, depKind: kind, depID: id))
             return
         }
 
@@ -654,6 +800,21 @@ struct GraphView: View {
             selectedTask = TaskSelection(id: id)
         } else if kind == "question", let question {
             selectedQuestion = question
+        }
+    }
+
+    private func connect(_ connection: GraphConnection) {
+        Task {
+            do {
+                try await store.addDependency(
+                    taskId: connection.taskID,
+                    app: app,
+                    depKind: connection.depKind,
+                    depId: connection.depID
+                )
+            } catch {
+                errorAlert = error.localizedDescription
+            }
         }
     }
 
