@@ -330,6 +330,29 @@ public enum LoopDisplay {
     }
 }
 
+/// The tasks an open loop screen shows. The tasks a run creates do not announce their loop, so the
+/// screen watches their statuses itself.
+public enum LoopTaskWatch {
+    /// The status of each task shown in `runs`; empty when `tasks` does not hold it.
+    public static func statuses(of runs: [LoopRun], in tasks: [ClaudioTask]) -> [Int64: String] {
+        var statuses: [Int64: String] = [:]
+        for run in runs {
+            let ids = [run.taskId] + run.tasks.flatMap { [$0.taskId, $0.deployTaskId] }
+            for id in ids.compactMap({ $0 }) { statuses[id] = "" }
+        }
+        for task in tasks where statuses[task.id] != nil {
+            statuses[task.id] = task.status
+        }
+        return statuses
+    }
+
+    /// True when a task watched before now has another status. Tasks that only start or stop
+    /// being shown do not count, so a reload that brings new ones does not cause another.
+    public static func changed(from old: [Int64: String], to new: [Int64: String]) -> Bool {
+        old.contains { id, status in new[id].map { $0 != status } ?? false }
+    }
+}
+
 /// Pure rules for keeping `InboxStore.loops` current from `loop.updated` and `loop.deleted` events.
 public struct LoopsListState: Sendable {
     /// Loops known to be deleted. The server can publish a `loop.updated` it read before the

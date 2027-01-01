@@ -224,3 +224,19 @@ import ClaudioCore
         #expect(state.merging(reused, deleted: false, into: list).map(\.id) == [2])
     }
 }
+
+@Suite struct LoopTaskWatchTests {
+    @Test func countsOnlyStatusChangesOfTasksAlreadyShown() {
+        #expect(!LoopTaskWatch.changed(from: [:], to: [1: "queued"]))
+        #expect(!LoopTaskWatch.changed(from: [1: "queued"], to: [1: "queued", 2: "draft"]))
+        #expect(!LoopTaskWatch.changed(from: [1: "queued"], to: [:]))
+        #expect(LoopTaskWatch.changed(from: [1: "queued"], to: [1: "running"]))
+        #expect(LoopTaskWatch.changed(from: [1: "running"], to: [1: ""]))
+    }
+
+    @Test func watchesRunCreatedAndDeployTasks() {
+        let created = LoopRunTask(id: 1, taskId: 11, deployTaskId: 12, app: "web", title: "t", subject: "s", fingerprint: "f", taskStatus: "draft")
+        let run = LoopRun(id: 1, loopId: 1, status: "started", taskId: 10, tasks: [created])
+        #expect(LoopTaskWatch.statuses(of: [run], in: []) == [10: "", 11: "", 12: ""])
+    }
+}

@@ -150,10 +150,11 @@ public struct LoopFormState: Equatable, Sendable {
         )
     }
 
+    /// The edit form has no on/off switch, so `enabled` is left out: saving must not turn back
+    /// on a loop that was paused elsewhere while the form was open.
     public func updateRequest() -> UpdateLoopRequest {
         UpdateLoopRequest(
             name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-            enabled: enabled,
             trigger: trigger,
             schedule: builtSchedule,
             app: app.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -191,6 +192,16 @@ public enum LoopFormError: Equatable, Hashable, Sendable, LocalizedError {
 }
 
 public enum LoopFormValidation {
+    /// The app folders a loop can run in: all but the New App entry, which the server refuses
+    /// under both of its names (`apppicker.IsNewApp`).
+    public static func selectableApps(_ apps: [String]) -> [String] {
+        apps.filter { !isNewApp($0) }
+    }
+
+    private static func isNewApp(_ app: String) -> Bool {
+        ["new app", "new-app"].contains(app.lowercased())
+    }
+
     public static func validate(_ form: LoopFormState, isNew: Bool) -> [LoopFormError] {
         var errors: [LoopFormError] = []
         let trimmedName = form.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -200,8 +211,7 @@ public enum LoopFormValidation {
             errors.append(.invalidSlug)
         }
         let app = form.app.trimmingCharacters(in: .whitespacesAndNewlines)
-        // The server refuses the New App entry under both of its names (`apppicker.IsNewApp`).
-        if app.isEmpty || ["new app", "new-app"].contains(app.lowercased()) {
+        if app.isEmpty || isNewApp(app) {
             errors.append(.emptyApp)
         }
         if form.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

@@ -81,6 +81,7 @@ import ClaudioCore
         eventForm.trigger = .event
         eventForm.model = ""
         let update = eventForm.updateRequest()
+        #expect(update.enabled == nil)
         #expect(update.trigger == .event)
         #expect(update.schedule == nil)
         #expect(update.model == "")
@@ -148,5 +149,9 @@ import ClaudioCore
         #expect(RunNowForm.placeholders(for: loop) == ["id"])
         loop.trigger = .schedule
         #expect(RunNowForm.placeholders(for: loop).isEmpty)
+    }
+
+    @Test func selectableAppsLeaveOutNewApp() {
+        #expect(LoopFormValidation.selectableApps(["server", "New App", "new-app", "web"]) == ["server", "web"])
     }
 }
