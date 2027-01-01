@@ -18,6 +18,13 @@ The code is a Swift package (`Package.swift`):
 - **Release install on the phone** (Mac only): `./deploy` from the repo root.
 - **macOS compile check on the PC:** `scripts/check-macos-build`; the Mac app itself is below.
 
+## Cards screen
+
+`CardsWindow` decides how many cards `ProjectCardsView` renders: 1.5 viewports of whole rows, plus
+a batch near the end of the scroll. Search and the app filter run over all cards first. Read the
+cards through `InboxStore.projectCards` and `filteredProjectCards`, which `ProjectCardsCache` keeps
+until an input changes.
+
 ## Self-update on iOS
 
 `InboxView` learns of a new version from the server's `app.version` event or, without one, from

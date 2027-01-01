@@ -33,6 +33,26 @@ struct ProjectCardsView: View {
     @State private var searchText = ""
     /// Selected display app name from the toolbar app filter dropdown; nil means "All apps".
     @State private var selectedApp: String?
+    /// How many of the filtered cards are rendered; grows as the user scrolls.
+    @State private var cardsWindow = CardsWindow()
+    @State private var scrollPosition = ScrollPosition()
+    /// Size of the whole screen area the cards scroll in, bars included; nil before the first layout.
+    @State private var viewport: CGSize?
+    /// A card's usual height, until real ones are measured.
+    @ScaledMetric(relativeTo: .caption) private var estimatedCardHeight: CGFloat = 215
+
+    /// What decides the filtered cards; a change goes back to the first batch.
+    private struct CardsFilter: Equatable {
+        var query: String
+        var app: String?
+    }
+
+    private struct GridFit: Equatable {
+        var viewport: CGSize?
+        var columns: Int
+        var spacing: CGFloat
+        var estimatedCardHeight: CGFloat
+    }
 
     private struct PendingCardAction {
         var cardID: String
@@ -44,8 +64,9 @@ struct ProjectCardsView: View {
         let allCards = store.projectCards
         let availableApps = ProjectCard.availableApps(in: allCards)
         let effectiveApp = ProjectCard.resolvedAppFilter(selectedApp, in: allCards)
-        let cards = ProjectCard.filter(allCards, query: searchText, app: effectiveApp)
-        let hasSearch = !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasSearch = !query.isEmpty
+        let cards = store.filteredProjectCards(allCards, query: query, app: effectiveApp)
 
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
@@ -63,7 +84,7 @@ struct ProjectCardsView: View {
                         .padding(.top, 48)
                 } else {
                     LazyVGrid(columns: gridColumns, spacing: gridSpacing) {
-                        ForEach(cards) { card in
+                        ForEach(cards.prefix(cardsWindow.visibleCount(of: cards.count))) { card in
                             ProjectCardView(
                                 card: card,
                                 selectedPageID: selectedPageBinding(for: card),
@@ -76,6 +97,9 @@ struct ProjectCardsView: View {
                                     handleSecondaryAction(action, on: task, cardID: card.id)
                                 }
                             )
+                            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
+                                if cardsWindow.isNewMinimum(height) { cardsWindow.measured(rowHeight: height) }
+                            }
                         }
                     }
                     .padding(.horizontal, gridHorizontalPadding)
@@ -83,6 +107,30 @@ struct ProjectCardsView: View {
                 }
             }
             .padding(.top, 4)
+        }
+        .scrollPosition($scrollPosition)
+        // The bars' insets count, so the size stays the same while the large title collapses.
+        .onGeometryChange(for: CGSize.self, of: { proxy in
+            let insets = proxy.safeAreaInsets
+            return CGSize(width: proxy.size.width, height: proxy.size.height + insets.top + insets.bottom)
+        }) { viewport = $0 }
+        .onChange(of: gridFit, initial: true) { _, fit in
+            guard let viewport = fit.viewport else { return }
+            cardsWindow.fit(
+                viewportHeight: viewport.height,
+                columns: fit.columns,
+                spacing: fit.spacing,
+                estimatedRowHeight: fit.estimatedCardHeight
+            )
+        }
+        .onScrollGeometryChange(for: CardsWindow.Reach.self, of: { [cardsWindow, total = cards.count] geometry in
+            cardsWindow.reach(visibleBottom: geometry.visibleRect.maxY, total: total)
+        }) { _, reach in
+            if cardsWindow.isNews(reach) { cardsWindow.scrolled(to: reach) }
+        }
+        .onChange(of: CardsFilter(query: query, app: effectiveApp)) {
+            cardsWindow.reset()
+            scrollPosition.scrollTo(edge: .top)
         }
         .refreshable { try? await store.refresh() }
         #if os(iOS)
@@ -230,19 +278,42 @@ struct ProjectCardsView: View {
 
     // MARK: - Grid Metrics (iPhone Compact, iPhone Landscape / iPad, Mac)
 
-    private var gridColumns: [GridItem] {
+    /// Narrowest and widest card of the adaptive grid; nil for the two flexible columns of a
+    /// compact iPhone.
+    private var adaptiveCardWidth: ClosedRange<CGFloat>? {
         #if os(macOS)
-        [GridItem(.adaptive(minimum: 220, maximum: 260), spacing: 12)]
+        220...260
         #else
-        if horizontalSizeClass == .compact {
-            [
-                GridItem(.flexible(), spacing: 10),
-                GridItem(.flexible(), spacing: 10),
-            ]
-        } else {
-            [GridItem(.adaptive(minimum: 175, maximum: 220), spacing: 12)]
-        }
+        horizontalSizeClass == .compact ? nil : 175...220
         #endif
+    }
+
+    private var gridColumns: [GridItem] {
+        if let width = adaptiveCardWidth {
+            [GridItem(.adaptive(minimum: width.lowerBound, maximum: width.upperBound), spacing: gridSpacing)]
+        } else {
+            [
+                GridItem(.flexible(), spacing: gridSpacing),
+                GridItem(.flexible(), spacing: gridSpacing),
+            ]
+        }
+    }
+
+    private var gridFit: GridFit {
+        var columns = 2
+        if let width = adaptiveCardWidth {
+            columns = CardsWindow.adaptiveColumns(
+                width: (viewport?.width ?? 0) - 2 * gridHorizontalPadding,
+                minimum: width.lowerBound,
+                spacing: gridSpacing
+            )
+        }
+        return GridFit(
+            viewport: viewport,
+            columns: columns,
+            spacing: gridSpacing,
+            estimatedCardHeight: estimatedCardHeight
+        )
     }
 
     private var gridSpacing: CGFloat {

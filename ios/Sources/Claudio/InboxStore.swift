@@ -146,6 +146,8 @@ final class InboxStore {
 
     func reconnect() { reconnectToken += 1 }
 
+    /// Not observed: reading `projectCards` still observes the lists it is built from.
+    @ObservationIgnored private var projectCardsCache = ProjectCardsCache()
     @ObservationIgnored private var appSyncTask: Task<Void, Never>?
     @ObservationIgnored private var appsGen: UInt64 = 0
     /// Drops the questions of a refresh that ends after a newer one was applied.
@@ -452,14 +454,20 @@ final class InboxStore {
 
     /// Project and standalone cards across all apps for the Cards view: what needs the user first,
     /// then active work, then the rest, each newest first.
+    /// Built again only when its inputs change (`ProjectCardsCache`).
     var projectCards: [ProjectCard] {
-        ProjectCardBuilder.build(
+        projectCardsCache.build(
             projects: projects,
             tasks: tasks,
             openQuestions: open,
             reviews: reviews,
             projectTitles: projectTitles
         )
+    }
+
+    /// `cards` narrowed to a search and an app, kept until one of them changes.
+    func filteredProjectCards(_ cards: [ProjectCard], query: String, app: String?) -> [ProjectCard] {
+        projectCardsCache.filter(cards, query: query, app: app)
     }
 
     /// What needs the user's attention: the number on the Tasks tab, the subindex on the iOS
