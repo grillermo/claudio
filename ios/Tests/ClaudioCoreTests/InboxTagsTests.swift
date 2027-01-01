@@ -134,4 +134,20 @@ import ClaudioCore
             InboxTag(kind: .sessionGone, text: "session gone", tone: .orange, icon: .symbol("exclamationmark.triangle")),
         ])
     }
+
+    @Test func loopRunTaskGetsLoopTagAndPlainTaskDoesNot() {
+        let loopTask = ClaudioTask(
+            id: 50, app: "server", title: "App updates", prompt: "Check apps",
+            status: "running", loopId: 1, loopSlug: "app-updates"
+        )
+        #expect(InboxTags.forTask(loopTask) == [
+            InboxTag(kind: .loop, text: "Loop", tone: .gray, icon: .symbol("repeat")),
+        ])
+
+        let normalTask = ClaudioTask(
+            id: 51, app: "readitsoon", title: "Update readitsoon", prompt: "Update rails",
+            status: "running"
+        )
+        #expect(InboxTags.forTask(normalTask).isEmpty)
+    }
 }

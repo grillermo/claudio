@@ -4,7 +4,7 @@ import ClaudioCore
 
 @Test func sidebarFixedRowsComeFirstThenAppsInServerOrder() {
     let apps = ["claudio", "lumen-notes"]
-    #expect(SidebarItem.rows(apps: apps) == [.inbox, .queued, .completed, .cards, .queue, .app("claudio"), .app("lumen-notes")])
+    #expect(SidebarItem.rows(apps: apps) == [.inbox, .queued, .completed, .cards, .queue, .loops, .app("claudio"), .app("lumen-notes")])
 }
 
 @Test func commandDigitsPickTheFixedRows() {
@@ -13,17 +13,30 @@ import ClaudioCore
     #expect(SidebarItem.forShortcut(3) == .completed)
     #expect(SidebarItem.forShortcut(4) == .cards)
     #expect(SidebarItem.forShortcut(5) == .queue)
-    #expect(SidebarItem.forShortcut(6) == nil)
+    #expect(SidebarItem.forShortcut(6) == .loops)
+    #expect(SidebarItem.forShortcut(7) == nil)
     #expect(SidebarItem.forShortcut(0) == nil)
 }
 
-@Test func tasksListsHaveAListColumnWhileCardsQueueAndAppsUseWideColumn() {
+@Test func tasksListsAndLoopsHaveAListColumnWhileCardsQueueAndAppsUseWideColumn() {
     #expect(SidebarItem.inbox.hasListColumn)
     #expect(SidebarItem.queued.hasListColumn)
     #expect(SidebarItem.completed.hasListColumn)
+    #expect(SidebarItem.loops.hasListColumn)
     #expect(SidebarItem.cards.hasListColumn == false)
     #expect(SidebarItem.queue.hasListColumn == false)
     #expect(SidebarItem.app("claudio").hasListColumn == false)
+}
+
+@Test func openingAndDeletingALoopUpdatesLoopSelection() {
+    var w = MacWindowState()
+    w.openLoop("app-updates")
+    #expect(w.sidebar == .loops)
+    #expect(w.loopSelection == "app-updates")
+    w.loopDeleted("other")
+    #expect(w.loopSelection == "app-updates")
+    w.loopDeleted("app-updates")
+    #expect(w.loopSelection == nil)
 }
 
 @Test func sidebarItemsHaveStableIDs() {

@@ -2,7 +2,7 @@ import Foundation
 
 /// The palette's commands, in the order an empty query lists them.
 public enum PaletteCommand: String, CaseIterable, Hashable, Sendable {
-    case newTask, inbox, queued, completed, cards, queue, settings, refresh
+    case newTask, inbox, queued, completed, cards, queue, loops, settings, refresh
 
     public var title: String {
         switch self {
@@ -12,6 +12,7 @@ public enum PaletteCommand: String, CaseIterable, Hashable, Sendable {
         case .completed: "Open Completed"
         case .cards: "Open Cards"
         case .queue: "Open Orchestrator Queue"
+        case .loops: "Open Loops"
         case .settings: "Settings…"
         case .refresh: "Refresh"
         }
@@ -26,6 +27,7 @@ public enum PaletteCommand: String, CaseIterable, Hashable, Sendable {
         case .queued: "tasks waiting"
         case .cards: "projects grid carousel"
         case .queue: "orchestrator jobs"
+        case .loops: "recurring schedule event"
         case .refresh: "reload"
         }
     }
@@ -38,6 +40,7 @@ public enum PaletteCommand: String, CaseIterable, Hashable, Sendable {
         case .completed: "⌘3"
         case .cards: "⌘4"
         case .queue: "⌘5"
+        case .loops: "⌘6"
         case .settings: "⌘,"
         case .refresh: "⌘R"
         }

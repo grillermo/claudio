@@ -96,6 +96,19 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
     /// The review of a proposed project revision that this draft waits on; while set, the draft
     /// cannot be approved and links directly to that review on its project card.
     public var revisionReviewId: Int64?
+    /// Optional per-task Claude model override configured when the task was created.
+    public var model: String?
+    /// Optional per-task effort override configured when the task was created.
+    public var effort: String?
+    /// Read-only loop id when this task IS a loop run's own task.
+    public var loopId: Int64?
+    /// Read-only loop slug when this task IS a loop run's own task.
+    public var loopSlug: String?
+
+    /// True when this task is a recurring loop run's own task.
+    public var isLoopRun: Bool {
+        loopId != nil || !(loopSlug?.isEmpty ?? true)
+    }
 
     public init(
         id: Int64,
@@ -134,7 +147,11 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         placementOrder: Int64? = nil,
         beingPlaced: Bool = false,
         revision: Int64? = nil,
-        revisionReviewId: Int64? = nil
+        revisionReviewId: Int64? = nil,
+        model: String? = nil,
+        effort: String? = nil,
+        loopId: Int64? = nil,
+        loopSlug: String? = nil
     ) {
         self.id = id
         self.app = app
@@ -173,6 +190,10 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         self.beingPlaced = beingPlaced
         self.revision = revision
         self.revisionReviewId = revisionReviewId
+        self.model = model
+        self.effort = effort
+        self.loopId = loopId
+        self.loopSlug = loopSlug
     }
 
     /// `displayStatus` plus the "waiting" pill for a running task that asked a question. Pills
@@ -188,6 +209,7 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         case prevStatus, holdUntil, needsApproval, displayStatus, holdable, actions
         case agent, modelRequested, modelObserved, account, priority, forced, placementOrder, beingPlaced, revision
         case revisionReviewId
+        case model, effort, loopId, loopSlug
     }
 
     public init(from decoder: Decoder) throws {
@@ -229,6 +251,10 @@ public struct ClaudioTask: Codable, Identifiable, Hashable, Sendable {
         beingPlaced = try c.decodeIfPresent(Bool.self, forKey: .beingPlaced) ?? false
         revision = try c.decodeIfPresent(Int64.self, forKey: .revision)
         revisionReviewId = try c.decodeIfPresent(Int64.self, forKey: .revisionReviewId)
+        model = try c.decodeIfPresent(String.self, forKey: .model)
+        effort = try c.decodeIfPresent(String.self, forKey: .effort)
+        loopId = try c.decodeIfPresent(Int64.self, forKey: .loopId)
+        loopSlug = try c.decodeIfPresent(String.self, forKey: .loopSlug)
     }
 
     /// The kind, with a missing or unknown value read as a plain task.
@@ -359,6 +385,8 @@ public struct Project: Codable, Identifiable, Hashable, Sendable {
     /// asking. Optional so an older server still decodes; read it through isApproved.
     public var approved: Bool?
     public var createdAt: Date
+    /// Read-only loop id when this project is a loop run's own project.
+    public var loopId: Int64?
 
     public var isApproved: Bool { approved ?? false }
 
@@ -370,7 +398,8 @@ public struct Project: Codable, Identifiable, Hashable, Sendable {
         status: String = "draft",
         linkedProjectId: Int64? = nil,
         approved: Bool? = nil,
-        createdAt: Date = .now
+        createdAt: Date = .now,
+        loopId: Int64? = nil
     ) {
         self.id = id
         self.app = app
@@ -380,6 +409,7 @@ public struct Project: Codable, Identifiable, Hashable, Sendable {
         self.linkedProjectId = linkedProjectId
         self.approved = approved
         self.createdAt = createdAt
+        self.loopId = loopId
     }
 }
 

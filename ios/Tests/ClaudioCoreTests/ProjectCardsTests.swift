@@ -1255,4 +1255,77 @@ import ClaudioCore
         let decodedOld = try JSON.decoder.decode(Question.self, from: Data(withoutProject.utf8))
         #expect(decodedOld.projectId == nil)
     }
+
+    @Test func quietFinishedLoopRunProjectIsLeftOutOfCards() {
+        let t = Date(timeIntervalSince1970: 1_700_000_000)
+        let quietProject = Project(
+            id: 80, app: "server", title: "App updates", status: "done", approved: true, createdAt: t, loopId: 1
+        )
+        let quietRunTask = ClaudioTask(
+            id: 450, app: "server", projectId: 80, projectTitle: "App updates",
+            title: "App updates", prompt: "Check apps", status: "done",
+            createdAt: t, completedAt: t.addingTimeInterval(60), loopId: 1, loopSlug: "app-updates"
+        )
+        // A normal project created by add_loop_task has no loopId and stays in Cards.
+        let createdProject = Project(
+            id: 81, app: "readitsoon", title: "Update readitsoon", status: "draft", approved: false, createdAt: t
+        )
+        let createdTask = ClaudioTask(
+            id: 451, app: "readitsoon", projectId: 81, projectTitle: "Update readitsoon",
+            title: "Update readitsoon", prompt: "Update rails", status: "draft",
+            createdAt: t, actions: [TaskAction(trigger: "approve")]
+        )
+
+        let cards = ProjectCardBuilder.build(
+            projects: [quietProject, createdProject],
+            tasks: [quietRunTask, createdTask],
+            openQuestions: [],
+            reviews: []
+        )
+        #expect(cards.map(\.id) == ["project:81"])
+    }
+
+    @Test func activeNeedsReviewOrAttentionLoopRunProjectStaysInCards() {
+        let t = Date(timeIntervalSince1970: 1_700_000_000)
+        let runningProject = Project(
+            id: 90, app: "server", title: "App updates", status: "active", approved: true, createdAt: t, loopId: 1
+        )
+        let runningTask = ClaudioTask(
+            id: 460, app: "server", projectId: 90, title: "App updates", prompt: "Check",
+            status: "running", createdAt: t, loopId: 1, loopSlug: "app-updates"
+        )
+        let reviewProject = Project(
+            id: 91, app: "daisolar-chat", title: "Sentry", status: "done", approved: true, createdAt: t, loopId: 2
+        )
+        let doneWithReviewTask = ClaudioTask(
+            id: 461, app: "daisolar-chat", projectId: 91, title: "Sentry", prompt: "Investigate",
+            status: "done", createdAt: t, completedAt: t.addingTimeInterval(60), loopId: 2, loopSlug: "sentry"
+        )
+        let openReview = makeReview(7, app: "daisolar-chat", taskId: 461, title: "Investigation")
+
+        let cards = ProjectCardBuilder.build(
+            projects: [runningProject, reviewProject],
+            tasks: [runningTask, doneWithReviewTask],
+            openQuestions: [],
+            reviews: [openReview]
+        )
+        #expect(Set(cards.map(\.id)) == Set(["project:90", "project:91"]))
+    }
+
+    @Test func synthesizedFallbackProjectPropagatesLoopIdAndHidesWhenQuietDone() {
+        let t = Date(timeIntervalSince1970: 1_700_000_000)
+        let quietRunTask = ClaudioTask(
+            id: 470, app: "server", projectId: 95, projectTitle: "App updates",
+            title: "App updates", prompt: "Check apps", status: "done",
+            createdAt: t, completedAt: t.addingTimeInterval(30), loopId: 1, loopSlug: "app-updates"
+        )
+        // Older/fallback path where GET /api/projects is empty and projects are synthesized from tasks.
+        let cards = ProjectCardBuilder.build(
+            projects: [],
+            tasks: [quietRunTask],
+            openQuestions: [],
+            reviews: []
+        )
+        #expect(cards.isEmpty)
+    }
 }

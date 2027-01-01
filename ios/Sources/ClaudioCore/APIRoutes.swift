@@ -207,4 +207,33 @@ public enum APIRoutes {
     public static func readAllBellNotifications(_ base: URL) -> URL {
         base.appending(path: "api/notifications/read-all")
     }
+
+    /// GET: active loops ([ClaudioLoop]), oldest first. POST: create a loop.
+    public static func loops(_ base: URL) -> URL {
+        base.appending(path: "api/loops")
+    }
+
+    /// GET: LoopDetail (with recent runs). PATCH: update. DELETE: soft delete.
+    public static func loop(_ base: URL, slug: String, limit: Int? = nil) -> URL {
+        let url = loops(base).appending(component: slug)
+        guard let limit, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return url
+        }
+        components.queryItems = [URLQueryItem(name: "limit", value: String(limit))]
+        return components.url ?? url
+    }
+
+    /// POST: run a loop now (optional RunLoopRequest body); 409 LoopOpenConflict when open.
+    public static func runLoop(_ base: URL, slug: String) -> URL {
+        loops(base).appending(component: slug).appending(path: "run")
+    }
+
+    /// POST: force-create a previously skipped (`already_tried`) loop task by its `loop_tasks.id`.
+    public static func createLoopTaskAnyway(_ base: URL, slug: String, id: Int64) -> URL {
+        loops(base)
+            .appending(component: slug)
+            .appending(path: "tasks")
+            .appending(component: String(id))
+            .appending(path: "create-anyway")
+    }
 }

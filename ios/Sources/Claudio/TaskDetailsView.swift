@@ -410,6 +410,7 @@ struct TaskDetailsView: View {
                 StatusPill(text: statusText, color: taskStatusColor(task.badgeStatus))
                     .copyOnTap(CopyOnTap.text(for: statusText, field: .status, editable: false))
                 ForcedTag(task: task)
+                LoopTag(task: task)
                 if TaskAppChange.isOffered(for: task) {
                     AwaitingOrchestratorTag(task: task)
                 }

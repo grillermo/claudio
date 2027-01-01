@@ -2,10 +2,10 @@
 import ClaudioCore
 import SwiftUI
 
-/// The detail column for the Tasks lists (Inbox, Queued, Completed): the screen for the selected row, in a
-/// NavigationStack so a task's question can still push. A new selection starts a fresh stack.
+/// The detail column for the Tasks lists (Inbox, Queued, Completed) and Loops: the screen for
+/// the selected row, in a NavigationStack so a task's question or a loop run's task can push.
+/// A new selection starts a fresh stack.
 struct MacDetailView: View {
-    @Environment(InboxStore.self) private var store
     @Bindable var window: MacWindowModel
 
     private struct StackKey: Hashable {
@@ -13,19 +13,33 @@ struct MacDetailView: View {
         var inbox: InboxRoute?
         var queued: InboxRoute?
         var completed: InboxRoute?
+        var loop: String?
     }
 
     var body: some View {
-        NavigationStack {
+        MacDetailStack(window: window)
+            .id(StackKey(
+                sidebar: window.state.sidebar,
+                inbox: window.state.inboxSelection,
+                queued: window.state.queuedSelection,
+                completed: window.state.completedSelection,
+                loop: window.state.loopSelection
+            ))
+    }
+}
+
+/// One selection's stack. It owns its path, so a push that arrives after the selection changed
+/// (a loop's "Create anyway") cannot land on the next selection's stack.
+private struct MacDetailStack: View {
+    @Environment(InboxStore.self) private var store
+    var window: MacWindowModel
+    @State private var path: [InboxRoute] = []
+
+    var body: some View {
+        NavigationStack(path: $path) {
             content
                 .navigationDestination(for: InboxRoute.self) { route in screen(route) }
         }
-        .id(StackKey(
-            sidebar: window.state.sidebar,
-            inbox: window.state.inboxSelection,
-            queued: window.state.queuedSelection,
-            completed: window.state.completedSelection
-        ))
     }
 
     @ViewBuilder private var content: some View {
@@ -36,6 +50,16 @@ struct MacDetailView: View {
             if let route = window.state.queuedSelection { screen(route) } else { placeholder }
         case .completed:
             if let route = window.state.completedSelection { screen(route) } else { placeholder }
+        case .loops:
+            if let slug = window.state.loopSelection {
+                LoopDetailView(
+                    slug: slug,
+                    onOpenTask: { path.append(.taskDetail($0)) },
+                    onDeleted: { window.state.loopDeleted(slug) }
+                )
+            } else {
+                ContentUnavailableView("Select a loop", systemImage: "repeat")
+            }
         case .cards, .queue, .app:
             // MacRootView shows these in a two-column split view, never here.
             EmptyView()
@@ -57,7 +81,11 @@ struct MacDetailView: View {
             context: .list,
             onShowInGraph: { window.showInGraph($0, store: store) },
             onFollowUpCreated: { window.showCreated($0, store: store) },
-            onDelete: { window.state.taskDeleted($0) }
+            onDelete: { deletedID in
+                // A task pushed from a loop is no selection: pop it.
+                path.removeAll { $0 == .task(deletedID) || $0 == .taskDetail(deletedID) }
+                window.state.taskDeleted(deletedID)
+            }
         )
         .id(id)
     }
