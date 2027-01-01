@@ -35,14 +35,17 @@ const (
 	GroupByModel = "model"
 	GroupByAgent = "agent"
 	GroupByApp   = "app"
+	// GroupByLoopPart keys are the LoopPart* values, and LoopFilterNone for usage outside any loop.
+	GroupByLoopPart = "loop_part"
 )
 
 // GroupBys are the GroupBy values GET /api/stats takes; "" means totals only.
-var GroupBys = []string{GroupByHour, GroupByDay, GroupByWeek, GroupByModel, GroupByAgent, GroupByApp}
+var GroupBys = []string{GroupByHour, GroupByDay, GroupByWeek, GroupByModel, GroupByAgent, GroupByApp, GroupByLoopPart}
 
 // Values of the metric of GET /api/stats/top.
 const (
 	MetricCost        = "cost"
+	MetricWeeklyPct   = "weekly_pct"
 	MetricTokens      = "tokens"
 	MetricOutput      = "output"
 	MetricPeakContext = "peak_context"
@@ -50,7 +53,13 @@ const (
 )
 
 // TopMetrics are the metrics GET /api/stats/top takes.
-var TopMetrics = []string{MetricCost, MetricTokens, MetricOutput, MetricPeakContext, MetricDuration}
+var TopMetrics = []string{MetricCost, MetricWeeklyPct, MetricTokens, MetricOutput, MetricPeakContext, MetricDuration}
+
+// Special values of StatsFilter.Loop; a positive integer selects one loop by id.
+const (
+	LoopFilterAny  = "any"
+	LoopFilterNone = "none"
+)
 
 // TaskRunUsage is the tokens of one model inside one run: a session mixes models (the main
 // thread, subagents, side calls).
@@ -63,6 +72,9 @@ type TaskRunUsage struct {
 	APICalls          int      `json:"api_calls"` // 0 when only cost-state knew the model
 	PeakContextTokens int64    `json:"peak_context_tokens"`
 	CostUSD           *float64 `json:"cost_usd"` // nil = unknown
+	// WeeklyPct, here and beside every other CostUSD, is the share of a week's limit of all
+	// counted accounts, in percentage points. The server computes it; nil = unknown.
+	WeeklyPct *float64 `json:"weekly_pct,omitempty"`
 }
 
 // TaskRun is one agent session of a task. The runner posts it; the server numbers Attempt and
@@ -88,7 +100,8 @@ type TaskRun struct {
 	PeakContextTokens int64          `json:"peak_context_tokens"`
 	ContextWindow     int64          `json:"context_window"` // 0 = unknown
 	CostUSD           *float64       `json:"cost_usd"`       // nil = unknown
-	CostSource        string         `json:"cost_source"`    // CostSource* or ""
+	WeeklyPct         *float64       `json:"weekly_pct,omitempty"`
+	CostSource        string         `json:"cost_source"` // CostSource* or ""
 	APIDurationMS     *int64         `json:"api_duration_ms"`
 	StartedAt         time.Time      `json:"started_at"`
 	EndedAt           time.Time      `json:"ended_at"`
@@ -119,6 +132,7 @@ type RunStats struct {
 	PeakContextTokens int64    `json:"peak_context_tokens"`
 	ContextWindow     int64    `json:"context_window"` // of the run with the highest peak
 	CostUSD           *float64 `json:"cost_usd"`       // nil when no run knows its cost
+	WeeklyPct         *float64 `json:"weekly_pct,omitempty"`
 	DurationMS        int64    `json:"duration_ms"`
 	Runs              int      `json:"runs"`
 }
@@ -128,8 +142,8 @@ type RunStats struct {
 func RunStatsOf(runs []TaskRun) RunStats {
 	var out RunStats
 	var main *TaskRun
-	var cost float64
-	var known bool
+	var cost, pct float64
+	var known, pctKnown bool
 	for i := range runs {
 		r := &runs[i]
 		if main == nil || r.APICalls > main.APICalls {
@@ -144,11 +158,18 @@ func RunStatsOf(runs []TaskRun) RunStats {
 			cost += *r.CostUSD
 			known = true
 		}
+		if r.WeeklyPct != nil {
+			pct += *r.WeeklyPct
+			pctKnown = true
+		}
 		out.DurationMS += r.EndedAt.Sub(r.StartedAt).Milliseconds()
 		out.Runs++
 	}
 	if known {
 		out.CostUSD = &cost
+	}
+	if pctKnown {
+		out.WeeklyPct = &pct
 	}
 	if main != nil {
 		out.Agent, out.Model, out.Effort = main.Agent, main.Model, main.Effort
@@ -172,6 +193,7 @@ type StatsFilter struct {
 	ProjectID   *int64
 	Agent       string
 	Model       string
+	Loop        string // "", LoopFilterAny, LoopFilterNone or a loop id
 	GroupBy     string // GroupBy*, or "" for totals only
 	AllStatuses bool   // StatsTasks only: include unfinished tasks alongside done ones
 }
@@ -180,19 +202,22 @@ type StatsFilter struct {
 type StatsGroup struct {
 	Key               string   `json:"key,omitempty"`
 	Tasks             int      `json:"tasks"`
+	TasksWithoutPct   int      `json:"tasks_without_pct"` // tasks with no priced usage
 	InputTokens       int64    `json:"input_tokens"`
 	OutputTokens      int64    `json:"output_tokens"`
 	CacheReadTokens   int64    `json:"cache_read_tokens"`
 	CacheWriteTokens  int64    `json:"cache_write_tokens"`
 	CostUSD           *float64 `json:"cost_usd"`
+	WeeklyPct         *float64 `json:"weekly_pct,omitempty"`
 	MedianPeakContext int64    `json:"median_peak_context"`
 	MaxPeakContext    int64    `json:"max_peak_context"`
 }
 
 // StatsResponse is the body of GET /api/stats. Groups is never null.
 type StatsResponse struct {
-	Totals StatsGroup   `json:"totals"`
-	Groups []StatsGroup `json:"groups"`
+	Totals      StatsGroup        `json:"totals"`
+	Groups      []StatsGroup      `json:"groups"`
+	WeeklyLimit WeeklyLimitStatus `json:"weekly_limit"`
 }
 
 // TaskRef is the part of a task the stats lists show.

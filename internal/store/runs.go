@@ -322,7 +322,22 @@ func (s *Store) loadRuns(where string, args ...any) ([]model.TaskRun, error) {
 		i := byID[runID]
 		out[i].Usage = append(out[i].Usage, u)
 	}
-	return out, urows.Err()
+	if err := urows.Err(); err != nil {
+		return nil, err
+	}
+	urows.Close() // the database has one connection: free it before the next query
+	scale, err := s.loadWeeklyScale()
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		run := &out[i]
+		run.WeeklyPct = scale.pct(run.CostUSD, run.StartedAt)
+		for j := range run.Usage {
+			run.Usage[j].WeeklyPct = scale.pct(run.Usage[j].CostUSD, run.StartedAt)
+		}
+	}
+	return out, nil
 }
 
 // PendingStatsTasks returns up to limit tasks that ran on machine and still need their usage

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -12,14 +13,30 @@ import (
 	"claudio/internal/model"
 )
 
-// ErrInvalidFilter is returned by the stats methods for a group_by or metric they do not know.
+// ErrInvalidFilter is returned by the stats methods for a loop, group_by or metric they do not know.
 var ErrInvalidFilter = errors.New("invalid stats filter")
 
-// runConds are the WHERE conditions of f on task_runs (alias r) and tasks (alias t), without
-// the model filter, which depends on whether the query reads run rows or usage rows. Real
-// runs only: the "none" mark is never counted.
-func runConds(f model.StatsFilter) (conds []string, args []any) {
-	conds = []string{"r.source!='none'"}
+// loopCond is the condition f.Loop puts on column, the loop_run_id of a task or of a pass; ""
+// when there is none. A soft-deleted loop keeps its runs, so its id still selects them.
+func loopCond(loop, column string) (string, []any, error) {
+	switch loop {
+	case "":
+		return "", nil, nil
+	case model.LoopFilterAny:
+		return column + " IS NOT NULL", nil, nil
+	case model.LoopFilterNone:
+		return column + " IS NULL", nil, nil
+	}
+	id, err := strconv.ParseInt(loop, 10, 64)
+	if err != nil || id <= 0 {
+		return "", nil, fmt.Errorf("%w: loop must be any, none or a loop id", ErrInvalidFilter)
+	}
+	return column + " IN (SELECT id FROM loop_runs WHERE loop_id=?)", []any{id}, nil
+}
+
+// sharedConds are the conditions of f that task runs and orchestrator passes have in common, for
+// sessions aliased r whose app and loop run are in the given columns.
+func sharedConds(f model.StatsFilter, app, loopRun string) (conds []string, args []any, err error) {
 	if !f.From.IsZero() {
 		conds, args = append(conds, "r.started_at>=?"), append(args, f.From.UnixMilli())
 	}
@@ -27,20 +44,41 @@ func runConds(f model.StatsFilter) (conds []string, args []any) {
 		conds, args = append(conds, "r.started_at<?"), append(args, f.To.UnixMilli())
 	}
 	if f.App != "" {
-		conds, args = append(conds, "t.app=?"), append(args, f.App)
-	}
-	if f.ProjectID != nil {
-		conds, args = append(conds, "t.project_id=?"), append(args, *f.ProjectID)
+		conds, args = append(conds, app+"=?"), append(args, f.App)
 	}
 	if f.Agent != "" {
 		conds, args = append(conds, "r.agent=?"), append(args, f.Agent)
 	}
-	return conds, args
+	cond, loopArgs, err := loopCond(f.Loop, loopRun)
+	if err != nil {
+		return nil, nil, err
+	}
+	if cond != "" {
+		conds, args = append(conds, cond), append(args, loopArgs...)
+	}
+	return conds, args, nil
 }
 
-// statRow is one run (or one usage row of a run) that passed the filter.
+// runConds are the WHERE conditions of f on task_runs (alias r) and tasks (alias t), without
+// the model filter, which depends on whether the query reads run rows or usage rows. Real
+// runs only: the "none" mark is never counted.
+func runConds(f model.StatsFilter) (conds []string, args []any, err error) {
+	conds, args, err = sharedConds(f, "t.app", "t.loop_run_id")
+	if err != nil {
+		return nil, nil, err
+	}
+	conds = append(conds, "r.source!='none'")
+	if f.ProjectID != nil {
+		conds, args = append(conds, "t.project_id=?"), append(args, *f.ProjectID)
+	}
+	return conds, args, nil
+}
+
+// statRow is one session (or one usage row of a session) that passed the filter: a task's run,
+// or an orchestrator pass.
 type statRow struct {
-	taskID                                     int64
+	taskID                                     int64  // 0 for a pass, which is not a task
+	part                                       string // model.LoopPart*; "" outside any loop
 	app, agent, model                          string
 	started                                    time.Time
 	input, output, cacheRead, cacheWrite, peak int64
@@ -48,32 +86,57 @@ type statRow struct {
 }
 
 // loadStatRows reads the rows Stats aggregates: usage rows when the filter or the grouping is
-// by model (a run mixes models), run rows otherwise.
-func (s *Store) loadStatRows(f model.StatsFilter) ([]statRow, error) {
-	conds, args := runConds(f)
-	var q string
-	if f.Model != "" || f.GroupBy == model.GroupByModel {
+// by model (a session mixes models), session rows otherwise. includePasses adds orchestrator
+// passes, which have no project and so are left out when f narrows to one.
+func (s *Store) loadStatRows(f model.StatsFilter, includePasses bool) ([]statRow, error) {
+	byModel := f.Model != "" || f.GroupBy == model.GroupByModel
+	conds, args, err := runConds(f)
+	if err != nil {
+		return nil, err
+	}
+	// The counted columns come from u, the usage row, when reading by model.
+	c, runUsage, passUsage := "r", "", ""
+	if byModel {
+		c = "u"
+		runUsage = " JOIN task_run_usage u ON u.run_id=r.id"
+		passUsage = " JOIN orchestrator_run_usage u ON u.run_id=r.id"
+	}
+	cols := strings.ReplaceAll(`r.agent, #.model, r.started_at, #.input_tokens, #.output_tokens,
+		#.cache_read_tokens, #.cache_write_tokens, #.peak_context_tokens, #.cost_usd`, "#", c)
+	modelCond := func(conds []string, args []any) ([]string, []any) {
 		if f.Model != "" {
 			conds, args = append(conds, "u.model=?"), append(args, f.Model)
 		}
-		q = `SELECT r.task_id, t.app, r.agent, u.model, r.started_at, u.input_tokens, u.output_tokens,
-			u.cache_read_tokens, u.cache_write_tokens, u.peak_context_tokens, u.cost_usd
-			FROM task_run_usage u JOIN task_runs r ON r.id=u.run_id JOIN tasks t ON t.id=r.task_id`
-	} else {
-		q = `SELECT r.task_id, t.app, r.agent, r.model, r.started_at, r.input_tokens, r.output_tokens,
-			r.cache_read_tokens, r.cache_write_tokens, r.peak_context_tokens, r.cost_usd
-			FROM task_runs r JOIN tasks t ON t.id=r.task_id`
+		return conds, args
 	}
-	rows, err := s.db.Query(q+` WHERE `+strings.Join(conds, " AND "), args...)
+	conds, args = modelCond(conds, args)
+	out, err := s.queryStatRows(nil, `SELECT r.task_id, CASE WHEN t.loop_run_id IS NULL THEN '' ELSE t.loop_part END,
+		t.app, `+cols+` FROM task_runs r JOIN tasks t ON t.id=r.task_id`+runUsage+
+		` WHERE `+strings.Join(conds, " AND "), args...)
+	if err != nil || !includePasses || f.ProjectID != nil {
+		return out, err
+	}
+	conds, args, err = sharedConds(f, "r.app", "r.loop_run_id")
+	if err != nil {
+		return nil, err
+	}
+	conds, args = modelCond(append(conds, "1=1"), args)
+	return s.queryStatRows(out, `SELECT 0, CASE WHEN r.loop_run_id IS NULL THEN '' ELSE '`+model.LoopPartPlanning+`' END,
+		r.app, `+cols+` FROM orchestrator_runs r`+passUsage+` WHERE `+strings.Join(conds, " AND "), args...)
+}
+
+// queryStatRows appends the rows of query to out. It closes them before returning, which frees
+// the database's one connection.
+func (s *Store) queryStatRows(out []statRow, query string, args ...any) ([]statRow, error) {
+	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []statRow
 	for rows.Next() {
 		var r statRow
 		var started int64
-		if err := rows.Scan(&r.taskID, &r.app, &r.agent, &r.model, &started, &r.input, &r.output,
+		if err := rows.Scan(&r.taskID, &r.part, &r.app, &r.agent, &r.model, &started, &r.input, &r.output,
 			&r.cacheRead, &r.cacheWrite, &r.peak, &r.cost); err != nil {
 			return nil, err
 		}
@@ -100,32 +163,53 @@ func statKey(groupBy string, r statRow) string {
 		return r.agent
 	case model.GroupByApp:
 		return r.app
+	case model.GroupByLoopPart:
+		if r.part == "" {
+			return model.LoopFilterNone
+		}
+		return r.part
 	}
 	return ""
 }
 
-// aggregate sums rows into one group. Cost is nil when no row knows its cost.
-func aggregate(key string, rows []statRow) model.StatsGroup {
+// aggregate sums rows into one group. Cost is nil when no row knows its cost, and WeeklyPct
+// also until a weekly limit is measured. Passes add usage but are not tasks: they count in
+// neither task number nor the peak context.
+func aggregate(key string, rows []statRow, scale weeklyScale) model.StatsGroup {
 	g := model.StatsGroup{Key: key}
-	tasks := map[int64]bool{}
+	priced := map[int64]bool{} // every task, true once any of its rows has a cost
 	var peaks []int64
-	var cost float64
-	known := false
+	var cost, pct float64
+	known, pctKnown := false, false
 	for _, r := range rows {
-		tasks[r.taskID] = true
+		if r.taskID != 0 {
+			priced[r.taskID] = priced[r.taskID] || r.cost.Valid
+			peaks = append(peaks, r.peak)
+		}
 		g.InputTokens += r.input
 		g.OutputTokens += r.output
 		g.CacheReadTokens += r.cacheRead
 		g.CacheWriteTokens += r.cacheWrite
-		peaks = append(peaks, r.peak)
 		if r.cost.Valid {
 			cost += r.cost.Float64
 			known = true
+			if p := scale.pct(&r.cost.Float64, r.started); p != nil {
+				pct += *p
+				pctKnown = true
+			}
 		}
 	}
-	g.Tasks = len(tasks)
+	g.Tasks = len(priced)
+	for _, ok := range priced {
+		if !ok {
+			g.TasksWithoutPct++
+		}
+	}
 	if known {
 		g.CostUSD = &cost
+	}
+	if pctKnown {
+		g.WeeklyPct = &pct
 	}
 	if len(peaks) > 0 {
 		slices.Sort(peaks)
@@ -143,16 +227,25 @@ func aggregate(key string, rows []statRow) model.StatsGroup {
 // Stats aggregates the runs that pass f: totals, and one group per f.GroupBy value (none when
 // GroupBy is ""). Hour, day and week groups come oldest first (UTC; an hour is its
 // RFC 3339 start, a week is its Monday); the others
-// most tokens first, then by key. ErrInvalidFilter for an unknown GroupBy.
+// most tokens first, then by key. Orchestrator passes are included. ErrInvalidFilter for an
+// unknown GroupBy or Loop.
 func (s *Store) Stats(f model.StatsFilter) (model.StatsResponse, error) {
 	if f.GroupBy != "" && !slices.Contains(model.GroupBys, f.GroupBy) {
 		return model.StatsResponse{}, fmt.Errorf("%w: group_by must be one of %v", ErrInvalidFilter, model.GroupBys)
 	}
-	rows, err := s.loadStatRows(f)
+	rows, err := s.loadStatRows(f, true)
 	if err != nil {
 		return model.StatsResponse{}, err
 	}
-	resp := model.StatsResponse{Totals: aggregate("", rows), Groups: []model.StatsGroup{}}
+	scale, err := s.loadWeeklyScale()
+	if err != nil {
+		return model.StatsResponse{}, err
+	}
+	limit, err := s.WeeklyLimitStatus()
+	if err != nil {
+		return model.StatsResponse{}, err
+	}
+	resp := model.StatsResponse{Totals: aggregate("", rows, scale), Groups: []model.StatsGroup{}, WeeklyLimit: limit}
 	if f.GroupBy == "" {
 		return resp, nil
 	}
@@ -162,7 +255,7 @@ func (s *Store) Stats(f model.StatsFilter) (model.StatsResponse, error) {
 		byKey[k] = append(byKey[k], r)
 	}
 	for k, rs := range byKey {
-		resp.Groups = append(resp.Groups, aggregate(k, rs))
+		resp.Groups = append(resp.Groups, aggregate(k, rs, scale))
 	}
 	timeline := f.GroupBy == model.GroupByHour || f.GroupBy == model.GroupByDay || f.GroupBy == model.GroupByWeek
 	slices.SortFunc(resp.Groups, func(a, b model.StatsGroup) int {
@@ -221,6 +314,11 @@ func metricValue(rs model.RunStats, metric string) float64 {
 			return -1
 		}
 		return *rs.CostUSD
+	case model.MetricWeeklyPct:
+		if rs.WeeklyPct == nil {
+			return -1
+		}
+		return *rs.WeeklyPct
 	case model.MetricTokens:
 		return float64(rs.TotalTokens)
 	case model.MetricOutput:
@@ -233,13 +331,13 @@ func metricValue(rs model.RunStats, metric string) float64 {
 
 // TopTasks returns up to limit tasks that have runs passing f, highest metric first (task id
 // breaks ties). Each task's RunStats covers all its runs. f.GroupBy is ignored. ErrInvalidFilter
-// for an unknown metric.
+// for an unknown metric or f.Loop. Orchestrator passes are not tasks and are left out.
 func (s *Store) TopTasks(f model.StatsFilter, metric string, limit int) ([]model.TopTask, error) {
 	if !slices.Contains(model.TopMetrics, metric) {
 		return nil, fmt.Errorf("%w: metric must be one of %v", ErrInvalidFilter, model.TopMetrics)
 	}
 	f.GroupBy = ""
-	rows, err := s.loadStatRows(f)
+	rows, err := s.loadStatRows(f, false)
 	if err != nil {
 		return nil, err
 	}
@@ -291,7 +389,10 @@ func likePattern(q string) string {
 // with f.AllStatuses, every status counted by Stats is included. q matches the title or app
 // (case-insensitive, literal). Total counts every match, not only the page.
 func (s *Store) StatsTasks(f model.StatsFilter, q string, limit, offset int) (model.StatsTasksPage, error) {
-	conds, args := runConds(f)
+	conds, args, err := runConds(f)
+	if err != nil {
+		return model.StatsTasksPage{}, err
+	}
 	if f.Model != "" {
 		conds, args = append(conds, `EXISTS (SELECT 1 FROM task_run_usage u WHERE u.run_id=r.id AND u.model=?)`), append(args, f.Model)
 	}

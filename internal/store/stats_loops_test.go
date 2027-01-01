@@ -1,0 +1,267 @@
+package store
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+
+	"claudio/internal/model"
+)
+
+// seedWeeklyLimit records a 10-point rise for one account so 100% of that week equals weekSize.
+func seedWeeklyLimit(t *testing.T, s *Store, now *time.Time, at time.Time, account string, weekSize float64) {
+	t.Helper()
+	*now = at.Add(time.Hour)
+	reset := at.Add(3 * 24 * time.Hour)
+	if _, err := s.RecordWeeklyLimitReadings([]model.WeeklyLimitReading{
+		{Account: account, ReadAt: at, Pct: 10, ResetsAt: reset, WeightUSD: 0},
+		{Account: account, ReadAt: at.Add(time.Hour), Pct: 20, ResetsAt: reset, WeightUSD: weekSize * 0.10},
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func pricedPassRun(ref string, start time.Time, cost float64) model.TaskRun {
+	c := cost
+	return model.TaskRun{
+		Agent: model.AgentClaude, Source: model.RunSourceClaudeResult, SourceRef: ref,
+		Model: "claude-sonnet-5-6", APICalls: 3, CostUSD: &c, CostSource: model.CostSourceClaudeCode,
+		StartedAt: start, EndedAt: start.Add(time.Minute), Complete: true,
+		Usage: []model.TaskRunUsage{{
+			Model: "claude-sonnet-5-6", InputTokens: 100, OutputTokens: 50, CacheReadTokens: 1000, CostUSD: &c,
+		}},
+	}
+}
+
+func TestStatsIncludesPassesLoopFilterLoopPartAndWeeklyPct(t *testing.T) {
+	s, now := newStore(t)
+	day1 := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC) // week 2026-12-21
+	seedWeeklyLimit(t, s, now, day1, "claude@grillermo.com", 2000)
+
+	// Loop 1: run task ($2, server), created task ($4, readitsoon), follow-up ($6, readitsoon), planning pass ($1, readitsoon).
+	lp, runTask := startLoopRun(t, s, "App updates")
+	if _, err := s.UpsertTaskRuns(runTask.ID, []model.TaskRun{claudeRun("r1", day1, opusUsage(), sonnetUsage())}); err != nil {
+		t.Fatal(err)
+	}
+	added, _, err := s.AddLoopTask(model.AddLoopTaskRequest{
+		CallerTaskID: runTask.ID, App: "readitsoon", Title: "Update readitsoon",
+		Prompt: "update", Subject: "readitsoon", Fingerprint: "rails@8.1.2",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setStatusAt(t, s, runTask.ID, model.TaskStatusDone, day1.Add(time.Hour))
+	createdCost := 4.0
+	createdRun := claudeRun("c1", day1.Add(10*time.Minute), model.TaskRunUsage{
+		Model: "claude-sonnet-5-6", InputTokens: 100, OutputTokens: 200, CacheReadTokens: 500, CostUSD: &createdCost, PeakContextTokens: 50000,
+	})
+	createdRun.CostUSD = &createdCost
+	if _, err := s.UpsertTaskRuns(*added.TaskID, []model.TaskRun{createdRun}); err != nil {
+		t.Fatal(err)
+	}
+	setStatusAt(t, s, *added.TaskID, model.TaskStatusDone, day1.Add(2*time.Hour))
+
+	follow := addTask(t, s, model.CreateTaskRequest{App: "readitsoon", Title: "Fix warning", Prompt: "fix", SourceTaskID: *added.TaskID})
+	followCost := 6.0
+	followRun := claudeRun("f1", day1.Add(20*time.Minute), model.TaskRunUsage{
+		Model: "claude-opus-5-6", InputTokens: 50, OutputTokens: 300, CostUSD: &followCost, PeakContextTokens: 60000,
+	})
+	followRun.CostUSD = &followCost
+	if _, err := s.UpsertTaskRuns(follow.ID, []model.TaskRun{followRun}); err != nil {
+		t.Fatal(err)
+	}
+	setStatusAt(t, s, follow.ID, model.TaskStatusDone, day1.Add(3*time.Hour))
+
+	// Orchestrator pass belonging to the same loop run (failed job, or even a deleted job, still counts).
+	job, err := s.QueueOrchestrate("readitsoon", model.OrchestrateRequest{Summary: "Plan follow-up", SourceTaskID: follow.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpsertOrchestratorRuns(job.ID, []model.TaskRun{pricedPassRun("p1", day1.Add(25*time.Minute), 1.0)}); err != nil {
+		t.Fatal(err)
+	}
+	// Delete the orchestrate job row to prove stats never inner-joins orchestrate_jobs.
+	if _, err := s.db.Exec(`DELETE FROM orchestrate_jobs WHERE id=?`, job.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Non-loop agy task (no cost/pct) + non-loop planning pass ($2).
+	normal := queuedTask(t, s, "claudio")
+	agy := model.TaskRun{
+		Agent: model.AgentAgy, Source: model.RunSourceAgyGenMetadata, SourceRef: "agy-1", Model: "gemini-4-neon",
+		APICalls: 5, PeakContextTokens: 40000, ContextWindow: 512000, StartedAt: day1.Add(30 * time.Minute),
+		EndedAt: day1.Add(35 * time.Minute), Complete: true,
+		Usage: []model.TaskRunUsage{{Model: "gemini-4-neon", InputTokens: 10, OutputTokens: 20}},
+	}
+	if _, err := s.UpsertTaskRuns(normal.ID, []model.TaskRun{agy}); err != nil {
+		t.Fatal(err)
+	}
+	setStatusAt(t, s, normal.ID, model.TaskStatusDone, day1.Add(4*time.Hour))
+	normalJob, err := s.QueueOrchestrate("claudio", model.OrchestrateRequest{Summary: "Normal plan"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpsertOrchestratorRuns(normalJob.ID, []model.TaskRun{pricedPassRun("p-normal", day1.Add(35*time.Minute), 2.0)}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. ListTaskRuns attaches weekly_pct beside cost_usd on both run and usage rows.
+	runs, err := s.ListTaskRuns(runTask.ID)
+	if err != nil || len(runs) != 1 || runs[0].CostUSD == nil || *runs[0].CostUSD != 2.0 ||
+		runs[0].WeeklyPct == nil || !nearPct(*runs[0].WeeklyPct, 0.1) {
+		t.Fatalf("ListTaskRuns: %+v, %v", runs, err)
+	}
+	if runs[0].Usage[0].WeeklyPct == nil || !nearPct(*runs[0].Usage[0].WeeklyPct, 0.075) {
+		t.Fatalf("ListTaskRuns usage[0] (opus $1.5 / 2000): %+v", runs[0].Usage[0])
+	}
+
+	// 2. Unfiltered Stats includes both orchestrator passes in cost/pct/tokens, but tasks == 4 (passes excluded).
+	all, err := s.Stats(model.StatsFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Total cost = 2 + 4 + 6 + 1 (loop pass) + 2 (normal pass) = $15 -> 0.75% of 2000.
+	if all.Totals.Tasks != 4 || all.Totals.TasksWithoutPct != 1 ||
+		all.Totals.CostUSD == nil || !nearPct(*all.Totals.CostUSD, 15.0) ||
+		all.Totals.WeeklyPct == nil || !nearPct(*all.Totals.WeeklyPct, 0.75) {
+		t.Fatalf("all stats totals: %+v", all.Totals)
+	}
+	if !all.WeeklyLimit.Measured || all.WeeklyLimit.TotalWeekSize == nil || !nearPct(*all.WeeklyLimit.TotalWeekSize, 2000) || len(all.WeeklyLimit.Accounts) != 1 {
+		t.Fatalf("weekly_limit: %+v", all.WeeklyLimit)
+	}
+
+	// 3. loop=any vs loop=none add up to unfiltered totals.
+	loopAny, err := s.Stats(model.StatsFilter{Loop: model.LoopFilterAny})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loopNone, err := s.Stats(model.StatsFilter{Loop: model.LoopFilterNone})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loopAny.Totals.Tasks != 3 || !nearPct(*loopAny.Totals.CostUSD, 13.0) || !nearPct(*loopAny.Totals.WeeklyPct, 0.65) {
+		t.Fatalf("loop=any: %+v", loopAny.Totals)
+	}
+	if loopNone.Totals.Tasks != 1 || loopNone.Totals.TasksWithoutPct != 1 || !nearPct(*loopNone.Totals.CostUSD, 2.0) || !nearPct(*loopNone.Totals.WeeklyPct, 0.1) {
+		t.Fatalf("loop=none: %+v", loopNone.Totals)
+	}
+
+	// 4. group_by=loop_part for loop=<id> splits into run, created, follow_up, planning and adds up to loop totals.
+	byPart, err := s.Stats(model.StatsFilter{Loop: fmt.Sprintf("%d", lp.ID), GroupBy: model.GroupByLoopPart})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := map[string]model.StatsGroup{}
+	var sumPct float64
+	for _, g := range byPart.Groups {
+		parts[g.Key] = g
+		if g.WeeklyPct != nil {
+			sumPct += *g.WeeklyPct
+		}
+	}
+	if len(parts) != 4 || !nearPct(*parts[model.LoopPartRun].WeeklyPct, 0.1) ||
+		!nearPct(*parts[model.LoopPartCreated].WeeklyPct, 0.2) ||
+		!nearPct(*parts[model.LoopPartFollowUp].WeeklyPct, 0.3) ||
+		!nearPct(*parts[model.LoopPartPlanning].WeeklyPct, 0.05) ||
+		parts[model.LoopPartPlanning].Tasks != 0 ||
+		!nearPct(sumPct, *byPart.Totals.WeeklyPct) {
+		t.Fatalf("by loop_part: %+v (totals %+v)", parts, byPart.Totals)
+	}
+
+	// 5. TopTasks and StatsTasks filter by loop, exclude passes, and support metric=weekly_pct.
+	top, err := s.TopTasks(model.StatsFilter{Loop: fmt.Sprintf("%d", lp.ID)}, model.MetricWeeklyPct, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotIDs := []int64{}
+	for _, row := range top {
+		gotIDs = append(gotIDs, row.Task.ID)
+		if row.RunStats.CostUSD == nil || row.RunStats.WeeklyPct == nil {
+			t.Errorf("top task %d missing cost/weekly_pct: %+v", row.Task.ID, row.RunStats)
+		}
+	}
+	if !slices.Equal(gotIDs, []int64{follow.ID, *added.TaskID, runTask.ID}) {
+		t.Fatalf("top by weekly_pct = %v, want [%d %d %d]", gotIDs, follow.ID, *added.TaskID, runTask.ID)
+	}
+	page, err := s.StatsTasks(model.StatsFilter{Loop: model.LoopFilterNone}, "", 10, 0)
+	if err != nil || page.Total != 1 || page.Tasks[0].Task.ID != normal.ID || page.Tasks[0].RunStats.WeeklyPct != nil {
+		t.Fatalf("StatsTasks loop=none: %+v, %v", page, err)
+	}
+
+	// 6. Invalid loop filter returns ErrInvalidFilter.
+	for _, bad := range []string{"0", "-2", "sentry", "all"} {
+		if _, err := s.Stats(model.StatsFilter{Loop: bad}); !errors.Is(err, ErrInvalidFilter) {
+			t.Errorf("loop=%q: err = %v, want ErrInvalidFilter", bad, err)
+		}
+	}
+}
+
+func TestStatsPassesFollowTheSameFiltersAsTaskRuns(t *testing.T) {
+	s, now := newStore(t)
+	// A Tuesday late enough that the pass below starts the next day.
+	start := time.Date(2026, 12, 22, 23, 50, 0, 0, time.UTC)
+	seedWeeklyLimit(t, s, now, start, "claude@grillermo.com", 2000)
+
+	lp, runTask := startLoopRun(t, s, "App updates")
+	if _, err := s.UpsertTaskRuns(runTask.ID, []model.TaskRun{claudeRun("r1", start, opusUsage(), sonnetUsage())}); err != nil {
+		t.Fatal(err)
+	}
+	job, err := s.QueueOrchestrate("readitsoon", model.OrchestrateRequest{Summary: "Plan", SourceTaskID: runTask.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpsertOrchestratorRuns(job.ID, []model.TaskRun{pricedPassRun("p1", start.Add(20*time.Minute), 1.0)}); err != nil {
+		t.Fatal(err)
+	}
+
+	stats := func(f model.StatsFilter) model.StatsResponse {
+		t.Helper()
+		resp, err := s.Stats(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	cost := func(f model.StatsFilter, want float64, tasks int) {
+		t.Helper()
+		g := stats(f).Totals
+		var got float64
+		if g.CostUSD != nil {
+			got = *g.CostUSD
+		}
+		if !nearPct(got, want) || g.Tasks != tasks {
+			t.Errorf("%+v: cost %v tasks %d, want %v %d", f, got, g.Tasks, want, tasks)
+		}
+	}
+	project := int64(999)
+	cost(model.StatsFilter{App: "readitsoon"}, 1, 0)
+	cost(model.StatsFilter{App: "server"}, 2, 1)
+	cost(model.StatsFilter{Agent: model.AgentAgy}, 0, 0)
+	cost(model.StatsFilter{Agent: model.AgentClaude}, 3, 1)
+	cost(model.StatsFilter{Model: "claude-sonnet-5-6"}, 1, 0) // only the pass used it
+	cost(model.StatsFilter{From: start.Add(15 * time.Minute)}, 1, 0)
+	cost(model.StatsFilter{To: start.Add(15 * time.Minute)}, 2, 1)
+	cost(model.StatsFilter{ProjectID: &project}, 0, 0) // passes have no project
+
+	days := stats(model.StatsFilter{GroupBy: model.GroupByDay}).Groups
+	if len(days) != 2 || days[0].Key != "2026-12-22" || days[0].Tasks != 1 ||
+		days[1].Key != "2026-12-23" || days[1].Tasks != 0 || days[1].CostUSD == nil || *days[1].CostUSD != 1 {
+		t.Errorf("each session counts on the day it started: %+v", days)
+	}
+	var byModel float64
+	for _, g := range stats(model.StatsFilter{GroupBy: model.GroupByModel}).Groups {
+		byModel += *g.WeeklyPct
+	}
+	if !nearPct(byModel, 0.15) {
+		t.Errorf("weekly_pct by model adds to %v, want 0.15", byModel)
+	}
+
+	// A deleted loop keeps its usage.
+	if _, err := s.DeleteLoop(lp.Slug); err != nil {
+		t.Fatal(err)
+	}
+	cost(model.StatsFilter{Loop: fmt.Sprint(lp.ID)}, 3, 1)
+	cost(model.StatsFilter{Loop: model.LoopFilterAny}, 3, 1)
+}
