@@ -86,10 +86,12 @@ final class ModelTasksModel {
 struct ModelTasksView: View {
     @Environment(InboxStore.self) private var store
     let modelName: String
+    let unit: StatsUnit
     @State private var model: ModelTasksModel
 
-    init(modelName: String, filters: StatsFilters, now: Date) {
+    init(modelName: String, filters: StatsFilters, now: Date, unit: StatsUnit) {
         self.modelName = modelName
+        self.unit = unit
         _model = State(initialValue: ModelTasksModel(filters: filters, now: now))
     }
 
@@ -127,7 +129,7 @@ struct ModelTasksView: View {
                 Text("No tasks used this model in this range.").foregroundStyle(.secondary)
             }
             ForEach(model.tasks) { row in
-                StatsTaskRow(task: row.task, stats: row.runStats, trailing: StatsFormat.cost(row.runStats.costUsd))
+                StatsTaskRow(task: row.task, stats: row.runStats, trailing: unit.headline(row.runStats), unit: unit)
             }
             if model.hasMore {
                 Button("Load more (\(model.tasks.count) of \(model.total))") {

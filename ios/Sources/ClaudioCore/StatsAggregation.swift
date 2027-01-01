@@ -1,13 +1,17 @@
 import Foundation
 
 extension StatsGroup {
-    /// What a chart bar plots for this group.
-    public func value(for metric: StatsMetric) -> Double {
+    /// What a chart bar plots for this group; nil when it has no percentage, which is not 0 %.
+    public func value(for metric: StatsMetric) -> Double? {
         switch metric {
         case .tokens: Double(totalTokens)
+        case .weeklyLimit: weeklyPct
         case .cost: costUsd ?? 0
         }
     }
+
+    /// When this group's bar starts; nil when the key is not a UTC day or hour.
+    var barStart: Date? { key.flatMap { StatsDay.date(from: $0) ?? StatsInstant.date(from: $0) } }
 }
 
 /// The per-day (or per-hour, per-week) rows of one model, from `GET /api/stats?group_by=day&model=<id>`.
@@ -89,16 +93,21 @@ public struct KPITile: Hashable, Sendable, Identifiable {
 /// Pure shaping of stats responses into what the Statistics screen draws.
 public enum StatsAggregation {
     /// Every series' rows as bar segments, oldest first, models in name order within a bar.
-    /// Rows whose key is not a UTC day or hour are skipped.
+    /// Rows whose key is not a UTC day or hour, or that have no value for the metric, are skipped.
     public static func stackedPoints(series: [StatsSeries], metric: StatsMetric) -> [StatsChartPoint] {
         var points: [StatsChartPoint] = []
         for s in series {
             for group in s.groups {
-                guard let key = group.key, let day = StatsDay.date(from: key) ?? StatsInstant.date(from: key) else { continue }
-                points.append(StatsChartPoint(day: day, model: s.model, value: group.value(for: metric)))
+                guard let day = group.barStart, let value = group.value(for: metric) else { continue }
+                points.append(StatsChartPoint(day: day, model: s.model, value: value))
             }
         }
         return points.sorted { ($0.day, $0.model) < ($1.day, $1.model) }
+    }
+
+    /// The start of the oldest bar.
+    public static func firstBar(_ series: [StatsSeries]) -> Date? {
+        series.flatMap(\.groups).compactMap(\.barStart).min()
     }
 
     /// The agent groups as shares of all tokens, biggest first.
@@ -142,14 +151,31 @@ public enum StatsAggregation {
         return counts.max { ($0.value, $0.key) < ($1.value, $1.key) }?.key ?? 0
     }
 
-    /// Tasks run, output tokens, total tokens, API-equivalent cost, median peak context.
-    public static func kpiTiles(totals: StatsGroup) -> [KPITile] {
+    /// Tasks run, output tokens, total tokens, what the unit shows, median peak context.
+    public static func kpiTiles(totals: StatsGroup, unit: StatsUnit, weeks: Double? = nil) -> [KPITile] {
         [
             KPITile(id: "tasks", title: "Tasks run", value: String(totals.tasks)),
             KPITile(id: "output", title: "Output tokens", value: StatsFormat.tokens(totals.outputTokens)),
             KPITile(id: "tokens", title: "Total tokens", value: StatsFormat.tokens(totals.totalTokens)),
-            KPITile(id: "cost", title: "API-equivalent cost", value: StatsFormat.cost(totals.costUsd)),
+        ] + unitTiles(totals, unit: unit, weeks: weeks) + [
             KPITile(id: "median", title: "Median peak context", value: StatsFormat.tokens(totals.medianPeakContext)),
         ]
+    }
+
+    /// The share of the weekly limit, with the average per week when `weeks` is set; nothing while
+    /// it is being measured; the API cost with an older server.
+    public static func unitTiles(_ usage: some StatsUsage, unit: StatsUnit, weeks: Double?) -> [KPITile] {
+        switch unit {
+        case .measuring:
+            return []
+        case .apiCost:
+            return [KPITile(id: "cost", title: "API-equivalent cost", value: StatsFormat.cost(usage.costUsd))]
+        case .weeklyLimit:
+            var tiles = [KPITile(id: "weekly", title: "Of your weekly limit", value: usage.weeklyPct.map(StatsFormat.percent) ?? "–")]
+            if let weeks, let pct = usage.weeklyPct {
+                tiles.append(KPITile(id: "weekly_average", title: "Average per week", value: StatsFormat.percent(pct / weeks)))
+            }
+            return tiles
+        }
     }
 }

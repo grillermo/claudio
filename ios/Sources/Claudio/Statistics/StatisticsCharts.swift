@@ -2,23 +2,26 @@ import Charts
 import SwiftUI
 import ClaudioCore
 
-/// Tokens or cost per day (per hour for the hour ranges, per week for All), stacked by model, with the tokens ⇄ cost toggle.
+/// Tokens or weekly limit (cost on older servers) per day (per hour for the hour ranges, per week for All), stacked by model.
 struct UsageChartSection: View {
     @Bindable var model: StatisticsModel
 
     var body: some View {
         Section {
-            Picker("Metric", selection: $model.metric) {
-                ForEach(StatsMetric.allCases, id: \.self) { Text($0.title).tag($0) }
+            if model.unit.metrics.count > 1 {
+                Picker("Metric", selection: $model.metric) {
+                    ForEach(model.unit.metrics, id: \.self) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
             }
-            .pickerStyle(.segmented)
             if model.chartPoints.isEmpty {
-                Text("No runs in this range.").foregroundStyle(.secondary)
+                Text(model.totals.totalTokens > 0 ? "Nothing in this range has a percentage." : "No runs in this range.")
+                    .foregroundStyle(.secondary)
             } else {
                 chart
             }
         } header: {
-            Text("\(model.metric == .tokens ? "Tokens" : "API-equivalent cost") per \(model.chartRange.chartUnitName)")
+            Text(model.metric.chartTitle(per: model.chartRange.chartUnitName))
         }
     }
 
@@ -53,7 +56,7 @@ struct UsageChartSection: View {
                 AxisGridLine()
                 AxisValueLabel {
                     if let v = value.as(Double.self) {
-                        Text(model.metric == .tokens ? StatsFormat.tokens(Int64(v)) : StatsFormat.cost(v))
+                        Text(model.metric.axisLabel(v))
                     }
                 }
             }
@@ -92,11 +95,12 @@ struct AgentSplitSection: View {
     }
 }
 
-/// One line per model: tasks, tokens, cost. Tapping a model pushes the tasks that used it.
+/// One line per model: tasks, tokens, and unit caption. Tapping a model pushes the tasks that used it.
 struct ModelTableSection: View {
     var rows: [StatsGroup]
     var filters: StatsFilters
     var now: Date
+    var unit: StatsUnit
 
     var body: some View {
         Section("Models") {
@@ -106,7 +110,7 @@ struct ModelTableSection: View {
             ForEach(rows) { row in
                 if let modelName = row.key, !modelName.isEmpty {
                     NavigationLink {
-                        ModelTasksView(modelName: modelName, filters: filters.forModel(modelName), now: now)
+                        ModelTasksView(modelName: modelName, filters: filters.forModel(modelName), now: now, unit: unit)
                     } label: {
                         HStack {
                             rowSummary(name: modelName, row: row)
@@ -129,7 +133,7 @@ struct ModelTableSection: View {
     private func rowSummary(name: String, row: StatsGroup) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(name).font(.subheadline)
-            Text("\(row.tasks) tasks · \(StatsFormat.tokens(row.totalTokens)) tokens · \(StatsFormat.cost(row.costUsd))")
+            Text(["\(row.tasks) tasks", StatsUnit.tokens(row), unit.caption(row)].compactMap { $0 }.joined(separator: " · "))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .monospacedDigit()

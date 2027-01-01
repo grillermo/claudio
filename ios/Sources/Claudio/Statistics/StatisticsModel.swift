@@ -22,13 +22,14 @@ final class StatisticsModel {
 
     var filters = StatsFilters()
     var metric: StatsMetric = .tokens
-    var topMetric: StatsTopMetric = .cost
+    var topMetric: StatsTopMetric = .weeklyPct
     var searchText = ""
 
     private(set) var phase: Phase = .loading
     /// True once a first load finished, so the chips stay up while a later reload runs.
     private(set) var hasLoadedOnce = false
     private(set) var totals = StatsGroup.empty
+    private(set) var weeklyLimit: WeeklyLimitStatus?
     private(set) var agentShares: [AgentShare] = []
     private(set) var modelRows: [StatsGroup] = []
     private(set) var series: [StatsSeries] = []
@@ -61,7 +62,9 @@ final class StatisticsModel {
     var chartDomain: ClosedRange<Date>? { chartRange.chartDomain(now: loadedNow) }
     var bins: [ContextBin] { StatsAggregation.contextBins(peaks: peaks) }
     var windowRule: Int64? { StatsAggregation.windowRule(window: commonWindow, bins: bins) }
-    var kpis: [KPITile] { StatsAggregation.kpiTiles(totals: totals) }
+    var unit: StatsUnit { StatsUnit(weeklyLimit) }
+    var weeks: Double? { chartRange.weeks(now: loadedNow, first: StatsAggregation.firstBar(series)) }
+    var kpis: [KPITile] { StatsAggregation.kpiTiles(totals: totals, unit: unit, weeks: weeks) }
     var hasMoreTasks: Bool { tasks.count < tasksTotal }
 
     /// Reloads everything for the current filters and search.
@@ -69,7 +72,6 @@ final class StatisticsModel {
         generation += 1
         let gen = generation
         let filters = filters
-        let topMetric = topMetric
         let search = trimmedSearch
         // One clock reading for every call, so the windows of the requests agree.
         let now = Date()
@@ -79,6 +81,8 @@ final class StatisticsModel {
                 if gen == generation { phase = .unsupported }
                 return
             }
+            let unit = StatsUnit(byAgent.weeklyLimit)
+            let topMetric = unit.resolve(self.topMetric)
             let chartGroupBy = filters.range.chartGroupBy
             let perModel = try await withThrowingTaskGroup(of: (Int, StatsSeries?).self) { group in
                 for (index, row) in byModel.groups.enumerated() {
@@ -110,6 +114,9 @@ final class StatisticsModel {
             }
             guard gen == generation else { return }
             totals = byAgent.totals
+            weeklyLimit = byAgent.weeklyLimit
+            metric = unit.resolve(metric)
+            self.topMetric = unit.resolve(self.topMetric)
             agentShares = StatsAggregation.agentShares(byAgent.groups)
             modelRows = StatsAggregation.modelRows(byModel.groups)
             knownModels = Array(Set(knownModels).union(byModel.groups.compactMap(\.key))).sorted()

@@ -37,6 +37,45 @@ public enum StatsUnit: Hashable, Sendable {
 
     /// "18.7M tokens".
     public static func tokens(_ usage: some StatsUsage) -> String { "\(StatsFormat.tokens(usage.totalTokens)) tokens" }
+
+    /// What the usage charts can plot. One option needs no switch.
+    public var metrics: [StatsMetric] {
+        switch self {
+        case .weeklyLimit: [.tokens, .weeklyLimit]
+        case .measuring: [.tokens]
+        case .apiCost: [.tokens, .cost]
+        }
+    }
+
+    /// What the ranking can sort by, the default first.
+    public var topMetrics: [StatsTopMetric] {
+        let others: [StatsTopMetric] = [.tokens, .output, .peakContext, .duration]
+        return switch self {
+        case .weeklyLimit: [.weeklyPct] + others
+        case .measuring: others
+        case .apiCost: [.cost] + others
+        }
+    }
+
+    /// The same choice when this unit has it, else what stands in for it.
+    public func resolve(_ metric: StatsMetric) -> StatsMetric {
+        metrics.contains(metric) ? metric : metrics[metrics.count - 1]
+    }
+
+    public func resolve(_ metric: StatsTopMetric) -> StatsTopMetric {
+        topMetrics.contains(metric) ? metric : topMetrics[0]
+    }
+
+    /// The run page's line about one run.
+    public var runLabel: String { self == .apiCost ? "Cost" : "Limit" }
+
+    public func runValue(_ run: some StatsUsage) -> String {
+        switch self {
+        case .weeklyLimit: run.weeklyPct.map { "\(StatsFormat.percent($0)) of your weekly limit (estimate)" } ?? "no percentage"
+        case .measuring: "measuring your weekly limit"
+        case .apiCost: run.costUsd == nil ? "cost unknown" : "\(StatsFormat.cost(run.costUsd)) (API-equivalent)"
+        }
+    }
 }
 
 extension WeeklyLimitStatus {
@@ -45,6 +84,14 @@ extension WeeklyLimitStatus {
         accounts.isEmpty
             ? "No Claude account could be read in the last 7 days. Sign in to them again in cswap."
             : "Percentages appear once an account uses 10% more of its week. Until then, Statistics shows tokens."
+    }
+
+    /// Who makes up 100 % and when each was read: "one@example.com · read today 9:00".
+    public func accountLines(now: Date = .now, calendar: Calendar = .current) -> [String] {
+        accounts.map { account in
+            let read = LoopDisplay.dateTimeLabel(account.lastReadAt, now: now, calendar: calendar, lowercaseRelativeDay: true)
+            return "\(account.account) · read \(read)" + (account.estimated ? " · size estimated" : "")
+        }
     }
 }
 

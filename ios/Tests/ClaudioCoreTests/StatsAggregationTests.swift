@@ -85,8 +85,31 @@ private func day(_ key: String) -> Date { StatsDay.date(from: key)! }
 @Test func statsAggKPITilesFormatTheTotals() {
     let totals = StatsGroup(tasks: 12, inputTokens: 10, outputTokens: 3_475_607, cacheReadTokens: 1_000_000,
                             cacheWriteTokens: 0, costUsd: 334.13, medianPeakContext: 68_046, maxPeakContext: 262_012)
-    let tiles = StatsAggregation.kpiTiles(totals: totals)
+    let tiles = StatsAggregation.kpiTiles(totals: totals, unit: .apiCost)
     #expect(tiles.map(\.id) == ["tasks", "output", "tokens", "cost", "median"])
     #expect(tiles.map(\.value) == ["12", "3.48M", "4.48M", "$334.13", "68.0k"])
     #expect(tiles.map(\.title) == ["Tasks run", "Output tokens", "Total tokens", "API-equivalent cost", "Median peak context"])
+}
+
+@Test func statsAggWeeklyLimitBarsSkipUsageWithNoPercentage() {
+    let opus = StatsSeries(model: "claude-opus-5-6", groups: [StatsGroup(key: "2026-12-21", inputTokens: 10, weeklyPct: 0.5)])
+    let gemini = StatsSeries(model: "gemini-4-neon", groups: [StatsGroup(key: "2026-12-20", inputTokens: 90)])
+    #expect(StatsAggregation.stackedPoints(series: [opus, gemini], metric: .weeklyLimit).map(\.value) == [0.5])
+    #expect(StatsAggregation.stackedPoints(series: [opus, gemini], metric: .tokens).map(\.value) == [90, 10])
+    #expect(StatsAggregation.firstBar([opus, gemini]) == day("2026-12-20"))
+    #expect(StatsAggregation.firstBar([]) == nil)
+}
+
+@Test func statsAggKPITilesShowTheWeeklyLimitInsteadOfCost() {
+    let totals = StatsGroup(tasks: 12, costUsd: 334.13, weeklyPct: 30)
+    #expect(StatsAggregation.kpiTiles(totals: totals, unit: .weeklyLimit).map(\.id) == ["tasks", "output", "tokens", "weekly", "median"])
+    let month = StatsAggregation.kpiTiles(totals: totals, unit: .weeklyLimit, weeks: 30.0 / 7)
+    #expect(month.first { $0.id == "weekly" } == KPITile(id: "weekly", title: "Of your weekly limit", value: "30.0%"))
+    #expect(month.first { $0.id == "weekly_average" } == KPITile(id: "weekly_average", title: "Average per week", value: "7.0%"))
+}
+
+@Test func statsAggKPITilesWithNoPercentage() {
+    let agyOnly = StatsGroup(tasks: 2, inputTokens: 5, tasksWithoutPct: 2)
+    #expect(StatsAggregation.unitTiles(agyOnly, unit: .weeklyLimit, weeks: 2).map(\.value) == ["–"])
+    #expect(StatsAggregation.unitTiles(agyOnly, unit: .measuring, weeks: 2).isEmpty)
 }

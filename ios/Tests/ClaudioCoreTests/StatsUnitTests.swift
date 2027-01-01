@@ -60,3 +60,51 @@ private let agy = RunStats(agent: "agy", totalTokens: 2_900_000)
     #expect(StatsRange.all.weeks(now: now, first: now.addingTimeInterval(-21 * 86_400)) == 3)
     #expect(StatsRange.all.weeks(now: now, first: now.addingTimeInterval(-86_400)) == 1)
 }
+
+@Test func statsUnitOffersOnlyWhatTheServerKnows() {
+    #expect(StatsUnit.weeklyLimit.metrics == [.tokens, .weeklyLimit])
+    #expect(StatsUnit.measuring.metrics == [.tokens])
+    #expect(StatsUnit.apiCost.metrics == [.tokens, .cost])
+    #expect(!StatsUnit.weeklyLimit.topMetrics.contains(.cost))
+    #expect(!StatsUnit.measuring.topMetrics.contains(.weeklyPct))
+    #expect(!StatsUnit.apiCost.topMetrics.contains(.weeklyPct))
+}
+
+@Test func statsUnitResolvesAChoiceTheServerLacks() {
+    #expect(StatsUnit.apiCost.resolve(StatsMetric.weeklyLimit) == .cost)
+    #expect(StatsUnit.measuring.resolve(StatsMetric.weeklyLimit) == .tokens)
+    #expect(StatsUnit.weeklyLimit.resolve(StatsMetric.tokens) == .tokens)
+    #expect(StatsUnit.apiCost.resolve(StatsTopMetric.weeklyPct) == .cost)
+    #expect(StatsUnit.measuring.resolve(StatsTopMetric.weeklyPct) == .tokens)
+    #expect(StatsUnit.weeklyLimit.resolve(StatsTopMetric.duration) == .duration)
+}
+
+@Test func statsUnitRunLine() {
+    #expect(StatsUnit.weeklyLimit.runLabel == "Limit")
+    #expect(StatsUnit.weeklyLimit.runValue(priced) == "3.2% of your weekly limit (estimate)")
+    #expect(StatsUnit.weeklyLimit.runValue(agy) == "no percentage")
+    #expect(StatsUnit.measuring.runValue(priced) == "measuring your weekly limit")
+    #expect(StatsUnit.apiCost.runLabel == "Cost")
+    #expect(StatsUnit.apiCost.runValue(priced) == "$64.00 (API-equivalent)")
+    #expect(StatsUnit.apiCost.runValue(agy) == "cost unknown")
+}
+
+@Test func statsMetricTitlesAndAxis() {
+    #expect(StatsMetric.weeklyLimit.chartTitle(per: "day") == "Weekly limit used per day")
+    #expect(StatsMetric.tokens.chartTitle(per: "hour") == "Tokens per hour")
+    #expect(StatsMetric.weeklyLimit.axisLabel(1.5) == "1.5%")
+    #expect(StatsMetric.tokens.axisLabel(1_500_000) == "1.50M")
+    #expect(StatsTopMetric.weeklyPct.rawValue == "weekly_pct")
+}
+
+@Test func statsAccountLinesSayWhenEachWasRead() {
+    var utc = Calendar(identifier: .gregorian)
+    utc.timeZone = .gmt
+    let now = ISO8601DateFormatter().date(from: "2027-01-15T12:00:00Z")!
+    let limit = WeeklyLimitStatus(measured: true, accounts: [
+        WeeklyLimitAccount(account: "one@example.com", lastReadAt: now.addingTimeInterval(-3 * 3600)),
+        WeeklyLimitAccount(account: "two@example.com", lastReadAt: now.addingTimeInterval(-27 * 3600), estimated: true),
+    ])
+    #expect(limit.accountLines(now: now, calendar: utc)
+            == ["one@example.com · read today 9:00", "two@example.com · read yesterday 9:00 · size estimated"])
+}

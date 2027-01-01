@@ -7,10 +7,11 @@ struct StatsTaskRow: View {
     var task: StatsTaskRef
     var stats: RunStats
     var trailing: String
+    var unit: StatsUnit
 
     var body: some View {
         NavigationLink {
-            TaskRunView(task: task)
+            TaskRunView(task: task, unit: unit)
         } label: {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline) {
@@ -40,7 +41,8 @@ extension StatsTopMetric {
     /// The number a leaderboard row shows for this metric.
     func value(of stats: RunStats) -> String {
         switch self {
-        case .cost: StatsFormat.cost(stats.costUsd)
+        case .weeklyPct: StatsUnit.weeklyLimit.headline(stats)
+        case .cost: StatsUnit.apiCost.headline(stats)
         case .tokens: StatsFormat.tokens(stats.totalTokens)
         case .output: StatsFormat.tokens(stats.outputTokens)
         case .peakContext: StatsFormat.tokens(stats.peakContextTokens)
@@ -57,7 +59,7 @@ struct LeaderboardSection: View {
     var body: some View {
         Section {
             Picker("Rank by", selection: $model.topMetric) {
-                ForEach(StatsTopMetric.allCases, id: \.self) { Text($0.title).tag($0) }
+                ForEach(model.unit.topMetrics, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.menu)
             .onChange(of: model.topMetric) { Task { await model.reloadTop(store) } }
@@ -65,7 +67,7 @@ struct LeaderboardSection: View {
                 Text("No finished tasks with runs in this range.").foregroundStyle(.secondary)
             }
             ForEach(model.top) { row in
-                StatsTaskRow(task: row.task, stats: row.runStats, trailing: model.topMetric.value(of: row.runStats))
+                StatsTaskRow(task: row.task, stats: row.runStats, trailing: model.topMetric.value(of: row.runStats), unit: model.unit)
             }
         } header: {
             Text(model.topMetric.leaderboardTitle)
@@ -73,7 +75,7 @@ struct LeaderboardSection: View {
     }
 }
 
-/// The task search (option B): finished tasks with their cost and context, newest first.
+/// The task search (option B): finished tasks with their usage and context, newest first.
 struct TaskSearchSection: View {
     @Environment(InboxStore.self) private var store
     var model: StatisticsModel
@@ -85,7 +87,7 @@ struct TaskSearchSection: View {
                     .foregroundStyle(.secondary)
             }
             ForEach(model.tasks) { row in
-                StatsTaskRow(task: row.task, stats: row.runStats, trailing: StatsFormat.cost(row.runStats.costUsd))
+                StatsTaskRow(task: row.task, stats: row.runStats, trailing: model.unit.headline(row.runStats), unit: model.unit)
             }
             if model.hasMoreTasks {
                 Button("Load more (\(model.tasks.count) of \(model.tasksTotal))") {

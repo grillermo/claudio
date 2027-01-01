@@ -139,12 +139,14 @@ public enum StatsLoopFilter: Hashable, Sendable {
 
 /// `metric` of `GET /api/stats/top`.
 public enum StatsTopMetric: String, CaseIterable, Hashable, Sendable {
+    case weeklyPct = "weekly_pct"
     case cost, tokens, output
     case peakContext = "peak_context"
     case duration
 
     public var title: String {
         switch self {
+        case .weeklyPct: "Weekly limit"
         case .cost: "Cost"
         case .tokens: "Tokens"
         case .output: "Output tokens"
@@ -156,6 +158,7 @@ public enum StatsTopMetric: String, CaseIterable, Hashable, Sendable {
     /// The leaderboard's section title.
     public var leaderboardTitle: String {
         switch self {
+        case .weeklyPct: "Most of your weekly limit"
         case .cost: "Most expensive tasks"
         case .tokens: "Most tokens"
         case .output: "Most output tokens"
@@ -167,9 +170,33 @@ public enum StatsTopMetric: String, CaseIterable, Hashable, Sendable {
 
 /// What the stacked chart plots per bar.
 public enum StatsMetric: String, CaseIterable, Hashable, Sendable {
-    case tokens, cost
+    case tokens, weeklyLimit, cost
 
-    public var title: String { self == .tokens ? "Tokens" : "Cost" }
+    public var title: String {
+        switch self {
+        case .tokens: "Tokens"
+        case .weeklyLimit: "Weekly limit"
+        case .cost: "Cost"
+        }
+    }
+
+    /// The chart's title: "Weekly limit used per day".
+    public func chartTitle(per unitName: String) -> String {
+        switch self {
+        case .tokens: "Tokens per \(unitName)"
+        case .weeklyLimit: "Weekly limit used per \(unitName)"
+        case .cost: "API-equivalent cost per \(unitName)"
+        }
+    }
+
+    /// A value on the chart's vertical axis.
+    public func axisLabel(_ value: Double) -> String {
+        switch self {
+        case .tokens: StatsFormat.tokens(Int64(value))
+        case .weeklyLimit: StatsFormat.percent(value)
+        case .cost: StatsFormat.cost(value)
+        }
+    }
 }
 
 /// The range and the chips of the Statistics screen: the query every stats request shares.
