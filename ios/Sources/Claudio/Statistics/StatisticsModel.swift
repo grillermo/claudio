@@ -36,6 +36,8 @@ final class StatisticsModel {
     /// What the loops used; nil hides the Loops section.
     private(set) var loopStats: StatsLoopsResponse?
     private(set) var loopSeries: [StatsSeries] = []
+    /// Fixed label domain for the Loops chart so each loop keeps its colour across filters.
+    private(set) var loopChartLabels: [String] = []
     /// The range `series` was fetched for; `filters.range` is already the new one during a reload.
     private(set) var chartRange = StatsFilters().range
     /// The filters of the loaded reload, so model drill-down matches the rows on screen.
@@ -93,23 +95,33 @@ final class StatisticsModel {
             if unit == .apiCost, filters.loop != nil {
                 // An older server ignores the loop filter and has no chip to clear it with. Dropping
                 // it changes `filters`, which starts the right reload.
-                if gen == generation { self.filters.loop = nil }
+                if gen == generation {
+                    loopStats = nil
+                    loopSeries = []
+                    loopChartLabels = []
+                    knownLoops = []
+                    self.filters.loop = nil
+                }
                 return
             }
             let topMetric = unit.resolve(self.topMetric)
             let chartGroupBy = filters.range.chartGroupBy
-            let perModel = try await Self.fetchSeries(store, byModel.groups.compactMap(\.key).map {
+            let modelRequests = byModel.groups.compactMap(\.key).map {
                 (label: $0, filters: filters.forModel($0))
-            }, groupBy: chartGroupBy, now: now)
-            let loopsAnswer = unit == .apiCost ? nil : try await store.statsLoops(filters, now: now)
-            let loops = loopsAnswer?.loops ?? []
-            let loopLabels = StatsLoopDisplay.labels(loops)
-            let perLoop = try await Self.fetchSeries(store, StatsLoopDisplay.charted(loops).map {
-                (label: loopLabels[$0.id] ?? $0.name, filters: filters.forLoop($0.id))
-            }, groupBy: chartGroupBy, now: now)
+            }
+            async let perModel = Self.fetchSeries(store, modelRequests, groupBy: chartGroupBy, now: now)
+            async let loopsAnswer: StatsLoopsResponse? = unit == .apiCost ? nil : store.statsLoops(filters, now: now)
             async let topRows = store.statsTop(filters, metric: topMetric, limit: 20, now: now)
             async let sample = store.statsTasks(filters, search: nil, limit: Self.histogramSample, offset: 0, now: now)
             async let page = store.statsTasks(filters, search: search, limit: Self.pageSize, offset: 0, now: now)
+            let loopsResult = try await loopsAnswer
+            let mergedLoops = StatsLoopDisplay.known(self.knownLoops, adding: loopsResult, unit: unit)
+            let loopLabels = StatsLoopDisplay.labels(mergedLoops)
+            let chartLabels = mergedLoops.sorted { $0.id < $1.id }.map { loopLabels[$0.id] ?? $0.name }
+            let perLoop = try await Self.fetchSeries(store, StatsLoopDisplay.charted(loopsResult?.loops ?? []).map {
+                (label: loopLabels[$0.id] ?? $0.name, filters: filters.forLoop($0.id))
+            }, groupBy: chartGroupBy, now: now)
+            let perModelResult = try await perModel
             let topResult = try await topRows ?? []
             let sampleResult = try await sample
             let pageResult = try await page
@@ -128,10 +140,11 @@ final class StatisticsModel {
             agentShares = StatsAggregation.agentShares(byAgent.groups)
             modelRows = StatsAggregation.modelRows(byModel.groups)
             knownModels = Array(Set(knownModels).union(byModel.groups.compactMap(\.key))).sorted()
-            series = perModel
-            loopStats = StatsLoopDisplay.section(loopsAnswer, unit: unit)
+            series = perModelResult
+            loopStats = StatsLoopDisplay.section(loopsResult, unit: unit)
             loopSeries = perLoop
-            knownLoops = StatsLoopDisplay.known(knownLoops, adding: loopsAnswer, unit: unit)
+            loopChartLabels = chartLabels
+            knownLoops = mergedLoops
             chartRange = filters.range
             loadedFilters = filters
             loadedNow = now

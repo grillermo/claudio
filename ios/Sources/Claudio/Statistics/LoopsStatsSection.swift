@@ -27,7 +27,7 @@ struct LoopsStatsSection: View {
                         Text(model.metric.chartTitle(per: model.chartRange.chartUnitName))
                             .font(.subheadline).foregroundStyle(.secondary)
                         UsageBarChart(points: model.loopChartPoints, metric: model.metric, range: model.chartRange,
-                                      domain: model.chartDomain, seriesName: "Loop", labels: model.loopSeries.map(\.label))
+                                      domain: model.chartDomain, seriesName: "Loop", labels: model.loopChartLabels)
                     }
                 }
             }
