@@ -153,6 +153,17 @@ func (s *Store) fireCollect(id int64, t lifecycle.Trigger, o FireOpts) (model.Ta
 	if err != nil {
 		return model.Task{}, nil, err
 	}
+	if (t == lifecycle.Approve || t == lifecycle.Release) && after.Status == model.TaskStatusQueued {
+		deps, err := s.wireOpenLoopSiblings(id)
+		if err != nil {
+			return model.Task{}, nil, err
+		}
+		if len(deps) > 0 { // the new edges raised its revision
+			if after, err = s.GetTask(id); err != nil {
+				return model.Task{}, nil, err
+			}
+		}
+	}
 	return after, h.created, nil
 }
 
@@ -297,6 +308,11 @@ func (h *fireHooks) OnDone(_ context.Context, commits []string) error {
 // OnCancelled re-wires the project's final task (it waits for everything not cancelled), and
 // queues the agent's tmux session for a kill when the task was running (what DeleteTask does).
 func (h *fireHooks) OnCancelled(context.Context) error {
+	if !h.opts.NoWire { // a pass hands a replaced task's edges over itself
+		if err := h.tx.removeCrossProjectLoopDeps(h.before.ID); err != nil {
+			return err
+		}
+	}
 	if h.before.ProjectID != nil && !h.opts.NoWire {
 		// Edges that would close a cycle are dropped silently: edges added by hand are not
 		// guarded (a known limit).

@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -834,5 +835,382 @@ func TestFailedFiringLeavesNothingBehind(t *testing.T) {
 	}
 	if run, err := s.getLoopRunByID(waiting.RunID); err != nil || run.Status != model.LoopRunWaiting {
 		t.Fatalf("waiting run = %+v, %v", run, err)
+	}
+}
+
+func TestAddLoopTaskAllResultsAndAuth(t *testing.T) {
+	s, _ := newStore(t)
+	lp, err := s.CreateLoop(model.CreateLoopRequest{
+		Name:      "App updates",
+		Trigger:   model.LoopTriggerSchedule,
+		Schedule:  &model.LoopSchedule{Kind: model.ScheduleDaily, Hour: 9, Minute: 0},
+		App:       "server",
+		Prompt:    "Check apps",
+		Model:     "sonnet",
+		TaskModel: "sonnet",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Non-loop task is rejected with ErrNotLoopRunTask.
+	normalTask, err := s.CreateTask(model.CreateTaskRequest{App: "claudio", Prompt: "normal"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.AddLoopTask(model.AddLoopTaskRequest{
+		CallerTaskID: normalTask.ID, App: "readitsoon", Title: "Update", Prompt: "p", Subject: "readitsoon", Fingerprint: "rails@8.1.1",
+	}); !errors.Is(err, ErrNotLoopRunTask) {
+		t.Fatalf("non-loop caller err = %v, want ErrNotLoopRunTask", err)
+	}
+
+	// Start a loop run and move its task to running.
+	runRes, err := s.RunLoopNow(lp.Slug, model.RunLoopRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClaimTask(runRes.Task.ID, model.ClaimRequest{RunnerMachine: "pc", TmuxSession: "r1"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. created (with deploy_prompt and needs_approval=true).
+	res, effects, err := s.AddLoopTask(model.AddLoopTaskRequest{
+		CallerTaskID:   runRes.Task.ID,
+		App:            "readitsoon",
+		Title:          "Update readitsoon",
+		Prompt:         "Update rails to 8.1.1",
+		DeployPrompt:   "Deploy readitsoon",
+		Subject:        "readitsoon",
+		Fingerprint:    "rails@8.1.1",
+		NeedsApproval:  true,
+		ApprovalReason: "App has no tests",
+	})
+	if err != nil || res.Result != model.AddLoopTaskCreated || res.TaskID == nil || res.DeployTaskID == nil || res.ProjectID == nil {
+		t.Fatalf("created = %+v, err = %v", res, err)
+	}
+	if len(effects.CreatedTasks) != 2 {
+		t.Fatalf("expected main + deploy task created, got %d", len(effects.CreatedTasks))
+	}
+	mainTask, _ := s.GetTask(*res.TaskID)
+	deployTask, _ := s.GetTask(*res.DeployTaskID)
+	if mainTask.Status != model.TaskStatusDraft || mainTask.Model != "sonnet" || deployTask.Model != "sonnet" {
+		t.Fatalf("main=%+v deploy=%+v", mainTask, deployTask)
+	}
+	if mainTask.Prompt != "App has no tests\n\nUpdate rails to 8.1.1" {
+		t.Fatalf("approval reason not prepended: %q", mainTask.Prompt)
+	}
+
+	// 2. same subject + same fingerprint while open -> exists.
+	sameRes, _, err := s.AddLoopTask(model.AddLoopTaskRequest{
+		CallerTaskID:   runRes.Task.ID,
+		App:            "readitsoon",
+		Title:          "Update readitsoon",
+		Prompt:         "Update rails to 8.1.1",
+		Subject:        "readitsoon",
+		Fingerprint:    "rails@8.1.1",
+		NeedsApproval:  true,
+		ApprovalReason: "App has no tests",
+	})
+	if err != nil || sameRes.Result != model.AddLoopTaskExists || *sameRes.TaskID != *res.TaskID {
+		t.Fatalf("same fingerprint = %+v, err = %v", sameRes, err)
+	}
+
+	// 3. open & unstarted + different fingerprint -> updated (prompt replaced).
+	updRes, updEffects, err := s.AddLoopTask(model.AddLoopTaskRequest{
+		CallerTaskID:   runRes.Task.ID,
+		App:            "readitsoon",
+		Title:          "Update readitsoon",
+		Prompt:         "Update rails to 8.1.2",
+		DeployPrompt:   "Deploy readitsoon 8.1.2",
+		Subject:        "readitsoon",
+		Fingerprint:    "rails@8.1.2",
+		NeedsApproval:  true,
+		ApprovalReason: "App has no tests",
+	})
+	if err != nil || updRes.Result != model.AddLoopTaskUpdated || *updRes.TaskID != *res.TaskID || len(updEffects.UpdatedTasks) == 0 {
+		t.Fatalf("updated = %+v, effects = %+v, err = %v", updRes, updEffects, err)
+	}
+	mainTask, _ = s.GetTask(*res.TaskID)
+	if mainTask.Prompt != "App has no tests\n\nUpdate rails to 8.1.2" {
+		t.Fatalf("updated prompt = %q", mainTask.Prompt)
+	}
+
+	// 4. started + different fingerprint -> exists (does not clobber started task).
+	if _, err := s.Fire(mainTask.ID, lifecycle.Approve, FireOpts{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClaimTask(mainTask.ID, model.ClaimRequest{RunnerMachine: "pc", TmuxSession: "u1"}); err != nil {
+		t.Fatal(err)
+	}
+	startedRes, _, err := s.AddLoopTask(model.AddLoopTaskRequest{
+		CallerTaskID: runRes.Task.ID, App: "readitsoon", Title: "Update readitsoon",
+		Prompt: "Update rails to 8.1.3", Subject: "readitsoon", Fingerprint: "rails@8.1.3",
+	})
+	if err != nil || startedRes.Result != model.AddLoopTaskExists {
+		t.Fatalf("started different fp = %+v, err = %v", startedRes, err)
+	}
+
+	// 4b. needs_review also counts as open for add_loop_task -> exists.
+	if _, err := s.Fire(mainTask.ID, lifecycle.SessionLost, FireOpts{Actor: lifecycle.ActorRunner, Args: lifecycle.Args{Error: "lost"}}); err != nil {
+		t.Fatal(err)
+	}
+	nrRes, _, err := s.AddLoopTask(model.AddLoopTaskRequest{
+		CallerTaskID: runRes.Task.ID, App: "readitsoon", Title: "Update readitsoon",
+		Prompt: "Update rails to 8.1.3", Subject: "readitsoon", Fingerprint: "rails@8.1.3",
+	})
+	if err != nil || nrRes.Result != model.AddLoopTaskExists {
+		t.Fatalf("needs_review should block duplicate: %+v, err = %v", nrRes, err)
+	}
+
+	// 5. closed task (needs_review cannot be cancelled, so resolve it) + same fingerprint ->
+	// already_tried, then CreateLoopTaskAnyway creates it!
+	if _, err := s.Fire(mainTask.ID, lifecycle.Resolve, FireOpts{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Fire(deployTask.ID, lifecycle.Cancel, FireOpts{}); err != nil {
+		t.Fatal(err)
+	}
+	triedRes, _, err := s.AddLoopTask(model.AddLoopTaskRequest{
+		CallerTaskID: runRes.Task.ID, App: "readitsoon", Title: "Update readitsoon",
+		Prompt: "Update rails to 8.1.2", Subject: "readitsoon", Fingerprint: "rails@8.1.2",
+	})
+	if err != nil || triedRes.Result != model.AddLoopTaskAlreadyTried {
+		t.Fatalf("already_tried = %+v, err = %v", triedRes, err)
+	}
+	detail, err := s.GetLoopDetail(lp.Slug, 10)
+	if err != nil || len(detail.Runs[0].Skipped) != 1 {
+		t.Fatalf("expected 1 skipped_task on run for Create anyway, got %+v, %v", detail.Runs[0].Skipped, err)
+	}
+	anywayRes, _, err := s.CreateLoopTaskAnyway(lp.Slug, detail.Runs[0].Skipped[0].ID)
+	if err != nil || anywayRes.Result != model.AddLoopTaskCreated || anywayRes.TaskID == nil {
+		t.Fatalf("CreateLoopTaskAnyway = %+v, err = %v", anywayRes, err)
+	}
+
+	// Run that created tasks is NOT marked seen when finished.
+	if _, err := s.CompleteTask(runRes.Task.ID, "Created 1 task"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.MarkMerged(runRes.Task.ID, model.MergedRequest{OK: true}); err != nil {
+		t.Fatal(err)
+	}
+	fin, err := s.OnLoopTaskChanged(runRes.Task.ID, model.TaskStatusDone)
+	if err != nil || fin.MarkedSeen {
+		t.Fatalf("run that created tasks must not be marked seen: %+v, %v", fin, err)
+	}
+}
+
+func TestLoopMajorTaskWaitsForStartedSiblingOnApprove(t *testing.T) {
+	s, _ := newStore(t)
+	lp, _ := s.CreateLoop(model.CreateLoopRequest{
+		Name: "App updates", Trigger: model.LoopTriggerSchedule,
+		Schedule: &model.LoopSchedule{Kind: model.ScheduleDaily, Hour: 9, Minute: 0},
+		App:      "server", Prompt: "Check",
+	})
+	runRes, _ := s.RunLoopNow(lp.Slug, model.RunLoopRequest{})
+	_, _ = s.ClaimTask(runRes.Task.ID, model.ClaimRequest{RunnerMachine: "pc", TmuxSession: "r1"})
+
+	// Create auto-approved readitsoon (with deploy) and start it.
+	minor, _, err := s.AddLoopTask(model.AddLoopTaskRequest{
+		CallerTaskID: runRes.Task.ID, App: "readitsoon", Title: "Minor update",
+		Prompt: "minor", DeployPrompt: "deploy minor", Subject: "readitsoon", Fingerprint: "a@1.1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClaimTask(*minor.TaskID, model.ClaimRequest{RunnerMachine: "pc", TmuxSession: "m1"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Create draft readitsoon/major.
+	major, _, err := s.AddLoopTask(model.AddLoopTaskRequest{
+		CallerTaskID: runRes.Task.ID, App: "readitsoon", Title: "Major update",
+		Prompt: "major", Subject: "readitsoon/major", Fingerprint: "a@2.0",
+		NeedsApproval: true, ApprovalReason: "Major version",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Approve readitsoon/major while readitsoon is running -> major must wait for readitsoon's deploy task.
+	if _, err := s.Fire(*major.TaskID, lifecycle.Approve, FireOpts{}); err != nil {
+		t.Fatal(err)
+	}
+	next, err := s.NextReadyTask()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next != nil && next.ID == *major.TaskID {
+		t.Fatalf("readitsoon/major must wait while started readitsoon is open")
+	}
+
+	// Cancelling readitsoon (and its deploy task) removes the cross-project wait edge so major becomes ready.
+	if _, err := s.Fire(*minor.TaskID, lifecycle.Cancel, FireOpts{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Fire(*minor.DeployTaskID, lifecycle.Cancel, FireOpts{}); err != nil {
+		t.Fatal(err)
+	}
+	next, err = s.NextReadyTask()
+	if err != nil || next == nil || next.ID != *major.TaskID {
+		t.Fatalf("expected major (%d) to be ready after sibling cancelled, got %+v, %v", *major.TaskID, next, err)
+	}
+}
+
+// loopRunFixture starts a loop run and claims its task, so it may call add_loop_task.
+func loopRunFixture(t *testing.T) (*Store, model.Loop, int64) {
+	t.Helper()
+	s, _ := newStore(t)
+	lp, err := s.CreateLoop(model.CreateLoopRequest{
+		Name: "App updates", Trigger: model.LoopTriggerSchedule,
+		Schedule: &model.LoopSchedule{Kind: model.ScheduleDaily, Hour: 9},
+		App:      "server", Prompt: "Check",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := s.RunLoopNow(lp.Slug, model.RunLoopRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ClaimTask(run.Task.ID, model.ClaimRequest{RunnerMachine: "pc", TmuxSession: "r1"}); err != nil {
+		t.Fatal(err)
+	}
+	return s, lp, run.Task.ID
+}
+
+func addLoop(t *testing.T, s *Store, req model.AddLoopTaskRequest) (model.AddLoopTaskResponse, AddLoopTaskEffects) {
+	t.Helper()
+	resp, fx, err := s.AddLoopTask(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp, fx
+}
+
+func loopReq(caller int64, fingerprint string) model.AddLoopTaskRequest {
+	return model.AddLoopTaskRequest{
+		CallerTaskID: caller, App: "readitsoon", Title: "Update readitsoon", Prompt: "update " + fingerprint,
+		DeployPrompt: "deploy " + fingerprint, Subject: "readitsoon", Fingerprint: fingerprint,
+	}
+}
+
+func mustTask(t *testing.T, s *Store, id int64) model.Task {
+	t.Helper()
+	task, err := s.GetTask(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return task
+}
+
+func mustFire(t *testing.T, s *Store, id int64, trig lifecycle.Trigger) {
+	t.Helper()
+	if _, err := s.Fire(id, trig, FireOpts{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAddLoopTaskCancelledUpdateDoesNotBlockNextVersion(t *testing.T) {
+	s, _, caller := loopRunFixture(t)
+	first, _ := addLoop(t, s, loopReq(caller, "a@1"))
+	mustFire(t, s, *first.TaskID, lifecycle.Cancel) // only the update task: its deploy task stays queued
+
+	same, _ := addLoop(t, s, loopReq(caller, "a@1"))
+	if same.Result != model.AddLoopTaskAlreadyTried {
+		t.Fatalf("same version = %+v", same)
+	}
+	next, _ := addLoop(t, s, loopReq(caller, "a@2"))
+	if next.Result != model.AddLoopTaskCreated {
+		t.Fatalf("next version = %+v", next)
+	}
+}
+
+func TestAddLoopTaskUpdateKeepsUserDraftAndBumpsRevision(t *testing.T) {
+	s, _, caller := loopRunFixture(t)
+	first, fx := addLoop(t, s, loopReq(caller, "a@1"))
+	for _, c := range fx.CreatedTasks {
+		if cur := mustTask(t, s, c.ID); cur.Revision != c.Revision || cur.Status != c.Status {
+			t.Fatalf("stale effect for task %d: %d/%s, now %d/%s", c.ID, c.Revision, c.Status, cur.Revision, cur.Status)
+		}
+	}
+	mustFire(t, s, *first.TaskID, lifecycle.MoveToDraft) // the user parks it
+	before := mustTask(t, s, *first.TaskID)
+	beforeDeploy := mustTask(t, s, *first.DeployTaskID)
+
+	upd, _ := addLoop(t, s, loopReq(caller, "a@2"))
+	if upd.Result != model.AddLoopTaskUpdated {
+		t.Fatalf("update = %+v", upd)
+	}
+	after := mustTask(t, s, *first.TaskID)
+	if after.Status != model.TaskStatusDraft {
+		t.Fatalf("an update must not approve a task the user moved to draft: %s", after.Status)
+	}
+	if after.Revision <= before.Revision || mustTask(t, s, *first.DeployTaskID).Revision <= beforeDeploy.Revision {
+		t.Fatalf("a replaced prompt must bump the revision")
+	}
+}
+
+func TestAddLoopTaskUpdateChangesApprovalAndDeploy(t *testing.T) {
+	s, _, caller := loopRunFixture(t)
+	req := loopReq(caller, "a@1")
+	req.DeployPrompt = ""
+	req.NeedsApproval, req.ApprovalReason = true, "No tests"
+	first, _ := addLoop(t, s, req)
+
+	// No longer needs approval, and now has a deploy task.
+	upd, fx := addLoop(t, s, loopReq(caller, "a@2"))
+	if upd.Result != model.AddLoopTaskUpdated || upd.DeployTaskID == nil || len(fx.CreatedTasks) != 1 {
+		t.Fatalf("update = %+v, fx = %+v", upd, fx)
+	}
+	main, dt := mustTask(t, s, *first.TaskID), mustTask(t, s, *upd.DeployTaskID)
+	if main.Status != model.TaskStatusQueued || dt.Status != model.TaskStatusQueued {
+		t.Fatalf("main=%s deploy=%s, want queued", main.Status, dt.Status)
+	}
+
+	// Needs approval again, without a deploy task.
+	req.Fingerprint = "a@3"
+	upd, _ = addLoop(t, s, req)
+	if upd.DeployTaskID != nil {
+		t.Fatalf("deploy not dropped: %+v", upd)
+	}
+	if got := mustTask(t, s, *first.TaskID).Status; got != model.TaskStatusDraft {
+		t.Fatalf("main = %s, want draft", got)
+	}
+	if got := mustTask(t, s, dt.ID).Status; got != model.TaskStatusCancelled {
+		t.Fatalf("old deploy = %s, want cancelled", got)
+	}
+}
+
+func TestCreateLoopTaskAnywayRefusesWhenSubjectReopened(t *testing.T) {
+	s, lp, caller := loopRunFixture(t)
+	first, _ := addLoop(t, s, loopReq(caller, "a@1"))
+	mustFire(t, s, *first.TaskID, lifecycle.Cancel)
+	mustFire(t, s, *first.DeployTaskID, lifecycle.Cancel)
+	addLoop(t, s, loopReq(caller, "a@1")) // already_tried
+	next, _ := addLoop(t, s, loopReq(caller, "a@2"))
+	detail, err := s.GetLoopDetail(lp.Slug, 10)
+	if err != nil || len(detail.Runs[0].Skipped) != 1 {
+		t.Fatalf("skipped = %+v, %v", detail.Runs, err)
+	}
+	if _, _, err := s.CreateLoopTaskAnyway(lp.Slug, detail.Runs[0].Skipped[0].ID); !errors.Is(err, ErrAlreadyCreated) {
+		t.Fatalf("err = %v, want ErrAlreadyCreated", err)
+	}
+	if got := mustTask(t, s, *next.TaskID).Prompt; got != "update a@2" {
+		t.Fatalf("refused create-anyway changed the open task: %q", got)
+	}
+}
+
+func TestCancelLoopTaskKeepsUserEdges(t *testing.T) {
+	s, _, caller := loopRunFixture(t)
+	a, _ := addLoop(t, s, loopReq(caller, "a@1"))
+	other := loopReq(caller, "b@1")
+	other.App, other.Subject = "mema", "mema"
+	b, _ := addLoop(t, s, other)
+	if _, err := s.AddDependency(*b.TaskID, model.AddDependencyRequest{DepKind: model.DepKindTask, DepID: *a.TaskID}); err != nil {
+		t.Fatal(err)
+	}
+	mustFire(t, s, *a.TaskID, lifecycle.Cancel)
+	waiting, err := s.Waiting(model.DepKindTask, *a.TaskID)
+	if err != nil || !slices.Contains(waiting, *b.TaskID) {
+		t.Fatalf("the user's edge was removed: %v, %v", waiting, err)
 	}
 }
