@@ -15,7 +15,7 @@ struct UsageChartSection: View {
                 .pickerStyle(.segmented)
             }
             if model.chartPoints.isEmpty {
-                Text(model.totals.totalTokens > 0 ? "Nothing in this range has a percentage." : "No runs in this range.")
+                Text(model.metric == .weeklyLimit && model.totals.totalTokens > 0 ? "Nothing in this range has a percentage." : "No runs in this range.")
                     .foregroundStyle(.secondary)
             } else {
                 chart

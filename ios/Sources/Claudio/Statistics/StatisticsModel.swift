@@ -51,6 +51,8 @@ final class StatisticsModel {
     private(set) var knownModels: [String] = []
 
     @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var topGeneration = 0
+    @ObservationIgnored private var loadedTopMetric: StatsTopMetric?
     @ObservationIgnored private var loadedSearch = ""
     @ObservationIgnored private var loadingMore = false
     @ObservationIgnored private var projectsApp: String?
@@ -113,10 +115,11 @@ final class StatisticsModel {
                 appProjects = []
             }
             guard gen == generation else { return }
+            topGeneration += 1
+            let resolvedTop = unit.resolve(self.topMetric)
             totals = byAgent.totals
             weeklyLimit = byAgent.weeklyLimit
             metric = unit.resolve(metric)
-            self.topMetric = unit.resolve(self.topMetric)
             agentShares = StatsAggregation.agentShares(byAgent.groups)
             modelRows = StatsAggregation.modelRows(byModel.groups)
             knownModels = Array(Set(knownModels).union(byModel.groups.compactMap(\.key))).sorted()
@@ -124,7 +127,13 @@ final class StatisticsModel {
             chartRange = filters.range
             loadedFilters = filters
             loadedNow = now
-            top = topResult
+            if resolvedTop == topMetric {
+                top = topResult
+                loadedTopMetric = topMetric
+            } else {
+                loadedTopMetric = nil
+            }
+            self.topMetric = resolvedTop
             peaks = (sampleResult?.tasks ?? []).map(\.runStats.peakContextTokens)
             peaksTotal = sampleResult?.total ?? 0
             commonWindow = StatsAggregation.commonWindow((sampleResult?.tasks ?? []).map(\.runStats.contextWindow))
@@ -138,6 +147,9 @@ final class StatisticsModel {
             projectsApp = filters.app
             phase = .loaded
             hasLoadedOnce = true
+            if resolvedTop != topMetric {
+                await reloadTop(store)
+            }
         } catch is CancellationError {
             cancelled(gen)
         } catch let urlError as URLError where urlError.code == .cancelled {
@@ -158,10 +170,15 @@ final class StatisticsModel {
 
     /// Reloads only the leaderboard (the metric picker changed).
     func reloadTop(_ store: InboxStore) async {
+        let wanted = unit.resolve(topMetric)
+        guard hasLoadedOnce, wanted != loadedTopMetric else { return }
         let gen = generation
-        let rows = (try? await store.statsTop(filters, metric: topMetric, limit: 20, now: loadedNow)) ?? nil
-        guard gen == generation, let rows else { return }
+        topGeneration += 1
+        let topGen = topGeneration
+        let rows = (try? await store.statsTop(loadedFilters, metric: wanted, limit: 20, now: loadedNow)) ?? nil
+        guard gen == generation, topGen == topGeneration, unit.resolve(topMetric) == wanted, let rows else { return }
         top = rows
+        loadedTopMetric = wanted
     }
 
     /// Reloads only the task list for the search text, skipping a search it already shows.

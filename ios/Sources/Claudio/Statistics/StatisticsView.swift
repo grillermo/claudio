@@ -19,7 +19,7 @@ struct StatisticsView: View {
                 Section {
                     Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
                 }
-                content
+                if model.hasLoadedOnce { content }
             case .loading:
                 if model.hasLoadedOnce { content } else { Section { ProgressView() } }
             case .loaded:
