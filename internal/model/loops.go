@@ -45,6 +45,12 @@ const (
 	LoopTaskOutcomeCreated      = "created"
 	LoopTaskOutcomeAlreadyTried = "already_tried"
 
+	// How a task or an orchestrator pass belongs to its loop run (Task.LoopPart).
+	LoopPartRun      = "run"       // the run's own task
+	LoopPartCreated  = "created"   // made with add_loop_task, its deploy task included
+	LoopPartFollowUp = "follow_up" // later work that came from a task of the run
+	LoopPartPlanning = "planning"  // orchestrator passes only, never a task
+
 	// MaxLoopVarLength caps each event/manual variable value (runes) because it goes into a prompt.
 	MaxLoopVarLength = 200
 

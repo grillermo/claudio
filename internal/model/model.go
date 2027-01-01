@@ -380,6 +380,11 @@ type Task struct {
 	// LoopID and LoopSlug are read-only, set when this task IS a loop run's own task.
 	LoopID   *int64 `json:"loop_id,omitempty"`
 	LoopSlug string `json:"loop_slug,omitempty"`
+	// LoopRunID is the loop run this task comes from, and LoopPart how (LoopPart*): nil and "" for
+	// a normal task. Read only: the server sets both when it creates the task, whatever app it is in.
+	// Unlike LoopID, they are also set on the tasks a run created and on follow-up work.
+	LoopRunID *int64 `json:"loop_run_id,omitempty"`
+	LoopPart  string `json:"loop_part,omitempty"`
 	// Which agent and model work on the task, for the details of a running one (task #673; no
 	// other run data belongs here, see decision D9 of the run statistics spec). ModelRequested
 	// is the --model the runner passed at claim, often an alias and empty for the agent's
@@ -714,6 +719,10 @@ type CreateTaskRequest struct {
 	// FixesTaskID marks a "Fix this problem" task: refused (409) when that task has nothing left
 	// to fix or a fix for it is still open. Optional.
 	FixesTaskID int64 `json:"fixes_task_id,omitempty"`
+	// LoopRunID and LoopPart are what the server itself decided about the new task's loop run.
+	// No client can send them.
+	LoopRunID int64  `json:"-"`
+	LoopPart  string `json:"-"`
 }
 
 // CreateProjectRequest is what the store needs to start a project.

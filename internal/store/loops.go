@@ -91,7 +91,7 @@ func (s *Store) migrateLoops() error {
 	if _, err := s.db.Exec(loopSchema); err != nil {
 		return fmt.Errorf("loop schema: %w", err)
 	}
-	return nil
+	return s.backfillLoopRuns()
 }
 
 func validateLoopFields(name, trigger string, sched *model.LoopSchedule, app, prompt, mdl, taskMdl string) (normSched *model.LoopSchedule, err error) {
@@ -672,6 +672,9 @@ func (s *Store) RunLoopNow(slug string, req model.RunLoopRequest) (model.RunLoop
 		if err != nil {
 			return err
 		}
+		if err := tx.linkRunTask(task.ID); err != nil {
+			return err
+		}
 		// Re-read the task so the read-only LoopID and LoopSlug are populated.
 		if out.Task, err = tx.GetTask(task.ID); err != nil {
 			return err
@@ -786,6 +789,9 @@ func (s *Store) tickOneScheduleLoop(loopID int64) (*model.Task, bool, error) {
 				}
 				if _, err := tx.db.Exec(`INSERT INTO loop_runs(loop_id, cause, scheduled_at, status, task_id, created_at, started_at) VALUES(?,?,?,?,?,?,?)`,
 					lp.ID, model.LoopCauseSchedule, due.UnixMilli(), model.LoopRunStarted, task.ID, nowMS, nowMS); err != nil {
+					return err
+				}
+				if err := tx.linkRunTask(task.ID); err != nil {
 					return err
 				}
 				if task, err = tx.GetTask(task.ID); err != nil {
@@ -975,6 +981,9 @@ func (s *Store) HandleLoopEvent(slug string, req model.LoopEventRequest) (model.
 			return err
 		}
 		id, _ := r.LastInsertId()
+		if err := tx.linkRunTask(task.ID); err != nil {
+			return err
+		}
 		task, err = tx.GetTask(task.ID)
 		if err != nil {
 			return err
@@ -1048,6 +1057,9 @@ func (s *Store) DrainWaitingRuns(loopID int64) (*model.Task, bool, error) {
 			nowMS := tx.Now().UnixMilli()
 			if _, err := tx.db.Exec(`UPDATE loop_runs SET status=?, task_id=?, started_at=? WHERE id=?`,
 				model.LoopRunStarted, task.ID, nowMS, waitID); err != nil {
+				return err
+			}
+			if err := tx.linkRunTask(task.ID); err != nil {
 				return err
 			}
 			task, err = tx.GetTask(task.ID)
@@ -1340,7 +1352,12 @@ func (s *Store) addLoopTaskInTx(lp model.Loop, runID int64, req model.AddLoopTas
 
 	if hasOpen {
 		// Open, unstarted, different fingerprint -> update prompt & fingerprint in place.
-		if err := s.updateLoopTask(lp, req, mainTask, &deployPtr, fx); err != nil {
+		// The work is now this run's.
+		if _, err := s.db.Exec(`UPDATE tasks SET loop_run_id=?, loop_part=? WHERE id IN (?, ?)`,
+			runID, model.LoopPartCreated, mainTask.ID, openDeployID); err != nil {
+			return model.AddLoopTaskResponse{}, err
+		}
+		if err := s.updateLoopTask(lp, runID, req, mainTask, &deployPtr, fx); err != nil {
 			return model.AddLoopTaskResponse{}, err
 		}
 		if _, err := s.db.Exec(`UPDATE loop_tasks SET fingerprint=?, loop_run_id=?, deploy_task_id=? WHERE id=?`,
@@ -1389,6 +1406,8 @@ func (s *Store) addLoopTaskInTx(lp model.Loop, runID int64, req model.AddLoopTas
 		Title:     req.Title,
 		Prompt:    formatLoopTaskPrompt(req.Prompt, req.NeedsApproval, req.ApprovalReason),
 		Model:     lp.TaskModel,
+		LoopRunID: runID,
+		LoopPart:  model.LoopPartCreated,
 	}, false, firstStatus)
 	if err != nil {
 		return model.AddLoopTaskResponse{}, err
@@ -1404,6 +1423,8 @@ func (s *Store) addLoopTaskInTx(lp model.Loop, runID int64, req model.AddLoopTas
 			Title:     finalTaskTitle,
 			Prompt:    req.DeployPrompt,
 			Model:     lp.TaskModel,
+			LoopRunID: runID,
+			LoopPart:  model.LoopPartCreated,
 		}, false, firstStatus)
 		if err != nil {
 			return model.AddLoopTaskResponse{}, err
@@ -1451,7 +1472,7 @@ func (s *Store) addLoopTaskInTx(lp model.Loop, runID int64, req model.AddLoopTas
 
 // updateLoopTask replaces the proposal of an open, unstarted loop task. deployPtr is its
 // deploy task, and is changed when one is added or dropped. It must run inside inTx.
-func (s *Store) updateLoopTask(lp model.Loop, req model.AddLoopTaskRequest, main model.Task, deployPtr **int64, fx *AddLoopTaskEffects) error {
+func (s *Store) updateLoopTask(lp model.Loop, runID int64, req model.AddLoopTaskRequest, main model.Task, deployPtr **int64, fx *AddLoopTaskEffects) error {
 	// A draft in an approved project was parked by the user (or demoted): only one that was
 	// waiting for the proposal's own approval is approved by a proposal that needs none.
 	var wasApproved bool
@@ -1515,6 +1536,7 @@ func (s *Store) updateLoopTask(lp model.Loop, req model.AddLoopTaskRequest, main
 		dt, err := s.insertTaskWithStatus(model.CreateTaskRequest{
 			App: main.App, ProjectID: main.ProjectID, Kind: model.TaskKindDeploy,
 			Title: finalTaskTitle, Prompt: req.DeployPrompt, Model: lp.TaskModel,
+			LoopRunID: runID, LoopPart: model.LoopPartCreated,
 		}, false, status)
 		if err != nil {
 			return err
