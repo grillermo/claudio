@@ -156,6 +156,10 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("notification schema: %w", err)
 	}
+	if err := s.migrateBellNotifications(); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return s, nil
 }
 

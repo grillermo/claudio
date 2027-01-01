@@ -75,7 +75,7 @@ type AskRequest struct {
 
 // Event is pushed to app clients over the WebSocket.
 type Event struct {
-	Type       string      `json:"type"` // question.{created,updated,deleted}, task.{created,updated}, dependency.{created,deleted}, orchestrate.{queued,updated}, settings.updated, review.{created,updated,deleted}, review.annotation.{created,updated,deleted}, task_views.updated, app.version
+	Type       string      `json:"type"` // question.{created,updated,deleted}, task.{created,updated}, dependency.{created,deleted}, orchestrate.{queued,updated}, settings.updated, review.{created,updated,deleted}, review.annotation.{created,updated,deleted}, task_views.updated, notification.{created,updated}, notifications.read_all, app.version
 	Question   *Question   `json:"question,omitempty"`
 	Task       *Task       `json:"task,omitempty"`
 	Dependency *Dependency `json:"dependency,omitempty"`
@@ -95,6 +95,10 @@ type Event struct {
 	ReviewAnnotation *ReviewAnnotation `json:"review_annotation,omitempty"`
 	// TaskViews is set on task_views.updated: the marks one device just added.
 	TaskViews *TaskViews `json:"task_views,omitempty"`
+	// Notification is set on notification.created and notification.updated.
+	Notification *BellNotification `json:"notification,omitempty"`
+	// UnreadCount is set on notification.created, notification.updated and notifications.read_all.
+	UnreadCount *int `json:"unread_count,omitempty"`
 	// IOSVersion is set on app.version: the latest published iOS version, e.g. "0.47.0".
 	IOSVersion string `json:"ios_version,omitempty"`
 }
