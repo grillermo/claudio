@@ -82,8 +82,7 @@ struct UsageBarChart: View {
                 }
             }
         }
-        .chartYScale(domain: .automatic(includesZero: true))
-        .frame(height: 220)
+        .frame(height: 200)
     }
 }
 
