@@ -33,8 +33,9 @@ func Cut(title, body string) (string, string) {
 }
 
 // NotifyAgent sends an agent's notification to every device and returns how many accepted
-// it. Unlike the other pushes it reports failure: ErrNoDevices or ErrRejected.
-func (s *Service) NotifyAgent(ctx context.Context, n model.Notification, projectID *int64) (int, error) {
+// it. Unlike the other pushes it reports failure: ErrNoDevices or ErrRejected. Optional bellID
+// carries the bell notification id into the push payload.
+func (s *Service) NotifyAgent(ctx context.Context, n model.Notification, projectID *int64, bellID ...int64) (int, error) {
 	devices, err := s.Store.ListDevices()
 	if err != nil {
 		return 0, err
@@ -42,27 +43,53 @@ func (s *Service) NotifyAgent(ctx context.Context, n model.Notification, project
 	if len(devices) == 0 {
 		return 0, ErrNoDevices
 	}
-	accepted, reason := s.sendAll(ctx, devices, BuildAgentNotification(n, projectID, s.Topic))
+	accepted, reason := s.sendAll(ctx, devices, BuildAgentNotification(n, projectID, s.Topic, bellID...))
 	if accepted == 0 {
 		return 0, fmt.Errorf("%w: %s", ErrRejected, reason)
 	}
 	return accepted, nil
 }
 
-// BuildAgentNotification builds the alert for an agent's notification. url and category are
-// present only with a link; only the first link travels in the payload.
-func BuildAgentNotification(n model.Notification, projectID *int64, topic string) *apns2.Notification {
-	alert := map[string]string{"title": truncate(n.Title, maxTaskTitle)}
-	aps := map[string]any{"alert": alert, "sound": "default"}
+// AgentAlert builds the bell log entry for an agent's notification.
+func AgentAlert(n model.Notification, projectID *int64) model.BellNotification {
+	var subtitle string
 	if n.App != "" {
-		subtitle := n.App
+		subtitle = n.App
 		if n.Failed {
 			subtitle += " · failed"
 		}
-		alert["subtitle"] = truncate(subtitle, maxTaskTitle)
+		subtitle = truncate(subtitle, maxTaskTitle)
+	}
+	var link string
+	if len(n.Links) > 0 {
+		link = n.Links[0].URL
+	}
+	return model.BellNotification{
+		Title:     truncate(n.Title, maxTaskTitle),
+		Subtitle:  subtitle,
+		App:       n.App,
+		Body:      truncate(n.Body, maxTaskBody),
+		URL:       link,
+		TaskID:    n.TaskID,
+		ProjectID: projectID,
+		Event:     model.EventAgent,
+	}
+}
+
+// BuildAgentNotification builds the alert for an agent's notification. url and category are
+// present only with a link; only the first link travels in the payload.
+func BuildAgentNotification(n model.Notification, projectID *int64, topic string, notificationID ...int64) *apns2.Notification {
+	a := AgentAlert(n, projectID)
+	alert := map[string]string{"title": a.Title}
+	aps := map[string]any{"alert": alert, "sound": "default"}
+	if a.Subtitle != "" {
+		alert["subtitle"] = a.Subtitle
 		aps["thread-id"] = truncate(n.App, maxTaskTitle)
 	}
 	payload := map[string]any{"aps": aps, "event": model.EventAgent}
+	if len(notificationID) > 0 && notificationID[0] > 0 {
+		payload["notification_id"] = notificationID[0]
+	}
 	category := categoryLink
 	if n.TaskID != nil {
 		payload["task_id"] = *n.TaskID
@@ -71,8 +98,8 @@ func BuildAgentNotification(n model.Notification, projectID *int64, topic string
 	if projectID != nil {
 		payload["project_id"] = *projectID
 	}
-	if len(n.Links) > 0 {
-		payload["url"] = n.Links[0].URL
+	if a.URL != "" {
+		payload["url"] = a.URL
 		aps["category"] = category
 	}
 	return alertNotification(payload, alert, n.Body, topic)
