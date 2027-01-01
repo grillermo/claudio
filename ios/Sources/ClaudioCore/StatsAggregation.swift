@@ -14,13 +14,15 @@ extension StatsGroup {
     var barStart: Date? { key.flatMap { StatsDay.date(from: $0) ?? StatsInstant.date(from: $0) } }
 }
 
-/// The per-day (or per-hour, per-week) rows of one model, from `GET /api/stats?group_by=day&model=<id>`.
+/// The per-day (or per-hour, per-week) rows of one model or one loop, from
+/// `GET /api/stats?group_by=day&model=<id>` or `&loop=<id>`.
 public struct StatsSeries: Hashable, Sendable {
-    public var model: String
+    /// The model, or the loop's name: what the chart's legend says.
+    public var label: String
     public var groups: [StatsGroup]
 
-    public init(model: String, groups: [StatsGroup]) {
-        self.model = model
+    public init(label: String, groups: [StatsGroup]) {
+        self.label = label
         self.groups = groups
     }
 }
@@ -29,14 +31,14 @@ public struct StatsSeries: Hashable, Sendable {
 public struct StatsChartPoint: Hashable, Sendable, Identifiable {
     /// When the bar starts: a UTC day, the Monday of a week, or an hour.
     public var day: Date
-    public var model: String
+    public var label: String
     public var value: Double
 
-    public var id: String { "\(model)|\(day.timeIntervalSince1970)" }
+    public var id: String { "\(label)|\(day.timeIntervalSince1970)" }
 
-    public init(day: Date, model: String, value: Double) {
+    public init(day: Date, label: String, value: Double) {
         self.day = day
-        self.model = model
+        self.label = label
         self.value = value
     }
 }
@@ -92,17 +94,17 @@ public struct KPITile: Hashable, Sendable, Identifiable {
 
 /// Pure shaping of stats responses into what the Statistics screen draws.
 public enum StatsAggregation {
-    /// Every series' rows as bar segments, oldest first, models in name order within a bar.
+    /// Every series' rows as bar segments, oldest first, labels in name order within a bar.
     /// Rows whose key is not a UTC day or hour, or that have no value for the metric, are skipped.
     public static func stackedPoints(series: [StatsSeries], metric: StatsMetric) -> [StatsChartPoint] {
         var points: [StatsChartPoint] = []
         for s in series {
             for group in s.groups {
                 guard let day = group.barStart, let value = group.value(for: metric) else { continue }
-                points.append(StatsChartPoint(day: day, model: s.model, value: value))
+                points.append(StatsChartPoint(day: day, label: s.label, value: value))
             }
         }
-        return points.sorted { ($0.day, $0.model) < ($1.day, $1.model) }
+        return points.sorted { ($0.day, $0.label) < ($1.day, $1.label) }
     }
 
     /// The start of the oldest bar.

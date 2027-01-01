@@ -93,7 +93,7 @@ final class StatisticsModel {
                     f.model = key
                     group.addTask {
                         let days = try await store.stats(f, groupBy: chartGroupBy, now: now)
-                        return (index, days.map { StatsSeries(model: key, groups: $0.groups) })
+                        return (index, days.map { StatsSeries(label: key, groups: $0.groups) })
                     }
                 }
                 var found: [(Int, StatsSeries)] = []

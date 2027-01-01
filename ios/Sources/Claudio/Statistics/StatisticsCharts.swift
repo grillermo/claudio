@@ -49,7 +49,7 @@ struct UsageChartSection: View {
                 x: .value(model.chartRange.chartUnitName.capitalized, point.day, unit: model.chartRange.chartUnit),
                 y: .value(model.metric.title, point.value)
             )
-            .foregroundStyle(by: .value("Model", point.model))
+            .foregroundStyle(by: .value("Model", point.label))
         }
         .chartYAxis {
             AxisMarks { value in

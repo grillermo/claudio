@@ -5,16 +5,16 @@ import ClaudioCore
 private func day(_ key: String) -> Date { StatsDay.date(from: key)! }
 
 @Test func statsAggStacksOneSeriesPerModelSortedByDayThenModel() {
-    let opus = StatsSeries(model: "claude-opus-5-5", groups: [
+    let opus = StatsSeries(label: "claude-opus-5-5", groups: [
         StatsGroup(key: "2026-12-21", inputTokens: 10, outputTokens: 20, cacheReadTokens: 30, cacheWriteTokens: 40, costUsd: 2),
     ])
-    let sonnet = StatsSeries(model: "claude-sonnet-5-5", groups: [
+    let sonnet = StatsSeries(label: "claude-sonnet-5-5", groups: [
         StatsGroup(key: "2026-12-22", inputTokens: 5),
         StatsGroup(key: "2026-12-21", inputTokens: 50, costUsd: 1),
         StatsGroup(key: "not-a-day", inputTokens: 999),
     ])
     let tokens = StatsAggregation.stackedPoints(series: [sonnet, opus], metric: .tokens)
-    #expect(tokens.map(\.model) == ["claude-opus-5-5", "claude-sonnet-5-5", "claude-sonnet-5-5"])
+    #expect(tokens.map(\.label) == ["claude-opus-5-5", "claude-sonnet-5-5", "claude-sonnet-5-5"])
     #expect(tokens.map(\.value) == [100, 50, 5])
     #expect(tokens.map(\.day) == [day("2026-12-21"), day("2026-12-21"), day("2026-12-22")])
     let cost = StatsAggregation.stackedPoints(series: [sonnet, opus], metric: .cost)
@@ -22,7 +22,7 @@ private func day(_ key: String) -> Date { StatsDay.date(from: key)! }
 }
 
 @Test func statsAggStacksHourKeys() {
-    let opus = StatsSeries(model: "claude-opus-5-5", groups: [
+    let opus = StatsSeries(label: "claude-opus-5-5", groups: [
         StatsGroup(key: "2026-12-24T07:00:00Z", inputTokens: 7),
         StatsGroup(key: "2026-12-24T06:00:00Z", inputTokens: 6),
     ])
@@ -92,8 +92,8 @@ private func day(_ key: String) -> Date { StatsDay.date(from: key)! }
 }
 
 @Test func statsAggWeeklyLimitBarsSkipUsageWithNoPercentage() {
-    let opus = StatsSeries(model: "claude-opus-5-6", groups: [StatsGroup(key: "2026-12-21", inputTokens: 10, weeklyPct: 0.5)])
-    let gemini = StatsSeries(model: "gemini-4-neon", groups: [StatsGroup(key: "2026-12-20", inputTokens: 90)])
+    let opus = StatsSeries(label: "claude-opus-5-6", groups: [StatsGroup(key: "2026-12-21", inputTokens: 10, weeklyPct: 0.5)])
+    let gemini = StatsSeries(label: "gemini-4-neon", groups: [StatsGroup(key: "2026-12-20", inputTokens: 90)])
     #expect(StatsAggregation.stackedPoints(series: [opus, gemini], metric: .weeklyLimit).map(\.value) == [0.5])
     #expect(StatsAggregation.stackedPoints(series: [opus, gemini], metric: .tokens).map(\.value) == [90, 10])
     #expect(StatsAggregation.firstBar([opus, gemini]) == day("2026-12-20"))

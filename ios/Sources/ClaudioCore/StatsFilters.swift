@@ -65,6 +65,15 @@ public enum StatsRange: String, CaseIterable, Hashable, Sendable {
         }
     }
 
+    /// "Last 7 days", under a loop's title.
+    public var longTitle: String {
+        switch span {
+        case .hours(let n): "Last \(n) hours"
+        case .days(let n): "Last \(n) days"
+        case .open: "All time"
+        }
+    }
+
     /// The `from` value: the exact UTC time that many hours before `now`, or the UTC day that many
     /// days before it; nil for All.
     public func from(now: Date) -> String? {
