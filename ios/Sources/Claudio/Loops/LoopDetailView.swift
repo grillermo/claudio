@@ -10,7 +10,6 @@ struct LoopDetailView: View {
     @Environment(InboxStore.self) private var store
     @State private var detail: LoopDetail?
     @State private var loadError: String?
-    @State private var loading = false
     @State private var showingEdit = false
     @State private var showingRunSheet = false
     @State private var runningNow = false
@@ -21,6 +20,7 @@ struct LoopDetailView: View {
     @State private var taskChanges = 0
     /// `onDeleted` was called; it is called once.
     @State private var closed = false
+    @State private var visible = false
 
     private struct ReloadKey: Equatable {
         var slug: String
@@ -79,6 +79,14 @@ struct LoopDetailView: View {
         )) {
             await reload()
         }
+        // Apart from the runs, which must not wait for the model names.
+        .task(id: store.serverURL) {
+            if store.savedAvailableModels.value == nil {
+                _ = try? await store.availableModels()
+            }
+        }
+        .onAppear { visible = true }
+        .onDisappear { visible = false }
         // By id: a deleted loop's slug can be taken by a new one.
         .onChange(of: store.loop(slug: slug)?.id) { old, new in
             if let old, old != new { close() }
@@ -195,12 +203,19 @@ struct LoopDetailView: View {
     private func runsSection(for loop: ClaudioLoop) -> some View {
         let runs = detail?.runs ?? []
         return Section("Runs") {
-            if detail == nil, let loadError {
+            // Also above runs already shown, which a failed refresh leaves out of date.
+            if let loadError {
                 Text(loadError)
                     .foregroundStyle(.red)
                 Button("Retry") { Task { await reload() } }
+            }
+            if detail == nil {
+                if loadError == nil {
+                    Text("Loading runs…")
+                        .foregroundStyle(.secondary)
+                }
             } else if runs.isEmpty {
-                Text(loading ? "Loading runs…" : "No runs yet")
+                Text("No runs yet")
                     .foregroundStyle(.secondary)
             } else {
                 ForEach(runs) { run in
@@ -347,11 +362,6 @@ struct LoopDetailView: View {
     }
 
     private func reload() async {
-        loading = true
-        defer { loading = false }
-        if store.savedAvailableModels.value == nil {
-            _ = try? await store.availableModels()
-        }
         do {
             detail = try await store.loadLoopDetail(slug: slug)
             loadError = nil
@@ -406,7 +416,8 @@ struct LoopDetailView: View {
         defer { creatingAnywayIDs.remove(skipped.id) }
         do {
             let response = try await store.createLoopTaskAnyway(slug: slug, skippedID: skipped.id)
-            if let taskID = response.taskId {
+            // The user may have left while the request ran.
+            if visible, let taskID = response.taskId {
                 onOpenTask(taskID)
             }
         } catch {

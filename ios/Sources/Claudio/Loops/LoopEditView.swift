@@ -98,6 +98,7 @@ struct LoopEditView: View {
             .frame(minWidth: 460, minHeight: 540)
             #endif
             .navigationTitle(mode.isNew ? "New loop" : "Edit loop")
+            .interactiveDismissDisabled(saving || deleting)
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -265,11 +266,22 @@ struct LoopEditView: View {
                 .buttonStyle(.borderless)
             }
             modelField("Model", text: $form.model)
+            errorRow(.invalidModel)
             modelField("Model of created tasks", text: $form.taskModel)
+            errorRow(.invalidTaskModel)
         } header: {
             Text("Run")
         } footer: {
             Text("Leave a model on Default to keep today's agent and model settings. Setting a model always runs on Claude.")
+        }
+    }
+
+    @ViewBuilder
+    private func errorRow(_ error: LoopFormError) -> some View {
+        if validationErrors.contains(error) {
+            Text(error.errorDescription ?? "")
+                .font(.caption)
+                .foregroundStyle(.red)
         }
     }
 

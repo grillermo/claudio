@@ -65,6 +65,7 @@ struct RunLoopNowSheet: View {
             .frame(minWidth: 380, minHeight: 240)
             #endif
             .navigationTitle("Run \(loop.name)")
+            .interactiveDismissDisabled(submitting)
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif

@@ -96,7 +96,17 @@ struct LoopsListView: View {
                 systemImage: "repeat",
                 description: Text("Update claudio-server to use recurring loops.")
             )
-        } else if store.loops.isEmpty {
+        } else if !store.loops.isEmpty {
+            EmptyView()
+        } else if store.loopsLoadFailed {
+            ContentUnavailableView {
+                Label("Couldn't load loops", systemImage: "exclamationmark.triangle")
+            } actions: {
+                Button("Retry") { Task { await store.reloadLoops() } }
+            }
+        } else if !store.loopsLoaded {
+            ProgressView()
+        } else {
             ContentUnavailableView(
                 "No loops yet",
                 systemImage: "repeat",

@@ -63,6 +63,10 @@ final class InboxStore {
     var loops: [ClaudioLoop] = []
     /// True once `GET /api/loops` answered 404 on the current server; cleared on reconnect/switch.
     private(set) var loopsUnsupported = false
+    /// True once the current server's loop list arrived; until then an empty `loops` says nothing.
+    private(set) var loopsLoaded = false
+    /// The last loop list fetch failed and none has arrived yet.
+    private(set) var loopsLoadFailed = false
     /// Bumped per slug by every change to a loop or its run tasks, so an open loop screen reloads.
     private(set) var loopUpdates: [String: Int] = [:]
     /// task.updated events seen per task. The server sends one when a task gains a notification,
@@ -121,6 +125,8 @@ final class InboxStore {
         projectsGen &+= 1
         loops = []
         loopsUnsupported = false
+        loopsLoaded = false
+        loopsLoadFailed = false
         loopUpdates = [:]
         // Rejects the loop fetches in flight. A new FetchOrder would reuse their numbers.
         _ = loopsOrder.accept(loopsOrder.begin())
@@ -976,6 +982,8 @@ final class InboxStore {
         case .loaded(let list):
             guard loopsOrder.accept(orderToken) else { return true }
             loopsUnsupported = false
+            loopsLoaded = true
+            loopsLoadFailed = false
             var merged = loopsState.excludingDeleted(list)
             for change in missed {
                 merged = loopsState.merging(change.loop, deleted: change.deleted, into: merged)
@@ -989,6 +997,7 @@ final class InboxStore {
             return true
         case .failed:
             loopsOrder.fail(orderToken)
+            if !loopsLoaded { loopsLoadFailed = true }
             return false
         }
     }
