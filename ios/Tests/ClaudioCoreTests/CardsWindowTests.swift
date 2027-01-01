@@ -116,6 +116,33 @@ import Testing
         #expect(unknown.limit == 0)
     }
 
+    @Test func aResetFarDownWaitsForTheScrollToTheTop() {
+        var w = window()
+        func scroll(top: Double) {
+            let reach = w.reach(visibleTop: top, visibleBottom: top + 800, total: 500)
+            if w.isNews(reach) { w.scrolled(to: reach) }
+        }
+        scroll(top: 300)
+        scroll(top: 2_000)
+        #expect(w.limit > 12)
+        w.reset()
+        // The old position, reported once more before the scroll happens.
+        scroll(top: 2_000)
+        #expect(w.limit == 12)
+        scroll(top: 0)
+        #expect(w.limit == 12)
+        scroll(top: 300)
+        #expect(w.limit == 24)
+    }
+
+    @Test func aResetAtTheTopGrowsRightAway() {
+        var w = window()
+        w.reset()
+        let reach = w.reach(visibleTop: 300, visibleBottom: 1_100, total: 500)
+        w.scrolled(to: reach)
+        #expect(w.limit == 24)
+    }
+
     @Test func adaptiveColumnsMatchTheGrid() {
         #expect(CardsWindow.adaptiveColumns(width: 219, minimum: 220, spacing: 12) == 1)
         #expect(CardsWindow.adaptiveColumns(width: 451, minimum: 220, spacing: 12) == 1)

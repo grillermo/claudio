@@ -123,10 +123,11 @@ struct ProjectCardsView: View {
                 estimatedRowHeight: fit.estimatedCardHeight
             )
         }
-        .onScrollGeometryChange(for: Int.self, of: { [cardsWindow, total = cards.count] geometry in
-            cardsWindow.shortfall(visibleBottom: geometry.visibleRect.maxY, total: total)
-        }) { _, needed in
-            if needed > 0 { cardsWindow.grow(toCover: needed) }
+        .onScrollGeometryChange(for: CardsWindow.Reach.self, of: { [cardsWindow, total = cards.count] geometry in
+            let visible = geometry.visibleRect
+            return cardsWindow.reach(visibleTop: visible.minY, visibleBottom: visible.maxY, total: total)
+        }) { _, reach in
+            if cardsWindow.isNews(reach) { cardsWindow.scrolled(to: reach) }
         }
         .onChange(of: CardsFilter(query: query, app: effectiveApp)) {
             cardsWindow.reset()

@@ -22,6 +22,18 @@ public struct CardsWindow: Equatable, Sendable {
     /// Used until a card is measured.
     private var estimatedRowHeight = 215.0
     private var spacing = 0.0
+    private var isAtTop = true
+    /// A reset was made further down, and the scroll to the top has not been seen yet. Until then
+    /// the position belongs to the old cards and must not ask for more.
+    private var awaitsTop = false
+
+    /// Where the grid is scrolled to, as far as this window cares.
+    public struct Reach: Equatable, Sendable {
+        /// Cards needed to keep scrolling; 0 while there is no need for more.
+        public var needed: Int
+        /// Within the first viewport. The first batch can't be scrolled further than that.
+        public var isAtTop: Bool
+    }
 
     public init() {}
 
@@ -73,22 +85,42 @@ public struct CardsWindow: Equatable, Sendable {
         return measuredRowHeight.map { rowHeight < $0 } ?? true
     }
 
-    /// The cards needed to keep scrolling when `visibleBottom`, the bottom edge of the visible area
-    /// in content coordinates, is near the last card shown; 0 while there is no need for more.
-    public func shortfall(visibleBottom: Double, total: Int) -> Int {
+    /// Takes the visible area, in content coordinates.
+    public func reach(visibleTop: Double, visibleBottom: Double, total: Int) -> Reach {
+        Reach(
+            needed: shortfall(visibleBottom: visibleBottom, total: total),
+            isAtTop: visibleTop < viewportHeight
+        )
+    }
+
+    /// Adds a batch if the scroll is near the last card shown.
+    public mutating func scrolled(to reach: Reach) {
+        isAtTop = reach.isAtTop
+        if isAtTop { awaitsTop = false }
+        if !awaitsTop { grow(toCover: reach.needed) }
+    }
+
+    /// Whether `scrolled(to:)` would change anything.
+    public func isNews(_ reach: Reach) -> Bool {
+        reach.isAtTop != isAtTop || (reach.needed > limit && !awaitsTop)
+    }
+
+    /// The cards needed when `visibleBottom` is near the last card shown, else 0.
+    func shortfall(visibleBottom: Double, total: Int) -> Int {
         guard limit > 0, limit < total else { return 0 }
         let needed = cards(toFill: visibleBottom + viewportHeight * Self.growthMargin)
         return needed > limit ? needed : 0
     }
 
     /// Adds a batch, or as many as `shortfall` asks for if that is more.
-    public mutating func grow(toCover needed: Int) {
+    mutating func grow(toCover needed: Int) {
         guard needed > limit else { return }
         raise(to: max(limit + batch, needed))
     }
 
-    /// Back to the first batch, for a new search or filter.
+    /// Back to the first batch, for a new search or filter. The caller scrolls to the top.
     public mutating func reset() {
+        awaitsTop = !isAtTop
         limit = 0
         raise(to: batch)
     }

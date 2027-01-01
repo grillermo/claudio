@@ -128,6 +128,9 @@ public enum JSON {
 
     /// Go writes RFC 3339 with nanoseconds ("2026-12-20T12:00:00.123456789Z") or without.
     public static func parseDate(_ s: String) -> Date? {
+        if let date = RFC3339.parse(s) { return date }
+        // Creating a formatter is slow (most of the decoding time of a long task list), so it is
+        // left for the forms the parser does not take.
         let withFraction = ISO8601DateFormatter()
         withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         if let d = withFraction.date(from: s) { return d }
