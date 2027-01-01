@@ -82,6 +82,8 @@ public struct ServerEvent: Codable, Sendable {
     public var unreadCount: Int?
     /// Set on app.version: the latest published iOS version. Repeated on every heartbeat.
     public var iosVersion: String?
+    /// Set on loop.updated and loop.deleted.
+    public var loop: ClaudioLoop?
 
     public init(
         type: String,
@@ -97,7 +99,8 @@ public struct ServerEvent: Codable, Sendable {
         agentSettings: AgentSettings? = nil,
         taskViews: TaskViews? = nil,
         notification: BellNotification? = nil,
-        unreadCount: Int? = nil
+        unreadCount: Int? = nil,
+        loop: ClaudioLoop? = nil
     ) {
         self.type = type
         self.question = question
@@ -113,6 +116,7 @@ public struct ServerEvent: Codable, Sendable {
         self.taskViews = taskViews
         self.notification = notification
         self.unreadCount = unreadCount
+        self.loop = loop
     }
 }
 
