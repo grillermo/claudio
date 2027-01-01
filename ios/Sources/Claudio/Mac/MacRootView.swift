@@ -164,6 +164,9 @@ struct MacRootView: View {
         case .completed:
             CompletedTasksView(selection: $window.state.completedSelection)
                 .navigationTitle("Completed")
+        case .loops:
+            // Placeholder until the Loops views are wired in.
+            ContentUnavailableView("Loops", systemImage: "repeat")
         case .cards, .queue, .app:
             EmptyView()
         }
@@ -186,7 +189,7 @@ struct MacRootView: View {
             GraphView(app: name, onCreated: { window.showCreated($0, store: store) })
                 .navigationTitle(name)
                 .id(name)
-        case .inbox, .queued, .completed:
+        case .inbox, .queued, .completed, .loops:
             EmptyView()
         }
     }
@@ -262,6 +265,7 @@ struct MacRootView: View {
         case .completed: window.state.sidebar = .completed
         case .cards: window.state.sidebar = .cards
         case .queue: window.state.sidebar = .queue
+        case .loops: window.state.sidebar = .loops
         case .settings: openSettings()
         case .refresh: Task { try? await store.refresh() }
         }

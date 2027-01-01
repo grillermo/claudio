@@ -65,9 +65,10 @@ private func task(_ id: Int64, _ title: String, status: String = "running", app:
     #expect(done.items.count == 30)
 }
 
-@Test func cardsAndQueueCommandsCarryUpdatedShortcuts() {
+@Test func cardsQueueAndLoopsCommandsCarryUpdatedShortcuts() {
     #expect(PaletteCommand.cards.shortcut == "⌘4")
     #expect(PaletteCommand.queue.shortcut == "⌘5")
-    let groups = Palette.groups(query: "cards", input: PaletteInput())
-    #expect(groups.first?.items.first?.target == .command(.cards))
+    #expect(PaletteCommand.loops.shortcut == "⌘6")
+    let groups = Palette.groups(query: "loops", input: PaletteInput())
+    #expect(groups.first?.items.first?.target == .command(.loops))
 }
