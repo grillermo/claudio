@@ -82,6 +82,9 @@ func (s *Store) CreateTaskOnce(req model.CreateTaskRequest) (task model.Task, cr
 	if req.ClientKey != "" {
 		key, hash = "task:"+req.ClientKey, requestHash(req)
 	}
+	// Read before the transaction (UseImage), judged in it: a repeat finds its task even when an
+	// image file is gone by then.
+	images, imagesErr := s.useTaskImages(req.Images)
 	err = s.inTx(func(tx *Store) error {
 		if key != "" {
 			id, err := tx.createdBy(key, hash)
@@ -103,7 +106,10 @@ func (s *Store) CreateTaskOnce(req model.CreateTaskRequest) (task model.Task, cr
 				return err
 			}
 		}
-		if task, err = tx.createTask(req, tx.NewTaskHold); err != nil {
+		if imagesErr != nil {
+			return imagesErr
+		}
+		if task, err = tx.createTask(req, images, tx.NewTaskHold); err != nil {
 			return err
 		}
 		created = true

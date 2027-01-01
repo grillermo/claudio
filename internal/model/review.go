@@ -114,14 +114,18 @@ type ReviewBlock struct {
 	HTML      string `json:"html"`
 }
 
-// ReviewImage is a stored image: one reference of a review, or the answer to an upload (no Ref).
+// ImagesPath is the route of a stored image, before its SHA-256.
+const ImagesPath = "/api/review-images/"
+
+// ReviewImage is a stored image: one reference of a review or, without Ref, the answer to an upload
+// or an image of a task.
 type ReviewImage struct {
 	Ref    string `json:"ref,omitempty"` // as written in the document
 	SHA256 string `json:"sha256"`
 	Mime   string `json:"mime"`
 	Width  int    `json:"width"`
 	Height int    `json:"height"`
-	URL    string `json:"url,omitempty"` // filled by the API, never by the store
+	URL    string `json:"url,omitempty"` // of a review or an upload: filled by the API, not by the store
 }
 
 // ImageHashes maps each reference to its file hash.

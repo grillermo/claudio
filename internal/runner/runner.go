@@ -160,6 +160,9 @@ func (r *Runner) init() {
 	if r.Orchestrator.Task == nil && r.Client != nil {
 		r.Orchestrator.Task = r.Client.Task
 	}
+	if r.Orchestrator.SaveImages == nil && r.Client != nil {
+		r.Orchestrator.SaveImages = r.Client.saveImages
+	}
 	if r.Orchestrator.Apps == nil && r.AppsDir != "" {
 		r.Orchestrator.Apps = (&apppicker.Picker{Root: r.AppsDir}).Folders
 	}
@@ -358,7 +361,7 @@ func (r *Runner) handleRun(ctx context.Context, task model.Task, upTasks []model
 	if err != nil {
 		return r.failLaunch(ctx, task.ID, err)
 	}
-	prompt := ComposeTaskPrompt(task, upTasks, upQs)
+	prompt := ComposeTaskPrompt(task, r.attachTaskImages(ctx, wtPath, task), upTasks, upQs)
 	if task.Kind == model.TaskKindExplainer {
 		prompt = r.composeExplainer(ctx, task.ID, prompt)
 	}
@@ -521,11 +524,10 @@ func launchPrompt(ctx context.Context, worktreePath string, taskID int64, prompt
 	if len(prompt) <= maxInlinePrompt {
 		return prompt, nil
 	}
-	gitPath, err := gitCmd(ctx, worktreePath, "rev-parse", "--path-format=absolute", "--git-path", promptFileName)
+	path, err := gitDirPath(ctx, worktreePath, promptFileName)
 	if err != nil {
-		return "", fmt.Errorf("locate prompt file: %v (%s)", err, strings.TrimSpace(gitPath))
+		return "", fmt.Errorf("locate prompt file: %w", err)
 	}
-	path := strings.TrimSpace(gitPath)
 	if err := os.WriteFile(path, []byte(prompt), 0o600); err != nil {
 		return "", fmt.Errorf("write prompt file: %w", err)
 	}
@@ -681,11 +683,15 @@ func (r *Runner) tmuxKillSession(ctx context.Context, session string) {
 	_ = exec.CommandContext(ctx, r.TmuxBin, "kill-session", "-t", "="+session).Run()
 }
 
-// ComposeTaskPrompt appends an Upstream Context section with all upstream task summaries
-// and upstream question answers so the launched agent inherits prior decisions.
-func ComposeTaskPrompt(task model.Task, upTasks []model.Task, upQs []model.Question) string {
+// ComposeTaskPrompt appends the task's images and an Upstream Context section with all upstream
+// task summaries and upstream question answers so the launched agent inherits prior decisions.
+func ComposeTaskPrompt(task model.Task, images []attachedImage, upTasks []model.Task, upQs []model.Question) string {
 	var b strings.Builder
 	b.WriteString(strings.TrimSpace(task.Prompt))
+	if len(images) > 0 {
+		b.WriteString("\n\n## Attached images\nThe user attached these images to the request, in this order. They are part of it: read every one before you start.\n")
+		b.WriteString(imageLines(images))
+	}
 	if len(upTasks) > 0 || len(upQs) > 0 {
 		b.WriteString("\n\n## Upstream Context\n")
 		for _, ut := range upTasks {

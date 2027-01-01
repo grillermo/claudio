@@ -322,27 +322,30 @@ var ActiveTaskStatuses = []string{TaskStatusDraft, TaskStatusQueued, TaskStatusR
 
 // Task is a queued or running prompt for an app (a repo, ~/c/<app>).
 type Task struct {
-	ID                 int64      `json:"id"`
-	App                string     `json:"app"`
-	LegacyProject      string     `json:"project,omitempty"` // old name of App; see compat.go
-	ProjectID          *int64     `json:"project_id,omitempty"`
-	ProjectTitle       string     `json:"project_title,omitempty"` // read only: the title of its project, the project's name
-	Kind               string     `json:"kind"`                    // TaskKind*
-	PlanPath           string     `json:"plan_path,omitempty"`     // the plan a plan task writes or an execute task reads
-	Title              string     `json:"title"`
-	Prompt             string     `json:"prompt"`
-	Status             string     `json:"status"`
-	PrevStatus         string     `json:"prev_status,omitempty"` // on_hold only: the status a release restores
-	HoldUntil          *time.Time `json:"hold_until,omitempty"`  // on_hold only: when the hold lapses by itself
-	WaitingForAnswer   bool       `json:"waiting_for_answer"`
-	OrchestratorNeeded bool       `json:"orchestrator_needed"`
-	OrchestratorError  string     `json:"orchestrator_error,omitempty"`
-	AppConfirmed       bool       `json:"app_confirmed,omitempty"` // the user settled its app: it was moved, or kept when a pass asked. No pass asks or moves it again
-	RunnerMachine      string     `json:"runner_machine,omitempty"`
-	WorktreePath       string     `json:"worktree_path,omitempty"`
-	Branch             string     `json:"branch,omitempty"`
-	TmuxSession        string     `json:"tmux_session,omitempty"`
-	Summary            string     `json:"summary,omitempty"`
+	ID            int64  `json:"id"`
+	App           string `json:"app"`
+	LegacyProject string `json:"project,omitempty"` // old name of App; see compat.go
+	ProjectID     *int64 `json:"project_id,omitempty"`
+	ProjectTitle  string `json:"project_title,omitempty"` // read only: the title of its project, the project's name
+	Kind          string `json:"kind"`                    // TaskKind*
+	PlanPath      string `json:"plan_path,omitempty"`     // the plan a plan task writes or an execute task reads
+	Title         string `json:"title"`
+	Prompt        string `json:"prompt"`
+	// Images are what the user attached to the request, in paste order, without Ref. A task that
+	// replaces a draft inherits them.
+	Images             []ReviewImage `json:"images,omitempty"`
+	Status             string        `json:"status"`
+	PrevStatus         string        `json:"prev_status,omitempty"` // on_hold only: the status a release restores
+	HoldUntil          *time.Time    `json:"hold_until,omitempty"`  // on_hold only: when the hold lapses by itself
+	WaitingForAnswer   bool          `json:"waiting_for_answer"`
+	OrchestratorNeeded bool          `json:"orchestrator_needed"`
+	OrchestratorError  string        `json:"orchestrator_error,omitempty"`
+	AppConfirmed       bool          `json:"app_confirmed,omitempty"` // the user settled its app: it was moved, or kept when a pass asked. No pass asks or moves it again
+	RunnerMachine      string        `json:"runner_machine,omitempty"`
+	WorktreePath       string        `json:"worktree_path,omitempty"`
+	Branch             string        `json:"branch,omitempty"`
+	TmuxSession        string        `json:"tmux_session,omitempty"`
+	Summary            string        `json:"summary,omitempty"`
 	// Commits are the hashes a successful merge added to main, oldest first; empty for a task
 	// not merged that way (not done yet, or a needs_review resolved by hand). A follow-up task
 	// can point an agent at exactly these, instead of a fuzzy summary of what changed.
@@ -663,6 +666,9 @@ type AppGraph struct {
 	Edges         []GraphEdge `json:"edges"`
 }
 
+// MaxTaskImages is how many different images a create request may attach.
+const MaxTaskImages = 10
+
 // CreateTaskRequest is the body of POST /api/tasks.
 type CreateTaskRequest struct {
 	App           string `json:"app"`
@@ -672,6 +678,9 @@ type CreateTaskRequest struct {
 	ProjectID     *int64 `json:"project_id,omitempty"`
 	Kind          string `json:"kind,omitempty"` // TaskKind*; empty means task
 	PlanPath      string `json:"plan_path,omitempty"`
+	// Images are the SHA-256 hashes of files uploaded before with PUT /api/review-images/{sha256},
+	// in paste order. At most MaxTaskImages; a repeated hash counts once.
+	Images []string `json:"images,omitempty"`
 	// ClientKey is an id the client makes for this request and sends again when it retries, so a
 	// lost reply does not create a second task. Optional.
 	ClientKey string `json:"client_key,omitempty"`
