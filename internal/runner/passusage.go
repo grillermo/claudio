@@ -48,8 +48,18 @@ func (o *Orchestrator) claudePassRuns(stdout, repoDir, prompt, modelRequested st
 		run.ModelRequested = modelRequested
 		return []model.TaskRun{run}
 	}
+	// claude files a transcript under its working directory with symlinks resolved.
+	cwds := []string{repoDir}
+	if real, err := filepath.EvalSymlinks(repoDir); err == nil && usage.ClaudeProjectKey(real) != usage.ClaudeProjectKey(repoDir) {
+		cwds = append(cwds, real)
+	}
+	dirs := usage.ExpandDirs(o.ClaudeConfigDirs)
+	var paths []string
+	for _, cwd := range cwds {
+		paths = append(paths, usage.FindClaudePrompt(dirs, cwd, prompt, started)...)
+	}
 	var runs []model.TaskRun
-	for _, path := range usage.FindClaudePrompt(usage.ExpandDirs(o.ClaudeConfigDirs), repoDir, prompt, started) {
+	for _, path := range paths {
 		run, err := usage.ParseClaudeSession(path)
 		if err != nil {
 			if !errors.Is(err, usage.ErrNoUsage) {
@@ -142,6 +152,10 @@ func agyConversationID(stdout string) string {
 	return ""
 }
 
+// passSaveTimeout bounds the whole save of a pass's usage, every try and wait: the job is not
+// reported before it returns. A variable for the tests.
+var passSaveTimeout = 20 * time.Second
+
 // savePassRuns posts the usage of a pass, trying again when the server does not answer. Losing it
 // only costs statistics, so it never fails the pass. It also posts for a pass that the runner's
 // shutdown or its time limit ended.
@@ -150,18 +164,25 @@ func (r *Runner) savePassRuns(ctx context.Context, jobID int64, runs []model.Tas
 	if waits == nil {
 		waits = defaultClaimRetry
 	}
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), passSaveTimeout)
+	defer cancel()
 	for attempt := 0; ; attempt++ {
-		actx, cancel := detached(ctx)
+		actx, acancel := context.WithTimeout(sctx, claimTimeout)
 		err := r.Client.PutOrchestratorRuns(actx, jobID, runs)
-		cancel()
+		acancel()
 		if err == nil {
 			return
 		}
 		// A server from before the route, or a job that is gone: another try gets the same answer.
-		if errors.Is(err, ErrNotFound) || attempt >= len(waits) {
+		if errors.Is(err, ErrNotFound) || attempt >= len(waits) || sctx.Err() != nil {
 			log.Printf("orchestrate: save the usage of job %d: %v", jobID, err)
 			return
 		}
-		time.Sleep(waits[attempt])
+		select {
+		case <-time.After(waits[attempt]):
+		case <-sctx.Done():
+			log.Printf("orchestrate: save the usage of job %d: %v", jobID, err)
+			return
+		}
 	}
 }

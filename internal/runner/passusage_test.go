@@ -192,3 +192,56 @@ func TestSavePassRunsTriesAgainButNotForAMissingJob(t *testing.T) {
 		})
 	}
 }
+
+// A server that hangs or keeps failing holds the pass only until the deadline of the whole save.
+func TestSavePassRunsGivesUpAtItsDeadline(t *testing.T) {
+	old := passSaveTimeout
+	passSaveTimeout = 200 * time.Millisecond
+	defer func() { passSaveTimeout = old }()
+	for name, hang := range map[string]bool{"hung server": true, "long wait between tries": false} {
+		t.Run(name, func(t *testing.T) {
+			release := make(chan struct{})
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if hang {
+					<-release
+				}
+				w.WriteHeader(http.StatusInternalServerError)
+			}))
+			defer srv.Close()
+			defer close(release)
+			r := &Runner{Client: NewClient(srv.URL, srv.Client()), ClaimRetry: []time.Duration{3 * time.Second}}
+			start := time.Now()
+			r.savePassRuns(context.Background(), 7, []model.TaskRun{{SourceRef: "s"}})
+			if took := time.Since(start); took > 2*time.Second {
+				t.Errorf("took %v", took)
+			}
+		})
+	}
+}
+
+// claude files a transcript under the resolved path of its folder, as /private/var for /var on macOS.
+func TestAKilledPassIsFoundThroughASymlink(t *testing.T) {
+	real, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "repo")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	cfg := t.TempDir()
+	dir := filepath.Join(cfg, "projects", usage.ClaudeProjectKey(real))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const transcript = `{"type":"user","message":{"role":"user","content":"mine"}}` + "\n" +
+		`{"type":"assistant","message":{"id":"m1","model":"claude-sonnet-5-6","usage":{"input_tokens":10,"output_tokens":20}}}` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "pass.jsonl"), []byte(transcript), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	o := &Orchestrator{ClaudeConfigDirs: []string{cfg}}
+	runs := o.claudePassRuns("", link, "mine", "sonnet", time.Now().Add(-time.Minute), time.Now())
+	if len(runs) != 1 || runs[0].SourceRef != "pass" {
+		t.Fatalf("runs: %+v", runs)
+	}
+}
