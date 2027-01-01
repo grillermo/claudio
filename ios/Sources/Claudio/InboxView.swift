@@ -29,6 +29,8 @@ struct InboxView: View {
     @State private var showingStatistics = false
     /// The three-dot menu's Change Log item opens ChangeLogView in a sheet.
     @State private var showingChangeLog = false
+    /// The bell icon opens NotificationsListView in a sheet.
+    @State private var showingNotifications = false
     /// The tab bar's New Task item opens the voice New Task sheet.
     @State private var showingNewTask = false
     #if canImport(UIKit)
@@ -113,7 +115,8 @@ struct InboxView: View {
             .tabStackScreens(
                 showSettings: { showingSettings = true },
                 showStatistics: { showingStatistics = true },
-                showChangeLog: { showingChangeLog = true }
+                showChangeLog: { showingChangeLog = true },
+                showNotifications: { showingNotifications = true }
             )
             #if canImport(UIKit)
             .background(TabBarBadgeTint(count: store.attentionCount))
@@ -153,6 +156,21 @@ struct InboxView: View {
                     }
             }
             .sheetScreens()
+        }
+        .sheet(isPresented: $showingNotifications) {
+            NavigationStack {
+                NotificationsListView { notification, tap in
+                    showingNotifications = false
+                    handleBellSelection(notification, tap: tap)
+                }
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { showingNotifications = false }
+                    }
+                }
+            }
+            .sheetScreens()
+            .environment(store)
         }
         .task {
             await updateChecker.checkIfNeeded()
@@ -218,6 +236,10 @@ struct InboxView: View {
         // A link waits for the app to be active: a tap can be what launches it.
         .task(id: PendingLinkKey(link: PushManager.shared.pendingLink, active: scenePhase == .active)) {
             openPendingLink()
+        }
+        // Mark tapped system notifications read once the server is reachable.
+        .task(id: PendingReadKey(ids: PushManager.shared.pendingReadNotificationIDs, connected: store.connected)) {
+            await drainPendingReadNotifications()
         }
         #endif
     }
@@ -320,20 +342,20 @@ struct InboxView: View {
         appsPath = [trimmed]
     }
 
-    #if canImport(UIKit)
-    private struct PendingPushKey: Equatable {
-        var route: PushRoute?
-        var connected: Bool
+    private func handleBellSelection(_ notification: BellNotification, tap: PushTap?) {
+        if !notification.isRead {
+            Task { await store.markBellNotificationRead(notification.id) }
+        }
+        guard let tap else { return }
+        switch tap {
+        case .link(let url):
+            openLink(url)
+        case .screen(let route):
+            Task { await openRouteFromBell(route) }
+        }
     }
 
-    private struct PendingLinkKey: Equatable {
-        var link: URL?
-        var active: Bool
-    }
-
-    private func openPendingLink() {
-        guard scenePhase == .active, let link = PushManager.shared.pendingLink else { return }
-        PushManager.shared.pendingLink = nil
+    private func openLink(_ link: URL) {
         #if os(iOS)
         // A new Claudio: same path as the banner's Install button, which quits so iOS can
         // replace the app, and keeps the automatic prompt from raising a second alert.
@@ -347,6 +369,74 @@ struct InboxView: View {
         openURL(link) { accepted in
             if !accepted { store.notice = "Couldn't open \(link.absoluteString)" }
         }
+    }
+
+    private func openRouteFromBell(_ route: PushRoute) async {
+        if !hasItem(of: route) {
+            try? await store.refresh()
+        }
+        var question: Question?
+        var review: Review?
+        switch route {
+        case .question(let id):
+            question = store.open.first(where: { $0.id == id }) ?? store.answered.first(where: { $0.id == id })
+        case .review(let id):
+            review = store.review(id: id)
+        case .taskDetail:
+            break
+        }
+        let destination = PushDestination.resolve(route, question: question, review: review)
+        selectedTab = .tasks
+        switch destination {
+        case .inbox(let path):
+            if !path.isEmpty || tasksSubtab != .inbox { tasksPath = path }
+        case .completed(let path):
+            tasksPath = path
+        }
+        tasksSubtab = destination.subtab
+    }
+
+    private func hasItem(of route: PushRoute) -> Bool {
+        switch route {
+        case .question(let id):
+            store.open.contains { $0.id == id } || store.answered.contains { $0.id == id }
+        case .review(let id):
+            store.review(id: id) != nil
+        case .taskDetail(let id):
+            store.tasks.contains { $0.id == id }
+        }
+    }
+
+    #if canImport(UIKit)
+    private struct PendingPushKey: Equatable {
+        var route: PushRoute?
+        var connected: Bool
+    }
+
+    private struct PendingLinkKey: Equatable {
+        var link: URL?
+        var active: Bool
+    }
+
+    private struct PendingReadKey: Equatable {
+        var ids: [Int64]
+        var connected: Bool
+    }
+
+    private func drainPendingReadNotifications() async {
+        let ids = PushManager.shared.pendingReadNotificationIDs
+        guard !ids.isEmpty else { return }
+        for id in ids {
+            if await store.markBellNotificationRead(id) {
+                PushManager.shared.pendingReadNotificationIDs.removeAll { $0 == id }
+            }
+        }
+    }
+
+    private func openPendingLink() {
+        guard scenePhase == .active, let link = PushManager.shared.pendingLink else { return }
+        PushManager.shared.pendingLink = nil
+        openLink(link)
     }
 
     /// Opens the tapped push. When its item is not here and the server cannot be reached, the
@@ -407,17 +497,6 @@ struct InboxView: View {
         }
         pushAttempt = nil
         PushManager.shared.pendingRoute = nil
-    }
-
-    private func hasItem(of route: PushRoute) -> Bool {
-        switch route {
-        case .question(let id):
-            store.open.contains { $0.id == id } || store.answered.contains { $0.id == id }
-        case .review(let id):
-            store.review(id: id) != nil
-        case .taskDetail(let id):
-            store.tasks.contains { $0.id == id }
-        }
     }
     #endif
 }

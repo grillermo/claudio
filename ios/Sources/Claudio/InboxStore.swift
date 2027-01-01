@@ -32,6 +32,8 @@ final class InboxStore {
     var completed = CompletedFeed()
     /// The Completed list's search: its query and ranked results, apart from `completed`.
     var completedSearch = CompletedSearchState()
+    /// The persistent notification bell log and live unread count.
+    var bell = BellFeed()
     /// Done tasks whose details were opened on any device; the Completed list mutes them.
     private(set) var seenTaskIDs: Set<Int64> = []
     /// Done tasks whose Completed row stayed on screen for the dwell; they are no longer new.
@@ -129,6 +131,8 @@ final class InboxStore {
         searchGen &+= 1
         // The query stays; the reconnect loads its results again.
         completedSearch.results = CompletedFeed()
+        bellGen &+= 1
+        bell = BellFeed()
         syncBadge()
     }
 
@@ -163,6 +167,8 @@ final class InboxStore {
     @ObservationIgnored private var projectsUnsupported = false
     /// Bumped by a first-page reload, so a page that was in flight is dropped.
     @ObservationIgnored private var completedGen: UInt64 = 0
+    /// Bumped by a bell reload/switch, so a stale bell page in flight is dropped.
+    @ObservationIgnored private var bellGen: UInt64 = 0
     /// Bumped by every new search query, so results of an older one are dropped.
     @ObservationIgnored private var searchGen: UInt64 = 0
     /// The debounce sleep and first-page request of the latest query; cancelled by the next.
@@ -727,11 +733,15 @@ final class InboxStore {
         // Optional too: an old server or a failed fetch never costs the questions.
         let reviewsFetch = reviewsOrder.begin()
         async let fetchedReviews: [Review]? = try? client.reviews()
+        let bGen = nextBellGen()
+        let bellWasLoaded = bell.loaded
+        async let fetchedBell = Self.fetchBellPage(using: client, limit: bellWasLoaded ? BellPaging.pageSize : 1)
         let (openList, answeredList, appList) = try await (o, a, fetchedApps)
-        let (taskList, projectsResult, reviewList) = await (fetchedTasks, fetchedProjects, fetchedReviews)
+        let (taskList, projectsResult, reviewList, bellResult) = await (fetchedTasks, fetchedProjects, fetchedReviews, fetchedBell)
         try Task.checkCancellation()
         // The old server's lists: its cards are not this one's, and its backlog is not news.
         guard server == serverURL else { throw CancellationError() }
+        applyBellRefresh(bellResult, loaded: bellWasLoaded, generation: bGen)
         setApps(appList, generation: listGen)
         if let taskList {
             setTasks(taskList, generation: tGen)
@@ -890,6 +900,7 @@ final class InboxStore {
             receive(.question(q))
         }
         if let v = event.taskViews { merge(v) }
+        bell = BellPaging.apply(event: event, to: bell)
         if let t = event.task {
             if event.type == "task.updated" { taskUpdates[t.id, default: 0] += 1 }
             if loadedTasks[t.id] != nil { loadedTasks[t.id] = event.type == "task.deleted" ? nil : t }
@@ -1676,6 +1687,125 @@ final class InboxStore {
     private func nextAppsGen() -> UInt64 {
         appsGen &+= 1
         return appsGen
+    }
+
+    private func nextBellGen() -> UInt64 {
+        bellGen &+= 1
+        return bellGen
+    }
+
+    private enum BellFetch: Sendable {
+        case loaded(BellNotificationPage)
+        case unsupported
+        case failed
+    }
+
+    nonisolated private static func fetchBellPage(using c: APIClient, limit: Int) async -> BellFetch {
+        do {
+            if let page = try await c.bellNotificationsPage(limit: limit) {
+                return .loaded(page)
+            }
+            return .unsupported
+        } catch {
+            return .failed
+        }
+    }
+
+    private func applyBellRefresh(_ result: BellFetch, loaded: Bool, generation: UInt64) {
+        guard generation == bellGen else { return }
+        switch result {
+        case .loaded(let page):
+            if loaded {
+                bell = BellPaging.apply(page: page, to: bell, replacing: true)
+            } else {
+                bell = BellPaging.applyProbe(page: page, to: bell)
+            }
+        case .unsupported:
+            bell = BellPaging.applyUnsupported(to: bell)
+        case .failed:
+            break
+        }
+    }
+
+    /// Loads the first page of bell notifications unless already loaded.
+    func loadBellNotificationsIfNeeded() async {
+        guard !bell.loaded, !bell.isLoading else { return }
+        await reloadBellNotifications()
+    }
+
+    /// Loads page 1 of bell notifications, replacing the loaded list.
+    func reloadBellNotifications() async {
+        let gen = nextBellGen()
+        await loadBellPage(before: nil, generation: gen)
+    }
+
+    /// A bell row appeared: near the end of the list, load the next page.
+    func bellNotificationAppeared(_ id: Int64) {
+        guard BellPaging.shouldLoadMore(appeared: id, feed: bell) else { return }
+        Task { await loadMoreBellNotifications() }
+    }
+
+    /// Retries the failed bell page (or page 1 if none loaded yet).
+    func retryBellNotifications() async {
+        bell.error = nil
+        if bell.loaded {
+            await loadMoreBellNotifications()
+        } else {
+            await reloadBellNotifications()
+        }
+    }
+
+    private func loadMoreBellNotifications() async {
+        guard bell.loaded, bell.hasMore, !bell.isLoading, let cursor = bell.cursor else { return }
+        await loadBellPage(before: cursor, generation: bellGen)
+    }
+
+    private func loadBellPage(before: String?, generation: UInt64) async {
+        let server = serverURL
+        bell.isLoading = true
+        do {
+            let page = try await client.bellNotificationsPage(limit: BellPaging.pageSize, before: before)
+            guard generation == bellGen, server == serverURL else { return }
+            if let page {
+                bell = BellPaging.apply(page: page, to: bell, replacing: before == nil)
+            } else {
+                bell = BellPaging.applyUnsupported(to: bell)
+            }
+        } catch {
+            guard generation == bellGen, server == serverURL else { return }
+            bell.isLoading = false
+            if !(error is CancellationError), (error as? URLError)?.code != .cancelled {
+                bell.error = error.localizedDescription
+            }
+        }
+    }
+
+    /// Marks one bell notification read. Returns true when handled (200 or 404), false on a
+    /// transient failure so a pending push-tap read can be retried after reconnecting.
+    @discardableResult
+    func markBellNotificationRead(_ id: Int64) async -> Bool {
+        let server = serverURL
+        do {
+            let response = try await client.markBellNotificationRead(id)
+            guard server == serverURL else { return true }
+            if let response {
+                bell = BellPaging.apply(readResponse: response, to: bell)
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// Marks every unread bell notification read.
+    func markAllBellNotificationsRead() async {
+        let server = serverURL
+        do {
+            guard let response = try await client.markAllBellNotificationsRead(), server == serverURL else { return }
+            bell = BellPaging.apply(readAllResponse: response, to: bell)
+        } catch {
+            notice = "Couldn't mark notifications read: \(error.localizedDescription)"
+        }
     }
 
     private func beginGraphFetch(_ app: String) -> Int {

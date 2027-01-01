@@ -53,6 +53,13 @@ private let embeddedJSON = #"""
 [
   {
     "platform": "ios",
+    "version": "0.72.0",
+    "build": "130",
+    "date": "2027-01-01",
+    "notes": "Notification bell and history\n\n• Tap the bell between the connection plug and the three-dot menu to see every notification Claudio pushed\n• Live unread badge, read/unread styling, and Mark all read\n• Tap any notification to open its link, question, review, or task; tapping a system push marks it read"
+  },
+  {
+    "platform": "ios",
     "version": "0.71.0",
     "build": "129",
     "date": "2027-01-01",
@@ -295,6 +302,13 @@ private let embeddedJSON = #"""
     "build": "95",
     "date": "2026-12-26",
     "notes": "Current release."
+  },
+  {
+    "platform": "macos",
+    "version": "0.17.0",
+    "build": "53",
+    "date": "2027-01-01",
+    "notes": "Notification bell and history\n\n• Click the bell in the toolbar before the three-dot menu to see every notification Claudio pushed\n• Live unread badge, read/unread styling, and Mark all read\n• Click any notification to open its link, question, review, or task; clicking a Mac notification marks it read"
   },
   {
     "platform": "macos",

@@ -185,4 +185,26 @@ public enum APIRoutes {
     public static func explainerSettings(_ base: URL) -> URL {
         base.appending(path: "api/settings/explainer")
     }
+
+    /// GET: one BellNotificationPage, newest first, older than `before` when given.
+    public static func bellNotifications(_ base: URL, limit: Int, before: String? = nil) -> URL {
+        var items = [URLQueryItem(name: "limit", value: String(limit))]
+        if let before, !before.isEmpty {
+            items.append(URLQueryItem(name: "before", value: before))
+        }
+        var components = URLComponents(url: base.appending(path: "api/notifications"), resolvingAgainstBaseURL: false)!
+        components.queryItems = items
+        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        return components.url!
+    }
+
+    /// POST: mark one bell notification read (idempotent); answers BellNotificationReadResponse.
+    public static func readBellNotification(_ base: URL, id: Int64) -> URL {
+        base.appending(path: "api/notifications").appending(component: String(id)).appending(path: "read")
+    }
+
+    /// POST: mark every unread bell notification read; answers BellNotificationsReadAllResponse.
+    public static func readAllBellNotifications(_ base: URL) -> URL {
+        base.appending(path: "api/notifications/read-all")
+    }
 }

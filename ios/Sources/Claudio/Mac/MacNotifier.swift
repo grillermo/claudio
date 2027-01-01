@@ -71,10 +71,14 @@ final class MacNotifier: NSObject, UNUserNotificationCenterDelegate {
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        let tap = PushPayload.tap(
-            from: response.notification.request.content.userInfo, action: response.actionIdentifier)
+        let userInfo = response.notification.request.content.userInfo
+        let tap = PushPayload.tap(from: userInfo, action: response.actionIdentifier)
+        let notificationID = PushPayload.notificationID(from: userInfo)
         // MacRouter opens the main window when every window is closed (the app keeps running).
         await MainActor.run {
+            if let notificationID {
+                MacRouter.shared.enqueueReadNotification(notificationID)
+            }
             switch tap {
             case .screen(let route):
                 MacRouter.shared.show(.notification(route))
