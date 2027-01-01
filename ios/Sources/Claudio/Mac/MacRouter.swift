@@ -17,8 +17,16 @@ enum MacRoute: Hashable, Sendable {
 final class MacRouter {
     static let shared = MacRouter()
     var pending: MacRoute?
+    /// Bell notification IDs from clicked system notifications, until marked read on the server.
+    var pendingReadNotificationIDs: [Int64] = []
     /// Set by the main window; SwiftUI's openWindow keeps working after that window closes.
     @ObservationIgnored var openWindow: OpenWindowAction?
+
+    func enqueueReadNotification(_ id: Int64) {
+        if !pendingReadNotificationIDs.contains(id) {
+            pendingReadNotificationIDs.append(id)
+        }
+    }
 
     /// Shows the route in the main window, opening it when none is open.
     func show(_ route: MacRoute) {

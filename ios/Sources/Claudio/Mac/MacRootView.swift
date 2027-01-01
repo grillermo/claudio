@@ -15,6 +15,8 @@ struct MacRootView: View {
     @State private var installingUpdate = false
     /// The three-dot menu's Change Log item.
     @State private var showingChangeLog = false
+    /// The bell icon's notifications popover.
+    @State private var showingNotifications = false
     /// Navigation stack for screens pushed from the Cards wide column; popping restores scroll position.
     @State private var cardsPath: [InboxRoute] = []
     /// The task on screen in the detail column, for ⌫ in the list (Edit › Delete).
@@ -44,6 +46,9 @@ struct MacRootView: View {
             .task { await updateChecker.checkIfNeeded() }
             .onAppear { MacRouter.shared.openWindow = openWindow }
             .onChange(of: MacRouter.shared.pending, initial: true) { applyPendingRoute() }
+            .task(id: PendingReadKey(ids: MacRouter.shared.pendingReadNotificationIDs, connected: store.connected)) {
+                await drainPendingReadNotifications()
+            }
             .onChange(of: scenePhase) {
                 guard scenePhase == .active else { return }
                 Task { await updateChecker.checkIfNeeded() }
@@ -66,6 +71,36 @@ struct MacRootView: View {
             } catch {
                 installingUpdate = false
                 store.notice = "Couldn't install the update: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private struct PendingReadKey: Equatable {
+        var ids: [Int64]
+        var connected: Bool
+    }
+
+    private func drainPendingReadNotifications() async {
+        let ids = MacRouter.shared.pendingReadNotificationIDs
+        guard !ids.isEmpty else { return }
+        for id in ids {
+            if await store.markBellNotificationRead(id) {
+                MacRouter.shared.pendingReadNotificationIDs.removeAll { $0 == id }
+            }
+        }
+    }
+
+    private func handleBellSelection(_ notification: BellNotification, tap: PushTap?) {
+        if !notification.isRead {
+            Task { await store.markBellNotificationRead(notification.id) }
+        }
+        guard let tap else { return }
+        switch tap {
+        case .screen(let route):
+            openNotification(route)
+        case .link(let url):
+            if !NSWorkspace.shared.open(url) {
+                store.notice = "Couldn't open \(url.absoluteString)"
             }
         }
     }
@@ -240,6 +275,24 @@ struct MacRootView: View {
         }
         ToolbarItem(placement: .primaryAction) {
             Button("New Task", systemImage: "plus") { window.showingNewTask = true }
+        }
+        if store.bell.isVisible {
+            ToolbarItem(placement: .primaryAction) {
+                NotificationBellButton(unreadCount: store.bell.unreadCount) {
+                    showingNotifications.toggle()
+                }
+                .popover(isPresented: $showingNotifications, arrowEdge: .bottom) {
+                    NotificationsListView(
+                        onSelect: { notification, tap in
+                            showingNotifications = false
+                            handleBellSelection(notification, tap: tap)
+                        },
+                        inPopover: true
+                    )
+                    .environment(store)
+                    .frame(width: 380, height: 520)
+                }
+            }
         }
         ToolbarItem(placement: .primaryAction) {
             MoreMenu(

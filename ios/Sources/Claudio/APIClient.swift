@@ -417,6 +417,31 @@ struct APIClient: Sendable {
                                                                         allStatuses: allStatuses, now: now))
     }
 
+    /// One page of bell notifications, newest first, or nil on an older server (404).
+    func bellNotificationsPage(limit: Int, before: String? = nil) async throws -> BellNotificationPage? {
+        try await getOptional(BellNotificationPage.self, APIRoutes.bellNotifications(baseURL, limit: limit, before: before))
+    }
+
+    /// Marks one bell notification read; nil on 404 (older server or missing id).
+    func markBellNotificationRead(_ id: Int64) async throws -> BellNotificationReadResponse? {
+        var req = URLRequest(url: APIRoutes.readBellNotification(baseURL, id: id))
+        req.httpMethod = "POST"
+        let (data, response) = try await send(req)
+        if let http = response as? HTTPURLResponse, http.statusCode == 404 { return nil }
+        try check(response, data)
+        return try JSON.decoder.decode(BellNotificationReadResponse.self, from: data)
+    }
+
+    /// Marks every unread bell notification read; nil on 404 (older server).
+    func markAllBellNotificationsRead() async throws -> BellNotificationsReadAllResponse? {
+        var req = URLRequest(url: APIRoutes.readAllBellNotifications(baseURL))
+        req.httpMethod = "POST"
+        let (data, response) = try await send(req)
+        if let http = response as? HTTPURLResponse, http.statusCode == 404 { return nil }
+        try check(response, data)
+        return try JSON.decoder.decode(BellNotificationsReadAllResponse.self, from: data)
+    }
+
     /// GET and decode; nil on a 404 (the server does not have the route yet).
     private func getOptional<T: Decodable>(_ type: T.Type, _ url: URL) async throws -> T? {
         let (data, response) = try await URLSession.shared.data(from: url)

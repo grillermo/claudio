@@ -15,6 +15,8 @@ final class PushManager: NSObject, UNUserNotificationCenterDelegate {
     var pendingRoute: PushRoute?
     /// A tapped notification's link, until InboxView opens it (the app must be active).
     var pendingLink: URL?
+    /// Bell notification IDs from tapped system pushes, until marked read on the server.
+    var pendingReadNotificationIDs: [Int64] = []
     @ObservationIgnored private var badgeTask: Task<Void, Never>?
 
     var environment: String {
@@ -79,13 +81,19 @@ final class PushManager: NSObject, UNUserNotificationCenterDelegate {
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        let tap = PushPayload.tap(
-            from: response.notification.request.content.userInfo, action: response.actionIdentifier)
-        if let tap {
+        let userInfo = response.notification.request.content.userInfo
+        let tap = PushPayload.tap(from: userInfo, action: response.actionIdentifier)
+        let notificationID = PushPayload.notificationID(from: userInfo)
+        if tap != nil || notificationID != nil {
             Task { @MainActor in
-                switch tap {
-                case .link(let url): self.pendingLink = url
-                case .screen(let route): self.pendingRoute = route
+                if let notificationID, !self.pendingReadNotificationIDs.contains(notificationID) {
+                    self.pendingReadNotificationIDs.append(notificationID)
+                }
+                if let tap {
+                    switch tap {
+                    case .link(let url): self.pendingLink = url
+                    case .screen(let route): self.pendingRoute = route
+                    }
                 }
             }
         }
