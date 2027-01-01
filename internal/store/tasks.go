@@ -846,6 +846,17 @@ func (s *Store) deleteTask(task model.Task) ([]model.Question, []int64, error) {
 	if _, err := s.db.Exec(`DELETE FROM notifications WHERE task_id=?`, id); err != nil {
 		return nil, nil, err
 	}
+	// The loop run outlives its tasks; only the references to this one go.
+	for _, q := range []string{
+		`UPDATE loop_runs SET task_id=NULL WHERE task_id=?`,
+		`UPDATE loop_tasks SET deploy_task_id=NULL WHERE deploy_task_id=?`,
+		`UPDATE loop_tasks SET prior_task_id=NULL WHERE prior_task_id=?`,
+		`DELETE FROM loop_tasks WHERE task_id=?`,
+	} {
+		if _, err := s.db.Exec(q, id); err != nil {
+			return nil, nil, err
+		}
+	}
 	if _, err := s.db.Exec(`DELETE FROM tasks WHERE id=?`, id); err != nil {
 		return nil, nil, err
 	}
@@ -1009,7 +1020,9 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 		t.summary, t.error, t.created_at, t.started_at, t.completed_at,
 		t.approval_status, t.approval_note, t.approved_at, t.task_model, t.task_effort, t.agent, t.model, t.model_observed, t.account, t.priority, t.forced, `+placementOrder+`, `+beingPlaced+`, t.commits, `+taskImagesJSON+`,
 		EXISTS(SELECT 1 FROM questions q WHERE q.task_id=t.id AND q.status='open' AND q.deleted_at IS NULL),
-		COALESCE(tp.approved, 0), `+revisionReviewOf("t.id")+`
+		COALESCE(tp.approved, 0), `+revisionReviewOf("t.id")+`,
+		(SELECT lr.loop_id FROM loop_runs lr WHERE lr.task_id=t.id),
+		COALESCE((SELECT lp.slug FROM loop_runs lr JOIN loops lp ON lp.id=lr.loop_id WHERE lr.task_id=t.id), '')
 		FROM tasks t LEFT JOIN projects tp ON tp.id=t.project_id `+where, args...)
 	if err != nil {
 		return nil, err
@@ -1020,12 +1033,12 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 		var t model.Task
 		var created int64
 		var commits, images string
-		var projectID, started, completed, holdUntil, approved, revisionReview sql.NullInt64
+		var projectID, started, completed, holdUntil, approved, revisionReview, loopID sql.NullInt64
 		var waiting, projectApproved bool
 		if err := rows.Scan(&t.ID, &t.Revision, &t.App, &projectID, &t.ProjectTitle, &t.Kind, &t.PlanPath, &t.Title, &t.Prompt, &t.Status, &t.PrevStatus, &holdUntil, &t.OrchestratorNeeded, &t.AppConfirmed,
 			&t.OrchestratorError, &t.RunnerMachine, &t.WorktreePath, &t.Branch, &t.TmuxSession,
 			&t.Summary, &t.Error, &created, &started, &completed, &t.ApprovalStatus, &t.ApprovalNote, &approved,
-			&t.Model, &t.Effort, &t.Agent, &t.ModelRequested, &t.ModelObserved, &t.Account, &t.Priority, &t.Forced, &t.PlacementOrder, &t.BeingPlaced, &commits, &images, &waiting, &projectApproved, &revisionReview); err != nil {
+			&t.Model, &t.Effort, &t.Agent, &t.ModelRequested, &t.ModelObserved, &t.Account, &t.Priority, &t.Forced, &t.PlacementOrder, &t.BeingPlaced, &commits, &images, &waiting, &projectApproved, &revisionReview, &loopID, &t.LoopSlug); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(commits), &t.Commits); err != nil {
@@ -1037,6 +1050,7 @@ func (s *Store) queryTasks(where string, args ...any) ([]model.Task, error) {
 		if projectID.Valid {
 			t.ProjectID = &projectID.Int64
 		}
+		t.LoopID = nullPtr(loopID)
 		t.CreatedAt = time.UnixMilli(created)
 		t.HoldUntil = millis(holdUntil)
 		t.ApprovedAt = millis(approved)

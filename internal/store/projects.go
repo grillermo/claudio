@@ -260,7 +260,8 @@ func (s *Store) queryProjectsOrdered(where, order string, args ...any) ([]model.
 		COUNT(CASE WHEN t.status='draft' OR (t.status='on_hold' AND t.prev_status='draft') THEN 1 END),
 		COUNT(CASE WHEN t.kind!='deploy' THEN 1 END),
 		COUNT(CASE WHEN t.kind!='deploy' AND t.status='done' THEN 1 END),
-		COUNT(CASE WHEN t.kind='deploy' AND t.status='done' THEN 1 END)
+		COUNT(CASE WHEN t.kind='deploy' AND t.status='done' THEN 1 END),
+		(SELECT lr.loop_id FROM loop_runs lr JOIN tasks lt ON lt.id=lr.task_id WHERE lt.project_id=p.id LIMIT 1)
 		FROM projects p LEFT JOIN tasks t ON t.project_id=p.id AND t.status!='cancelled'
 		`+where+` GROUP BY p.id ORDER BY `+order, args...)
 	if err != nil {
@@ -270,16 +271,17 @@ func (s *Store) queryProjectsOrdered(where, order string, args ...any) ([]model.
 	out := []model.Project{}
 	for rows.Next() {
 		var p model.Project
-		var linked sql.NullInt64
+		var linked, loopID sql.NullInt64
 		var created int64
 		var n projectTaskCounts
 		if err := rows.Scan(&p.ID, &p.App, &p.Title, &p.SpecPath, &p.Status, &linked, &p.Approved, &created,
-			&n.live, &n.draft, &n.work, &n.workDone, &n.deployDone); err != nil {
+			&n.live, &n.draft, &n.work, &n.workDone, &n.deployDone, &loopID); err != nil {
 			return nil, err
 		}
 		if linked.Valid {
 			p.LinkedProjectID = &linked.Int64
 		}
+		p.LoopID = nullPtr(loopID)
 		p.CreatedAt = time.UnixMilli(created)
 		if status, ok := projectStatus(n); ok {
 			p.Status = status
