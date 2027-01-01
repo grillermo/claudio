@@ -309,7 +309,7 @@ server's API like any other client. See [Connect the Claude apps](#7-optional-co
 
 ### Prerequisites
 
-- **Go 1.27** or newer (see `go.mod`).
+- **Go 1.27.5** or newer (see `go.mod`).
 - **git** and **tmux** on the runner machine, and the GitHub CLI (**gh**, logged in) for
   New App tasks.
 - **Claude Code** (`claude`) and/or **agy** on the runner machine. The runner starts Claude
