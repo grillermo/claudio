@@ -8,6 +8,10 @@ private func shq(_ value: String) -> String {
     "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
 }
 
+/// What follows the attach in every tab: hold a failure on screen, then a shell.
+private let failurePauseThenShell =
+    " || read -r '?Could not attach to the tmux session (see above). Press Return for a shell. '; exec /bin/zsh -li"
+
 struct HerdrLinkTests {
     @Test
     func canOpenNeedsBothMachineAndSession() {
@@ -18,53 +22,118 @@ struct HerdrLinkTests {
         #expect(!HerdrLink.canOpen(machine: "macmini", tmuxSession: ""))
     }
 
+    private func task(machine: String? = "PC", session: String? = "claudio-9", title: String = "Fix it") -> ClaudioTask {
+        ClaudioTask(id: 9, app: "fonos", title: title, prompt: "p", status: "running", runnerMachine: machine,
+                    worktreePath: "/Users/grillermo/c/fonos", tmuxSession: session)
+    }
+
+    private func listing(_ spaces: String) -> Data { Data(#"{"spaces":[\#(spaces)],"recent":[]}"#.utf8) }
+
     @Test
-    func attachCommandOnTheHerdrMachineIsJustTmuxAttach() {
+    func localOrRemoteFollowsTheMacTheAppRunsOn() {
+        #expect(HerdrLink.isLocal(machine: "immunemac", thisMachine: "immunemac"))
+        #expect(HerdrLink.isLocal(machine: "macmini", thisMachine: "Macmini.local"))
+        #expect(!HerdrLink.isLocal(machine: "immunemac", thisMachine: "macmini"))
+        #expect(!HerdrLink.isLocal(machine: "PC", thisMachine: ""))
+        #expect(!HerdrLink.isLocal(machine: nil, thisMachine: "immunemac"))
+    }
+
+    @Test
+    func localSessionAttachesAndLeavesAShell() {
         #expect(
-            HerdrLink.attachCommand(machine: "immunemac", session: "claudio-38", worktreePath: "/Users/grillermo/c/claudio")
-                == "tmux attach-session -t '=claudio-38'"
+            HerdrLink.argv(machine: "immunemac", session: "claudio-38", thisMachine: "immunemac.local")
+                == ["/bin/zsh", "-lic", "tmux attach-session -t '=claudio-38'\(failurePauseThenShell)"]
         )
     }
 
     @Test
-    func attachCommandOnAnotherMachineSshesFirst() {
-        let command = HerdrLink.attachCommand(machine: "macmini", session: "claudio-7", worktreePath: "/Users/grillermo/c/claudio")
-        let tmuxAttach = shq("tmux attach-session -t '=claudio-7'")
-        let remote = "cd \(shq("/Users/grillermo/c/claudio")) 2>/dev/null; exec \"$SHELL\" -lic \(tmuxAttach)"
-        #expect(command == "ssh -t \(shq("macmini")) \(shq(remote))")
-    }
-
-    @Test
-    func attachCommandOnAnotherMachineWithNoWorktreeFallsBackHome() {
+    func remoteSessionGoesOverSshAndLeavesALocalShell() {
+        let remote = "exec \"$SHELL\" -lic \(shq("tmux attach-session -t '=claudio-7'"))"
         #expect(
-            HerdrLink.attachCommand(machine: "macmini", session: "claudio-7", worktreePath: nil)
-                == HerdrLink.attachCommand(machine: "macmini", session: "claudio-7", worktreePath: "~")
+            HerdrLink.argv(machine: "PC", session: "claudio-7", thisMachine: "immunemac")
+                == ["/bin/zsh", "-lic", "ssh -t -- 'pc' \(shq(remote))\(failurePauseThenShell)"]
         )
+        #expect(HerdrLink.argv(machine: "macmini.local", session: "s", thisMachine: "immunemac")[2].hasPrefix("ssh -t -- 'macmini' "))
+    }
+
+    /// Runs the built command through real shells, with stand-ins for ssh and tmux, so the
+    /// nested quoting is checked by what tmux receives.
+    @Test(arguments: ["immunemac", "PC"])
+    func quotingSurvivesEveryShell(machine: String) throws {
+        let session = #"it's "a" $HOME `b`"#
+        let command = HerdrLink.argv(machine: machine, session: session, thisMachine: "immunemac")[2]
+            .replacingOccurrences(of: failurePauseThenShell, with: "")
+            .replacingOccurrences(of: "-lic", with: "-c")
+        let bin = FileManager.default.temporaryDirectory.appendingPathComponent("herdr-link-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: bin) }
+        // ssh -t -- host command: the remote login shell runs the command string.
+        for (name, body) in [("ssh", #"exec /bin/sh -c "$4""#), ("tmux", #"printf '%s' "$3""#)] {
+            let file = bin.appendingPathComponent(name)
+            try Data("#!/bin/sh\n\(body)\n".utf8).write(to: file)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", command]
+        p.environment = ["PATH": "\(bin.path):/usr/bin:/bin", "SHELL": "/bin/sh", "HOME": "/nowhere"]
+        let out = Pipe()
+        p.standardOutput = out
+        try p.run()
+        let received = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        #expect(String(decoding: received, as: UTF8.self) == "=" + session)
     }
 
     @Test
-    func sessionNamesWithQuotesSurviveTheRoundTrip() {
-        let command = HerdrLink.attachCommand(machine: "immunemac", session: "it's", worktreePath: nil)
-        #expect(command == #"tmux attach-session -t '=it'\''s'"#)
+    func tabNameHasAppIdAndAShortTitle() {
+        #expect(HerdrLink.tabName(for: task(title: "Fix\n the  link")) == "fonos #9 Fix the link")
+        #expect(HerdrLink.tabName(for: task(title: " ")) == "fonos #9")
+        let long = HerdrLink.tabName(for: task(title: String(repeating: "x", count: 80)))
+        #expect(long == "fonos #9 " + String(repeating: "x", count: 31) + "…")
     }
 
     @Test
-    func cwdOnlyAppliesOnTheHerdrMachine() {
-        #expect(HerdrLink.cwd(machine: "immunemac", worktreePath: "/Users/grillermo/c/claudio") == "/Users/grillermo/c/claudio")
-        #expect(HerdrLink.cwd(machine: "macmini", worktreePath: "/Users/grillermo/c/claudio") == nil)
-        #expect(HerdrLink.cwd(machine: "immunemac", worktreePath: nil) == nil)
+    func opensATabInTheExistingClaudioSpace() throws {
+        let spaces = listing(#"{"id":"sp1","name":"fonos","machine":null},{"id":"sp2","name":"claudio","machine":null}"#)
+        let arguments = try #require(try HerdrLink.openArguments(
+            for: task(machine: "immunemac"), listing: spaces, folder: "/tmp/a b", thisMachine: "immunemac"))
+        #expect(Array(arguments.dropLast()) == [
+            "do", "tab.new", "--space", "sp2", "--name", "fonos #9 Fix it", "--folder", "/tmp/a b", "--argv",
+        ])
+        let argv = try JSONDecoder().decode([String].self, from: Data(arguments.last!.utf8))
+        #expect(argv == HerdrLink.argv(machine: "immunemac", session: "claudio-9", thisMachine: "immunemac"))
     }
 
     @Test
-    func taskHelpersUseItsRunnerMachineSessionAndWorktree() {
-        let running = ClaudioTask(id: 9, app: "claudio", prompt: "p", status: "running",
-                                  runnerMachine: "immunemac", worktreePath: "/Users/grillermo/c/claudio",
-                                  tmuxSession: "claudio-9")
-        #expect(HerdrLink.canOpen(for: running))
-        #expect(HerdrLink.attachCommand(for: running) == "tmux attach-session -t '=claudio-9'")
+    func createsTheClaudioSpaceWhenMissing() throws {
+        // A claudio space on another machine would start the tab there, so it doesn't count.
+        for spaces in ["", #"{"id":"sp1","name":"fonos"}"#, #"{"id":"sp2","name":"claudio","machine":"pc"}"#] {
+            let arguments = try #require(try HerdrLink.openArguments(
+                for: task(), listing: listing(spaces), folder: "/tmp", thisMachine: "immunemac"))
+            #expect(Array(arguments.dropLast()) == [
+                "do", "space.new", "--name", "claudio", "--tab", "fonos #9 Fix it", "--folder", "/tmp", "--argv",
+            ])
+        }
+    }
 
-        let queued = ClaudioTask(id: 10, app: "claudio", prompt: "p", status: "queued")
-        #expect(!HerdrLink.canOpen(for: queued))
-        #expect(HerdrLink.attachCommand(for: queued) == nil)
+    @Test
+    func unreadableListingIsAnErrorNotANewSpace() {
+        #expect(throws: HerdrLink.ListingError.self) {
+            try HerdrLink.openArguments(for: task(), listing: Data("oops".utf8), folder: "/tmp", thisMachine: "immunemac")
+        }
+    }
+
+    @Test
+    func taskWithoutASessionOpensNothing() throws {
+        #expect(!HerdrLink.canOpen(for: task(session: nil)))
+        #expect(try HerdrLink.openArguments(
+            for: task(session: nil), listing: listing(""), folder: "/tmp", thisMachine: "immunemac") == nil)
+    }
+
+    @Test
+    func worktreeIsOnlyAFolderOnItsOwnMachine() {
+        #expect(HerdrLink.localWorktree(for: task(machine: "immunemac"), thisMachine: "immunemac") == "/Users/grillermo/c/fonos")
+        #expect(HerdrLink.localWorktree(for: task(machine: "PC"), thisMachine: "immunemac") == nil)
     }
 }
