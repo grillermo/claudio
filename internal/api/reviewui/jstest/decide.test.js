@@ -45,7 +45,7 @@ function page({ note = '', annotations = [], blocks = [], answers = [], api, res
     '.note-dot': { hidden: true },
   };
   const RV = {
-    state: { review: { id: 9, version: 1, status: 'open' }, blocks, annotations, answers, source: 'ios', drafts: Drafts.create(storage) },
+    state: { review: { id: 9, version: 1, status: 'open' }, blocks, annotations, lost: new Set(), answers, source: 'ios', drafts: Drafts.create(storage) },
     el: (tag, attrs) => ({ tag, attrs, addEventListener() {} }),
     $: (sel) => nodes[sel] || null,
     $$: () => [],
@@ -413,4 +413,61 @@ test('tapping a comment on a picture scrolls to the picture', () => {
   RV.focusAnnotation(12);
   RV.focusAnnotation(1); // part of 12, not the same comment: nothing
   assert.deepEqual(seen, ['4 12', 'pulse']);
+});
+
+// --- text edited in place (web/edit.js) ---
+test('the decision waits for the edit, then names it among what was seen', async () => {
+  const p = page();
+  let release;
+  let waiting = true;
+  p.RV.editsPending = () => waiting;
+  p.RV.saveEdits = () => new Promise((r) => {
+    release = () => { waiting = false; p.RV.state.annotations = [{ id: 7, kind: 'edit', updated_at: 't7' }]; r(true); };
+  });
+  p.tap('changes_requested');
+  await flush();
+  assert.equal(p.RV.deciding(), true, 'the menu is busy and no edit can start');
+  assert.equal(p.calls.api.length, 0);
+  release();
+  await flush();
+  assert.equal(p.calls.api.length, 1, 'an edit alone is enough to send feedback');
+  assert.deepEqual(plain(p.calls.api[0].body.seen), [{ id: 7, updated_at: 't7' }]);
+});
+
+test('no decision is sent when the edit could not be saved', async () => {
+  const p = page({ note: 'ship it' });
+  p.RV.editsPending = () => true;
+  p.RV.saveEdits = async () => false;
+  p.tap('approved');
+  await flush();
+  assert.equal(p.calls.api.length, 0);
+  assert.equal(p.RV.deciding(), false);
+});
+
+test('a decision waits for text not saved yet, and is not sent without it', async () => {
+  for (const saved of [false, true]) {
+    const { RV, calls, tap, menu } = page();
+    let answer;
+    RV.editsPending = () => true;
+    RV.saveEdits = () => new Promise((r) => { answer = r; });
+    tap('approved');
+    await flush();
+    assert.equal(menu().busy, true);
+    assert.equal(calls.api.length, 0);
+    answer(saved);
+    await flush();
+    assert.equal(calls.api.length, saved ? 1 : 0);
+    assert.equal(menu().busy, false);
+  }
+});
+
+test('saving the text throwing sends no decision and leaves the menu usable', async () => {
+  const { RV, calls, tap, menu } = page();
+  RV.editsPending = () => true;
+  RV.saveEdits = async () => { throw new Error('boom'); };
+  tap('approved');
+  await flush();
+  assert.equal(calls.api.length, 0);
+  assert.equal(menu().busy, false);
+  assert.equal(calls.toasts.length, 1);
 });

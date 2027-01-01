@@ -1,6 +1,7 @@
 'use strict';
 // Copy buttons: one on every code block and web link of the document, and on the texts around it
-// (web/panel.js). A tap on inline code copies it. What is copied is decided in web/copy.js.
+// (web/panel.js). In a closed review a tap on inline code copies it; in an open one it places the
+// caret (web/edit.js). What is copied is decided in web/copy.js.
 //
 // Buttons inside a .blk-body hold an icon and no text node: annotations and find count offsets
 // in the body's textContent (web/anchor.js), which must stay what the document says.
@@ -82,12 +83,14 @@
     // Not inside an option: tapping one picks it (web/questions.js).
     for (const code of body.querySelectorAll('code')) {
       if (code.closest('pre, a, .q-opt') || !code.textContent.trim()) continue;
+      code.classList.add('inline-code');
+      if (RV.textEditable && RV.textEditable()) continue;
       code.classList.add('copy-inline');
       code.title = 'Copy';
     }
   };
 
-  // Inline code: a plain tap copies it; the end of a selection does not.
+  // Inline code of a closed review: a plain tap copies it; the end of a selection does not.
   RV.$('#doc').addEventListener('click', (e) => {
     const code = e.target.closest && e.target.closest('code.copy-inline');
     const sel = window.getSelection();

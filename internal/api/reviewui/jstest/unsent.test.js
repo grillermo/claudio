@@ -96,3 +96,19 @@ test('discarding set-aside text removes that one, even after another tab changed
   d.dropAside(9, shown.item);
   assert.deepEqual(d.loadAside(9).map((x) => x.text), ['three']);
 });
+
+test('an edit not saved is offered back once the review is closed, or when the server refused it', () => {
+  const d = drafts();
+  const item = { block: 'b1', cell: null, html: '<p>new</p>', was: '<p>old</p>', text: 'new' };
+  d.saveEdits(9, [item]);
+  assert.deepEqual(unsentTexts(d, 9, { open: true, orphan: false }), [], 'it shows in the document');
+  assert.deepEqual(unsentTexts(d, 9, { open: false, orphan: false }).map((x) => [x.kind, x.text]), [['edit', 'new']]);
+  d.saveEdits(9, [{ ...item, refused: true }]);
+  assert.equal(unsentTexts(d, 9, { open: true, orphan: false }).length, 1);
+});
+
+test('an edit of a text that changed elsewhere is called an edit', () => {
+  const d = drafts();
+  d.addAside(9, { text: 'new', quote: 'old', edit: true });
+  assert.equal(unsentTexts(d, 9, { open: true, orphan: false })[0].label, 'Your edit on \u201cold\u201d was not saved');
+});

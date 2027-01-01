@@ -8,7 +8,10 @@
 //   rv:<id>:v<version>:scroll  {block, frac} or {y}   where the viewport's top was
 //   rv:<id>:note               {text, open}           the note textarea
 //   rv:<id>:editor             {kind, anchor, text, edit, caret, base, key}  the open composer
-//   rv:<id>:aside              {items: [{text, quote}]}  comments a newer composer displaced
+//   rv:<id>:aside              {items: [{text, quote, edit}]}  comments a newer composer displaced,
+//                              and (edit: true) edits whose text changed elsewhere
+//   rv:<id>:edits              {items: [{block, cell, html, was, text, refused}]}  text edited in
+//                              place that the server does not have yet (web/edit.js)
 // All of a review's keys go once this page decides it (clear). When it was decided or replaced
 // elsewhere, the texts stay and web/unsent.js offers them back. prune() drops
 // reviews untouched for 90 days or beyond the 50 most recently touched.
@@ -22,6 +25,7 @@
   const noteKey = (id) => `${PREFIX}${id}:note`;
   const editorKey = (id) => `${PREFIX}${id}:editor`;
   const asideKey = (id) => `${PREFIX}${id}:aside`;
+  const editsKey = (id) => `${PREFIX}${id}:edits`;
 
   const NONE = { length: 0, key: () => null, getItem: () => null, setItem() {}, removeItem() {} };
 
@@ -65,6 +69,17 @@
         const items = loadAside(id);
         const i = items.findIndex((a) => a.text === text && a.quote === quote);
         if (i >= 0) saveAside(id, items.filter((_, j) => j !== i));
+      },
+
+      saveEdits(id, items) {
+        if (items.length) write(editsKey(id), { items });
+        else remove(editsKey(id));
+      },
+      loadEdits(id) {
+        const v = read(editsKey(id));
+        return (v && Array.isArray(v.items) ? v.items : []).filter((it) => it && typeof it.block === 'string'
+          && typeof it.html === 'string' && typeof it.was === 'string' && typeof it.text === 'string'
+          && (it.cell == null || Number.isInteger(it.cell)));
       },
 
       saveScroll(id, version, anchor) {

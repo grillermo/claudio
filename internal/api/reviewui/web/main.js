@@ -104,17 +104,19 @@
   // Another device may have annotated or decided: look again when the page comes back, when the
   // network does, and every POLL_MS while it is on screen. Not while drawing the page again
   // would get in the way: a comment being typed, a passage selected, dictation writing to a
-  // field, an answer being saved, or a decision on its way, or a picture open in the viewer.
+  // field, an answer being saved, text being edited or saved, a decision on its way, or a picture
+  // open in the viewer.
   const POLL_MS = 15000;
   const selecting = () => { const s = window.getSelection(); return !!s && !s.isCollapsed; };
   const busy = () => document.hidden || !RV.state.review || RV.state.diffOn || !$('#composer').hidden
     || selecting() || !!(RV.mic && RV.mic.active()) || !!(RV.deciding && RV.deciding())
-    || RV.answersPending() || !!(RV.viewing && RV.viewing())
+    || RV.answersPending() || !!(RV.editsPending && RV.editsPending()) || !!(RV.viewing && RV.viewing())
     || !!$('#decide-menu [aria-expanded="true"]'); // the Decide menu: the tap counts what was seen
   // What a redraw would change. By id: the server lists comments in document order, the page
   // appends the ones made here.
   const comments = (list) => JSON.stringify([...(list || [])].sort((a, b) => a.id - b.id));
   const picks = (list) => JSON.stringify((list || []).map((a) => [a.block, a.selected]).sort());
+  const ofKind = (list, edit) => comments((list || []).filter((a) => (a.kind === 'edit') === edit));
   const sig = (r, annotations, answers) => JSON.stringify([r.status, r.decision, comments(annotations), picks(answers)]);
   const shown = () => sig(RV.state.review, RV.state.annotations, RV.state.answers);
   async function pull(opts) {
@@ -124,7 +126,8 @@
     // A change made here while the request was out is newer than this answer.
     if (!r || busy() || shown() !== before) return;
     if (sig(r, r.annotations, r.answers) !== before) {
-      const news = comments(r.annotations) !== comments(RV.state.annotations) ? 'Comments'
+      const news = ofKind(r.annotations, false) !== ofKind(RV.state.annotations, false) ? 'Comments'
+        : ofKind(r.annotations, true) !== ofKind(RV.state.annotations, true) ? 'Edits'
         : picks(r.answers) !== picks(RV.state.answers) ? 'Answers' : '';
       adopt(r);
       RV.refresh();
@@ -138,6 +141,7 @@
   setInterval(() => pull({ quiet: true }), POLL_MS);
 
   document.addEventListener('keydown', (e) => {
+    if (e.target && e.target.isContentEditable) return; // typing in the text (web/edit.js)
     if (e.key === 'Escape') { RV.closeTransient(); RV.closePanel(); return; }
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
       e.preventDefault();
@@ -165,6 +169,7 @@
     RV.buildDecide();
     RV.refresh();
     RV.restoreEditor();
+    if (RV.restoreEdits) RV.restoreEdits(); // web/edit.js
     // Restore once laid out, and again when web fonts settle unless the user scrolled first.
     requestAnimationFrame(() => {
       restoreScroll();

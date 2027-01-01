@@ -24,8 +24,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"claudio/internal/api/reviewui"
+	"claudio/internal/model"
 	"claudio/internal/review"
 )
 
@@ -33,20 +35,21 @@ import (
 var fixtures embed.FS
 
 type annotation struct {
-	ID          int64  `json:"id"`
-	ReviewID    int64  `json:"review_id"`
-	Kind        string `json:"kind"`
-	StartBlock  string `json:"start_block"`
-	EndBlock    string `json:"end_block"`
-	StartOffset int    `json:"start_offset"`
-	EndOffset   int    `json:"end_offset"`
-	Quote       string `json:"quote"`
-	Prefix      string `json:"prefix,omitempty"`
-	Suffix      string `json:"suffix,omitempty"`
-	LineStart   int    `json:"line_start"`
-	LineEnd     int    `json:"line_end"`
-	Body        string `json:"body,omitempty"`
-	Source      string `json:"source"`
+	ID          int64     `json:"id"`
+	ReviewID    int64     `json:"review_id"`
+	Kind        string    `json:"kind"`
+	StartBlock  string    `json:"start_block"`
+	EndBlock    string    `json:"end_block"`
+	StartOffset int       `json:"start_offset"`
+	EndOffset   int       `json:"end_offset"`
+	Quote       string    `json:"quote"`
+	Prefix      string    `json:"prefix,omitempty"`
+	Suffix      string    `json:"suffix,omitempty"`
+	LineStart   int       `json:"line_start"`
+	LineEnd     int       `json:"line_end"`
+	Body        string    `json:"body,omitempty"`
+	Source      string    `json:"source"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 type rev struct {
@@ -68,10 +71,13 @@ type rev struct {
 	DecidedSource    string         `json:"decided_source,omitempty"`
 	AnnotationCount  int            `json:"annotation_count"`
 	URL              string         `json:"url"`
+	Editable         bool           `json:"editable,omitempty"`
 	Content          string         `json:"content,omitempty"`
 	Blocks           []review.Block `json:"blocks,omitempty"`
 	Annotations      []annotation   `json:"annotations,omitempty"`
 	Answers          []answer       `json:"answers,omitempty"`
+
+	stored map[string]review.ImageSource // the document's pictures, to draw a block again
 }
 
 type answer struct {
@@ -136,14 +142,15 @@ func (s *server) addDoc(path string) error {
 	if err != nil {
 		return err
 	}
-	blocks, err := review.RenderImages(string(b), s.loadImages(filepath.Dir(path), string(b)))
+	stored := s.loadImages(filepath.Dir(path), string(b))
+	blocks, err := review.RenderImages(string(b), stored)
 	if err != nil {
 		return err
 	}
 	s.revs[3] = &rev{
 		ID: 3, Version: 1, App: "claudio", Machine: "pc", Path: path,
 		Title: filepath.Base(path), Summary: "A document loaded with -doc.",
-		Status: "open", URL: "/r/3", Content: string(b), Blocks: blocks,
+		Status: "open", URL: "/r/3", Content: string(b), Blocks: blocks, stored: stored,
 	}
 	return nil
 }
@@ -182,14 +189,19 @@ func (s *server) loadImages(dir, src string) map[string]review.ImageSource {
 }
 
 // get returns a copy of review id, or false. Callers hold s.mu.
-func (s *server) get(id int64, full bool) (rev, bool) {
+func (s *server) get(id int64, full bool) (rev, bool, error) {
 	r, ok := s.revs[id]
 	if !ok {
-		return rev{}, false
+		return rev{}, false, nil
 	}
 	c := *r
 	c.AnnotationCount = len(s.anns[id])
+	c.Editable = c.Status == "open"
 	if full {
+		var err error
+		if c.Blocks, err = s.drawBlocks(r); err != nil {
+			return rev{}, true, err
+		}
 		c.Annotations = append([]annotation{}, s.anns[id]...)
 		for b, sel := range s.picks[id] {
 			c.Answers = append(c.Answers, answer{b, sel})
@@ -197,7 +209,7 @@ func (s *server) get(id int64, full bool) (rev, bool) {
 	} else {
 		c.Content, c.Blocks = "", nil
 	}
-	return c, true
+	return c, true, nil
 }
 
 func pathID(r *http.Request, name string) (int64, bool) {
@@ -212,7 +224,7 @@ func (s *server) handler() http.Handler {
 		defer s.mu.Unlock()
 		out := []rev{}
 		for id := int64(2); id >= 1; id-- {
-			c, _ := s.get(id, false)
+			c, _, _ := s.get(id, false) // a brief review draws nothing
 			out = append(out, c)
 		}
 		writeJSON(w, 200, out)
@@ -221,9 +233,13 @@ func (s *server) handler() http.Handler {
 		id, _ := pathID(r, "id")
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		c, ok := s.get(id, true)
+		c, ok, err := s.get(id, true)
 		if !ok {
 			writeErr(w, 404, "no such review")
+			return
+		}
+		if err != nil {
+			writeErr(w, 500, err.Error())
 			return
 		}
 		writeJSON(w, 200, c)
@@ -238,7 +254,16 @@ func (s *server) handler() http.Handler {
 			return
 		}
 		prev := s.revs[*cur.PreviousReviewID]
-		writeJSON(w, 200, map[string]any{"from": prev.ID, "to": cur.ID, "hunks": review.Diff(prev.Content, cur.Content)})
+		before, err := s.textWithEdits(prev)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		hunks := review.Diff(before, cur.Content)
+		if hunks == nil {
+			hunks = []review.Hunk{}
+		}
+		writeJSON(w, 200, map[string]any{"from": prev.ID, "to": cur.ID, "hunks": hunks})
 	})
 	mux.HandleFunc("GET /api/review-images/{sha256}", func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
@@ -256,6 +281,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("PATCH /api/reviews/{id}/annotations/{aid}", s.jsonOnly(s.patchAnnotation))
 	mux.HandleFunc("DELETE /api/reviews/{id}/annotations/{aid}", s.jsonOnly(s.deleteAnnotation))
 	mux.HandleFunc("PUT /api/reviews/{id}/answers/{block}", s.jsonOnly(s.putAnswer))
+	mux.HandleFunc("PUT /api/reviews/{id}/edits/{block}", s.jsonOnly(s.putEdit))
 	mux.HandleFunc("POST /api/reviews/{id}/decision", s.jsonOnly(s.decide))
 	reviewui.Mount(mux)
 	return mux
@@ -294,7 +320,7 @@ func (s *server) addAnnotation(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 422, "kind, start_block, end_block and quote are required")
 		return
 	}
-	a.ID, a.ReviewID = s.nextAnn, id
+	a.ID, a.ReviewID, a.UpdatedAt = s.nextAnn, id, time.Now()
 	s.nextAnn++
 	s.anns[id] = append(s.anns[id], a)
 	writeJSON(w, 201, a)
@@ -318,7 +344,11 @@ func (s *server) patchAnnotation(w http.ResponseWriter, r *http.Request) {
 	}
 	for i := range s.anns[id] {
 		if s.anns[id][i].ID == aid {
-			s.anns[id][i].Body = in.Body
+			if s.anns[id][i].Kind == review.KindEdit {
+				writeErr(w, 422, "an edit is changed by saving its block again")
+				return
+			}
+			s.anns[id][i].Body, s.anns[id][i].UpdatedAt = in.Body, time.Now()
 			writeJSON(w, 200, s.anns[id][i])
 			return
 		}
@@ -386,6 +416,7 @@ func (s *server) decide(w http.ResponseWriter, r *http.Request) {
 	id, _ := pathID(r, "id")
 	var in struct {
 		Decision, Note, Source string
+		Seen                   *[]model.SeenAnnotation
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeErr(w, 422, "bad json")
@@ -399,8 +430,18 @@ func (s *server) decide(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if rv.Status != "open" {
-		c, _ := s.get(id, false)
+		c, _, _ := s.get(id, false)
 		writeJSON(w, 409, c)
+		return
+	}
+	if in.Seen != nil && !sawAll(*in.Seen, s.anns[id]) {
+		// The page redraws from this answer, so it needs the rendered blocks.
+		full, _, err := s.get(id, true)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		writeJSON(w, 409, map[string]any{"error": "the comments changed on another device", "code": model.ConflictStale, "review": full})
 		return
 	}
 	note := strings.TrimSpace(in.Note)
@@ -438,8 +479,25 @@ func (s *server) decide(w http.ResponseWriter, r *http.Request) {
 	fmt.Printf("---- feedback for review %d ----\n%s\n", id, review.Feedback(review.FeedbackInput{
 		Path: rv.Path, Version: rv.Version, Decision: in.Decision, Note: note, Answers: answers, Annotations: anns,
 	}))
-	c, _ := s.get(id, false)
+	c, _, _ := s.get(id, false)
 	writeJSON(w, 200, c)
+}
+
+// sawAll is internal/store's: seen is exactly the annotations in now, each in its latest version.
+func sawAll(seen []model.SeenAnnotation, now []annotation) bool {
+	if len(seen) != len(now) {
+		return false
+	}
+	at := map[int64]int64{}
+	for _, a := range seen {
+		at[a.ID] = a.UpdatedAt.UnixMilli()
+	}
+	for _, a := range now {
+		if ms, ok := at[a.ID]; !ok || ms != a.UpdatedAt.UnixMilli() {
+			return false
+		}
+	}
+	return true
 }
 
 func main() {

@@ -135,9 +135,15 @@ html.viewing { overflow: hidden; }
 .code-box pre { padding-right: 52px; }
 .copy-btn.copy-code { position: absolute; top: 4px; right: 4px; width: 40px; padding: 0; }
 .copy-btn.copy-link { min-width: 28px; min-height: 24px; padding: 0 4px; margin-left: 2px; border: 0; background: none; vertical-align: middle; }
-code.copy-inline { cursor: pointer; background: var(--panel); border-radius: 4px; padding: 1px 4px; }
+code.inline-code { background: var(--panel); border-radius: 4px; padding: 1px 4px; }
+code.copy-inline { cursor: pointer; }
 @media (hover: hover) { code.copy-inline:hover { outline: 1px solid var(--accent); } }
 .copy-src { position: fixed; top: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; font-size: 16px; }
+
+/* editing in place (web/edit.js): only the caret shows, and nothing moves */
+#doc { -webkit-tap-highlight-color: transparent; }
+.blk-body[contenteditable], .blk-body [contenteditable] { outline: none; caret-color: var(--accent); }
+.blk.pulse { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 4px; } /* its edit card was tapped */
 
 /* highlights */
 mark.hl { color: inherit; border-radius: 2px; }
@@ -177,6 +183,10 @@ body:has(#composer:not([hidden])) #toast { bottom: auto; top: calc(12px + env(sa
 .ann blockquote { margin: 4px 0; font-size: 13px; color: var(--muted); padding-left: 8px; border-left: 3px solid var(--hl-comment); }
 .ann-del blockquote { border-left-color: var(--hl-del); text-decoration: line-through; }
 .ann-body { margin: 4px 0; font-size: 14px; white-space: pre-wrap; }
+.ann-edit { margin: 4px 0; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ann-edit del { color: var(--muted); }
+.ann-edit ins { text-decoration: none; }
+.ann-lost { margin: 4px 0; font-size: 13px; color: var(--muted); }
 .ann-actions { display: flex; gap: 4px; }
 .empty { color: var(--muted); font-size: 14px; }
 @media (max-width: 899px) {

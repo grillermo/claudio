@@ -47,3 +47,22 @@ test('summary', () => {
   assert.equal(C.summary([], '', { total: 3, answered: 1 }).label, '1 of 3 answered');
   assert.equal(C.summary([ann(1, 'b1', 0)], '', { total: 3, answered: 1 }).label, '1 comment · 1 of 3 answered');
 });
+
+test('the summary counts edits apart from comments', () => {
+  const edit = ann(9, 'b1', -1, { kind: 'edit', quote: 'It retries five times.', body: 'It retries three times.' });
+  assert.equal(C.summary([ann(1, 'b1', 0), ann(2, 'b2', 0), edit]).label, '2 comments · 1 edit');
+  assert.equal(C.summary([edit]).label, '1 edit');
+  assert.equal(C.summary([edit, { ...edit, id: 10 }], '', { total: 3, answered: 1 }).label, '2 edits · 1 of 3 answered');
+  assert.equal(C.summary([edit]).preview, 'Edited “It retries three times.”');
+  assert.equal(C.summary([{ ...edit, body: '' }]).preview, 'Deleted “It retries five times.”');
+});
+
+test('changedText shows the words that differ, with a few around them', () => {
+  assert.deepEqual(C.changedText('It retries five times.', 'It retries fine times.'), { before: 'It retries five times.', after: 'It retries fine times.' });
+  const long = (w) => 'The upload of a very large file retries ' + w + ' times and then shows an error to the user.';
+  assert.deepEqual(C.changedText(long('five'), long('three')), {
+    before: '…very large file retries five times and then shows an…', after: '…very large file retries three times and then shows an…',
+  });
+  assert.deepEqual(C.changedText('Gone.', ''), { before: 'Gone.', after: '' });
+  assert.equal(C.changedText('a 😀 b', 'a 😁 b').after, 'a 😁 b', 'an emoji is never split');
+});

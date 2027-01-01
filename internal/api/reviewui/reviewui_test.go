@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -84,8 +85,8 @@ var assetRef = regexp.MustCompile(`/r/assets/([A-Za-z0-9._-]+)`)
 func TestAssetsAreHashedTypedAndImmutable(t *testing.T) {
 	_, page := get(t, "/r/1")
 	refs := assetRef.FindAllStringSubmatch(page, -1)
-	if len(refs) != 20 { // app.css, review.css + anchor, drafts, find, doc, unsent, copy, copybtn, questions, images, viewer, select, comments, app, panel, dictate, mic, findbar, main
-		t.Fatalf("review shell references %d assets, want 20: %v", len(refs), refs)
+	if len(refs) != 21 { // app.css, review.css + anchor, drafts, find, doc, unsent, copy, copybtn, questions, images, viewer, select, edit, comments, app, panel, dictate, mic, findbar, main
+		t.Fatalf("review shell references %d assets, want 21: %v", len(refs), refs)
 	}
 	hashed := regexp.MustCompile(`^[a-z]+\.[0-9a-f]{10}\.(js|css)$`)
 	for _, m := range refs {
@@ -187,21 +188,27 @@ func TestReactBundleIsEmbeddedAndServed(t *testing.T) {
 	}
 }
 
-// Runs the page logic that needs no browser under node when it is installed; skipped otherwise:
+// Runs the page logic that needs no browser, every jstest/*.test.js, under node when it is
+// installed; skipped otherwise. Among them:
 // jstest/anchor.test.js (anchors), jstest/drafts.test.js (what is kept in localStorage between
 // visits), jstest/decide.test.js (the decision menu's actions and the comments summary button),
 // jstest/find.test.js (the find bar's matching), jstest/comments.test.js (the summary's text
 // and the panel's order), jstest/dictate.test.js (the mic's gestures and how dictation lands on
 // a field), jstest/mic.test.js (the mic's controller and its bridge to the app),
 // jstest/copy.test.js (what the copy buttons copy), jstest/images.test.js (the pictures'
-// buttons and the comments on them), jstest/viewer.test.js (the full-screen viewer) and
-// jstest/main.test.js (when the page redraws).
+// buttons and the comments on them), jstest/viewer.test.js (the full-screen viewer),
+// jstest/edit.test.js (the save queue of edited text) and jstest/main.test.js (when the page
+// redraws).
 func TestPageJS(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")
 	}
-	out, err := exec.Command(node, "--test", "jstest/anchor.test.js", "jstest/drafts.test.js", "jstest/decide.test.js", "jstest/find.test.js", "jstest/comments.test.js", "jstest/dictate.test.js", "jstest/mic.test.js", "jstest/copy.test.js", "jstest/images.test.js", "jstest/viewer.test.js", "jstest/main.test.js").CombinedOutput()
+	files, err := filepath.Glob("jstest/*.test.js")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no jstest/*.test.js: %v", err)
+	}
+	out, err := exec.Command(node, append([]string{"--test"}, files...)...).CombinedOutput()
 	if err != nil {
 		t.Fatalf("node --test failed: %v\n%s", err, out)
 	}
@@ -375,6 +382,42 @@ func TestCopyButtons(t *testing.T) {
 			t.Errorf("review.html must load copy.js and copybtn.js after doc.js and before panel.js")
 		}
 		last = i
+	}
+}
+
+// Text is edited in place (web/edit.js) and nothing but the caret may show: no outline, no
+// spelling marks, and inline code keeps its look while a tap on it no longer copies.
+func TestEditingShowsOnlyTheCaret(t *testing.T) {
+	read := func(name string) string {
+		b, err := webFS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	shell := read("web/review.html")
+	last := -1
+	for _, ref := range []string{"drafts.js", "doc.js", "unsent.js", "select.js", "edit.js", "panel.js", "main.js"} {
+		i := strings.Index(shell, `/r/assets/`+ref+`"`)
+		if i < 0 || i < last {
+			t.Errorf("review.html must load edit.js after doc.js and select.js, and before panel.js")
+		}
+		last = i
+	}
+	edit := read("web/edit.js")
+	for _, want := range []string{"host.spellcheck = false", "focus({ preventScroll: true })", "expected_updated_at", "getData('text/plain')"} {
+		if !strings.Contains(edit, want) {
+			t.Errorf("edit.js lacks %q", want)
+		}
+	}
+	css := read("web/review.css")
+	for _, want := range []string{".blk-body[contenteditable], .blk-body [contenteditable] { outline: none;", "code.inline-code {", ".blk.pulse {"} {
+		if !strings.Contains(css, want) {
+			t.Errorf("review.css lacks %q", want)
+		}
+	}
+	if !strings.Contains(read("web/main.js"), "RV.editsPending()") || !strings.Contains(read("web/panel.js"), "await RV.saveEdits()") {
+		t.Error("the refresh must pause, and a decision must wait, while text is edited or saved")
 	}
 }
 
