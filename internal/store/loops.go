@@ -806,7 +806,307 @@ func (s *Store) tickOneScheduleLoop(loopID int64) (*model.Task, bool, error) {
 	return created, changed, nil
 }
 
-// DrainWaitingRuns is implemented in full in Task 6; stubbed here so Task 5 compiles cleanly.
+// LoopTaskChangeEffects reports what side effects a loop run task's transition produced.
+type LoopTaskChangeEffects struct {
+	LoopID      int64
+	MarkedSeen  bool
+	StartedTask *model.Task
+}
+
+func (s *Store) isSubjectCovered(loopID int64, subject string, occurredAtMS int64) (bool, error) {
+	if subject == "" {
+		return false, nil
+	}
+	var covered bool
+	err := s.db.QueryRow(`SELECT EXISTS(
+		SELECT 1 FROM loop_runs
+		WHERE loop_id=? AND subject=? AND status='started'
+		  AND COALESCE(started_at, created_at) >= ?
+	)`, loopID, subject, occurredAtMS).Scan(&covered)
+	return covered, err
+}
+
+// HandleLoopEvent applies event rules 1-5 atomically inside one SQLite transaction.
+func (s *Store) HandleLoopEvent(slug string, req model.LoopEventRequest) (model.LoopEventResponse, *model.Task, error) {
+	var resp model.LoopEventResponse
+	var createdTask *model.Task
+	err := s.inTx(func(tx *Store) error {
+		lp, err := tx.GetLoop(slug)
+		if err != nil {
+			return err
+		}
+		if lp.Trigger != model.LoopTriggerEvent {
+			return fmt.Errorf("%w: loop %q is not an event loop", ErrInvalidLoop, slug)
+		}
+		key := strings.TrimSpace(req.Key)
+		if key == "" {
+			return fmt.Errorf("%w: key is required", ErrInvalidLoop)
+		}
+		err = model.ValidateLoopVarValues(req.Vars)
+		if err == nil {
+			// The subject ends up in the task title, so it follows the same limits.
+			err = model.ValidateLoopVarValues(map[string]string{"subject": req.Subject})
+		}
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalidLoop, err)
+		}
+		// Rule 1: Known key (primary or previously joined onto a waiting run).
+		var existingID int64
+		var existingTaskID sql.NullInt64
+		err = tx.db.QueryRow(`SELECT id, task_id FROM loop_runs
+			WHERE loop_id=? AND (
+				event_key=? OR EXISTS (SELECT 1 FROM json_each(joined_keys_json) WHERE value=?)
+			) LIMIT 1`, lp.ID, key, key).Scan(&existingID, &existingTaskID)
+		if err == nil {
+			resp = model.LoopEventResponse{
+				Result: model.LoopEventResultDuplicate,
+				RunID:  existingID,
+				TaskID: nullPtr(existingTaskID),
+			}
+			return nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err := model.ValidateLoopVars(lp.Prompt, req.Vars); err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalidLoop, err)
+		}
+
+		now := tx.Now()
+		nowMS := now.UnixMilli()
+		occ := now
+		if req.OccurredAt != nil && !req.OccurredAt.IsZero() {
+			occ = *req.OccurredAt
+		}
+		occMS := occ.UnixMilli()
+		subject := strings.TrimSpace(req.Subject)
+		varsJSON := "{}"
+		if len(req.Vars) > 0 {
+			b, _ := json.Marshal(req.Vars)
+			varsJSON = string(b)
+		}
+
+		// Rule 2: Loop is off -> skipped: paused.
+		if !lp.Enabled {
+			r, err := tx.db.Exec(`INSERT INTO loop_runs(loop_id, cause, event_key, subject, vars_json, occurred_at, status, reason, created_at)
+				VALUES(?,?,?,?,?,?,?,?,?)`,
+				lp.ID, model.LoopCauseEvent, key, subject, varsJSON, occMS, model.LoopRunSkipped, model.LoopSkipPaused, nowMS)
+			if err != nil {
+				return err
+			}
+			id, _ := r.LastInsertId()
+			resp = model.LoopEventResponse{Result: model.LoopEventResultSkipped, Reason: model.LoopSkipPaused, RunID: id}
+			return nil
+		}
+
+		// Rule 3: Covered by a run for the same subject started at or after occurred_at.
+		covered, err := tx.isSubjectCovered(lp.ID, subject, occMS)
+		if err != nil {
+			return err
+		}
+		if covered {
+			r, err := tx.db.Exec(`INSERT INTO loop_runs(loop_id, cause, event_key, subject, vars_json, occurred_at, status, reason, created_at)
+				VALUES(?,?,?,?,?,?,?,?,?)`,
+				lp.ID, model.LoopCauseEvent, key, subject, varsJSON, occMS, model.LoopRunSkipped, model.LoopSkipCovered, nowMS)
+			if err != nil {
+				return err
+			}
+			id, _ := r.LastInsertId()
+			resp = model.LoopEventResponse{Result: model.LoopEventResultSkipped, Reason: model.LoopSkipCovered, RunID: id}
+			return nil
+		}
+
+		// Rule 4: Another run is open -> waiting (or join an existing waiting run for the same subject).
+		open, err := tx.openLoopRunBrief(lp.ID, lp.Trigger)
+		if err != nil {
+			return err
+		}
+		if open != nil {
+			if subject != "" {
+				var waitID int64
+				var waitOcc sql.NullInt64
+				var joinedJSON string
+				err := tx.db.QueryRow(`SELECT id, occurred_at, joined_keys_json FROM loop_runs
+					WHERE loop_id=? AND status='waiting' AND subject=? ORDER BY id ASC LIMIT 1`, lp.ID, subject).
+					Scan(&waitID, &waitOcc, &joinedJSON)
+				if err == nil {
+					var joined []string
+					_ = json.Unmarshal([]byte(joinedJSON), &joined)
+					joined = append(joined, key)
+					jb, _ := json.Marshal(joined)
+					if !waitOcc.Valid || occMS > waitOcc.Int64 {
+						_, err = tx.db.Exec(`UPDATE loop_runs SET joined_keys_json=?, occurred_at=?, vars_json=? WHERE id=?`,
+							string(jb), occMS, varsJSON, waitID)
+					} else {
+						_, err = tx.db.Exec(`UPDATE loop_runs SET joined_keys_json=? WHERE id=?`, string(jb), waitID)
+					}
+					if err != nil {
+						return err
+					}
+					resp = model.LoopEventResponse{Result: model.LoopEventResultWaiting, RunID: waitID}
+					return nil
+				}
+				if !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+			}
+			r, err := tx.db.Exec(`INSERT INTO loop_runs(loop_id, cause, event_key, subject, vars_json, occurred_at, status, created_at)
+				VALUES(?,?,?,?,?,?,?,?)`,
+				lp.ID, model.LoopCauseEvent, key, subject, varsJSON, occMS, model.LoopRunWaiting, nowMS)
+			if err != nil {
+				return err
+			}
+			id, _ := r.LastInsertId()
+			resp = model.LoopEventResponse{Result: model.LoopEventResultWaiting, RunID: id}
+			return nil
+		}
+
+		// Rule 5: Start the run immediately.
+		rendered := model.RenderLoopPrompt(lp.Prompt, req.Vars)
+		task, err := tx.startRunTask(lp, subject, rendered)
+		if err != nil {
+			return err
+		}
+		r, err := tx.db.Exec(`INSERT INTO loop_runs(loop_id, cause, event_key, subject, vars_json, occurred_at, status, task_id, created_at, started_at)
+			VALUES(?,?,?,?,?,?,?,?,?,?)`,
+			lp.ID, model.LoopCauseEvent, key, subject, varsJSON, occMS, model.LoopRunStarted, task.ID, nowMS, nowMS)
+		if err != nil {
+			return err
+		}
+		id, _ := r.LastInsertId()
+		task, err = tx.GetTask(task.ID)
+		if err != nil {
+			return err
+		}
+		createdTask = &task
+		resp = model.LoopEventResponse{Result: model.LoopEventResultStarted, RunID: id, TaskID: &task.ID}
+		return nil
+	})
+	if err != nil {
+		return model.LoopEventResponse{}, nil, err
+	}
+	return resp, createdTask, nil
+}
+
+// DrainWaitingRuns starts the oldest waiting run of an active, enabled event loop when no run
+// is blocking it, re-checking Rule 3 (covered) for each waiting run in FIFO order.
 func (s *Store) DrainWaitingRuns(loopID int64) (*model.Task, bool, error) {
-	return nil, false, nil
+	var started *model.Task
+	var changed bool
+	err := s.inTx(func(tx *Store) error {
+		lp, err := tx.getLoopByID(loopID, false)
+		if errors.Is(err, ErrNotFound) { // deleted loops keep their waiting runs
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !lp.Enabled || lp.Trigger != model.LoopTriggerEvent {
+			return nil
+		}
+		if open, err := tx.openLoopRunBrief(lp.ID, lp.Trigger); err != nil || open != nil {
+			return err
+		}
+		for {
+			var waitID int64
+			var subject, varsJSON string
+			var occAt sql.NullInt64
+			err := tx.db.QueryRow(`SELECT id, subject, vars_json, occurred_at FROM loop_runs
+				WHERE loop_id=? AND status='waiting' ORDER BY id ASC LIMIT 1`, lp.ID).
+				Scan(&waitID, &subject, &varsJSON, &occAt)
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			occMS := occAt.Int64
+			if occAt.Valid {
+				covered, err := tx.isSubjectCovered(lp.ID, subject, occMS)
+				if err != nil {
+					return err
+				}
+				if covered {
+					if _, err := tx.db.Exec(`UPDATE loop_runs SET status=?, reason=? WHERE id=?`,
+						model.LoopRunSkipped, model.LoopSkipCovered, waitID); err != nil {
+						return err
+					}
+					changed = true
+					continue
+				}
+			}
+			vars := map[string]string{}
+			if varsJSON != "" {
+				_ = json.Unmarshal([]byte(varsJSON), &vars)
+			}
+			rendered := model.RenderLoopPrompt(lp.Prompt, vars)
+			task, err := tx.startRunTask(lp, subject, rendered)
+			if err != nil {
+				return err
+			}
+			nowMS := tx.Now().UnixMilli()
+			if _, err := tx.db.Exec(`UPDATE loop_runs SET status=?, task_id=?, started_at=? WHERE id=?`,
+				model.LoopRunStarted, task.ID, nowMS, waitID); err != nil {
+				return err
+			}
+			task, err = tx.GetTask(task.ID)
+			if err != nil {
+				return err
+			}
+			started = &task
+			changed = true
+			return nil
+		}
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	return started, changed, nil
+}
+
+// LoopIDForTask returns the loop_id of the loop run that owns taskID, or 0 if taskID is not
+// a loop run's own task.
+func (s *Store) LoopIDForTask(taskID int64) (int64, error) {
+	var loopID int64
+	err := s.db.QueryRow(`SELECT loop_id FROM loop_runs WHERE task_id=?`, taskID).Scan(&loopID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return loopID, err
+}
+
+// OnLoopTaskChanged handles loop-side effects when taskID transitions to status:
+// - If status == done and the run created zero tasks, marks taskID viewed in task_views.
+// - If status is terminal/non-blocking (done, cancelled, needs_review), drains waiting runs.
+func (s *Store) OnLoopTaskChanged(taskID int64, status string) (LoopTaskChangeEffects, error) {
+	var runID, loopID int64
+	err := s.db.QueryRow(`SELECT id, loop_id FROM loop_runs WHERE task_id=?`, taskID).Scan(&runID, &loopID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return LoopTaskChangeEffects{}, nil
+	}
+	if err != nil {
+		return LoopTaskChangeEffects{}, err
+	}
+	fx := LoopTaskChangeEffects{LoopID: loopID}
+	if status == model.TaskStatusDone {
+		var createdCount int
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM loop_tasks WHERE loop_run_id=? AND task_id IS NOT NULL`, runID).Scan(&createdCount); err != nil {
+			return fx, err
+		}
+		if createdCount == 0 {
+			if err := s.AddTaskViews(model.TaskViews{Viewed: []int64{taskID}}); err != nil {
+				return fx, err
+			}
+			fx.MarkedSeen = true
+		}
+	}
+	switch status {
+	case model.TaskStatusDone, model.TaskStatusCancelled, model.TaskStatusNeedsReview:
+		started, _, err := s.DrainWaitingRuns(loopID)
+		if err != nil {
+			return fx, err
+		}
+		fx.StartedTask = started
+	}
+	return fx, nil
 }

@@ -2,6 +2,9 @@ package store
 
 import (
 	"errors"
+	"fmt"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -449,5 +452,387 @@ func TestRunLoopNowEventLoop(t *testing.T) {
 	*now = now.Add(model.LoopEventBlockWindow + time.Minute)
 	if _, err := s.RunLoopNow(l.Slug, req); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestHandleLoopEventAllFiveRulesAndDrainOrder(t *testing.T) {
+	s, now := newStore(t)
+	*now = time.Date(2027, 1, 1, 10, 0, 0, 0, time.UTC)
+
+	lp, err := s.CreateLoop(model.CreateLoopRequest{
+		Name:    "Sentry investigations",
+		Trigger: model.LoopTriggerEvent,
+		App:     "daisolar-chat",
+		Prompt:  "Investigate Sentry issue {{issue_id}}.",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Missing variable -> ErrInvalidLoop.
+	if _, _, err := s.HandleLoopEvent(lp.Slug, model.LoopEventRequest{Key: "k0", Subject: "1"}); !errors.Is(err, ErrInvalidLoop) {
+		t.Fatalf("missing var err = %v, want ErrInvalidLoop", err)
+	}
+
+	// Rule 5: starts when idle.
+	t1 := now.Add(-2 * time.Minute)
+	r1, task1, err := s.HandleLoopEvent(lp.Slug, model.LoopEventRequest{
+		Key: "k1", Subject: "100", OccurredAt: &t1, Vars: map[string]string{"issue_id": "100"},
+	})
+	if err != nil || r1.Result != model.LoopEventResultStarted || task1 == nil || r1.TaskID == nil || *r1.TaskID != task1.ID {
+		t.Fatalf("r1 = %+v, task1 = %+v, err = %v", r1, task1, err)
+	}
+	if task1.Prompt != "Investigate Sentry issue 100." || task1.Title != "Sentry investigations (100)" {
+		t.Fatalf("unexpected task1: %+v", task1)
+	}
+
+	// Rule 1: known key returns duplicate with same run_id and task_id.
+	dup, dupTask, err := s.HandleLoopEvent(lp.Slug, model.LoopEventRequest{
+		Key: "k1", Subject: "100", OccurredAt: &t1, Vars: map[string]string{"issue_id": "100"},
+	})
+	if err != nil || dup.Result != model.LoopEventResultDuplicate || dup.RunID != r1.RunID || dupTask != nil {
+		t.Fatalf("dup = %+v, task = %+v, err = %v", dup, dupTask, err)
+	}
+
+	// Rule 3: covered when a run for same subject started at or after occurred_at.
+	tCovered := *now // equals r1 started_at
+	rcov, _, err := s.HandleLoopEvent(lp.Slug, model.LoopEventRequest{
+		Key: "k-cov", Subject: "100", OccurredAt: &tCovered, Vars: map[string]string{"issue_id": "100"},
+	})
+	if err != nil || rcov.Result != model.LoopEventResultSkipped || rcov.Reason != model.LoopSkipCovered {
+		t.Fatalf("rcov = %+v, err = %v", rcov, err)
+	}
+
+	// Rule 4: another run is open -> waiting; second event for same waiting subject joins it.
+	*now = now.Add(time.Minute)
+	t2 := *now
+	rw1, _, err := s.HandleLoopEvent(lp.Slug, model.LoopEventRequest{
+		Key: "k2", Subject: "200", OccurredAt: &t2, Vars: map[string]string{"issue_id": "200"},
+	})
+	if err != nil || rw1.Result != model.LoopEventResultWaiting {
+		t.Fatalf("rw1 = %+v, err = %v", rw1, err)
+	}
+	*now = now.Add(time.Minute)
+	t2b := *now
+	rw1Join, _, err := s.HandleLoopEvent(lp.Slug, model.LoopEventRequest{
+		Key: "k2b", Subject: "200", OccurredAt: &t2b, Vars: map[string]string{"issue_id": "200"},
+	})
+	if err != nil || rw1Join.Result != model.LoopEventResultWaiting || rw1Join.RunID != rw1.RunID {
+		t.Fatalf("join waiting = %+v (want run_id %d), err = %v", rw1Join, rw1.RunID, err)
+	}
+	// Re-sending the joined key hits Rule 1 (duplicate).
+	rw1JoinDup, _, err := s.HandleLoopEvent(lp.Slug, model.LoopEventRequest{
+		Key: "k2b", Subject: "200", OccurredAt: &t2b, Vars: map[string]string{"issue_id": "200"},
+	})
+	if err != nil || rw1JoinDup.Result != model.LoopEventResultDuplicate || rw1JoinDup.RunID != rw1.RunID {
+		t.Fatalf("joined key duplicate = %+v, err = %v", rw1JoinDup, err)
+	}
+
+	// Queue a third subject "300" behind "200".
+	*now = now.Add(time.Minute)
+	t3 := *now
+	rw2, _, err := s.HandleLoopEvent(lp.Slug, model.LoopEventRequest{
+		Key: "k3", Subject: "300", OccurredAt: &t3, Vars: map[string]string{"issue_id": "300"},
+	})
+	if err != nil || rw2.Result != model.LoopEventResultWaiting || rw2.RunID == rw1.RunID {
+		t.Fatalf("rw2 = %+v, err = %v", rw2, err)
+	}
+
+	// Finish task1 -> oldest waiting ("200") starts, AND task1 (created 0 loop_tasks) is marked seen!
+	if _, err := s.ClaimTask(task1.ID, model.ClaimRequest{RunnerMachine: "pc", TmuxSession: "s1"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CompleteTask(task1.ID, "No issues found"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.MarkMerged(task1.ID, model.MergedRequest{OK: true}); err != nil {
+		t.Fatal(err)
+	}
+	fin, err := s.OnLoopTaskChanged(task1.ID, model.TaskStatusDone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fin.MarkedSeen || fin.StartedTask == nil || fin.StartedTask.Prompt != "Investigate Sentry issue 200." {
+		t.Fatalf("OnLoopTaskChanged = %+v", fin)
+	}
+	views, err := s.TaskViews()
+	if err != nil || len(views.Viewed) != 1 || views.Viewed[0] != task1.ID {
+		t.Fatalf("TaskViews = %+v, %v; want task1 marked viewed", views, err)
+	}
+
+	// 24-hour blocking expiry: after > 24h, open task for "200" stops blocking and TickLoops starts "300".
+	*now = now.Add(model.LoopEventBlockWindow + time.Minute)
+	tick, err := s.TickLoops()
+	if err != nil || len(tick.CreatedTasks) != 1 || tick.CreatedTasks[0].Prompt != "Investigate Sentry issue 300." {
+		t.Fatalf("24h drain tick = %+v, %v", tick, err)
+	}
+
+	// Rule 2: paused loop records skipped: paused.
+	if _, err := s.UpdateLoop(lp.Slug, model.UpdateLoopRequest{Enabled: boolPtr(false)}); err != nil {
+		t.Fatal(err)
+	}
+	rp, _, err := s.HandleLoopEvent(lp.Slug, model.LoopEventRequest{
+		Key: "k-paused", Subject: "400", Vars: map[string]string{"issue_id": "400"},
+	})
+	if err != nil || rp.Result != model.LoopEventResultSkipped || rp.Reason != model.LoopSkipPaused {
+		t.Fatalf("paused = %+v, err = %v", rp, err)
+	}
+}
+
+func TestDrainWaitingRechecksCoveredRule(t *testing.T) {
+	s, now := newStore(t)
+	*now = time.Date(2027, 1, 1, 10, 0, 0, 0, time.UTC)
+
+	lp, err := s.CreateLoop(model.CreateLoopRequest{
+		Name: "Sentry", Trigger: model.LoopTriggerEvent, App: "daisolar-chat", Prompt: "Issue {{issue_id}}",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Run 1 starts for issue 100 at 10:00.
+	t0 := *now
+	_, task1, err := s.HandleLoopEvent(lp.Slug, model.LoopEventRequest{
+		Key: "a", Subject: "100", OccurredAt: &t0, Vars: map[string]string{"issue_id": "100"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Event for 200 at 10:01 waits. Event for 300 at 10:02 waits.
+	t1 := now.Add(time.Minute)
+	w200, _, err := s.HandleLoopEvent(lp.Slug, model.LoopEventRequest{
+		Key: "b", Subject: "200", OccurredAt: &t1, Vars: map[string]string{"issue_id": "200"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t2 := now.Add(2 * time.Minute)
+	_, _, err = s.HandleLoopEvent(lp.Slug, model.LoopEventRequest{
+		Key: "c", Subject: "300", OccurredAt: &t2, Vars: map[string]string{"issue_id": "300"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate another run for 200 having started at 10:05 (after w200.occurred_at=10:01).
+	*now = now.Add(5 * time.Minute)
+	if _, err := s.db.Exec(`INSERT INTO loop_runs(loop_id, cause, subject, status, created_at, started_at) VALUES(?,?,?,?,?,?)`,
+		lp.ID, model.LoopCauseManual, "200", model.LoopRunStarted, now.UnixMilli(), now.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	// Cancel task1 -> drain re-checks rule 3 on w200 (now covered -> skipped: covered) and starts 300!
+	if _, err := s.Fire(task1.ID, lifecycle.Cancel, FireOpts{}); err != nil {
+		t.Fatal(err)
+	}
+	fin, err := s.OnLoopTaskChanged(task1.ID, model.TaskStatusCancelled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fin.MarkedSeen {
+		t.Fatal("cancelled run must not be marked seen")
+	}
+	if fin.StartedTask == nil || fin.StartedTask.Prompt != "Issue 300" {
+		t.Fatalf("expected 300 to start after 200 skipped as covered, got %+v", fin)
+	}
+	got200, err := s.getLoopRunByID(w200.RunID)
+	if err != nil || got200.Status != model.LoopRunSkipped || got200.Reason != model.LoopSkipCovered {
+		t.Fatalf("w200 = %+v, %v; want skipped: covered", got200, err)
+	}
+}
+
+func newEventLoop(t *testing.T, s *Store) model.Loop {
+	t.Helper()
+	lp, err := s.CreateLoop(model.CreateLoopRequest{
+		Name: "Sentry", Trigger: model.LoopTriggerEvent, App: "server", Prompt: "Issue {{issue_id}}",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return lp
+}
+
+func issueEvent(key, id string) model.LoopEventRequest {
+	return model.LoopEventRequest{Key: key, Subject: id, Vars: map[string]string{"issue_id": id}}
+}
+
+func countRows(t *testing.T, s *Store, table string) int {
+	t.Helper()
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM ` + table).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestHandleLoopEventRejectsBadRequests(t *testing.T) {
+	s, _ := newStore(t)
+	lp := newEventLoop(t, s)
+	daily := newDailyLoop(t, s, "Daily")
+	long := strings.Repeat("x", model.MaxLoopVarLength+1)
+	for name, req := range map[string]model.LoopEventRequest{
+		"blank key":          {Key: " ", Vars: map[string]string{"issue_id": "1"}},
+		"multi-line var":     {Key: "k", Vars: map[string]string{"issue_id": "1\n2"}},
+		"blank var":          {Key: "k", Vars: map[string]string{"issue_id": " "}},
+		"multi-line subject": {Key: "k", Subject: "a\nb", Vars: map[string]string{"issue_id": "1"}},
+		"long subject":       {Key: "k", Subject: long, Vars: map[string]string{"issue_id": "1"}},
+	} {
+		if _, _, err := s.HandleLoopEvent(lp.Slug, req); !errors.Is(err, ErrInvalidLoop) {
+			t.Errorf("%s: err = %v, want ErrInvalidLoop", name, err)
+		}
+	}
+	if _, _, err := s.HandleLoopEvent(daily.Slug, issueEvent("k", "1")); !errors.Is(err, ErrInvalidLoop) {
+		t.Errorf("schedule loop err = %v", err)
+	}
+	if _, _, err := s.HandleLoopEvent("nope", issueEvent("k", "1")); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown slug err = %v", err)
+	}
+	if n := countRows(t, s, "loop_runs"); n != 0 {
+		t.Fatalf("rejected events left %d runs", n)
+	}
+}
+
+func TestHandleLoopEventsAtOnce(t *testing.T) {
+	s, _ := newStore(t)
+	lp := newEventLoop(t, s)
+	const n = 8
+	results := make(chan string, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r, _, err := s.HandleLoopEvent(lp.Slug, issueEvent(fmt.Sprint("k", i), fmt.Sprint(i)))
+			if err != nil {
+				t.Error(err)
+			}
+			results <- r.Result
+		}()
+	}
+	wg.Wait()
+	close(results)
+	got := map[string]int{}
+	for r := range results {
+		got[r]++
+	}
+	if got[model.LoopEventResultStarted] != 1 || got[model.LoopEventResultWaiting] != n-1 {
+		t.Fatalf("results = %v", got)
+	}
+}
+
+func TestDeletedLoopIsNeverDrained(t *testing.T) {
+	s, now := newStore(t)
+	lp := newEventLoop(t, s)
+	_, task, err := s.HandleLoopEvent(lp.Slug, issueEvent("a", "1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, _, err := s.HandleLoopEvent(lp.Slug, issueEvent("b", "2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DeleteLoop(lp.Slug); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE tasks SET status=? WHERE id=?`, model.TaskStatusDone, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	// The run's own task is still marked seen; nothing new starts.
+	fx, err := s.OnLoopTaskChanged(task.ID, model.TaskStatusDone)
+	if err != nil || !fx.MarkedSeen || fx.StartedTask != nil {
+		t.Fatalf("fx = %+v, %v", fx, err)
+	}
+	*now = now.Add(model.LoopEventBlockWindow + time.Minute)
+	tick, err := s.TickLoops()
+	if err != nil || len(tick.CreatedTasks) != 0 || len(tick.UpdatedLoopIDs) != 0 {
+		t.Fatalf("tick = %+v, %v", tick, err)
+	}
+	if started, changed, err := s.DrainWaitingRuns(lp.ID); started != nil || changed || err != nil {
+		t.Fatalf("drain = %v, %v, %v", started, changed, err)
+	}
+	if run, err := s.getLoopRunByID(w.RunID); err != nil || run.Status != model.LoopRunWaiting {
+		t.Fatalf("waiting run = %+v, %v", run, err)
+	}
+}
+
+func TestDrainWaitingReportsLoadErrors(t *testing.T) {
+	s, _ := newStore(t)
+	lp := newEventLoop(t, s)
+	if _, err := s.db.Exec(`UPDATE loops SET schedule_json='{' WHERE id=?`, lp.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.DrainWaitingRuns(lp.ID); err == nil {
+		t.Fatal("drain swallowed a load error")
+	}
+}
+
+func TestOnLoopTaskChangedSeenOnlyForEmptyDoneRuns(t *testing.T) {
+	s, _ := newStore(t)
+	lp := newEventLoop(t, s)
+	if fx, err := s.OnLoopTaskChanged(9999, model.TaskStatusDone); err != nil || fx != (LoopTaskChangeEffects{}) {
+		t.Fatalf("non-loop task fx = %+v, %v", fx, err)
+	}
+	r, task, err := s.HandleLoopEvent(lp.Slug, issueEvent("a", "1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, err := s.LoopIDForTask(task.ID); err != nil || id != lp.ID {
+		t.Fatalf("LoopIDForTask = %d, %v", id, err)
+	}
+	if id, err := s.LoopIDForTask(9999); err != nil || id != 0 {
+		t.Fatalf("LoopIDForTask(unknown) = %d, %v", id, err)
+	}
+	if fx, err := s.OnLoopTaskChanged(task.ID, model.TaskStatusNeedsReview); err != nil || fx.MarkedSeen || fx.LoopID != lp.ID {
+		t.Fatalf("needs_review fx = %+v, %v", fx, err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO loop_tasks(loop_id, loop_run_id, task_id, subject, fingerprint, created_at) VALUES(?,?,?,?,?,?)`,
+		lp.ID, r.RunID, task.ID, "x", "y", 1); err != nil {
+		t.Fatal(err)
+	}
+	if fx, err := s.OnLoopTaskChanged(task.ID, model.TaskStatusDone); err != nil || fx.MarkedSeen {
+		t.Fatalf("run that created a task: fx = %+v, %v", fx, err)
+	}
+}
+
+func TestFailedFiringLeavesNothingBehind(t *testing.T) {
+	s, now := newStore(t)
+	*now = time.Date(2027, 1, 1, 8, 0, 0, 0, time.UTC)
+	daily := newDailyLoop(t, s, "Daily")
+	ev := newEventLoop(t, s)
+	if _, _, err := s.HandleLoopEvent(ev.Slug, issueEvent("a", "1")); err != nil {
+		t.Fatal(err)
+	}
+	waiting, _, err := s.HandleLoopEvent(ev.Slug, issueEvent("b", "2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The model is only checked when the task is inserted, after the run's project.
+	if _, err := s.db.Exec(`UPDATE loops SET model='--bad'`); err != nil {
+		t.Fatal(err)
+	}
+	*now = time.Date(2027, 1, 2, 9, 0, 0, 0, time.UTC) // daily is due, the blocker is past 24h
+	before, err := s.GetLoop(daily.Slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projects, tasks, runs := countRows(t, s, "projects"), countRows(t, s, "tasks"), countRows(t, s, "loop_runs")
+
+	tick, err := s.TickLoops()
+	if !errors.Is(err, ErrInvalidTask) || len(tick.CreatedTasks) != 0 || len(tick.UpdatedLoopIDs) != 0 {
+		t.Fatalf("tick = %+v, %v", tick, err)
+	}
+	if r, task, err := s.HandleLoopEvent(ev.Slug, issueEvent("c", "3")); err == nil {
+		// A waiting run does not block an event; the loop is idle, so this one starts and fails.
+		t.Fatalf("event = %+v, %v; want an error", r, task)
+	}
+	if _, err := s.RunLoopNow(daily.Slug, model.RunLoopRequest{}); err == nil {
+		t.Fatal("RunLoopNow: want an error")
+	}
+	if p, tk, r := countRows(t, s, "projects"), countRows(t, s, "tasks"), countRows(t, s, "loop_runs"); p != projects || tk != tasks || r != runs {
+		t.Fatalf("projects %d->%d, tasks %d->%d, runs %d->%d", projects, p, tasks, tk, runs, r)
+	}
+	after, err := s.GetLoop(daily.Slug)
+	if err != nil || after.NextRunAt == nil || !after.NextRunAt.Equal(*before.NextRunAt) {
+		t.Fatalf("next_run_at = %v, want %v (%v)", after.NextRunAt, before.NextRunAt, err)
+	}
+	if run, err := s.getLoopRunByID(waiting.RunID); err != nil || run.Status != model.LoopRunWaiting {
+		t.Fatalf("waiting run = %+v, %v", run, err)
 	}
 }
