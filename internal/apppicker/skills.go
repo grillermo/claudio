@@ -9,42 +9,38 @@ import (
 	"strings"
 )
 
-// Skill is one skill read from <apps-dir>/agents-configs/skills/<folder>/SKILL.md.
+// Skill is one skill or slash command the New Task `/` autocomplete offers.
 type Skill struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 }
 
-// Skills reads the skills from agents-configs/skills under Root, sorted by name.
-// A missing directory or a broken SKILL.md is skipped rather than failing, so callers
-// get an empty or shorter list.
-func (p *Picker) Skills() []Skill {
+// Skills lists the global skills (<Root>/agents-configs/skills) and, when app is a folder
+// under Root, that app's own skills (.claude/skills) and slash commands (.claude/commands),
+// sorted by name. Each name appears once: the app's skill wins over its command, and both
+// win over the global skill. New App, "" or an unknown app get only the global ones.
+// Missing directories and broken files are skipped rather than failing, so callers get an
+// empty or shorter list.
+func (p *Picker) Skills(app string) []Skill {
 	out := []Skill{}
 	if p == nil || p.Root == "" {
 		return out
 	}
-	dir := filepath.Join(p.Root, "agents-configs", "skills")
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return out
-	}
-	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), ".") {
-			continue
-		}
-		skillDir := filepath.Join(dir, e.Name())
-		fi, err := os.Stat(skillDir)
-		if err != nil || !fi.IsDir() {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(skillDir, "SKILL.md"))
-		if err != nil {
-			continue
-		}
-		if sk, ok := parseSkillFrontmatter(string(data)); ok {
-			out = append(out, sk)
+	seen := map[string]bool{}
+	add := func(list []Skill) {
+		for _, sk := range list {
+			if !seen[sk.Name] {
+				seen[sk.Name] = true
+				out = append(out, sk)
+			}
 		}
 	}
+	if p.isAppFolder(app) {
+		local := filepath.Join(p.Root, app, ".claude")
+		add(readSkills(filepath.Join(local, "skills"), true))
+		add(readCommands(filepath.Join(local, "commands")))
+	}
+	add(readSkills(filepath.Join(p.Root, "agents-configs", "skills"), false))
 	slices.SortFunc(out, func(a, b Skill) int {
 		if c := cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)); c != 0 {
 			return c
@@ -54,8 +50,72 @@ func (p *Picker) Skills() []Skill {
 	return out
 }
 
+// isAppFolder reports whether app is exactly one of Folders, so a value from a request such
+// as "../x" never becomes a path.
+func (p *Picker) isAppFolder(app string) bool {
+	if app == "" || IsNewApp(app) {
+		return false
+	}
+	folders, err := p.Folders()
+	return err == nil && slices.Contains(folders, app)
+}
+
+// readSkills reads <dir>/<folder>/SKILL.md. A skill without a name takes its folder's name
+// when folderNames is set, and is skipped otherwise.
+func readSkills(dir string, folderNames bool) []Skill {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []Skill
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		// Reading through the folder follows a symlinked skill, and fails on a plain file.
+		data, err := os.ReadFile(filepath.Join(dir, e.Name(), "SKILL.md"))
+		if err != nil {
+			continue
+		}
+		sk, ok := parseSkillFrontmatter(string(data))
+		if !ok {
+			continue
+		}
+		if sk.Name == "" && folderNames {
+			sk.Name = e.Name()
+		}
+		if sk.Name != "" {
+			out = append(out, sk)
+		}
+	}
+	return out
+}
+
+// readCommands reads <dir>/<name>.md slash commands. The file name is the command's name;
+// frontmatter is optional and only gives the description.
+func readCommands(dir string) []Skill {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []Skill
+	for _, e := range entries {
+		name, isMD := strings.CutSuffix(e.Name(), ".md")
+		if !isMD || name == "" || strings.HasPrefix(name, ".") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			continue
+		}
+		sk, _ := parseSkillFrontmatter(string(data))
+		out = append(out, Skill{Name: name, Description: sk.Description})
+	}
+	return out
+}
+
 // parseSkillFrontmatter extracts top-level name and description from a SKILL.md YAML
-// frontmatter block. Returns false when frontmatter is missing, unclosed or lacks a name.
+// frontmatter block. Either may be empty. Returns false when frontmatter is missing or unclosed.
 func parseSkillFrontmatter(content string) (Skill, bool) {
 	content = strings.TrimPrefix(content, "\ufeff")
 	content = strings.ReplaceAll(content, "\r\n", "\n")
@@ -112,9 +172,6 @@ func parseSkillFrontmatter(content string) (Skill, bool) {
 		case "description":
 			sk.Description = strings.TrimSpace(val)
 		}
-	}
-	if sk.Name == "" {
-		return Skill{}, false
 	}
 	return sk, true
 }

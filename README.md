@@ -117,7 +117,8 @@ flowchart LR
 - **Open in VVTerm** jumps into the agent's tmux session from the phone (through a Shortcut).
 - **Voice dictation** everywhere: New Task records as soon as it opens and transcribes live,
   and every free-text field has a mic. Typing `/` in New Task autocompletes your skills from
-  `agents-configs/skills` (`GET /api/skills`), and the orchestrator keeps `/skill-name` in the
+  `agents-configs/skills` plus the selected app's own `.claude/skills` and `.claude/commands`
+  (`GET /api/skills?app=<folder>`), and the orchestrator keeps `/skill-name` in the
   task prompts it writes. Speech-to-text runs on a mema server you point it at.
 - **Document review** screen with inline comments, section deletion, questions answered with
   radio buttons or checkboxes, a diff between versions,

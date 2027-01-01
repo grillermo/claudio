@@ -114,7 +114,7 @@ struct VoiceTaskSheet: View {
     @State private var selectedApp: String?
     @State private var autoPick = VoiceAppAutoPick.State()
     @State private var autoPickWait: Task<Void, Never>?
-    /// Skills loaded from `GET /api/skills` for `/skill` autocomplete.
+    /// The selected app's skills from `GET /api/skills`, for `/skill` autocomplete.
     @State private var skills: [Skill] = []
     /// Currently highlighted skill id for hardware keyboard navigation.
     @State private var highlightedSkillID: String?
@@ -216,13 +216,8 @@ struct VoiceTaskSheet: View {
                 applyAppFolders(await store.appFolders())
             }
         }
-        .task {
-            if skills.isEmpty {
-                skills = store.cachedSkills
-            }
-            let fetched = await store.skills()
-            if !Task.isCancelled { skills = fetched }
-        }
+        // Restarts on every change of app, whoever made it (the user, a follow-up, auto-pick).
+        .task(id: store.skillsKey(app: selectedApp)) { await loadSkills() }
         .onDisappear {
             log("voice.disappear")
             // The Mac panel's close button and Esc get here without Cancel: the draft stays
@@ -547,6 +542,21 @@ struct VoiceTaskSheet: View {
 
     private var skillSuggestionsOpen: Bool {
         !matchingSkills.isEmpty
+    }
+
+    /// Shows the selected app's skills: what is cached at once, then the server's answer, unless
+    /// another app was selected meanwhile.
+    private func loadSkills() async {
+        let key = store.skillsKey(app: selectedApp)
+        showSkills(store.cachedSkills(for: key))
+        let fetched = await store.skills(for: key)
+        guard !Task.isCancelled, key == store.skillsKey(app: selectedApp) else { return }
+        showSkills(fetched)
+    }
+
+    private func showSkills(_ list: [Skill]) {
+        skills = list
+        syncHighlightedSkill()
     }
 
     private func syncHighlightedSkill() {

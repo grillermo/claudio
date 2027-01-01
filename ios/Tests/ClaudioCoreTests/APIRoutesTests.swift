@@ -58,6 +58,13 @@ import ClaudioCore
 @Test func skillsRoute() throws {
     let base = try #require(URL(string: "http://192.168.1.1:4610"))
     #expect(APIRoutes.skills(base).absoluteString == "http://192.168.1.1:4610/api/skills")
+    #expect(APIRoutes.skills(base, app: nil).absoluteString == "http://192.168.1.1:4610/api/skills")
+}
+
+@Test func skillsRouteOfAnApp() throws {
+    let base = try #require(URL(string: "http://192.168.1.1:4610"))
+    #expect(APIRoutes.skills(base, app: "ai-job-search").absoluteString == "http://192.168.1.1:4610/api/skills?app=ai-job-search")
+    #expect(APIRoutes.skills(base, app: "a b&c+d").absoluteString == "http://192.168.1.1:4610/api/skills?app=a%20b%26c%2Bd")
 }
 
 @Test func allProjectsRoute() throws {

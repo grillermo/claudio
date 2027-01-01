@@ -1,6 +1,7 @@
 import Foundation
 
-/// One skill from `GET /api/skills`, read from `agents-configs/skills/<folder>/SKILL.md`.
+/// One skill or slash command from `GET /api/skills`: a global one from `agents-configs/skills`
+/// or a local one from the selected app's `.claude` folder.
 public struct Skill: Codable, Hashable, Identifiable, Sendable {
     public var name: String
     public var description: String
@@ -19,6 +20,35 @@ public struct SkillList: Codable, Hashable, Sendable {
 
     public init(skills: [Skill]) {
         self.skills = skills
+    }
+}
+
+/// The last skills fetched for each server and app, kept in memory for New Task autocomplete.
+public struct SkillCache: Equatable, Sendable {
+    /// What a skill list belongs to. No app (Automatic) and New App both mean the global list.
+    public struct Key: Hashable, Sendable {
+        public let server: URL
+        public let app: String?
+
+        public init(server: URL, app: String?) {
+            self.server = server
+            let app = VoiceAppAutoPick.normalizedApp(app)
+            self.app = app == VoiceAppAutoPick.newAppName ? nil : app
+        }
+    }
+
+    private var lists: [Key: [Skill]] = [:]
+
+    public init() {}
+
+    public mutating func store(_ skills: [Skill], for key: Key) {
+        lists[key] = skills
+    }
+
+    /// The list to show while `key`'s own is loading or out of reach: its last copy, else the
+    /// same server's global skills, which every app has. Never another app's or server's.
+    public func skills(for key: Key) -> [Skill] {
+        lists[key] ?? lists[Key(server: key.server, app: nil)] ?? []
     }
 }
 

@@ -105,3 +105,31 @@ private let sampleSkills = [
     let list = try JSONDecoder().decode(SkillList.self, from: data)
     #expect(list == SkillList(skills: [Skill(name: "adr", description: "Record ADRs")]))
 }
+
+@Test func skillCacheNeverMixesAppsOrServers() throws {
+    let server = try #require(URL(string: "http://192.168.1.1:4610"))
+    let other = try #require(URL(string: "http://192.168.1.3:4610"))
+    let global = [Skill(name: "adr", description: "")]
+    let local = global + [Skill(name: "start", description: "")]
+    var cache = SkillCache()
+
+    cache.store(local, for: .init(server: server, app: "ai-job-search"))
+    #expect(cache.skills(for: .init(server: server, app: "ai-job-search")) == local)
+    #expect(cache.skills(for: .init(server: server, app: "claudio")).isEmpty)
+    #expect(cache.skills(for: .init(server: server, app: nil)).isEmpty)
+    #expect(cache.skills(for: .init(server: other, app: "ai-job-search")).isEmpty)
+
+    // An app not fetched yet falls back to the same server's global list.
+    cache.store(global, for: .init(server: server, app: nil))
+    #expect(cache.skills(for: .init(server: server, app: "claudio")) == global)
+    #expect(cache.skills(for: .init(server: server, app: "ai-job-search")) == local)
+    #expect(cache.skills(for: .init(server: other, app: "claudio")).isEmpty)
+}
+
+@Test func skillCacheKeyTreatsAutomaticAndNewAppAsGlobal() throws {
+    let server = try #require(URL(string: "http://192.168.1.1:4610"))
+    let global = SkillCache.Key(server: server, app: nil)
+    #expect(global == .init(server: server, app: " "))
+    #expect(global == .init(server: server, app: VoiceAppAutoPick.newAppName))
+    #expect(global != .init(server: server, app: "claudio"))
+}
