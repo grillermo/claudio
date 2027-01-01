@@ -16,6 +16,7 @@ import (
 	"claudio/internal/apppicker"
 	"claudio/internal/hub"
 	"claudio/internal/model"
+	"claudio/internal/push"
 	"claudio/internal/store"
 
 	"github.com/coder/websocket"
@@ -24,17 +25,17 @@ import (
 
 // Notifier sends push notifications asynchronously after state changes.
 type Notifier interface {
-	NotifyCreated(ctx context.Context, created []model.Question, openCount int)
+	NotifyCreated(ctx context.Context, created []model.Question, openCount int, bellIDs ...map[int64]int64)
 	NotifyBadge(ctx context.Context, openCount int)
 	// NotifyTask reports a task event (model.TaskEvent*): a task that needs review, a merge
 	// that failed, or a merged deploy task, which means its project is live.
-	NotifyTask(ctx context.Context, task model.Task, event string)
+	NotifyTask(ctx context.Context, task model.Task, event string, bellID ...int64)
 	// NotifyReview reports a review that was just published: event is model.ReviewEventCreated
 	// (v1) or model.ReviewEventRevised (v2 and later); openCount is the app icon badge.
-	NotifyReview(ctx context.Context, r model.Review, event string, openCount int)
+	NotifyReview(ctx context.Context, r model.Review, event string, openCount int, bellID ...int64)
 	// NotifyAgent sends an agent's notification now and returns how many devices accepted
 	// it, or why none did.
-	NotifyAgent(ctx context.Context, n model.Notification, projectID *int64) (int, error)
+	NotifyAgent(ctx context.Context, n model.Notification, projectID *int64, bellID ...int64) (int, error)
 }
 
 // Server holds the handlers' dependencies.
@@ -104,7 +105,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/tasks/{id}", s.getTask)
 	mux.HandleFunc("GET /api/tasks/{id}/transitions", s.listTransitions)
 	mux.HandleFunc("GET /api/tasks/{id}/notifications", s.listNotifications)
+	mux.HandleFunc("GET /api/notifications", s.listBellNotifications)
 	mux.HandleFunc("POST /api/notifications", s.postNotification)
+	mux.HandleFunc("POST /api/notifications/read-all", s.readAllBellNotifications)
+	mux.HandleFunc("POST /api/notifications/{id}/read", s.readBellNotification)
 	mux.HandleFunc("PATCH /api/tasks/{id}", s.updateTask)
 	mux.HandleFunc("POST /api/tasks/{id}/transitions/{trigger}", s.transition)
 	mux.HandleFunc("DELETE /api/tasks/{id}", s.deleteTask)
@@ -202,16 +206,25 @@ func (s *Server) ask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
+	var bellIDs map[int64]int64
 	for i := range created {
 		s.Hub.Publish(model.Event{Type: "question.created", Question: &created[i]})
+		if alert, ok := push.QuestionAlert(created[i]); ok {
+			if saved, err := s.recordBell(alert); err == nil {
+				if bellIDs == nil {
+					bellIDs = map[int64]int64{}
+				}
+				bellIDs[created[i].ID] = saved.ID
+			}
+		}
 	}
 	if s.Notifier != nil && len(created) > 0 {
 		if openCount, err := s.Store.OpenCount(); err == nil {
-			go func(cards []model.Question, n int) {
+			go func(cards []model.Question, n int, ids map[int64]int64) {
 				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 				defer cancel()
-				s.Notifier.NotifyCreated(ctx, cards, n)
-			}(created, openCount)
+				s.Notifier.NotifyCreated(ctx, cards, n, ids)
+			}(created, openCount, bellIDs)
 		}
 	}
 	writeJSON(w, 200, all)

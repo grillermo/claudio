@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"claudio/internal/model"
+	"claudio/internal/push"
 )
 
 // publishRevisionPass announces what an orchestrator pass did about a project revision: a proposal
@@ -88,13 +89,14 @@ func (s *Server) notifySkipped(r model.Review, skipped []string) {
 		log.Printf("review #%d: record the skipped changes: %v", r.ID, err)
 		return
 	}
+	bell, _ := s.recordBell(push.AgentAlert(n, nil))
 	if s.Notifier == nil {
 		return
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		if _, err := s.Notifier.NotifyAgent(ctx, n, nil); err != nil {
+		if _, err := s.Notifier.NotifyAgent(ctx, n, nil, bell.ID); err != nil {
 			log.Printf("review #%d: push the skipped changes: %v", r.ID, err)
 			return
 		}

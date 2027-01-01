@@ -181,13 +181,13 @@ type reviewNote struct {
 	openCount int
 }
 
-func (f *fakeNotifier) NotifyReview(_ context.Context, r model.Review, event string, openCount int) {
+func (f *fakeNotifier) NotifyReview(_ context.Context, r model.Review, event string, openCount int, _ ...int64) {
 	if f.reviews != nil {
 		f.reviews <- reviewNote{r, event, openCount}
 	}
 }
 
-func (f *fakeNotifier) NotifyAgent(context.Context, model.Notification, *int64) (int, error) {
+func (f *fakeNotifier) NotifyAgent(context.Context, model.Notification, *int64, ...int64) (int, error) {
 	return 1, nil
 }
 
@@ -196,7 +196,7 @@ type taskNote struct {
 	event string
 }
 
-func (f *fakeNotifier) NotifyCreated(_ context.Context, created []model.Question, openCount int) {
+func (f *fakeNotifier) NotifyCreated(_ context.Context, created []model.Question, openCount int, _ ...map[int64]int64) {
 	f.created <- openCount
 }
 
@@ -204,7 +204,7 @@ func (f *fakeNotifier) NotifyBadge(_ context.Context, openCount int) {
 	f.badges <- openCount
 }
 
-func (f *fakeNotifier) NotifyTask(_ context.Context, task model.Task, event string) {
+func (f *fakeNotifier) NotifyTask(_ context.Context, task model.Task, event string, _ ...int64) {
 	if f.tasks != nil {
 		f.tasks <- taskNote{task, event}
 	}

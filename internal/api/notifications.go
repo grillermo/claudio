@@ -130,10 +130,10 @@ func (s *Server) deliver(n model.Notification, task *model.Task, host string) (r
 		}
 		return "", 0, out, cause
 	}
-	if s.Notifier == nil {
-		return undeliverable(errPushOff)
-	}
 	if attach {
+		if s.Notifier == nil {
+			return undeliverable(errPushOff)
+		}
 		ds, err := s.Store.ListDevices()
 		if err != nil {
 			return "", 0, out, err
@@ -145,18 +145,22 @@ func (s *Server) deliver(n model.Notification, task *model.Task, host string) (r
 		return model.NotificationAttached, 0, out, err
 	}
 
-	// Recorded first, so a push that went out is never missing from the task.
-	if err := record(model.NotificationUndelivered); err != nil {
-		return "", 0, out, err
-	}
 	var projectID *int64
 	if task != nil {
 		projectID = task.ProjectID
 	}
+	// Recorded first, so a push that went out is never missing from the task or the bell log.
+	if err := record(model.NotificationUndelivered); err != nil {
+		return "", 0, out, err
+	}
+	bell, _ := s.recordBell(push.AgentAlert(out, projectID))
+	if s.Notifier == nil {
+		return "", 0, out, errPushOff
+	}
 	// Not the request's context: a client that gives up does not cancel the push.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if devices, err = s.Notifier.NotifyAgent(ctx, out, projectID); err != nil {
+	if devices, err = s.Notifier.NotifyAgent(ctx, out, projectID, bell.ID); err != nil {
 		return "", 0, out, err
 	}
 	out.Status = model.NotificationSent

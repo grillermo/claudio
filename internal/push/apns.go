@@ -59,7 +59,8 @@ type Service struct {
 }
 
 // NotifyCreated sends pushes for each newly created card according to its attention level.
-func (s *Service) NotifyCreated(ctx context.Context, created []model.Question, openCount int) {
+// Optional bellIDs maps question id -> bell notification id so buzzing pushes carry notification_id.
+func (s *Service) NotifyCreated(ctx context.Context, created []model.Question, openCount int, bellIDs ...map[int64]int64) {
 	if s == nil || s.Sender == nil || s.Store == nil || len(created) == 0 {
 		return
 	}
@@ -71,8 +72,12 @@ func (s *Service) NotifyCreated(ctx context.Context, created []model.Question, o
 	if len(devices) == 0 {
 		return
 	}
+	var ids map[int64]int64
+	if len(bellIDs) > 0 {
+		ids = bellIDs[0]
+	}
 	for _, q := range created {
-		base := BuildQuestionNotification(q, openCount, s.Topic)
+		base := BuildQuestionNotification(q, openCount, s.Topic, ids[q.ID])
 		if base == nil {
 			continue
 		}
@@ -104,8 +109,9 @@ const (
 )
 
 // NotifyTask sends one alert about a task to every device. event is a model.TaskEvent*;
-// a project_done push is titled with the task's project when it has one.
-func (s *Service) NotifyTask(ctx context.Context, task model.Task, event string) {
+// a project_done push is titled with the task's project when it has one. Optional bellID
+// carries the bell notification id into the push payload.
+func (s *Service) NotifyTask(ctx context.Context, task model.Task, event string, bellID ...int64) {
 	if s == nil || s.Sender == nil || s.Store == nil {
 		return
 	}
@@ -130,7 +136,11 @@ func (s *Service) NotifyTask(ctx context.Context, task model.Task, event string)
 			}
 		}
 	}
-	n := BuildTaskNotification(task, event, projectTitle, s.Topic, attached...)
+	var nid int64
+	if len(bellID) > 0 {
+		nid = bellID[0]
+	}
+	n := BuildTaskNotificationWithID(task, event, projectTitle, s.Topic, nid, attached...)
 	if n == nil {
 		return
 	}
@@ -142,12 +152,9 @@ func (s *Service) NotifyTask(ctx context.Context, task model.Task, event string)
 	s.sendAll(ctx, devices, n)
 }
 
-// BuildTaskNotification builds the alert for a task event, or nil for an unknown event and for
-// task_done, which is no longer pushed (only deploys and errors reach the phone).
-// Besides "aps" the payload has task_id, event and, when the task has a project, project_id:
-// the app opens the project for project_done and the task otherwise. attached, for
-// project_done, are the deploy task's held notifications, oldest first.
-func BuildTaskNotification(task model.Task, event, projectTitle, topic string, attached ...model.Notification) *apns2.Notification {
+// TaskAlert builds the bell log entry for a task event, or returns ok=false for an unknown
+// event or task_done.
+func TaskAlert(task model.Task, event, projectTitle string, attached ...model.Notification) (model.BellNotification, bool) {
 	var title, subtitle, body string
 	switch event {
 	case model.TaskEventNeedsReview:
@@ -160,31 +167,66 @@ func BuildTaskNotification(task model.Task, event, projectTitle, topic string, a
 		title, subtitle = orDefault(projectTitle, task.Title), task.App+" · deployed"
 		body = orDefault(task.Summary, "Deployed.")
 	default:
-		return nil
+		return model.BellNotification{}, false
 	}
-	alert := map[string]string{"title": truncate(title, maxTaskTitle), "subtitle": subtitle}
-	aps := map[string]any{"alert": alert, "sound": "default", "thread-id": task.App}
-	payload := map[string]any{
-		"aps":     aps,
-		"task_id": task.ID,
-		"event":   event,
-	}
-	if task.ProjectID != nil {
-		payload["project_id"] = *task.ProjectID
-	}
+	var link string
 	// A deploy task's own notification replaces its summary: the newest one's text, and the
 	// newest link there is.
 	if len(attached) > 0 {
 		body = attached[len(attached)-1].Body
 		for i := len(attached) - 1; i >= 0; i-- {
 			if len(attached[i].Links) > 0 {
-				payload["url"] = attached[i].Links[0].URL
-				aps["category"] = categoryLinkTask
+				link = attached[i].Links[0].URL
 				break
 			}
 		}
 	}
-	return alertNotification(payload, alert, body, topic)
+	taskID := task.ID
+	return model.BellNotification{
+		Title:     truncate(title, maxTaskTitle),
+		Subtitle:  subtitle,
+		App:       task.App,
+		Body:      truncate(body, maxTaskBody),
+		URL:       link,
+		TaskID:    &taskID,
+		ProjectID: task.ProjectID,
+		Event:     event,
+	}, true
+}
+
+// BuildTaskNotification builds the alert for a task event, or nil for an unknown event and for
+// task_done, which is no longer pushed (only deploys and errors reach the phone).
+// Besides "aps" the payload has task_id, event and, when the task has a project, project_id:
+// the app opens the project for project_done and the task otherwise. attached, for
+// project_done, are the deploy task's held notifications, oldest first.
+func BuildTaskNotification(task model.Task, event, projectTitle, topic string, attached ...model.Notification) *apns2.Notification {
+	return BuildTaskNotificationWithID(task, event, projectTitle, topic, 0, attached...)
+}
+
+// BuildTaskNotificationWithID is BuildTaskNotification with an optional bell notification id.
+func BuildTaskNotificationWithID(task model.Task, event, projectTitle, topic string, notificationID int64, attached ...model.Notification) *apns2.Notification {
+	a, ok := TaskAlert(task, event, projectTitle, attached...)
+	if !ok {
+		return nil
+	}
+	alert := map[string]string{"title": a.Title, "subtitle": a.Subtitle}
+	aps := map[string]any{"alert": alert, "sound": "default", "thread-id": task.App}
+	payload := map[string]any{
+		"aps":     aps,
+		"task_id": task.ID,
+		"event":   event,
+	}
+	if notificationID > 0 {
+		payload["notification_id"] = notificationID
+	}
+	if task.ProjectID != nil {
+		payload["project_id"] = *task.ProjectID
+	}
+	if a.URL != "" {
+		payload["url"] = a.URL
+		aps["category"] = categoryLinkTask
+	}
+	return alertNotification(payload, alert, a.Body, topic)
 }
 
 func orDefault(s, def string) string {
@@ -262,25 +304,46 @@ func (s *Service) sendAll(ctx context.Context, devices []model.Device, base *apn
 	return accepted, reason
 }
 
+// QuestionAlert builds the bell log entry for a buzzing question card, or ok=false for
+// badge-only and silent cards.
+func QuestionAlert(q model.Question) (model.BellNotification, bool) {
+	if q.Attention != "buzz" {
+		return model.BellNotification{}, false
+	}
+	qid := q.ID
+	return model.BellNotification{
+		Title:      q.Header,
+		Subtitle:   q.App + " · " + q.Machine,
+		App:        q.App,
+		Body:       q.Question,
+		QuestionID: &qid,
+	}, true
+}
+
 // BuildQuestionNotification builds the APNs notification for a newly created card,
 // or nil when attention is "silent".
-func BuildQuestionNotification(q model.Question, openCount int, topic string) *apns2.Notification {
+func BuildQuestionNotification(q model.Question, openCount int, topic string, notificationID ...int64) *apns2.Notification {
 	switch q.Attention {
 	case "badge":
 		return BuildBadgeUpdate(openCount, topic)
 	case "buzz":
-		payload, _ := json.Marshal(map[string]any{
+		a, _ := QuestionAlert(q)
+		body := map[string]any{
 			"aps": map[string]any{
 				"alert": map[string]string{
-					"title":    q.Header,
-					"subtitle": q.App + " · " + q.Machine,
-					"body":     q.Question,
+					"title":    a.Title,
+					"subtitle": a.Subtitle,
+					"body":     a.Body,
 				},
 				"badge": openCount,
 				"sound": "default",
 			},
 			"question_id": q.ID,
-		})
+		}
+		if len(notificationID) > 0 && notificationID[0] > 0 {
+			body["notification_id"] = notificationID[0]
+		}
+		payload, _ := json.Marshal(body)
 		return &apns2.Notification{
 			Topic:    topic,
 			PushType: apns2.PushTypeAlert,
