@@ -165,6 +165,46 @@ public struct LoopFormState: Equatable, Sendable {
     }
 }
 
+/// Editable state for the focused prompt-only editor opened from a loop's detail screen.
+public struct LoopPromptEditState: Equatable, Sendable {
+    public let initialPrompt: String
+    public var prompt: String
+
+    public init(prompt: String) {
+        self.initialPrompt = prompt
+        self.prompt = prompt
+    }
+
+    public init(loop: ClaudioLoop) {
+        self.init(prompt: loop.prompt)
+    }
+
+    /// Trimmed prompt matching `LoopFormState.updateRequest()`.
+    public var trimmedPrompt: String {
+        prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// False when the prompt is empty or whitespace-only.
+    public var isValid: Bool {
+        !trimmedPrompt.isEmpty
+    }
+
+    public var hasChanges: Bool {
+        prompt != initialPrompt
+    }
+
+    /// Whether Save should be enabled given current save and dictation state.
+    public func canSave(isSaving: Bool, isDictating: Bool) -> Bool {
+        !isSaving && !isDictating && isValid
+    }
+
+    /// Builds a prompt-only `UpdateLoopRequest` with the same trimming as `LoopFormState`.
+    /// Every other field stays `nil` so only `prompt` is sent.
+    public func updateRequest() -> UpdateLoopRequest {
+        UpdateLoopRequest(prompt: trimmedPrompt)
+    }
+}
+
 public enum LoopFormError: Equatable, Hashable, Sendable, LocalizedError {
     case emptyName
     case invalidSlug

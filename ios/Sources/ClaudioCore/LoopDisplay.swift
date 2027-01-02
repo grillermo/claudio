@@ -330,6 +330,48 @@ public enum LoopDisplay {
     }
 }
 
+/// Collapse/expand rules for showing a loop's action prompt on `LoopDetailView`.
+public enum LoopPromptDisplay {
+    /// Maximum lines shown when a long prompt is collapsed.
+    public static let collapsedLineLimit = 6
+    /// Maximum characters shown when a long prompt is collapsed.
+    public static let collapsedCharacterLimit = 320
+
+    /// True when `prompt` is long enough to start collapsed so it does not bury Run now
+    /// and the run history.
+    public static func shouldCollapse(_ prompt: String) -> Bool {
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        if trimmed.count > collapsedCharacterLimit {
+            return true
+        }
+        let lineCount = trimmed.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).count
+        return lineCount > collapsedLineLimit
+    }
+
+    /// Preview text shown while a long prompt is collapsed. Short prompts are returned
+    /// trimmed without an ellipsis.
+    public static func collapsedPreview(for prompt: String) -> String {
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard shouldCollapse(trimmed) else { return trimmed }
+
+        let lines = trimmed.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        var preview = lines.prefix(collapsedLineLimit).joined(separator: "\n")
+        if preview.count > collapsedCharacterLimit {
+            let cutoff = preview.index(preview.startIndex, offsetBy: collapsedCharacterLimit)
+            let head = preview[..<cutoff]
+            if let space = head.lastIndex(where: \.isWhitespace),
+               head.distance(from: head.startIndex, to: space) > collapsedCharacterLimit / 2 {
+                preview = String(head[..<space])
+            } else {
+                preview = String(head)
+            }
+        }
+        preview = preview.trimmingCharacters(in: .whitespacesAndNewlines)
+        return preview + "…"
+    }
+}
+
 /// The tasks an open loop screen shows. The tasks a run creates do not announce their loop, so the
 /// screen watches their statuses itself.
 public enum LoopTaskWatch {

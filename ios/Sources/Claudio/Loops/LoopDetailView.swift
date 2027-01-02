@@ -1,7 +1,7 @@
 import ClaudioCore
 import SwiftUI
 
-/// One loop's settings, Run now control, and run history (newest first). No usage numbers here.
+/// One loop's settings, action prompt, Run now control, and run history (newest first). No usage numbers here.
 struct LoopDetailView: View {
     var slug: String
     var onOpenTask: (Int64) -> Void
@@ -11,6 +11,8 @@ struct LoopDetailView: View {
     @State private var detail: LoopDetail?
     @State private var loadError: String?
     @State private var showingEdit = false
+    @State private var editingPromptLoop: ClaudioLoop?
+    @State private var promptExpanded = false
     @State private var showingRunSheet = false
     @State private var runningNow = false
     @State private var togglingEnabled = false
@@ -87,6 +89,7 @@ struct LoopDetailView: View {
         }
         .onAppear { visible = true }
         .onDisappear { visible = false }
+        .onChange(of: slug) { promptExpanded = false }
         // By id: a deleted loop's slug can be taken by a new one.
         .onChange(of: store.loop(slug: slug)?.id) { old, new in
             if let old, old != new { close() }
@@ -103,6 +106,12 @@ struct LoopDetailView: View {
                 .environment(store)
             }
         }
+        .sheet(item: $editingPromptLoop) { target in
+            LoopPromptEditView(loop: target) { saved in
+                detail?.loop = saved
+            }
+            .environment(store)
+        }
         .sheet(isPresented: $showingRunSheet) {
             if let loop {
                 RunLoopNowSheet(loop: loop) { req in
@@ -116,10 +125,51 @@ struct LoopDetailView: View {
     private func list(for loop: ClaudioLoop) -> some View {
         List {
             settingsSection(for: loop)
+            promptSection(for: loop)
             runNowSection(for: loop)
             runsSection(for: loop)
         }
         .refreshable { await reload() }
+    }
+
+    private func promptSection(for loop: ClaudioLoop) -> some View {
+        let isLong = LoopPromptDisplay.shouldCollapse(loop.prompt)
+        let isBlank = loop.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return Section {
+            if isBlank {
+                Text("No prompt")
+                    .foregroundStyle(.secondary)
+            } else if isLong && !promptExpanded {
+                Text(LoopPromptDisplay.collapsedPreview(for: loop.prompt))
+                    .font(.body)
+                    .lineLimit(LoopPromptDisplay.collapsedLineLimit)
+                    .textSelection(.enabled)
+            } else {
+                SelectableMarkdownView(source: loop.prompt)
+            }
+
+            if isLong {
+                Button {
+                    withAnimation {
+                        promptExpanded.toggle()
+                    }
+                } label: {
+                    Label(
+                        promptExpanded ? "Show less" : "Show full prompt",
+                        systemImage: promptExpanded ? "chevron.up" : "chevron.down"
+                    )
+                    .font(.subheadline)
+                }
+            }
+
+            Button {
+                editingPromptLoop = loop
+            } label: {
+                Label("Edit prompt", systemImage: "pencil")
+            }
+        } header: {
+            CopyableSectionHeader("Prompt", copyText: loop.prompt, name: "prompt")
+        }
     }
 
     private func settingsSection(for loop: ClaudioLoop) -> some View {
