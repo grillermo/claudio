@@ -2,8 +2,8 @@ import SwiftUI
 import ClaudioCore
 
 // The navigation bar's status items: the connection plug and, rightmost, the three-dot menu.
-// InboxView marks its tab stacks with `tabStackScreens(showSettings:showStatistics:showChangeLog:)`, every
-// screen in them applies `statusToolbar()`, and a sheet that reuses such a screen applies `sheetScreens()`.
+// InboxView marks its tab stacks with `tabStackScreens(...)`, every screen in them applies
+// `statusToolbar()`, and a sheet that reuses such a screen applies `sheetScreens()`.
 
 private struct ScreenPresentationKey: EnvironmentKey {
     static let defaultValue = ScreenPresentation.sheet
@@ -22,6 +22,10 @@ private struct ShowChangeLogKey: EnvironmentKey {
 }
 
 private struct ShowNotificationsKey: EnvironmentKey {
+    static let defaultValue: @MainActor @Sendable () -> Void = {}
+}
+
+private struct ShowQueueKey: EnvironmentKey {
     static let defaultValue: @MainActor @Sendable () -> Void = {}
 }
 
@@ -53,22 +57,29 @@ private extension EnvironmentValues {
         get { self[ShowNotificationsKey.self] }
         set { self[ShowNotificationsKey.self] = newValue }
     }
+
+    var showQueue: @MainActor @Sendable () -> Void {
+        get { self[ShowQueueKey.self] }
+        set { self[ShowQueueKey.self] = newValue }
+    }
 }
 
 extension View {
     /// Marks every screen inside, pushed ones included, as part of a tab's stack, and gives
-    /// their toolbar its Notifications, Settings, Change Log and Statistics actions.
+    /// their toolbar its Notifications, Settings, Change Log, Statistics and Orchestrator Queue actions.
     func tabStackScreens(
         showSettings: @escaping @MainActor @Sendable () -> Void,
         showStatistics: @escaping @MainActor @Sendable () -> Void,
         showChangeLog: @escaping @MainActor @Sendable () -> Void,
-        showNotifications: @escaping @MainActor @Sendable () -> Void
+        showNotifications: @escaping @MainActor @Sendable () -> Void,
+        showQueue: @escaping @MainActor @Sendable () -> Void
     ) -> some View {
         environment(\.screenPresentation, .tabStack)
             .environment(\.showSettings, showSettings)
             .environment(\.showStatistics, showStatistics)
             .environment(\.showChangeLog, showChangeLog)
             .environment(\.showNotifications, showNotifications)
+            .environment(\.showQueue, showQueue)
     }
 
     /// Keeps the status items out of a sheet's screens. A sheet inherits the environment of
@@ -99,6 +110,7 @@ private struct StatusToolbarModifier<Own: View>: ViewModifier {
     @Environment(\.showStatistics) private var showStatistics
     @Environment(\.showChangeLog) private var showChangeLog
     @Environment(\.showNotifications) private var showNotifications
+    @Environment(\.showQueue) private var showQueue
     #endif
 
     func body(content: Content) -> some View {
@@ -111,7 +123,12 @@ private struct StatusToolbarModifier<Own: View>: ViewModifier {
                     if store.bell.isVisible {
                         NotificationBellButton(unreadCount: store.bell.unreadCount, action: showNotifications)
                     }
-                    MoreMenu(onSettings: showSettings, onChangeLog: showChangeLog, onStatistics: showStatistics)
+                    MoreMenu(
+                        onSettings: showSettings,
+                        onChangeLog: showChangeLog,
+                        onStatistics: showStatistics,
+                        onQueue: showQueue
+                    )
                 }
             } else if Own.self != EmptyView.self {
                 ToolbarItemGroup(placement: .topBarTrailing) { own }

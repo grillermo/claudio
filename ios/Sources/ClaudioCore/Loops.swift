@@ -516,4 +516,16 @@ public struct AddLoopTaskResponse: Codable, Equatable, Sendable {
 public enum LoopsRoute: Hashable, Sendable {
     case loop(String)
     case task(Int64)
+    case appGraph(String)
+
+    /// The path after opening `app`'s dependency graph: replaces a graph already on top of the
+    /// stack instead of stacking a second graph on top of it.
+    public static func path(_ path: [LoopsRoute], openingGraph app: String) -> [LoopsRoute] {
+        if case .appGraph = path.last {
+            var updated = path
+            updated[updated.count - 1] = .appGraph(app)
+            return updated
+        }
+        return path + [.appGraph(app)]
+    }
 }

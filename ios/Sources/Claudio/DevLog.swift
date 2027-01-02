@@ -282,10 +282,6 @@ extension DevLog {
         String(describing: tab)
     }
 
-    static func describe(_ path: [String]) -> String {
-        "[" + path.joined(separator: ",") + "]"
-    }
-
     /// Node count of the store's graph for app, or "unloaded".
     @MainActor
     static func graphState(_ store: InboxStore, app: String) -> String {
