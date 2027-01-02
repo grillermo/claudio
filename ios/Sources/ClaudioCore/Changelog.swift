@@ -298,6 +298,13 @@ private let embeddedJSON = #"""
   },
   {
     "platform": "ios",
+    "version": "0.75.0",
+    "build": "133",
+    "date": "2027-01-02",
+    "notes": "Read and edit each loop's prompt\n\n• A loop's screen has a Prompt section with the instructions it runs, and a button to copy them\n• Edit prompt changes just the prompt, by typing or dictating, without the full settings form\n• Long prompts start collapsed; Show full prompt opens them"
+  },
+  {
+    "platform": "ios",
     "version": "0.74.0",
     "build": "132",
     "date": "2027-01-01",
