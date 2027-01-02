@@ -240,3 +240,47 @@ import ClaudioCore
         #expect(LoopTaskWatch.statuses(of: [run], in: []) == [10: "", 11: "", 12: ""])
     }
 }
+
+@Suite struct LoopPromptDisplayTests {
+    @Test func shortPromptsDoNotCollapse() {
+        #expect(!LoopPromptDisplay.shouldCollapse(""))
+        #expect(!LoopPromptDisplay.shouldCollapse("   \n  "))
+        #expect(!LoopPromptDisplay.shouldCollapse("Investigate {{issue_id}} in Sentry."))
+        let sixLines = (1...LoopPromptDisplay.collapsedLineLimit).map { "Line \($0)" }.joined(separator: "\n")
+        #expect(!LoopPromptDisplay.shouldCollapse(sixLines))
+        #expect(LoopPromptDisplay.collapsedPreview(for: "  Short prompt  ") == "Short prompt")
+    }
+
+    @Test func multiLineLongPromptCollapsesToLineLimitWithEllipsis() {
+        let lines = (1...12).map { "Step \($0): check service \($0)." }
+        let prompt = lines.joined(separator: "\n")
+        #expect(LoopPromptDisplay.shouldCollapse(prompt))
+
+        let preview = LoopPromptDisplay.collapsedPreview(for: prompt)
+        #expect(preview.hasSuffix("…"))
+        let previewLines = preview.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        #expect(previewLines.count == LoopPromptDisplay.collapsedLineLimit)
+        #expect(preview.contains("Step 1:"))
+        #expect(!preview.contains("Step 7:"))
+    }
+
+    @Test func singleLongLinePromptCollapsesOnWordBoundaryWhenPossible() {
+        let repeated = Array(repeating: "update", count: 80).joined(separator: " ")
+        #expect(repeated.count > LoopPromptDisplay.collapsedCharacterLimit)
+        #expect(LoopPromptDisplay.shouldCollapse(repeated))
+
+        let preview = LoopPromptDisplay.collapsedPreview(for: repeated)
+        #expect(preview.hasSuffix("…"))
+        #expect(preview.count <= LoopPromptDisplay.collapsedCharacterLimit + 1)
+        // Word boundary check: does not chop "update" mid-word.
+        #expect(preview.hasSuffix("update…"))
+    }
+
+    @Test func singleLongUnbrokenTokenCollapsesAtCharacterLimit() {
+        let token = String(repeating: "x", count: LoopPromptDisplay.collapsedCharacterLimit + 50)
+        #expect(LoopPromptDisplay.shouldCollapse(token))
+
+        let preview = LoopPromptDisplay.collapsedPreview(for: token)
+        #expect(preview == String(repeating: "x", count: LoopPromptDisplay.collapsedCharacterLimit) + "…")
+    }
+}

@@ -154,4 +154,53 @@ import ClaudioCore
     @Test func selectableAppsLeaveOutNewApp() {
         #expect(LoopFormValidation.selectableApps(["server", "New App", "new-app", "web"]) == ["server", "web"])
     }
+
+    // MARK: - Prompt-only editor
+
+    @Test func promptEditValidatesBlankAndRespectsSavingAndDictating() {
+        var state = LoopPromptEditState(prompt: "Check apps")
+        #expect(state.isValid)
+        #expect(!state.hasChanges)
+        #expect(state.canSave(isSaving: false, isDictating: false))
+        #expect(!state.canSave(isSaving: true, isDictating: false))
+        #expect(!state.canSave(isSaving: false, isDictating: true))
+
+        state.prompt = "   \n\t  "
+        #expect(!state.isValid)
+        #expect(state.hasChanges)
+        #expect(!state.canSave(isSaving: false, isDictating: false))
+    }
+
+    @Test func promptEditSendsOnlyTrimmedPromptInUpdateRequest() throws {
+        let loop = ClaudioLoop(
+            id: 1,
+            slug: "app-updates",
+            name: "App updates",
+            enabled: true,
+            trigger: .schedule,
+            schedule: LoopSchedule(kind: .daily, hour: 9, minute: 0),
+            app: "server",
+            prompt: "Old prompt",
+            model: "sonnet",
+            taskModel: "opus"
+        )
+        var state = LoopPromptEditState(loop: loop)
+        state.prompt = "  \nCheck Node and Caddy.\n  "
+
+        let request = state.updateRequest()
+        #expect(request == UpdateLoopRequest(prompt: "Check Node and Caddy."))
+        #expect(request.name == nil)
+        #expect(request.enabled == nil)
+        #expect(request.trigger == nil)
+        #expect(request.schedule == nil)
+        #expect(request.app == nil)
+        #expect(request.model == nil)
+        #expect(request.taskModel == nil)
+
+        // Encoded JSON contains only the "prompt" key so concurrent edits to other fields are safe.
+        let data = try JSONEncoder().encode(request)
+        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        #expect(json?.keys.sorted() == ["prompt"])
+        #expect(json?["prompt"] as? String == "Check Node and Caddy.")
+    }
 }
