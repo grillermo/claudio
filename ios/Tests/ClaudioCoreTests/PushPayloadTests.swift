@@ -61,9 +61,9 @@ import ClaudioCore
         #expect(PushPayload.route(from: ["aps": ["badge": 3]]) == nil)
     }
 
-    @Test func settingsIsNotABottomTab() {
-        // Settings opens from the three-dot menu next to the connection icon; New Task is first, Loops is fifth (D11).
-        #expect(AppTab.allCases == [.newTask, .cards, .tasks, .apps, .loops])
+    @Test func settingsAndAppsAreNotBottomTabs() {
+        // Settings and Orchestrator Queue open from the three-dot menu; Apps was removed from the tab bar.
+        #expect(AppTab.allCases == [.newTask, .cards, .tasks, .loops])
     }
 
     @Test func tasksHasThreeSubtabsStartingWithTheInbox() {
@@ -71,10 +71,10 @@ import ClaudioCore
         #expect(TasksSubtab.allCases.map(\.title) == ["Inbox", "Queued", "Completed"])
     }
 
-    @Test func appsComesRightAfterTasks() throws {
+    @Test func loopsComesRightAfterTasks() throws {
         let tabs = AppTab.allCases
         let tasks = try #require(tabs.firstIndex(of: .tasks))
-        #expect(tabs[tabs.index(after: tasks)] == .apps)
+        #expect(tabs[tabs.index(after: tasks)] == .loops)
     }
 
     @Test func onlyNewTaskIsAnActionItem() {
@@ -82,7 +82,7 @@ import ClaudioCore
     }
 
     @Test func tappingNewTaskPresentsTheSheetAndKeepsTheSelectedTab() {
-        for current in [AppTab.cards, .tasks, .apps, .loops] {
+        for current in [AppTab.cards, .tasks, .loops] {
             let result = AppTab.selecting(.newTask, from: current)
             #expect(result.selection == current)
             #expect(result.presentsNewTask)
@@ -90,7 +90,7 @@ import ClaudioCore
     }
 
     @Test func tappingARealTabSelectsItWithoutTheSheet() {
-        for tapped in [AppTab.cards, .tasks, .apps, .loops] {
+        for tapped in [AppTab.cards, .tasks, .loops] {
             let result = AppTab.selecting(tapped, from: .tasks)
             #expect(result.selection == tapped)
             #expect(!result.presentsNewTask)
@@ -145,5 +145,38 @@ import ClaudioCore
     @Test func unknownReviewPushesOpenInTheInbox() {
         #expect(PushDestination.resolve(.review(42), question: nil, review: nil).subtab == .inbox)
         #expect(InboxRoute.review(42) == InboxRoute.review(42))
+    }
+
+    @Test func openingGraphAppendsToInboxPathAndReplacesTopGraph() {
+        #expect(InboxRoute.path([], openingGraph: "claudio") == [.appGraph("claudio")])
+        #expect(
+            InboxRoute.path([.taskDetail(7)], openingGraph: "claudio")
+                == [.taskDetail(7), .appGraph("claudio")]
+        )
+        #expect(
+            InboxRoute.path([.taskDetail(7), .appGraph("claudio")], openingGraph: "claudio")
+                == [.taskDetail(7), .appGraph("claudio")]
+        )
+        #expect(
+            InboxRoute.path([.taskDetail(7), .appGraph("claudio")], openingGraph: "vvterm")
+                == [.taskDetail(7), .appGraph("vvterm")]
+        )
+        #expect(InboxRoute.appGraph("claudio").taskID == nil)
+    }
+
+    @Test func openingGraphAppendsToLoopsPathAndReplacesTopGraph() {
+        #expect(LoopsRoute.path([], openingGraph: "claudio") == [.appGraph("claudio")])
+        #expect(
+            LoopsRoute.path([.loop("nightly"), .task(7)], openingGraph: "claudio")
+                == [.loop("nightly"), .task(7), .appGraph("claudio")]
+        )
+        #expect(
+            LoopsRoute.path([.loop("nightly"), .task(7), .appGraph("claudio")], openingGraph: "claudio")
+                == [.loop("nightly"), .task(7), .appGraph("claudio")]
+        )
+        #expect(
+            LoopsRoute.path([.loop("nightly"), .appGraph("claudio")], openingGraph: "vvterm")
+                == [.loop("nightly"), .appGraph("vvterm")]
+        )
     }
 }

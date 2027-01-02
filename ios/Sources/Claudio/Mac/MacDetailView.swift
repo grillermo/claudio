@@ -72,6 +72,7 @@ private struct MacDetailStack: View {
         case .question(let q): QuestionDetailView(question: q)
         case .questionGroup(let group): QuestionGroupView(route: group)
         case .review(let id): ReviewScreen(reviewID: id) { window.state.reviewClosed(id) }
+        case .appGraph(let app): GraphView(app: app, onCreated: { window.showCreated($0, store: store) })
         }
     }
 

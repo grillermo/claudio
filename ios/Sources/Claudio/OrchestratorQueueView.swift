@@ -2,7 +2,8 @@ import SwiftUI
 import ClaudioCore
 
 /// The orchestrator queue across every app: the pass that runs, the ones that wait, the ones
-/// that failed (with Retry), and those done in the last day. Opened from the Apps tab.
+/// that failed (with Retry), and those done in the last day. Opened from the More menu on iOS
+/// and the sidebar on Mac.
 struct OrchestratorQueueView: View {
     @Environment(InboxStore.self) private var store
     @State private var retrying: Set<Int64> = []

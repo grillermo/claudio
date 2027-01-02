@@ -17,8 +17,6 @@ struct InboxView: View {
     @State private var completedVisit = 0
     /// Set in the background, until the app is active again.
     @State private var wasInBackground = false
-    /// The Apps tab's stack: an app name opens that app's graph.
-    @State private var appsPath: [String] = []
     /// The Loops tab's stack: loop details and tasks opened from runs or task pills.
     @State private var loopsPath: [LoopsRoute] = []
     @State private var updateChecker = UpdateChecker()
@@ -31,6 +29,8 @@ struct InboxView: View {
     @State private var showingStatistics = false
     /// The three-dot menu's Change Log item opens ChangeLogView in a sheet.
     @State private var showingChangeLog = false
+    /// The three-dot menu's Orchestrator Queue item opens OrchestratorQueueView in a sheet.
+    @State private var showingQueue = false
     /// The bell icon opens NotificationsListView in a sheet.
     @State private var showingNotifications = false
     /// The tab bar's New Task item opens the voice New Task sheet.
@@ -82,6 +82,8 @@ struct InboxView: View {
                                 ReviewScreen(reviewID: id) {
                                     cardsPath = InboxRoute.path(cardsPath, closingReview: id)
                                 }
+                            case .appGraph(let app):
+                                GraphView(app: app, onCreated: showCreatedTask)
                             }
                         }
                     }
@@ -108,11 +110,6 @@ struct InboxView: View {
                 // counts only open questions and reviews (InboxStore.badgeCount). Hidden at 0,
                 // "99+" above 99 (InboxTabBadge); drawn in blue by TabBarBadgeTint below.
                 .badge(InboxTabBadge.text(count: store.attentionCount).map { Text($0) })
-                Tab("Apps", systemImage: "point.3.connected.trianglepath.dotted", value: AppTab.apps) {
-                    NavigationStack(path: $appsPath) {
-                        AppsView(onCreated: showCreatedTask)
-                    }
-                }
                 Tab("Loops", systemImage: "repeat", value: AppTab.loops) {
                     NavigationStack(path: $loopsPath) {
                         LoopsListView()
@@ -135,6 +132,8 @@ struct InboxView: View {
                                             loopsPath.removeAll { $0 == .task(deletedID) }
                                         }
                                     )
+                                case .appGraph(let app):
+                                    GraphView(app: app, onCreated: showCreatedTask)
                                 }
                             }
                     }
@@ -144,7 +143,8 @@ struct InboxView: View {
                 showSettings: { showingSettings = true },
                 showStatistics: { showingStatistics = true },
                 showChangeLog: { showingChangeLog = true },
-                showNotifications: { showingNotifications = true }
+                showNotifications: { showingNotifications = true },
+                showQueue: { showingQueue = true }
             )
             #if canImport(UIKit)
             .background(TabBarBadgeTint(count: store.attentionCount))
@@ -185,6 +185,18 @@ struct InboxView: View {
             }
             .sheetScreens()
         }
+        .sheet(isPresented: $showingQueue) {
+            NavigationStack {
+                OrchestratorQueueView()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showingQueue = false }
+                        }
+                    }
+            }
+            .sheetScreens()
+            .environment(store)
+        }
         .sheet(isPresented: $showingNotifications) {
             NavigationStack {
                 NotificationsListView { notification, tap in
@@ -215,7 +227,7 @@ struct InboxView: View {
         .onChange(of: selectedTab) { old, new in
             DevLog.event("tab.changed", [
                 "from": DevLog.describe(old), "to": DevLog.describe(new),
-                "appsPath": DevLog.describe(appsPath), "focus": DevLog.describe(store.graphFocus),
+                "focus": DevLog.describe(store.graphFocus),
             ])
         }
         .onChange(of: tasksSubtab) { old, new in
@@ -223,12 +235,6 @@ struct InboxView: View {
         }
         .onChange(of: selectedTab == .tasks && tasksSubtab == .completed) { _, shown in
             if shown { completedVisit += 1 }
-        }
-        .onChange(of: appsPath) { old, new in
-            DevLog.event("appsPath.changed", [
-                "from": DevLog.describe(old), "to": DevLog.describe(new),
-                "tab": DevLog.describe(selectedTab), "focus": DevLog.describe(store.graphFocus),
-            ])
         }
         .onChange(of: scenePhase) {
             #if os(iOS)
@@ -335,39 +341,51 @@ struct InboxView: View {
         )
     }
 
-    /// A task was just created from the New Task sheet: open its app's graph in the Apps tab,
-    /// where GraphView refreshes the graph, then centers and highlights the new node.
+    /// A task was just created from a task details or fix sheet: open its app's graph on the
+    /// current tab's stack, where GraphView refreshes the graph, then centers and highlights the new node.
     private func showCreatedTask(_ task: ClaudioTask) {
         DevLog.event("showInGraph.created", ["task": String(task.id), "app": task.app])
         showInGraph(GraphFocusTarget(createdTask: task))
     }
 
-    /// Opens the target's app graph in the Apps tab; GraphView centers and highlights the node.
+    /// Opens the target's app graph on the current tab's stack; GraphView centers and highlights the node.
     /// Used after creating a task and by a task's "Show in app graph" link.
     private func showInGraph(_ target: GraphFocusTarget) {
         DevLog.event("showInGraph.start", [
             "target": DevLog.describe(target), "tab": DevLog.describe(selectedTab),
-            "appsPath": DevLog.describe(appsPath), "focus": DevLog.describe(store.graphFocus),
+            "focus": DevLog.describe(store.graphFocus),
             "apps": String(store.apps.count), "appListed": String(store.apps.contains { $0.app == target.app }),
             "graph": DevLog.graphState(store, app: target.app), "watched": store.watchedApps.keys.joined(separator: ","),
         ])
         store.graphFocus = target
-        selectedTab = .apps
-        appsPath = [target.app]
+        pushGraph(target.app)
         DevLog.event("showInGraph.end", [
             "target": DevLog.describe(target), "tab": DevLog.describe(selectedTab),
-            "appsPath": DevLog.describe(appsPath), "focus": DevLog.describe(store.graphFocus),
+            "focus": DevLog.describe(store.graphFocus),
         ])
     }
 
-    /// Opens an app's graph in the Apps tab without isolating a single task node
+    /// Opens an app's graph on the current tab's stack without isolating a single task node
     /// (used by taskless question/review cards' "Show in app graph" context menu).
     private func showAppGraph(_ app: String) {
         let trimmed = app.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         store.graphFocus = nil
-        selectedTab = .apps
-        appsPath = [trimmed]
+        pushGraph(trimmed)
+    }
+
+    private func pushGraph(_ app: String) {
+        switch selectedTab {
+        case .cards:
+            cardsPath = InboxRoute.path(cardsPath, openingGraph: app)
+        case .tasks:
+            tasksPath = InboxRoute.path(tasksPath, openingGraph: app)
+        case .loops:
+            loopsPath = LoopsRoute.path(loopsPath, openingGraph: app)
+        case .newTask:
+            selectedTab = .tasks
+            tasksPath = InboxRoute.path(tasksPath, openingGraph: app)
+        }
     }
 
     private func handleBellSelection(_ notification: BellNotification, tap: PushTap?) {
@@ -586,6 +604,8 @@ struct TasksRootView: View {
                 case .questionGroup(let group): QuestionGroupView(route: group)
                 case .review(let id):
                     ReviewScreen(reviewID: id) { onReviewClosed(id) }
+                case .appGraph(let app):
+                    GraphView(app: app, onCreated: onCreated)
                 }
             }
     }
@@ -1640,8 +1660,8 @@ struct MoreMenu: View {
     var onChangeLog: () -> Void
     /// iOS only: the Mac shows Statistics as a tab of its Settings window.
     var onStatistics: (() -> Void)? = nil
-    /// The Mac window's extra items; iOS passes neither.
     var onQueue: (() -> Void)? = nil
+    /// Mac only: iOS lists use pull-to-refresh.
     var onRefresh: (() -> Void)? = nil
     var body: some View {
         Menu {

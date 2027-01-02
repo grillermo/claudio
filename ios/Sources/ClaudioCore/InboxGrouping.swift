@@ -353,6 +353,8 @@ public enum InboxRoute: Hashable, Sendable {
     case taskDetail(Int64)
     /// A review, opened in the web view from a row or a push.
     case review(Int64)
+    /// An app's dependency graph, pushed onto the current tab's stack on iOS.
+    case appGraph(String)
 
     /// The path that opens a question: through its task's screen when it has a task.
     public static func path(to question: Question) -> [InboxRoute] {
@@ -360,6 +362,18 @@ public enum InboxRoute: Hashable, Sendable {
             return [.task(tid), .question(question)]
         }
         return [.question(question)]
+    }
+
+    /// The path after opening `app`'s dependency graph: replaces a graph already on top of the
+    /// stack (for example, a follow-up task created from a graph's task details sheet) instead of
+    /// stacking a second graph on top of it.
+    public static func path(_ path: [InboxRoute], openingGraph app: String) -> [InboxRoute] {
+        if case .appGraph = path.last {
+            var updated = path
+            updated[updated.count - 1] = .appGraph(app)
+            return updated
+        }
+        return path + [.appGraph(app)]
     }
 }
 
@@ -497,13 +511,13 @@ public enum TasksSubtabSwipe {
     }
 }
 
-/// The app's bottom tab bar items, in the order they are shown. Settings is not a tab: it opens
-/// from the three-dot menu next to the connection icon.
+/// The app's bottom tab bar items, in the order they are shown. Settings and Orchestrator Queue
+/// are not tabs: they open from the three-dot menu next to the connection icon.
 ///
 /// `newTask` is an action item, not a real tab: tapping it opens the New Task sheet and the
 /// tab that was selected stays selected (see `selecting(_:from:)`).
 public enum AppTab: Hashable, Sendable, CaseIterable {
-    case newTask, cards, tasks, apps, loops
+    case newTask, cards, tasks, loops
 
     /// Whether tapping this item runs an action instead of showing a tab's content.
     public var isAction: Bool { self == .newTask }

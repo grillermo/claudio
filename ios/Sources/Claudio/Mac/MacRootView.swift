@@ -216,6 +216,8 @@ struct MacRootView: View {
             ReviewScreen(reviewID: id) {
                 cardsPath = InboxRoute.path(cardsPath, closingReview: id)
             }
+        case .appGraph(let app):
+            GraphView(app: app, onCreated: { window.showCreated($0, store: store) })
         }
     }
 
